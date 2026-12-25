@@ -1,5 +1,14 @@
 import { isValuationComplete } from "@/lib/valuation";
 import { parseLocalDate } from "@/lib/utils";
+import {
+  SpendingTransactionsTab,
+  type SpendingTransactionsTabHandle,
+} from "@/features/spending/components/spending-transactions-tab";
+import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
+import {
+  getActivityTypesForAccount,
+  isSpendingAccountType,
+} from "@/features/spending/lib/constants";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { getContributionLimit, getSnapshots, searchActivities } from "@/adapters";
 import { HistoryChart } from "@/components/history-chart";
@@ -27,7 +36,7 @@ import {
   buttonVariants,
   type HistoryChartMarkerTone,
 } from "@wealthfolio/ui";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AccountTypeIconTile } from "@/components/account-type-icon";
@@ -44,6 +53,7 @@ import { canAddHoldings, getActivityRestrictionLevel } from "@/lib/activity-rest
 import {
   AccountPurpose,
   AccountType,
+  ACTIVITY_TYPES,
   type ActivityType,
   accountSupportsPurpose,
   HoldingType,
@@ -73,6 +83,7 @@ import ActivityTableMobile from "@/pages/activity/components/activity-table/acti
 import { BulkHoldingsModal } from "@/pages/activity/components/forms/bulk-holdings-modal";
 import { MobileActivityForm } from "@/pages/activity/components/mobile-forms/mobile-activity-form";
 import { useActivityActionDialogs } from "@/pages/activity/hooks/use-activity-action-dialogs";
+import { useActivityListDisplay } from "@/pages/activity/hooks/use-activity-list-display";
 import { isConversionActivity } from "@/pages/activity/utils/conversion-counterpart";
 import { useActivitySearch } from "@/pages/activity/hooks/use-activity-search";
 import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigger";
@@ -105,6 +116,8 @@ import { format } from "date-fns";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useBackNavigation } from "@/pages/layouts/mobile-stack/use-mobile-stack";
 import { AccountEditModal } from "@/pages/settings/accounts/components/account-edit-modal";
+import { ArchiveAccountDialog } from "@/pages/settings/accounts/components/archive-account-dialog";
+import { useAccountMutations } from "@/pages/settings/accounts/components/use-account-mutations";
 import { isContributionLimitCurrent } from "@/pages/settings/contribution-limits/contribution-limit-dates";
 import { AccountContributionLimit } from "./account-contribution-limit";
 import { AccountHeaderDetails } from "./account-header-details";
@@ -117,6 +130,7 @@ import {
   toDateKey,
 } from "./cash-audit";
 import AccountSnapshotHistory from "./account-snapshot-history";
+import { CreditCardOverview } from "./credit-card-overview";
 
 interface HistoryChartData {
   date: string;
@@ -181,6 +195,7 @@ const AccountPage = () => {
   const navigate = useNavigate();
   const goBack = useBackNavigation();
   const isMobile = useIsMobileViewport();
+  const [activityListDisplay] = useActivityListDisplay();
   const [selectedIntervalCode, setSelectedIntervalCode] =
     useState<TimePeriod>(INITIAL_INTERVAL_CODE);
   const todayISO = formatZonedDateKey(new Date(), appTimezone);
@@ -193,6 +208,8 @@ const AccountPage = () => {
   const [mobileSelectorOpen, setMobileSelectorOpen] = useState(false);
   const [actionPaletteOpen, setActionPaletteOpen] = useState(false);
   const [isEditingAccount, setIsEditingAccount] = useState(false);
+  const [isArchivingAccount, setIsArchivingAccount] = useState(false);
+  const { updateAccountMutation } = useAccountMutations({});
   const [isEditingHoldings, setIsEditingHoldings] = useState(false);
   const [showSnapshotMarkers, setShowSnapshotMarkers] = useState(false);
   const [editingSnapshotDate, setEditingSnapshotDate] = useState<string | null>(null);
@@ -221,6 +238,11 @@ const AccountPage = () => {
   const { accounts, isLoading: isAccountsLoading } = useAccounts({ filterActive: false });
   const account = useMemo(() => accounts.find((acc) => acc.id === id), [accounts, id]);
   const brokerLogos = useBrokerLogos();
+  // Interest on a credit card is a charge, not income.
+  const accountTypeById = useMemo(
+    () => new Map(accounts.map((acc) => [acc.id, acc.accountType])),
+    [accounts],
+  );
   const isLiabilityAccount = isLiabilityAccountType(account?.accountType);
   const isCashOnlyAccount = account?.accountType === AccountType.CASH || isLiabilityAccount;
   const supportsPerformance = accountSupportsPurpose(account, AccountPurpose.PERFORMANCE);
@@ -347,9 +369,32 @@ const AccountPage = () => {
   };
 
   const isAccountActivitiesTabActive = activeAccountDetailTab === "activities";
+  // An account in Spending lists its activities as Spending does. Until that is
+  // known neither list shows, so one doesn't flash before the other.
+  const canBeInSpending = isSpendingAccountType(account?.accountType);
+  const spendingSettings = useSpendingSettings();
+  const isInSpending =
+    canBeInSpending && spendingSettings.isEnabled && spendingSettings.accountIds.includes(id);
+  // Spending leaves out trades, dividends, conversions and the like, and no
+  // other list shows them for this account, so one that has any keeps the table.
+  const otherActivities = useQuery<number, Error>({
+    queryKey: ["activities", "outsideSpending", id, account?.accountType],
+    queryFn: async () => {
+      const listed: string[] = getActivityTypesForAccount(account?.accountType);
+      const activityTypes = ACTIVITY_TYPES.filter((type) => !listed.includes(type));
+      const response = await searchActivities(0, 1, { accountIds: [id], activityTypes }, "");
+      return response.meta.totalRowCount;
+    },
+    enabled: isInSpending,
+  });
+  const isActivityListPending =
+    canBeInSpending && (spendingSettings.isLoading || (isInSpending && otherActivities.isLoading));
+  const usesSpendingList = isInSpending && otherActivities.data === 0;
+  const spendingListRef = useRef<SpendingTransactionsTabHandle>(null);
+  const usesActivityTable = !usesSpendingList && !isActivityListPending;
   const accountActivityAccountIds = useMemo(
-    () => (isAccountActivitiesTabActive && account ? [id] : EMPTY_ACCOUNT_IDS),
-    [account, id, isAccountActivitiesTabActive],
+    () => (isAccountActivitiesTabActive && account && usesActivityTable ? [id] : EMPTY_ACCOUNT_IDS),
+    [account, id, isAccountActivitiesTabActive, usesActivityTable],
   );
   const accountActivitiesSearch = useActivitySearch({
     mode: "infinite",
@@ -694,7 +739,36 @@ const AccountPage = () => {
     setMobileSelectorOpen(false);
   };
 
-  const accountActivitiesContent = isMobile ? (
+  const exploreLink = (
+    <Link
+      to={`/activities?account=${id}`}
+      className={cn(
+        buttonVariants({ variant: "ghost", size: "sm" }),
+        "inline-flex items-center gap-1.5",
+        "shrink-0",
+      )}
+    >
+      {t("account:explore")}
+      <Icons.ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
+    </Link>
+  );
+  // One tab needs no row of its own: the Spending list shows the link with its
+  // controls.
+  const exploreInList = usesSpendingList && accountDetailTabs.length === 1;
+  const accountActivitiesContent = isActivityListPending ? (
+    <div className="space-y-2">
+      <Skeleton className="h-12" />
+      <Skeleton className="h-12" />
+      <Skeleton className="h-12" />
+    </div>
+  ) : usesSpendingList ? (
+    <SpendingTransactionsTab
+      key={id}
+      ref={spendingListRef}
+      accountId={id}
+      action={exploreInList ? exploreLink : undefined}
+    />
+  ) : isMobile ? (
     // Activities load when their section opens. Until then the section keeps a
     // screen's height: a shorter page would pull the scroll position up.
     <div className={cn("space-y-4", accountActivitiesSearch.isLoading && "min-h-dvh")}>
@@ -702,6 +776,8 @@ const AccountPage = () => {
         activities={accountActivitiesSearch.data}
         isLoading={accountActivitiesSearch.isLoading}
         isCompactView={true}
+        display={activityListDisplay}
+        accountTypeById={accountTypeById}
         groupByDay={isActivitiesDateOrder}
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
@@ -727,6 +803,7 @@ const AccountPage = () => {
         isLoading={accountActivitiesSearch.isLoading}
         sorting={accountActivitiesSorting}
         onSortingChange={setAccountActivitiesSorting}
+        accountTypeById={accountTypeById}
         groupByDay={isActivitiesDateOrder}
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
@@ -748,7 +825,8 @@ const AccountPage = () => {
 
   const accountDetailsContent = (
     <div className="space-y-4">
-      {(accountDetailTabs.length > 1 || activeAccountDetailTab === "activities") && (
+      {(accountDetailTabs.length > 1 ||
+        (activeAccountDetailTab === "activities" && !exploreInList)) && (
         <div className="flex items-center justify-between gap-2 sm:gap-3">
           {accountDetailTabs.length > 1 ? (
             <AnimatedToggleGroup<AccountDetailTab>
@@ -762,19 +840,7 @@ const AccountPage = () => {
             <div />
           )}
 
-          {activeAccountDetailTab === "activities" && (
-            <Link
-              to={`/activities?account=${id}`}
-              className={cn(
-                buttonVariants({ variant: "ghost", size: "sm" }),
-                "inline-flex items-center gap-1.5",
-                "shrink-0",
-              )}
-            >
-              {t("account:explore")}
-              <Icons.ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
-            </Link>
-          )}
+          {activeAccountDetailTab === "activities" && exploreLink}
         </div>
       )}
 
@@ -813,6 +879,24 @@ const AccountPage = () => {
               icon: Icons.Pencil,
               label: t("account:edit_account"),
               onClick: () => setIsEditingAccount(true),
+            },
+            // Like Settings › Accounts, both leave out `meta` to keep the stored settings.
+            {
+              icon: account.isActive ? Icons.EyeOff : Icons.Eye,
+              label: account.isActive
+                ? t("settings:accounts.operations_hide")
+                : t("settings:accounts.operations_show"),
+              onClick: () =>
+                updateAccountMutation.mutate({
+                  ...account,
+                  meta: undefined,
+                  isActive: !account.isActive,
+                }),
+            },
+            {
+              icon: Icons.FileArchive,
+              label: t("settings:accounts.operations_archive"),
+              onClick: () => setIsArchivingAccount(true),
             },
           ]
         : []),
@@ -861,12 +945,17 @@ const AccountPage = () => {
                         ? t("account:action_group_activity")
                         : t("account:action_group_transactions"),
                       items: [
-                        ...(!isLiabilityAccount
+                        ...(usesSpendingList || !isLiabilityAccount
                           ? [
                               {
                                 icon: Icons.Plus,
                                 label: t("account:action_record_transaction"),
-                                onClick: () => navigate(`/activities/manage?account=${id}`),
+                                // The Spending list has its own form, set to this account.
+                                // The list is not there while another tab is open.
+                                onClick: () =>
+                                  spendingListRef.current
+                                    ? spendingListRef.current.openAddForm()
+                                    : navigate(`/activities/manage?account=${id}`),
                               },
                             ]
                           : []),
@@ -1223,7 +1312,18 @@ const AccountPage = () => {
             )}
           </>
         ) : accountDetailTabs.length > 0 ? (
-          accountDetailsContent
+          <>
+            {account && isLiabilityAccount && (
+              <CreditCardOverview
+                key={id}
+                account={account}
+                dateRange={dateRange}
+                interval={selectedIntervalCode}
+                onIntervalSelect={handleIntervalSelect}
+              />
+            )}
+            {accountDetailsContent}
+          </>
         ) : (
           <AccountHoldings
             accountId={id}
@@ -1315,9 +1415,17 @@ const AccountPage = () => {
         account={account}
         open={isEditingAccount}
         onClose={() => setIsEditingAccount(false)}
-        onSaved={(saved) => {
-          // This page can't show an archived account.
-          if (saved.isArchived) goBack();
+      />
+      <ArchiveAccountDialog
+        open={isArchivingAccount}
+        onOpenChange={setIsArchivingAccount}
+        onConfirm={() => {
+          if (!account) return;
+          updateAccountMutation.mutate(
+            { ...account, meta: undefined, isArchived: true },
+            // This page can't show an archived account.
+            { onSuccess: goBack },
+          );
         }}
       />
 

@@ -49,6 +49,8 @@ interface ActivityFilters {
   dateTo?: string; // YYYY-MM-DD format
   instrumentTypes?: string | string[];
   activityIds?: string | string[];
+  /** Exact asset ids; `symbol` above is a keyword match. */
+  assetIds?: string | string[];
 }
 
 interface ActivitySort {
@@ -108,6 +110,7 @@ export const searchActivities = async (
   const activityTypeFilter = normalizeStringArray(filters?.activityTypes);
   const instrumentTypeFilter = normalizeStringArray(filters?.instrumentTypes);
   const activityIdFilter = normalizeStringArray(filters?.activityIds);
+  const assetIdFilter = normalizeStringArray(filters?.assetIds);
   const assetIdKeywordRaw = filters?.symbol ?? searchKeyword;
   const assetIdKeyword = assetIdKeywordRaw?.trim() ? assetIdKeywordRaw.trim() : undefined;
   const sortOption = sort?.id
@@ -132,6 +135,7 @@ export const searchActivities = async (
       dateTo,
       instrumentTypeFilter,
       activityIdFilter,
+      assetIdFilter,
       ...(options?.includeCashBalances ? { includeCashBalances: true } : {}),
     });
     return { ...response, data: response.data.map(withAssetQuoteMode) };

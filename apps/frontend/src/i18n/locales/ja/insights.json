@@ -104,6 +104,7 @@
       "net_worth": "純資産"
     },
     "category_sheet": {
+      "borrowing_note": "この口座の現金はマイナスです。借り入れたものでなければ、入金の記録が不足している可能性があります。",
       "over_period": "{{period}}の推移",
       "trend_period": "推移 · {{period}}",
       "items": "項目",

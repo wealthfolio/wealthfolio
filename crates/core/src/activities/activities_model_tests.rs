@@ -653,6 +653,8 @@ mod tests {
         ActivityUpdate {
             description: None,
             unlink_transfer_pair_id: None,
+            retype: false,
+            unlink_transfer_group_id: None,
             split_review: None,
             id: "activity-1".to_string(),
             account_id: "account-1".to_string(),

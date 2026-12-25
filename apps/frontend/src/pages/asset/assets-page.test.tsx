@@ -25,7 +25,7 @@ vi.mock("./hooks/use-latest-quotes", () => ({
 vi.mock("@/hooks/use-sync-market-data", () => ({
   useSyncMarketDataMutation: () => mocks.syncMutation,
 }));
-vi.mock("@/hooks/use-holdings", () => ({ useHoldings: () => ({ holdings: [] }) }));
+vi.mock("@/hooks/use-holdings", () => ({ useEveryAccountHoldings: () => ({ holdings: [] }) }));
 vi.mock("@/hooks/use-platform", () => ({ useIsCompactTableViewport: () => false }));
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: { baseCurrency: "USD" } }),

@@ -28,19 +28,14 @@ use crate::taxonomies::AssetTaxonomyAssignmentDB;
 use uuid::Uuid;
 use wealthfolio_core::portfolio::snapshot::SnapshotSource;
 use wealthfolio_core::settings::{
-    ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
+    ACCOUNT_GROUP_ORDER_KEY, ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
 };
 use wealthfolio_core::sync::SyncEntity;
 use wealthfolio_core::sync::SyncOperation;
-use wealthfolio_spending::settings::{
-    SETTING_KEY_ACCOUNT_IDS, SETTING_KEY_ENABLED, SETTING_KEY_EXCLUDED_CATEGORY_IDS,
-};
+use wealthfolio_spending::settings::{SETTING_KEY_ENABLED, SETTING_KEY_EXCLUDED_CATEGORY_IDS};
 
 pub(crate) fn is_syncable_spending_setting_key(key: &str) -> bool {
-    matches!(
-        key,
-        SETTING_KEY_ENABLED | SETTING_KEY_ACCOUNT_IDS | SETTING_KEY_EXCLUDED_CATEGORY_IDS
-    )
+    matches!(key, SETTING_KEY_ENABLED | SETTING_KEY_EXCLUDED_CATEGORY_IDS)
 }
 
 impl SyncOutboxModel for AccountDB {
@@ -312,6 +307,7 @@ pub(crate) fn is_syncable_app_preference_key(key: &str) -> bool {
         INSIGHTS_OVERVIEW_LAYOUT_KEY,
         GAIN_COLORS_KEY,
         ACCOUNT_ORDER_KEY,
+        ACCOUNT_GROUP_ORDER_KEY,
     ]
     .contains(&key)
 }

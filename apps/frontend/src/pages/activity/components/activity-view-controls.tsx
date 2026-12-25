@@ -17,6 +17,7 @@ import {
   Spinner,
 } from "@wealthfolio/ui";
 import type { ActivityStatusFilter } from "../hooks/use-activity-search";
+import type { SymbolFilterOption } from "../utils/symbol-filter";
 
 export type ActivityViewMode = "table" | "datagrid";
 
@@ -79,6 +80,9 @@ interface ActivityViewControlsProps {
   onAccountScopeChange: (scope: AccountScope) => void;
   selectedActivityTypes: ActivityType[];
   onActivityTypesChange: (types: ActivityType[]) => void;
+  symbolOptions: SymbolFilterOption[];
+  selectedAssetIds: string[];
+  onAssetIdsChange: (assetIds: string[]) => void;
   selectedInstrumentTypes: string[];
   onInstrumentTypesChange: (types: string[]) => void;
   statusFilter: ActivityStatusFilter;
@@ -119,6 +123,9 @@ export function ActivityViewControls({
   onAccountScopeChange,
   selectedActivityTypes,
   onActivityTypesChange,
+  symbolOptions,
+  selectedAssetIds,
+  onAssetIdsChange,
   selectedInstrumentTypes,
   onInstrumentTypesChange,
   statusFilter,
@@ -209,6 +216,7 @@ export function ActivityViewControls({
     searchQuery.trim().length > 0 ||
     accountScope.type !== "all" ||
     selectedActivityTypes.length > 0 ||
+    selectedAssetIds.length > 0 ||
     selectedInstrumentTypes.length > 0 ||
     statusFilter !== "all" ||
     !!dateRange?.from ||
@@ -247,6 +255,14 @@ export function ActivityViewControls({
           onFilterChange={(values: Set<string>) =>
             onAccountScopeChange(scopeFromAccountIds(Array.from(values)))
           }
+        />
+
+        <FacetedFilter
+          title={t("activity:activity_symbol")}
+          contentClassName="w-72"
+          options={symbolOptions}
+          selectedValues={new Set(selectedAssetIds)}
+          onFilterChange={(values: Set<string>) => onAssetIdsChange(Array.from(values))}
         />
 
         <FacetedFilter

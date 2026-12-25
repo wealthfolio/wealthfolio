@@ -36,7 +36,23 @@
     "show_icons": "Mostrar logos e iconos",
     "reorder": "Reordenar cuentas…",
     "reorder_title": "Reordenar cuentas",
-    "reorder_description": "Arrastra las cuentas a su lugar o usa las flechas. Un grupo ocupa el lugar de su primera cuenta."
+    "reorder_description": "Arrastra las cuentas a su lugar o usa las flechas.",
+    "reorder_groups": "Reordenar grupos…",
+    "reorder_groups_title": "Reordenar grupos",
+    "reorder_groups_description": "Arrastra los grupos a su lugar o usa las flechas."
+  },
+  "included_accounts": {
+    "title_investments": "Cuentas incluidas en Inversiones",
+    "title_net_worth": "Cuentas incluidas en Patrimonio neto",
+    "title_spending": "Cuentas incluidas en Gastos",
+    "description_investments": "Se usan para el total de todas las cuentas. Las carteras no cambian.",
+    "description_net_worth": "Elige qué cuentas suman en tu patrimonio neto.",
+    "description_spending": "Elige qué cuentas suman en tus gastos.",
+    "turn_all_on": "Activar todas",
+    "turn_all_off": "Desactivar todas",
+    "summary": "{{included}} de {{total}} incluidas",
+    "empty": "Aún no hay cuentas que incluir.",
+    "no_group": "Otras cuentas"
   },
   "saving_goals": "Objetivos de ahorro",
   "could_not_load_goals": "No se pudieron cargar los datos de los objetivos de ahorro.",
@@ -55,6 +71,7 @@
     "sync_devices": "Sincronizar dispositivos",
     "update_prices": "Actualizar precios",
     "rebuild_full_history": "Actualizar historial completo",
+    "included_accounts": "Cuentas incluidas…",
     "data_health": "Estado de los datos"
   },
   "update": {

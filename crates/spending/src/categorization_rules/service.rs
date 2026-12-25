@@ -1783,6 +1783,7 @@ mod tests {
             _: Option<NaiveDate>,
             _: Option<Vec<String>>,
             _: Option<Vec<String>>,
+            _: Option<Vec<String>>,
         ) -> wealthfolio_core::Result<ActivitySearchResponse> {
             unimplemented!()
         }

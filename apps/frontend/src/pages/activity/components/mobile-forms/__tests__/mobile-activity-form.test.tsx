@@ -3,11 +3,11 @@ import { logger } from "@/adapters";
 import { toast } from "sonner";
 import { ActivityType, InstrumentType } from "@/lib/constants";
 import type { ActivityDetails } from "@/lib/types";
-import { render as renderWithFormatting, screen, waitFor } from "@/test/render";
+import { render as renderWithFormatting, screen, waitFor, within } from "@/test/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { Activity, type ReactElement, type ReactNode, type RefObject } from "react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AccountSelectOption } from "../../forms/fields";
 import { MobileActivityForm } from "../mobile-activity-form";
 
@@ -74,7 +74,9 @@ vi.mock("../mobile-details-step", async () => {
       activityType,
       isEditing,
       amountWasEdited,
+      typeField,
     }: {
+      typeField?: ReactNode;
       activityType?: string;
       isEditing?: boolean;
       amountWasEdited?: RefObject<boolean>;
@@ -88,7 +90,8 @@ vi.mock("../mobile-details-step", async () => {
           data-fee={String(form.getValues("fee"))}
           data-tax={String(form.getValues("tax"))}
         >
-          {activityType ?? "no-type"}
+          <span data-testid="details-type">{activityType ?? "no-type"}</span>
+          {typeField}
           <input aria-label="Record notes" {...form.register("comment")} />
           <button
             type="button"
@@ -189,21 +192,44 @@ vi.mock("../../activity-form", () => ({
   ActivityForm: ({
     activity,
     hidePicker,
+    allowedTypes,
+    phoneTypeChange,
   }: {
     activity?: Partial<ActivityDetails>;
     hidePicker?: boolean;
+    allowedTypes?: readonly string[];
+    phoneTypeChange?: { type: string; onKeep: () => void };
   }) => (
     <div
       data-testid="sheet-form"
       data-subtype={activity?.subtype}
       data-account={activity?.accountId}
       data-hide-picker={String(!!hidePicker)}
-    />
+      data-allowed-types={allowedTypes?.join()}
+      data-type={phoneTypeChange?.type}
+    >
+      {phoneTypeChange && <button onClick={phoneTypeChange.onKeep}>Keep type</button>}
+    </div>
   ),
 }));
 
 const noopMutation = { mutateAsync: vi.fn(), isPending: false };
 const savePairMutation = { mutateAsync: vi.fn(), isPending: false };
+
+const { updateActivity } = vi.hoisted(() => ({ updateActivity: vi.fn() }));
+vi.mock("@/adapters", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/adapters")>()),
+  updateActivity,
+}));
+vi.mock(
+  "@/features/spending/components/activity-split-review-provider",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/features/spending/components/activity-split-review-provider")
+    >()),
+    useActivitySplitReview: () => (updates: unknown[]) => Promise.resolve(updates),
+  }),
+);
 
 vi.mock("../../../hooks/use-activity-mutations", () => ({
   useActivityMutations: () => ({
@@ -285,6 +311,103 @@ describe("MobileActivityForm reclassification", () => {
       expect(screen.getByTestId("details-step")).toHaveTextContent(activityType);
     },
   );
+});
+
+describe("Changing a saved activity's type", () => {
+  const pickType = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(screen.getByRole("combobox", { name: "Activity Type" }));
+    await user.click(await screen.findByRole("option", { name }));
+  };
+
+  it("opens the sheet form on the picked type, and keeping the type comes back", async () => {
+    const user = userEvent.setup();
+    render(
+      <MobileActivityForm
+        accounts={accounts}
+        open
+        onClose={vi.fn()}
+        activity={activity(ActivityType.WITHDRAWAL)}
+        allowedTypes={["WITHDRAWAL", "FEE"]}
+      />,
+    );
+    // One field for the type: no separate button for one of the choices.
+    expect(screen.queryByRole("button", { name: /Change to/ })).not.toBeInTheDocument();
+
+    await pickType(user, "Fee");
+    const sheetForm = await screen.findByTestId("sheet-form");
+    expect(sheetForm).toHaveAttribute("data-type", ActivityType.FEE);
+    expect(sheetForm).toHaveAttribute("data-allowed-types", "WITHDRAWAL,FEE");
+
+    await user.click(screen.getByRole("button", { name: "Keep type" }));
+    expect(screen.getByTestId("details-type")).toHaveTextContent(ActivityType.WITHDRAWAL);
+  });
+
+  it("asks before dropping unsaved edits", async () => {
+    const user = userEvent.setup();
+    renderForm(activity(ActivityType.WITHDRAWAL));
+    await user.type(screen.getByLabelText("Record notes"), "Rent");
+
+    await pickType(user, "Fee");
+    expect(screen.queryByTestId("sheet-form")).not.toBeInTheDocument();
+
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+    expect(await screen.findByTestId("sheet-form")).toHaveAttribute("data-type", ActivityType.FEE);
+  });
+
+  it.each([
+    [ActivityType.WITHDRAWAL, "Transfer", ActivityType.TRANSFER_OUT],
+    [ActivityType.DEPOSIT, "Transfer", ActivityType.TRANSFER_IN],
+    [ActivityType.TRANSFER_OUT, "Withdrawal", ActivityType.WITHDRAWAL],
+    [ActivityType.TRANSFER_IN, "Deposit", ActivityType.DEPOSIT],
+  ])("saves only the type when a cash %s becomes a %s", async (from, picked, target) => {
+    updateActivity.mockReset().mockResolvedValue({});
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <MobileActivityForm
+        accounts={accounts}
+        open
+        onClose={onClose}
+        activity={{ ...activity(from), currency: "USD", amount: "40.12345", fee: "2" }}
+      />,
+    );
+
+    await pickType(user, picked);
+    const dialog = await screen.findByRole("alertdialog", { name: `Change to ${picked}` });
+    expect(screen.queryByTestId("sheet-form")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const [sent] = updateActivity.mock.calls[0];
+    expect(sent).toMatchObject({ id: "act_1", activityType: target });
+    // Left out, so what is stored stays as it is.
+    expect(sent).not.toHaveProperty("fee");
+    expect(sent).not.toHaveProperty("amount");
+  });
+
+  it("opens the sheet form for a linked transfer, which it unlinks", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      ...activity(ActivityType.TRANSFER_OUT),
+      sourceGroupId: "pair",
+      counterpartActivityId: "act_2",
+    });
+
+    await pickType(user, "Withdrawal");
+    expect(await screen.findByTestId("sheet-form")).toHaveAttribute(
+      "data-type",
+      ActivityType.WITHDRAWAL,
+    );
+  });
+
+  it("is not offered for a new activity or a row that has no type yet", () => {
+    const { unmount } = render(<MobileActivityForm accounts={accounts} open onClose={vi.fn()} />);
+    expect(screen.queryByRole("combobox", { name: "Activity Type" })).not.toBeInTheDocument();
+    unmount();
+
+    renderForm(activity(ActivityType.UNKNOWN));
+    expect(screen.queryByRole("combobox", { name: "Activity Type" })).not.toBeInTheDocument();
+  });
 });
 
 describe("Escape on the steps of a new activity", () => {
@@ -502,6 +625,34 @@ describe("a trade total typed on a phone screen left for another tab", () => {
     await waitFor(() =>
       expect(noopMutation.mutateAsync).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ activityType: ActivityType.BUY, amount: 60 }),
+      ),
+    );
+  });
+});
+
+describe("a new activity's date on a phone", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The time field shows hours and minutes only.
+  it("starts at the current minute, without seconds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 27, 14, 35, 42, 123));
+    noopMutation.mutateAsync.mockReset().mockResolvedValue({});
+    const user = userEvent.setup();
+    render(<MobileActivityForm accounts={accounts} open onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole("radio", { name: /^Buy\b/i }));
+    await user.click(screen.getByRole("button", { name: /Next/i }));
+    await user.click(
+      await screen.findByRole("button", { name: "Enter a trade with its own total" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Add Activity" }));
+
+    await waitFor(() =>
+      expect(noopMutation.mutateAsync).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ activityDate: new Date(2026, 10, 27, 14, 35, 0, 0) }),
       ),
     );
   });

@@ -77,6 +77,13 @@
   "update_transaction_desc": "Details Ihrer Transaktion bearbeiten",
   "record_transaction_desc": "Neue Transaktion im Konto erfassen.",
   "learn_more": "Mehr erfahren",
+  "change_type": "Typ ändern",
+  "keep_type": "Typ beibehalten",
+  "type_change_unlinks_transfer": "Diese Transaktion ist mit einer Überweisungsseite in einem anderen Konto verknüpft. Beim Speichern mit einem anderen Typ wird die Verknüpfung zuerst gelöst: Diese Transaktion erhält den neuen Typ, die andere Seite bleibt als nicht verknüpfte externe Überweisung bestehen.",
+  "type_change_removes_fee": "Die Gebühr von {{amount}} wird entfernt: Der neue Typ hat keine Gebühr.",
+  "type_change_removes_tax": "Die Steuer von {{amount}} wird entfernt: Der neue Typ hat keine Steuer.",
+  "type_change_removes_asset": "Das verknüpfte Wertpapier {{asset}} wird entfernt: Der neue Typ hat kein Wertpapier.",
+  "type_change_to_transfer_hint": "Ein geänderter Typ kann hier nur zu einer externen Überweisung werden. Speichern Sie ihn und verknüpfen Sie ihn dann über „Übertragung verknüpfen“ mit der anderen Seite.",
   "tab_trade": "Handel",
   "tab_holdings": "Bestände",
   "tab_cash": "Bargeld",
@@ -166,7 +173,6 @@
   "table_currency": "Währung",
   "table_comment": "Kommentar",
   "table_actions": "Aktionen",
-  "table_toggle_columns": "Spalten ein-/ausblenden",
   "datagrid_add": "Hinzufügen",
   "datagrid_delete": "Löschen",
   "datagrid_save": "Speichern",
@@ -223,7 +229,8 @@
     "description": "Diese Aktivität wird dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
     "linked_transfer_desc": "Diese Aktivität ist mit einem Übertragungspaar verknüpft. Beide Seiten werden dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
     "linked_conversion_desc": "Diese Aktivität ist eine Seite eines Umtauschs. Beide Seiten werden dauerhaft gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
-    "broker_synced_desc": "Diese Aktivität stammt aus einer Broker-Synchronisierung. Beim Löschen wird sie auch von künftigen Synchronisierungen ausgeschlossen und kommt nicht zurück. Sie können sie später auf der Aktivitätsseite wiederherstellen."
+    "broker_synced_desc": "Diese Aktivität stammt aus einer Broker-Synchronisierung. Beim Löschen wird sie auch von künftigen Synchronisierungen ausgeschlossen und kommt nicht zurück. Sie können sie später auf der Aktivitätsseite wiederherstellen.",
+    "selection_linked_desc": "Bei verknüpften Übertragungen und Umtauschvorgängen werden beide Seiten gelöscht."
   },
   "suppressed": {
     "summary_one": "{{count}} gelöschte Broker-Aktivität wird von künftigen Synchronisierungen ausgeschlossen.",
@@ -244,6 +251,7 @@
   },
   "operations": {
     "more_details": "Weitere Details",
+    "view_holding": "Position anzeigen",
     "unlink_transfer": "Übertragung trennen",
     "link_transfer": "Übertragung verknüpfen...",
     "convert_to_transfer": "In Überweisung umwandeln..."
@@ -305,8 +313,10 @@
     "filter_cash_impacting": "Liquiditätswirksam",
     "filter_possible_missing": "Möglicherweise fehlende Liquidität",
     "cash": "Bargeld",
-    "contracts": "Kontrakte",
-    "shares": "Aktien",
+    "contracts_one": "{{quantity}} Kontrakt",
+    "contracts_other": "{{quantity}} Kontrakte",
+    "shares_one": "{{quantity}} Anteil",
+    "shares_other": "{{quantity}} Anteile",
     "cash_impact": "Liquiditätseffekt",
     "running_cash": "Laufender Bestand",
     "cash_goes_negative": "Liquidität wird hier negativ",
@@ -786,6 +796,8 @@
     "warn_dates_differ_other": "Die Daten unterscheiden sich um {{count}} Tage.",
     "approve_count_one": "{{count}} genehmigen",
     "approve_count_other": "{{count}} genehmigen",
+    "approved_count_one": "{{count}} Aktivität genehmigt.",
+    "approved_count_other": "{{count}} Aktivitäten genehmigt.",
     "approve_missing_amount_one": "Für {{count}} Aktivität fehlt noch der endgültige Barbetrag",
     "approve_missing_amount_other": "Für {{count}} Aktivitäten fehlen noch die endgültigen Barbeträge",
     "approve_missing_amount_description": "Geben Sie für jeden leeren oder nullwertigen Trade den korrekten endgültigen Barbetrag ein, bevor Sie ihn genehmigen."
@@ -1053,8 +1065,8 @@
       "failedToDelete": "Löschen der Importvorlage fehlgeschlagen."
     },
     "importer": {
-      "mismatchTitle": "Diese Datei ist kein {{name}}-Export",
-      "mismatchDescription": "Das gewählte Format liest nur diesen Export. Wählen Sie ein anderes Format oder laden Sie den Export erneut hoch.",
+      "mismatchTitle": "Der {{name}}-Importer kann diese Datei nicht lesen",
+      "mismatchDescription": "Er liest nur die {{name}}-Exporte, die er kennt. Wählen Sie ein anderes Format, um die Spalten selbst zuzuordnen, oder laden Sie einen anderen Export hoch.",
       "offerTitle": "Diese Datei sieht wie ein {{name}}-Export aus",
       "offerDescription": "Es müssen keine Spalten zugeordnet werden: Der integrierte Importer liest diese Datei für Sie.",
       "offerAction": "{{name}}-Importer verwenden",

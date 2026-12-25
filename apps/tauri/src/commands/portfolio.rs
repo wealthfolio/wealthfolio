@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use wealthfolio_core::{
     accounts::{
-        account_supports_portfolio_scope, account_supports_purpose, Account, AccountPurpose,
-        TrackingMode,
+        account_in_aggregate_scope, account_supports_portfolio_scope, account_supports_purpose,
+        Account, AccountPurpose, TrackingMode,
     },
     allocation::{AllocationHoldings, PortfolioAllocations},
     health::HealthServiceTrait,
@@ -105,12 +105,30 @@ pub(super) fn holdings_account_ids(
     state: &ServiceContext,
     account_ids: &[String],
 ) -> Result<Vec<String>, String> {
+    account_ids_for_purpose(state, account_ids, AccountPurpose::Holdings)
+}
+
+/// The purpose whose accounts a valuation read covers. Liability accounts such as
+/// credit cards are left out unless the caller asks for them.
+fn valuation_purpose(include_liabilities: Option<bool>) -> AccountPurpose {
+    if include_liabilities.unwrap_or(false) {
+        AccountPurpose::NetWorth
+    } else {
+        AccountPurpose::Holdings
+    }
+}
+
+fn account_ids_for_purpose(
+    state: &ServiceContext,
+    account_ids: &[String],
+    purpose: AccountPurpose,
+) -> Result<Vec<String>, String> {
     Ok(state
         .account_service()
         .get_accounts_by_ids(account_ids)
         .map_err(|e| e.to_string())?
         .into_iter()
-        .filter(|account| account_supports_portfolio_scope(account, AccountPurpose::Holdings))
+        .filter(|account| account_supports_portfolio_scope(account, purpose))
         .map(|account| account.id)
         .collect())
 }
@@ -218,26 +236,23 @@ pub async fn update_portfolio(handle: AppHandle, state: ProfileAccess) -> Result
     Ok(())
 }
 
-async fn resolve_scope(
-    filter: &AccountScope,
-    state: &ServiceContext,
-) -> Result<ResolvedAccountScope, String> {
-    let base_currency = state.get_base_currency();
-    state
-        .portfolio_service()
-        .resolve_account_scope(filter, &base_currency)
-        .map_err(|e| e.to_string())
-}
-
 /// Resolves a scope to the accounts whose holdings it reports.
 fn resolve_holdings_scope(
     filter: &AccountScope,
     state: &ServiceContext,
 ) -> Result<ResolvedAccountScope, String> {
+    resolve_scope_for_purpose(filter, state, AccountPurpose::Holdings)
+}
+
+fn resolve_scope_for_purpose(
+    filter: &AccountScope,
+    state: &ServiceContext,
+    purpose: AccountPurpose,
+) -> Result<ResolvedAccountScope, String> {
     let base_currency = state.get_base_currency();
     state
         .portfolio_service()
-        .resolve_account_scope_for_purpose(filter, &base_currency, AccountPurpose::Holdings)
+        .resolve_account_scope_for_purpose(filter, &base_currency, purpose)
         .map_err(|e| e.to_string())
 }
 
@@ -248,7 +263,7 @@ async fn resolve_current_valuation_scope(
     let base_currency = state.get_base_currency();
     let resolved = state
         .portfolio_service()
-        .resolve_account_scope(filter, &base_currency)
+        .resolve_account_scope_for_purpose(filter, &base_currency, AccountPurpose::Holdings)
         .map_err(|e| e.to_string())?;
 
     let account_ids = match filter {
@@ -460,6 +475,7 @@ pub async fn get_historical_valuations(
     filter: Option<AccountScopeInput>,
     start_date: Option<String>,
     end_date: Option<String>,
+    include_liabilities: Option<bool>,
 ) -> Result<Vec<DailyAccountValuation>, String> {
     let context = state.context()?;
     let started_at = Instant::now();
@@ -486,7 +502,11 @@ pub async fn get_historical_valuations(
 
     let result = if let Some(input) = filter {
         let account_filter = input.into_account_filter()?;
-        let resolved = resolve_holdings_scope(&account_filter, &context)?;
+        let resolved = resolve_scope_for_purpose(
+            &account_filter,
+            &context,
+            valuation_purpose(include_liabilities),
+        )?;
         let account_ids = &resolved.account_ids;
         if account_ids.is_empty() {
             Ok(Vec::new())
@@ -553,10 +573,12 @@ pub async fn get_historical_valuations(
 pub async fn get_latest_valuations(
     state: ProfileAccess,
     account_ids: Vec<String>,
+    include_liabilities: Option<bool>,
 ) -> Result<Vec<DailyAccountValuation>, String> {
     let context = state.context()?;
     debug!("Get latest valuations for accounts: {:?}", account_ids);
 
+    let purpose = valuation_purpose(include_liabilities);
     let ids_to_process: Vec<String> = if account_ids.is_empty() {
         debug!("Input account_ids is empty, fetching active accounts for latest valuations.");
         let active_ids = context
@@ -564,11 +586,12 @@ pub async fn get_latest_valuations(
             .get_active_accounts()
             .map_err(|e| format!("Failed to fetch active accounts: {}", e))?
             .into_iter()
+            .filter(|acc| account_in_aggregate_scope(acc, purpose))
             .map(|acc| acc.id)
             .collect::<Vec<_>>();
-        holdings_account_ids(context.as_ref(), &active_ids)?
+        account_ids_for_purpose(context.as_ref(), &active_ids, purpose)?
     } else {
-        holdings_account_ids(context.as_ref(), &account_ids)?
+        account_ids_for_purpose(context.as_ref(), &account_ids, purpose)?
     };
 
     if ids_to_process.is_empty() {
@@ -629,7 +652,7 @@ pub async fn get_income_summary(
     debug!("Fetching income summary...");
     let account_ids: Vec<String> = if let Some(input) = filter {
         let af = input.into_account_filter()?;
-        let resolved = resolve_scope(&af, &context).await?;
+        let resolved = resolve_scope_for_purpose(&af, &context, AccountPurpose::Income)?;
         income_account_ids(&context, &resolved.account_ids)?
     } else {
         context
@@ -639,6 +662,7 @@ pub async fn get_income_summary(
             .into_iter()
             .filter(|account| {
                 account_supports_purpose(&account.account_type, AccountPurpose::Income)
+                    && account_in_aggregate_scope(account, AccountPurpose::Income)
             })
             .map(|account| account.id)
             .collect()

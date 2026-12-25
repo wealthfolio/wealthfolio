@@ -413,6 +413,10 @@ export interface ActivitySplitEffect {
 
 export interface ActivityUpdate {
   unlinkTransferPairId?: string;
+  /** The link group the editor saw; the unlink is refused if the pair no longer has it. */
+  unlinkTransferGroupId?: string;
+  /** The user chose `activityType` as the row's new type ("Change type"). */
+  retype?: boolean;
   splitReview?: ActivitySplitEffect[];
   id: string;
   accountId: string;
@@ -799,6 +803,7 @@ export type StatementDiagnostic =
         | "cancelsOut"
         | "combinedIntoSplit"
         | "pending"
+        | "cancelled"
         | "summaryRow";
     }
   | { kind: "unknownType"; sourceRow: number; raw: string }
@@ -1222,6 +1227,8 @@ export interface Settings {
   insightsOverviewLayout?: Record<string, unknown> | null;
   /** The user's own order of accounts, by id, on this device. */
   accountOrder?: string[];
+  /** The user's own order of account groups, by key (`grp:<name>`, `inst:<id>`, `type:<type>`). */
+  accountGroupOrder?: string[];
   /** Read-only restore state, absent on older backends. */
   restoreReconnectRequired?: boolean;
   /** Theme ID (palette and shape); absent on older backends, which show Classic. */

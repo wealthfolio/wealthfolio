@@ -1,10 +1,12 @@
 import { getAccounts } from "@/adapters";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
+import { PhoneSelectionAction, PhoneSelectionBar } from "@/components/phone-selection";
 import { SwipablePage, type SwipablePageView } from "@/components/page";
 import {
   SpendingTransactionsTab,
   type SpendingTransactionsTabHandle,
 } from "@/features/spending/components/spending-transactions-tab";
+import { DeleteTransactionsDialog } from "@/features/spending/components/delete-transactions-dialog";
 import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
 import { SyncButton } from "@/features/wealthfolio-connect/components/sync-button";
 import { useShowConnectAccountLink } from "@/features/wealthfolio-connect/hooks/use-show-connect-account-link";
@@ -18,6 +20,7 @@ import { debounce } from "@/lib/debounce";
 import { QueryKeys } from "@/lib/query-keys";
 import { Account, AccountScope, ActivityDetails } from "@/lib/types";
 import { AlternativeAssetQuickAddModal } from "@/pages/asset/alternative-assets";
+import { useAssets } from "@/pages/asset/hooks/use-assets";
 import { useQuery } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
 import { Button, Icons, Page, PageContent, PageHeader, buttonVariants } from "@wealthfolio/ui";
@@ -29,6 +32,11 @@ import { ActivityDataGrid } from "./components/activity-data-grid/activity-data-
 import { ActivityDeleteModal } from "./components/activity-delete-modal";
 import { ActivityForm } from "./components/activity-form";
 import { ActivityMobileControls } from "./components/activity-mobile-controls";
+import {
+  spansAccounts,
+  useActivityListDisplay,
+  type ActivityListDisplay,
+} from "./hooks/use-activity-list-display";
 import { ActivityPagination } from "./components/activity-pagination";
 import ActivityTable from "./components/activity-table/activity-table";
 import ActivityTableMobile from "./components/activity-table/activity-table-mobile";
@@ -40,6 +48,7 @@ import { MobileActivityForm } from "./components/mobile-forms/mobile-activity-fo
 import { TransferMatchDialog } from "./components/transfer-match-dialog";
 import { useActivityActionDialogs } from "./hooks/use-activity-action-dialogs";
 import { isConversionActivity } from "./utils/conversion-counterpart";
+import { useActivitySelection } from "./hooks/use-activity-selection";
 import { useActivitySearch, type ActivityStatusFilter } from "./hooks/use-activity-search";
 import {
   ACTIVITY_DATE_RANGE_KEY,
@@ -47,6 +56,7 @@ import {
   toDateRange,
   type ActivityDateRangeFilter,
 } from "./utils/date-range-filter";
+import { buildSymbolFilterOptions, keepListedAssetIds } from "./utils/symbol-filter";
 import {
   clearActivityUrlFilters,
   resolveActivityTabFromUrlFilters,
@@ -58,6 +68,7 @@ interface InvestmentFilterOverrides {
   statusFilter?: ActivityStatusFilter;
   activityTypes?: ActivityType[];
   instrumentTypes?: string[];
+  assetIds?: string[];
   dateRange?: ActivityDateRangeFilter;
   searchQuery?: string;
 }
@@ -65,6 +76,7 @@ interface InvestmentFilterOverrides {
 const ALL_ACCOUNT_SCOPE: AccountScope = { type: "all" };
 const EMPTY_ACTIVITY_TYPES: ActivityType[] = [];
 const EMPTY_INSTRUMENT_TYPES: string[] = [];
+const EMPTY_ASSET_IDS: string[] = [];
 
 /** A row a broker feed owns, and therefore one a re-sync would bring back. */
 function isBrokerSyncedActivity(activity?: Partial<ActivityDetails> | null): boolean {
@@ -132,6 +144,12 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     "activity-filter-instrument-types",
     [],
   );
+  const [selectedAssetIds, setSelectedAssetIds] = usePersistentState<string[]>(
+    "activity-filter-assets",
+    [],
+  );
+  const { assets, isSuccess: areAssetsLoaded } = useAssets();
+  const symbolOptions = useMemo(() => buildSymbolFilterOptions(assets), [assets]);
   const [persistedStatusFilter, setPersistedStatusFilter] =
     usePersistentState<ActivityStatusFilter>("activity-filter-status", "all");
   const [selectedDateRange, setSelectedDateRange] = usePersistentState<ActivityDateRangeFilter>(
@@ -151,6 +169,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     "activity-mobile-view-compact",
     true,
   );
+  const [listDisplay, setListDisplay] = useActivityListDisplay();
   // Pagination state for datagrid view
   const [pageIndex, setPageIndex] = usePersistentState("activity-datagrid-page-index", 0);
   const [pageSize, setPageSize] = usePersistentState("activity-datagrid-page-size", 50);
@@ -193,6 +212,10 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     () => (hasActivityUrlFilters ? EMPTY_INSTRUMENT_TYPES : selectedInstrumentTypes),
     [hasActivityUrlFilters, selectedInstrumentTypes],
   );
+  const effectiveAssetIds = useMemo(() => {
+    if (hasActivityUrlFilters) return EMPTY_ASSET_IDS;
+    return areAssetsLoaded ? keepListedAssetIds(selectedAssetIds, symbolOptions) : selectedAssetIds;
+  }, [areAssetsLoaded, hasActivityUrlFilters, selectedAssetIds, symbolOptions]);
   const effectiveDateRange = useMemo(
     () => toDateRange({ from: effectiveDateFrom, to: effectiveDateTo }),
     [effectiveDateFrom, effectiveDateTo],
@@ -214,6 +237,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       setPersistedStatusFilter(overrides.statusFilter ?? statusFilter);
       setSelectedActivityTypes(overrides.activityTypes ?? effectiveActivityTypes);
       setSelectedInstrumentTypes(overrides.instrumentTypes ?? effectiveInstrumentTypes);
+      setSelectedAssetIds(overrides.assetIds ?? effectiveAssetIds);
       setSelectedDateRange(overrides.dateRange ?? { from: effectiveDateFrom, to: effectiveDateTo });
 
       const nextSearchQuery = overrides.searchQuery ?? displayedSearchInput;
@@ -229,6 +253,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       clearActivityUrlFilterParams,
       displayedSearchInput,
       effectiveActivityTypes,
+      effectiveAssetIds,
       effectiveDateFrom,
       effectiveDateTo,
       effectiveInstrumentTypes,
@@ -237,6 +262,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       setPersistedStatusFilter,
       setSearchInput,
       setSelectedActivityTypes,
+      setSelectedAssetIds,
       setSelectedDateRange,
       setSelectedInstrumentTypes,
       statusFilter,
@@ -283,6 +309,13 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     [materializeInvestmentFilters],
   );
 
+  const setInvestmentAssetIds = useCallback(
+    (assetIds: string[]) => {
+      materializeInvestmentFilters({ assetIds });
+    },
+    [materializeInvestmentFilters],
+  );
+
   // handle filter changes in mobile form
   const setMobileFilters = useCallback(
     (next: {
@@ -291,6 +324,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       accountScope: AccountScope;
       statusFilter: ActivityStatusFilter;
       instrumentTypes: string[];
+      assetIds: string[];
     }) => {
       materializeInvestmentFilters({
         accountScope: next.accountScope,
@@ -298,6 +332,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         dateRange: fromDateRange(next.dateRange),
         statusFilter: next.statusFilter,
         instrumentTypes: next.instrumentTypes,
+        assetIds: next.assetIds,
       });
     },
     [materializeInvestmentFilters],
@@ -481,6 +516,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       accountIds: effectiveInvestmentAccountIds,
       activityTypes: effectiveActivityTypes,
       instrumentTypes: effectiveInstrumentTypes,
+      assetIds: effectiveAssetIds,
       status: statusFilter,
       dateFrom: effectiveDateFrom,
       dateTo: effectiveDateTo,
@@ -498,6 +534,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       accountIds: effectiveInvestmentAccountIds,
       activityTypes: effectiveActivityTypes,
       instrumentTypes: effectiveInstrumentTypes,
+      assetIds: effectiveAssetIds,
       status: statusFilter,
       dateFrom: effectiveDateFrom,
       dateTo: effectiveDateTo,
@@ -519,6 +556,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     isDatagridView,
     effectiveActivityTypes,
     effectiveInstrumentTypes,
+    effectiveAssetIds,
     statusFilter,
     effectiveDateFrom,
     effectiveDateTo,
@@ -530,6 +568,19 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
   // Use appropriate data based on view mode. The ?activity=<id> deep-link is
   // applied server-side via the activityIds filter, so no client-side narrowing.
   const tableActivities = infiniteSearch.data;
+  const selection = useActivitySelection(tableActivities);
+  const [confirmsBulkDelete, setConfirmsBulkDelete] = useState(false);
+  const displayOption = (id: keyof ActivityListDisplay, label: string) => ({
+    id,
+    label,
+    checked: listDisplay[id],
+    onChange: (checked: boolean) => setListDisplay((prev) => ({ ...prev, [id]: checked })),
+  });
+  // Account is offered only while the list has several to tell apart.
+  const displayOptions = [
+    ...(spansAccounts(tableActivities) ? [displayOption("account", t("common:account"))] : []),
+    displayOption("price", t("activity:field_price")),
+  ];
   const datagridActivities = paginatedSearch.data;
   const totalFetched = tableActivities.length;
   const totalRowCount = shouldUseDatagridView
@@ -548,6 +599,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     accountScope.type !== "all" ||
     effectiveActivityTypes.length > 0 ||
     effectiveInstrumentTypes.length > 0 ||
+    effectiveAssetIds.length > 0 ||
     statusFilter !== "all" ||
     !!effectiveDateFrom ||
     !!effectiveDateTo ||
@@ -558,6 +610,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     setPersistedAccountScope({ type: "all" });
     setSelectedActivityTypes([]);
     setSelectedInstrumentTypes([]);
+    setSelectedAssetIds([]);
     setPersistedStatusFilter("all");
     setSelectedDateRange({});
     setSearchInput("");
@@ -569,6 +622,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     setPersistedAccountScope,
     setSelectedActivityTypes,
     setSelectedInstrumentTypes,
+    setSelectedAssetIds,
     setPersistedStatusFilter,
     setSelectedDateRange,
     setSearchInput,
@@ -771,10 +825,18 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           selectedActivityTypes={effectiveActivityTypes}
           statusFilter={statusFilter}
           selectedInstrumentTypes={effectiveInstrumentTypes}
+          symbolOptions={symbolOptions}
+          selectedAssetIds={effectiveAssetIds}
           dateRange={effectiveDateRange}
           onResetFilters={clearInvestmentsFilters}
           isCompactView={isCompactView}
           onCompactViewChange={setIsCompactView}
+          displayOptions={displayOptions}
+          selection={{
+            active: selection.active,
+            disabled: tableActivities.length === 0,
+            onToggle: () => (selection.active ? selection.stop() : selection.start()),
+          }}
           onFilterChange={setMobileFilters}
         />
       ) : (
@@ -787,6 +849,9 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           onAccountScopeChange={setAccountScope}
           selectedActivityTypes={effectiveActivityTypes}
           onActivityTypesChange={setInvestmentActivityTypes}
+          symbolOptions={symbolOptions}
+          selectedAssetIds={effectiveAssetIds}
+          onAssetIdsChange={setInvestmentAssetIds}
           selectedInstrumentTypes={effectiveInstrumentTypes}
           onInstrumentTypesChange={setInvestmentInstrumentTypes}
           statusFilter={statusFilter}
@@ -808,6 +873,8 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         <ActivityTableMobile
           activities={tableActivities}
           isCompactView={isCompactView}
+          selection={isMobileViewport ? selection : undefined}
+          display={listDisplay}
           groupByDay={isDateOrder}
           handleEdit={handleEdit}
           handleDelete={handleDelete}
@@ -875,6 +942,33 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           totalCount={infiniteSearch.totalRowCount}
         />
       )}
+
+      {isMobileViewport && selection.active && (
+        <PhoneSelectionBar
+          selectedCount={selection.selected.length}
+          allSelected={selection.allSelected}
+          onToggleSelectAll={selection.toggleAll}
+          onDone={selection.stop}
+        >
+          <PhoneSelectionAction
+            icon={Icons.Check}
+            label={
+              selection.toReview.length > 0
+                ? t("activity:datagrid.approve_count", { count: selection.toReview.length })
+                : t("spending:transactions.approve")
+            }
+            disabled={selection.toReview.length === 0 || selection.isSaving}
+            onClick={() => void selection.approve()}
+          />
+          <PhoneSelectionAction
+            icon={Icons.Trash}
+            label={t("common:delete")}
+            disabled={selection.selected.length === 0 || selection.isSaving}
+            onClick={() => setConfirmsBulkDelete(true)}
+            className="text-destructive hover:text-destructive"
+          />
+        </PhoneSelectionBar>
+      )}
     </div>
   );
 
@@ -906,6 +1000,18 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         brokerSynced={isBrokerSyncedActivity(selectedActivity)}
         onConfirm={handleDeleteConfirm}
         onCancel={handleDeleteCancel}
+      />
+      <DeleteTransactionsDialog
+        open={confirmsBulkDelete}
+        count={selection.selected.length}
+        note={
+          selection.selected.some((activity) => activity.sourceGroupId)
+            ? t("activity:delete_modal.selection_linked_desc")
+            : undefined
+        }
+        isPending={selection.isSaving}
+        onConfirm={() => void selection.remove().then(() => setConfirmsBulkDelete(false))}
+        onCancel={() => setConfirmsBulkDelete(false)}
       />
       <BulkHoldingsModal
         open={showBulkHoldingsForm}
