@@ -1526,7 +1526,7 @@ impl QuoteServiceTrait for InMemoryQuoteService {
     }
 
     async fn sync(&self, _mode: SyncMode, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {
-        not_needed!("QuoteServiceTrait::sync")
+        Ok(SyncResult::default())
     }
 
     async fn resync(&self, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {

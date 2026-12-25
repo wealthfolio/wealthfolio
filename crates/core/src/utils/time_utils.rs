@@ -189,6 +189,15 @@ fn previous_trading_day(date: NaiveDate) -> NaiveDate {
     date
 }
 
+/// When `mic` closes on `date`, or `None` for an exchange whose hours are not known.
+pub fn market_close(date: NaiveDate, mic: Option<&str>) -> Option<DateTime<Utc>> {
+    let mic = mic?;
+    let tz: Tz = exchange_metadata::mic_to_timezone(mic)?.parse().ok()?;
+    let (hour, minute) = exchange_metadata::mic_to_market_close(mic)?;
+    let close = tz.from_local_datetime(&date.and_hms_opt(hour.into(), minute.into(), 0)?);
+    close.earliest().map(|close| close.with_timezone(&Utc))
+}
+
 /// Returns the effective trading date for a given exchange at the provided instant.
 ///
 /// If the exchange is known, this uses its local timezone and close time to decide
@@ -203,16 +212,11 @@ pub fn market_effective_date(
     mic: Option<&str>,
     is_continuous: bool,
 ) -> NaiveDate {
-    let (tz, close_time) = match mic
+    let tz = mic
         .and_then(exchange_metadata::mic_to_timezone)
         .and_then(|tz_name| tz_name.parse::<Tz>().ok())
-    {
-        Some(tz) => (tz, mic.and_then(exchange_metadata::mic_to_market_close)),
-        None => (DEFAULT_VALUATION_TZ, None),
-    };
-
-    let local_now = now.with_timezone(&tz);
-    let local_date = local_now.date_naive();
+        .unwrap_or(DEFAULT_VALUATION_TZ);
+    let local_date = now.with_timezone(&tz).date_naive();
 
     // 24/7 markets (crypto) have no weekend close — return the calendar date as-is.
     if !is_continuous {
@@ -222,27 +226,11 @@ pub fn market_effective_date(
         }
     }
 
-    let Some((close_hour, close_minute)) = close_time else {
+    let Some(close) = market_close(local_date, mic) else {
         return local_date;
     };
 
-    let Some(close_naive) = local_date.and_hms_opt(close_hour.into(), close_minute.into(), 0)
-    else {
-        return local_date;
-    };
-
-    let close_local = tz
-        .from_local_datetime(&close_naive)
-        .single()
-        .or_else(|| tz.from_local_datetime(&close_naive).earliest())
-        .or_else(|| tz.from_local_datetime(&close_naive).latest());
-
-    let Some(close_local) = close_local else {
-        return local_date;
-    };
-
-    let cutoff = close_local + Duration::minutes(DEFAULT_MARKET_CLOSE_GRACE_MINUTES);
-    if local_now < cutoff {
+    if now < close + Duration::minutes(DEFAULT_MARKET_CLOSE_GRACE_MINUTES) {
         previous_trading_day(local_date)
     } else {
         local_date
