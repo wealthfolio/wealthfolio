@@ -504,6 +504,11 @@ impl Asset {
         self.instrument_type == Some(InstrumentType::Metal)
     }
 
+    /// Returns true if this asset is a cryptocurrency.
+    pub fn is_crypto(&self) -> bool {
+        self.instrument_type == Some(InstrumentType::Crypto)
+    }
+
     /// Returns the contract multiplier for this asset.
     ///
     /// For options, this is the number of shares per contract (typically 100).

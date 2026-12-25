@@ -95,8 +95,16 @@ impl<'a> CurrentAccountValuationService<'a> {
         let snapshots =
             self.latest_snapshots_with_positions(&account_ids, latest_snapshot_cutoff)?;
         let assets_by_id = self.load_assets_by_id(&snapshots).await?;
+        // Crypto trades around the clock, so its day runs 00:00-24:00 UTC and
+        // its quotes are dated by that UTC day, ahead of a local date behind UTC.
+        let crypto_quote_cutoff = latest_snapshot_cutoff.max(calculated_at.date_naive());
         let latest_quote_pairs = self
-            .load_latest_quotes(&snapshots, &assets_by_id, latest_snapshot_cutoff)
+            .load_latest_quotes(
+                &snapshots,
+                &assets_by_id,
+                latest_snapshot_cutoff,
+                crypto_quote_cutoff,
+            )
             .await?;
         let mut fx_cache = FxRateCache::new(self.fx_service);
 
@@ -157,16 +165,35 @@ impl<'a> CurrentAccountValuationService<'a> {
         &self,
         snapshots: &HashMap<String, AccountStateSnapshot>,
         assets_by_id: &HashMap<String, Asset>,
-        latest_snapshot_cutoff: NaiveDate,
+        quote_cutoff: NaiveDate,
+        crypto_quote_cutoff: NaiveDate,
     ) -> Result<HashMap<String, LatestQuotePair>> {
-        let asset_ids = quoted_asset_ids(snapshots, assets_by_id);
+        let (crypto_ids, other_ids): (Vec<String>, Vec<String>) =
+            quoted_asset_ids(snapshots, assets_by_id)
+                .into_iter()
+                .partition(|asset_id| assets_by_id.get(asset_id).is_some_and(Asset::is_crypto));
+
+        let mut quotes = self.load_quotes_as_of(&other_ids, quote_cutoff).await?;
+        quotes.extend(
+            self.load_quotes_as_of(&crypto_ids, crypto_quote_cutoff)
+                .await?,
+        );
+        Ok(quotes)
+    }
+
+    /// Each asset's latest usable quote dated on or before `cutoff`.
+    async fn load_quotes_as_of(
+        &self,
+        asset_ids: &[String],
+        cutoff: NaiveDate,
+    ) -> Result<HashMap<String, LatestQuotePair>> {
         if asset_ids.is_empty() {
             return Ok(HashMap::new());
         }
 
         let mut quotes = self
             .quote_service
-            .get_latest_quotes_as_of(&asset_ids, latest_snapshot_cutoff)?
+            .get_latest_quotes_as_of(asset_ids, cutoff)?
             .into_iter()
             .map(|(asset_id, latest)| {
                 (
@@ -178,13 +205,7 @@ impl<'a> CurrentAccountValuationService<'a> {
                 )
             })
             .collect();
-        replace_unusable_quotes(
-            &self.quote_service,
-            &asset_ids,
-            Some(latest_snapshot_cutoff),
-            &mut quotes,
-        )
-        .await?;
+        replace_unusable_quotes(&self.quote_service, asset_ids, Some(cutoff), &mut quotes).await?;
         Ok(quotes)
     }
 }

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::*;
 use crate::accounts::AccountRepositoryTrait;
 use crate::activities::{Activity, ActivityRepositoryTrait};
-use crate::assets::AssetRepositoryTrait;
+use crate::assets::{AssetRepositoryTrait, InstrumentType};
 use crate::fx::{FxRepositoryTrait, FxService};
 use crate::lots::LotRepositoryTrait;
 use crate::portfolio::projection::{ActivityIssueKind, GENESIS};
@@ -1500,6 +1500,129 @@ async fn a_zero_close_is_not_a_price_for_the_total_or_the_holdings_list() {
             "{case}"
         );
     }
+}
+
+/// Shares NOM-TRADE-01 holds once its sells are dropped.
+const HELD_SHARES: Decimal = dec!(20);
+/// NOM-TRADE-01's close on its `as_of` day (01-16), the user's local today.
+const LOCAL_DAY_CLOSE: Decimal = dec!(130);
+/// A close dated the next day (01-17). Crypto's day runs 00:00-24:00 UTC, so
+/// behind UTC its quotes reach this date before local midnight.
+const NEXT_DAY_CLOSE: Decimal = dec!(140);
+
+/// The current total of NOM-TRADE-01's held shares at `local_time` (HH:MM) on its
+/// `as_of` day in `timezone`, with its asset typed `instrument_type`. A
+/// snapshot on the next day holds twice the shares, so a total that read it
+/// is off by double.
+async fn current_total_at(
+    timezone: &str,
+    local_time: &str,
+    instrument_type: InstrumentType,
+) -> Decimal {
+    use crate::assets::AssetService;
+    use crate::portfolio::valuation::CurrentAccountValuationService;
+    use chrono::TimeZone;
+
+    let mut facts = scenario("NOM-TRADE-01").facts();
+    facts.base_currency = "USD".to_string();
+    facts.timezone = timezone.to_string();
+    facts.accounts[0].currency = "USD".to_string();
+    facts.assets[0].instrument_type = Some(instrument_type);
+    facts.activities.retain(|a| !a.id.starts_with("sell"));
+    facts.quotes.sort_by_key(|quote| quote.timestamp);
+    let today = facts.as_of;
+    let tomorrow = today.succ_opt().unwrap();
+    let last = facts.quotes.last().unwrap().clone();
+    assert_eq!(last.timestamp.date_naive(), today);
+    assert_eq!(last.close, LOCAL_DAY_CLOSE);
+    facts.quotes.push(Quote {
+        id: "tomorrow".to_string(),
+        timestamp: last.timestamp + chrono::Duration::days(1),
+        close: NEXT_DAY_CLOSE,
+        ..last
+    });
+    let account = facts.accounts[0].clone();
+    let ids = [account.id.clone()];
+
+    let h = harness(facts).await;
+    h.coordinator
+        .run_job(request(), &SilentObserver)
+        .await
+        .unwrap();
+    let snapshots = SnapshotService::new(
+        h.timezone.clone(),
+        h.account_repo.clone(),
+        h.snapshot_repo.clone(),
+        h.activity_repo.clone(),
+    );
+    let mut doubled = snapshots
+        .get_latest_snapshots_as_of(&ids, today)
+        .unwrap()
+        .remove(&account.id)
+        .unwrap();
+    let held: Decimal = doubled.positions.values().map(|p| p.quantity).sum();
+    assert_eq!(held, HELD_SHARES);
+    doubled.id = "tomorrow".to_string();
+    doubled.snapshot_date = tomorrow;
+    for position in doubled.positions.values_mut() {
+        position.quantity *= dec!(2);
+    }
+    h.snapshot_repo.save_snapshots(&[doubled]).await.unwrap();
+    let stored = snapshots
+        .get_latest_snapshots_as_of(&ids, tomorrow)
+        .unwrap();
+    assert_eq!(stored[&account.id].snapshot_date, tomorrow);
+
+    let zone: chrono_tz::Tz = timezone.parse().unwrap();
+    let now = zone
+        .from_local_datetime(&today.and_time(local_time.parse().unwrap()))
+        .single()
+        .unwrap();
+    crate::utils::clock::set_frozen(now.with_timezone(&chrono::Utc));
+
+    let fx = Arc::new(FxService::new(h.fx_repo.clone()));
+    fx.initialize().unwrap();
+    let accounts = ScenarioAccounts(vec![account]);
+    let assets = AssetService::new(h.sources.assets.clone(), h.quote_service.clone()).unwrap();
+    CurrentAccountValuationService::new(
+        &accounts,
+        &snapshots,
+        &assets,
+        h.quote_service.clone(),
+        fx.as_ref(),
+    )
+    .get_current_valuation_for_scope("all", &ids, "USD", today, true)
+    .await
+    .unwrap()
+    .summary
+    .investment_market_value_base
+}
+
+#[tokio::test]
+async fn crypto_takes_the_next_day_close_from_utc_midnight() {
+    // Bogota is UTC−5 all year: UTC midnight is 19:00 there.
+    let before = current_total_at("America/Bogota", "18:59", InstrumentType::Crypto).await;
+    let after = current_total_at("America/Bogota", "19:00", InstrumentType::Crypto).await;
+
+    assert_eq!(before, HELD_SHARES * LOCAL_DAY_CLOSE, "23:59 UTC on 01-16");
+    assert_eq!(after, HELD_SHARES * NEXT_DAY_CLOSE, "00:00 UTC on 01-17");
+}
+
+#[tokio::test]
+async fn stocks_keep_the_local_day_close_after_utc_midnight() {
+    // Non-crypto assets keep the user's local date as their cutoff.
+    let total = current_total_at("America/Bogota", "19:00", InstrumentType::Equity).await;
+
+    assert_eq!(total, HELD_SHARES * LOCAL_DAY_CLOSE);
+}
+
+#[tokio::test]
+async fn crypto_keeps_the_local_day_close_in_a_utc_plus_9_morning() {
+    // Tokyo is UTC+9: 08:00 on 01-16 there is still 01-15 in UTC, whose
+    // cutoff alone would fall back to the 01-13 close.
+    let total = current_total_at("Asia/Tokyo", "08:00", InstrumentType::Crypto).await;
+
+    assert_eq!(total, HELD_SHARES * LOCAL_DAY_CLOSE);
 }
 
 #[tokio::test]
