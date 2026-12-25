@@ -1043,20 +1043,23 @@ fn assert_trace(case: &Case, trace: &ToolTrace) -> Vec<AssertionFailure> {
     // (no tool calls = no forbidden tools fired). That's not a passing trace,
     // it's a model that ignored the prompt. Catch it as a case-design bug.
     // A call cap is not one: an agent that does nothing stays under it.
+    // Nor is `grounded_numbers`: a reply without figures passes it.
     // A stream error is already reported above, and adding a second failure
     // would stop `run_case` from retrying it.
     let has_positive_assertion = !case.expected_tools.is_empty()
         || case.expected_response.is_some()
         || case.expected_csv_import.is_some();
     if !has_positive_assertion
-        && (!case.forbidden_tools.is_empty() || !case.max_tool_calls.is_empty())
+        && (!case.forbidden_tools.is_empty()
+            || !case.max_tool_calls.is_empty()
+            || case.grounded_numbers)
         && trace.tool_calls.is_empty()
         && !trace.had_error
     {
         failures.push(AssertionFailure {
             kind: AssertionKind::ExpectedToolMissing,
             message: format!(
-                "case has only forbidden_tools or max_tool_calls and the agent did nothing — \
+                "case has only forbidden_tools, max_tool_calls or grounded_numbers and the agent did nothing — \
                  add at least one `expected_tools` entry to prevent trivial pass. \
                  Case `{}`",
                 case.id
@@ -2217,12 +2220,9 @@ mod tests {
             r#"
             [[case]]
             id = "grounded_only"
-            description = "grounding and a forbidden tool only"
+            description = "grounding only"
             prompt = "How much did I spend?"
             grounded_numbers = true
-
-            [case.forbidden_tools]
-            record_activity = "wrong intent"
             "#,
         )
         .unwrap();
@@ -2230,14 +2230,18 @@ mod tests {
             final_text: "I can't help with that.".to_string(),
             ..ToolTrace::default()
         };
-        let failures = assert_trace(&suite.cases[0], &idle);
-        assert!(
-            matches!(
-                failures.as_slice(),
-                [failure] if matches!(failure.kind, AssertionKind::ExpectedToolMissing)
-            ),
-            "{failures:?}"
+        assert_eq!(
+            kinds(&assert_trace(&suite.cases[0], &idle)),
+            ["ExpectedToolMissing"]
         );
+
+        // A broken stream must stay retryable here too.
+        let broken = ToolTrace {
+            had_error: true,
+            ..ToolTrace::default()
+        };
+        let failures = assert_trace(&suite.cases[0], &broken);
+        assert_eq!(kinds(&failures), ["StreamError"]);
     }
 
     /// The payee answers pass with the fixture's figures and fail with a
