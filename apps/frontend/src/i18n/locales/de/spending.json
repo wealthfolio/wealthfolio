@@ -1260,6 +1260,7 @@
     "makeException": "Ausnahme erstellen",
     "ruleSets": "Die Regel „{{rule}}“ setzt {{category}}.",
     "ruleUsedBefore": "Die Regel „{{winner}}“ wird vor „{{rule}}“ angewendet.",
+    "textRule": "Immer {{category}} für „{{text}}“ verwenden?",
     "applyToOthers_one": "Auf {{count}} weitere anwenden",
     "applyToOthers_other": "Auf {{count}} weitere anwenden",
     "payee_one": "{{count}} ähnliche Transaktion hat keinen Empfänger.",

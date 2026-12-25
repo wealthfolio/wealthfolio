@@ -10,15 +10,15 @@ use wealthfolio_core::activities::ActivityType;
 
 use rust_decimal::Decimal;
 
-use super::learning::CategoryVotes;
+use super::learning::{mostly_chosen, CategoryVotes};
 use super::matcher::{
     compile_regex_pattern, compile_rules, match_among_for_taxonomy, match_compiled,
     match_compiled_for_taxonomy, match_payee, matches_rule, CompiledRule, RuleSubject,
     MAX_REGEX_PATTERN_LEN,
 };
 use super::model::{
-    CategorizationRule, NewCategorizationRule, RuleAmountOp, RuleMatchType, RuleOffer, RulePreview,
-    RulePreviewRow, UpdateCategorizationRule,
+    CategorizationRule, NewCategorizationRule, RuleAmountOp, RuleMatchType, RuleOffer,
+    RuleOfferText, RulePreview, RulePreviewRow, UpdateCategorizationRule,
 };
 use super::presets::{self, ImportPresetResult, RemovePresetResult, RulePresetSummary};
 use super::traits::CategorizationRulesRepositoryTrait;
@@ -27,9 +27,10 @@ use crate::activity_assignments::{
 };
 use crate::error::SpendingError;
 use crate::payees::{
-    accepts_automatic_payee, bank_text, normalize_payee_name, ActivityPayee, ActivityPayees,
-    AutomaticPayee, AutomaticPayeeAssignment, PayeeDirectory, PayeeHistory, PayeeRepositoryTrait,
-    PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_RULE,
+    accepts_automatic_payee, bank_text, is_transfer_text, merchant_pattern, normalize_payee_name,
+    suggested_payee, ActivityPayee, ActivityPayees, AutomaticPayee, AutomaticPayeeAssignment,
+    PayeeDirectory, PayeeHistory, PayeeRepositoryTrait, SuggestedPayee, PAYEE_SOURCE_IMPORT,
+    PAYEE_SOURCE_RULE,
 };
 
 pub struct CategorizationRulesService {
@@ -588,9 +589,10 @@ impl CategorizationRulesService {
 
     /// The rule to offer after the user chose this transaction's category, so
     /// the next one like it gets it too. None when a rule or the payee's usual
-    /// category already does that, when the user's choices for the payee
-    /// disagree, and for a transaction without a payee or without one
-    /// category of its own. Writes nothing.
+    /// category already does that, when the user's choices for the merchant
+    /// disagree, and for a transaction without one category of its own, or
+    /// with neither a payee nor a bank text that names a merchant. Writes
+    /// nothing.
     pub async fn rule_offer(
         &self,
         account_ids: &[String],
@@ -1054,7 +1056,18 @@ fn find_rule_offer(run: &RuleRun, activity_id: &str) -> Option<RuleOffer> {
         .category_id
         .as_str();
     let payees = run.payees.as_ref()?;
-    let payee = payees.payee(activity_id)?;
+    let payee = payees.payee(activity_id);
+    let merchant = match payee {
+        Some(_) => None,
+        None => Some(merchant_of_text(row, payees)?),
+    };
+    let text = match &merchant {
+        Some((text, merchant)) => Some(RuleOfferText {
+            pattern: merchant_pattern(text, merchant)?,
+            name: merchant.name.clone(),
+        }),
+        None => None,
+    };
 
     let compiled = run.compiled_rules();
     let subject = run.subject(row);
@@ -1064,14 +1077,31 @@ fn find_rule_offer(run: &RuleRun, activity_id: &str) -> Option<RuleOffer> {
     if given == Some(chosen) {
         return None;
     }
-    let votes = CategoryVotes::new(&run.activities, payees);
-    let learned = winning.is_none() && votes.category_for(&payee.id, taxonomy_id).is_some();
-    if learned || !votes.mostly_chosen(&payee.id, taxonomy_id, chosen, given) {
+    if let (None, Some(payee)) = (winning, payee) {
+        let votes = CategoryVotes::new(&run.activities, payees);
+        if votes.category_for(&payee.id, taxonomy_id).is_some() {
+            return None;
+        }
+    }
+    let same_merchant = |other: &CashActivity| match (payee, &merchant) {
+        (Some(payee), _) => payees
+            .payee(&other.activity.id)
+            .is_some_and(|other| other.id == payee.id),
+        (None, Some((_, merchant))) => {
+            merchant_of_text(other, payees).is_some_and(|(_, other)| other.key == merchant.key)
+        }
+        (None, None) => false,
+    };
+    if !mostly_chosen(&run.activities, same_merchant, taxonomy_id, chosen, given) {
         return None;
     }
 
+    let name = match &text {
+        Some(text) => &text.pattern,
+        None => &payee?.name,
+    };
     let own = match_among_for_taxonomy(&compiled, Some(taxonomy_id), &subject, |rule| {
-        is_rule_of_payee(rule, &payee.name)
+        is_rule_of_merchant(rule, name)
     })
     .map(|matched| matched.rule);
     let priority = match (winning, own) {
@@ -1084,19 +1114,45 @@ fn find_rule_offer(run: &RuleRun, activity_id: &str) -> Option<RuleOffer> {
         winning_rule: winning.cloned(),
         own_rule: own.cloned(),
         priority,
+        text,
     })
 }
 
-/// Whether a rule that matches a transaction of this payee is about the payee
-/// alone, so changing it changes no one else: it matches the payee, or a text
-/// with the payee's whole name. A regex may name many merchants, as the
-/// presets' do.
-fn is_rule_of_payee(rule: &CategorizationRule, payee_name: &str) -> bool {
+/// A transaction's bank text and the merchant it names. None for a transaction
+/// the user typed, whose words are not the bank's, and for a transfer.
+fn merchant_of_text<'a>(
+    row: &'a CashActivity,
+    payees: &'a ActivityPayees,
+) -> Option<(&'a str, SuggestedPayee)> {
+    let activity = &row.activity;
+    if activity
+        .source_system
+        .as_deref()
+        .is_some_and(|source| source.trim().eq_ignore_ascii_case("MANUAL"))
+    {
+        return None;
+    }
+    let text = bank_text(
+        payees.imported_name(&activity.id),
+        activity.description.as_deref(),
+        activity.notes.as_deref(),
+    )?;
+    if is_transfer_text(text) {
+        return None;
+    }
+    Some((text, suggested_payee(text)?))
+}
+
+/// Whether a rule that matches a transaction of this merchant is about the
+/// merchant alone, so changing it changes no one else: it matches the payee, or
+/// a text with the merchant's whole name. A regex may name many merchants, as
+/// the presets' do.
+fn is_rule_of_merchant(rule: &CategorizationRule, name: &str) -> bool {
     match rule.match_type {
         RuleMatchType::Payee => true,
         RuleMatchType::Regex => false,
         RuleMatchType::Contains | RuleMatchType::StartsWith | RuleMatchType::Exact => {
-            let name = normalize_payee_name(payee_name);
+            let name = normalize_payee_name(name);
             !name.is_empty() && normalize_payee_name(&rule.pattern).contains(&name)
         }
     }
@@ -3380,8 +3436,113 @@ mod tests {
         assert_eq!(offer_for(rules(), &["cat_gifts"]).await, None);
     }
 
+    /// The offer for "chosen", a transaction with this bank text and no payee
+    /// that the user put in Coffee: the winning rule, the merchant's own, the
+    /// priority, and what a new rule matches.
+    async fn text_offer_for(
+        text: &str,
+        rules: Vec<CategorizationRule>,
+        chosen_before: &[(&str, &str)],
+    ) -> Option<(Option<String>, Option<String>, i32, String)> {
+        let row = |id: &str, text: &str| Activity {
+            notes: None,
+            description: Some(text.to_string()),
+            source_system: Some("CSV".to_string()),
+            ..mk_activity(id, "acct1", "")
+        };
+        let manual =
+            |id: &str, category| mk_assignment(id, "spending_categories", category, "manual");
+        let mut activities = vec![row("chosen", text)];
+        let mut assignments = vec![manual("chosen", "cat_coffee")];
+        for (n, (text, category)) in chosen_before.iter().enumerate() {
+            let id = format!("before-{n}");
+            activities.push(row(&id, text));
+            assignments.push(manual(&id, category));
+        }
+        offer(rules, activities, assignments, Default::default())
+            .await
+            .map(|offer| {
+                (
+                    offer.winning_rule.map(|rule| rule.id),
+                    offer.own_rule.map(|rule| rule.id),
+                    offer.priority,
+                    offer.text.unwrap().pattern,
+                )
+            })
+    }
+
     #[tokio::test]
-    async fn no_rule_is_offered_without_a_payee_or_a_choice_of_the_user() {
+    async fn without_a_payee_the_offer_is_for_the_merchant_in_the_bank_text() {
+        const TEXT: &str = "POS PURCHASE CORNER COFFEE #12 TORONTO ON";
+        let some = |id: &str| Some(id.to_string());
+        let pattern = || "CORNER COFFEE".to_string();
+
+        assert_eq!(
+            text_offer_for(TEXT, vec![], &[]).await,
+            Some((None, None, 0, pattern()))
+        );
+        // A rule already gives the category.
+        assert_eq!(
+            text_offer_for(TEXT, vec![text_rule("own", "COFFEE", "cat_coffee", 0)], &[]).await,
+            None
+        );
+        // The merchant's own rule, and one for more than the merchant.
+        assert_eq!(
+            text_offer_for(
+                TEXT,
+                vec![text_rule("own", "corner coffee", "cat_dining", 5)],
+                &[]
+            )
+            .await,
+            Some((some("own"), some("own"), 5, pattern()))
+        );
+        assert_eq!(
+            text_offer_for(
+                TEXT,
+                vec![text_rule("broad", "COFFEE", "cat_dining", 90)],
+                &[]
+            )
+            .await,
+            Some((some("broad"), None, 91, pattern()))
+        );
+        // Nothing is learned without a payee, so agreeing choices still get
+        // the offer; choices for the same merchant that disagree do not.
+        for (text, category, offered) in [
+            ("CORNER COFFEE 0042", "cat_coffee", true),
+            ("CORNER COFFEE 0042", "cat_gifts", false),
+            ("CORNER BAKERY 0042", "cat_gifts", true),
+        ] {
+            assert_eq!(
+                text_offer_for(TEXT, vec![], &[(text, category)])
+                    .await
+                    .is_some(),
+                offered,
+                "{text} {category}"
+            );
+        }
+        // Texts that name no merchant, or too short a one.
+        for text in ["E-TRANSFER ROSS SMITH", "CHEQUE 104", "BP 1234"] {
+            assert_eq!(text_offer_for(text, vec![], &[]).await, None, "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_transaction_the_user_typed_gets_no_text_rule() {
+        for (source, offered) in [
+            (Some("CSV"), true),
+            (Some("SNAPTRADE"), true),
+            (Some("MANUAL"), false),
+        ] {
+            let mut row = mk_activity("chosen", "acct1", "Lunch with Sam");
+            row.source_system = source.map(str::to_string);
+            let chosen = mk_assignment("chosen", "spending_categories", "cat_coffee", "manual");
+            let offer = offer(vec![], vec![row], vec![chosen], Default::default()).await;
+            assert_eq!(offer.is_some(), offered, "{source:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn no_rule_is_offered_without_a_choice_of_the_user() {
         let coffee = |source| {
             vec![mk_assignment(
                 "chosen",
@@ -3391,12 +3552,10 @@ mod tests {
             )]
         };
         let row = || mk_activity("chosen", "acct1", "CORNER CAFE 12");
-        let payees = |linked: bool| {
+        let payees = || {
             let payees = Arc::new(MemoryPayees::default());
             payees.add_payee("Corner Cafe");
-            if linked {
-                payees.set_link("chosen", Some("Corner Cafe"), None, "manual");
-            }
+            payees.set_link("chosen", Some("Corner Cafe"), None, "manual");
             payees
         };
         let mut transfer = row();
@@ -3405,20 +3564,16 @@ mod tests {
         let mut elsewhere = row();
         elsewhere.account_id = "acct2".to_string();
 
-        assert!(offer(vec![], vec![row()], coffee("manual"), payees(true))
+        assert!(offer(vec![], vec![row()], coffee("manual"), payees())
             .await
             .is_some());
-        for (row, assignments, linked) in [
-            (row(), coffee("manual"), false),
-            (row(), coffee("rule"), true),
-            (row(), vec![], true),
-            (transfer, coffee("manual"), true),
-            (elsewhere, coffee("manual"), true),
+        for (row, assignments) in [
+            (row(), coffee("rule")),
+            (row(), vec![]),
+            (transfer, coffee("manual")),
+            (elsewhere, coffee("manual")),
         ] {
-            assert_eq!(
-                offer(vec![], vec![row], assignments, payees(linked)).await,
-                None
-            );
+            assert_eq!(offer(vec![], vec![row], assignments, payees()).await, None);
         }
     }
 

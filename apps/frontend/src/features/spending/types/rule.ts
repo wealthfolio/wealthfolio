@@ -86,10 +86,12 @@ export interface RulePreview {
 export interface RuleOffer {
   /** The rule that decides the transaction's category now. */
   winningRule: CategorizationRule | null;
-  /** The payee's own rule, to change instead of adding one. */
+  /** The merchant's own rule, to change instead of adding one. */
   ownRule: CategorizationRule | null;
   /** The priority at which the offered rule decides the transaction. */
   priority: number;
+  /** What a new rule matches when the transaction has no payee. */
+  text: { pattern: string; name: string } | null;
 }
 
 export interface RulePreviewRow {

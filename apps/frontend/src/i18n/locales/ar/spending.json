@@ -1540,6 +1540,7 @@
     "makeException": "إنشاء استثناء",
     "ruleSets": "القاعدة \"{{rule}}\" تعيّن {{category}}.",
     "ruleUsedBefore": "تُستخدم القاعدة \"{{winner}}\" قبل \"{{rule}}\".",
+    "textRule": "هل تريد استخدام {{category}} دائمًا مع \"{{text}}\"؟",
     "applyToOthers_zero": "لا معاملات أخرى",
     "applyToOthers_one": "تطبيق على معاملة أخرى",
     "applyToOthers_two": "تطبيق على معاملتين أخريين",

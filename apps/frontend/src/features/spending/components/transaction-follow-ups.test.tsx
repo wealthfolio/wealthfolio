@@ -140,7 +140,12 @@ const rule = (id: string, more: Partial<CategorizationRule> = {}): Categorizatio
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.getRuleOffer.mockResolvedValue({ winningRule: null, ownRule: null, priority: 0 });
+  mocks.getRuleOffer.mockResolvedValue({
+    winningRule: null,
+    ownRule: null,
+    priority: 0,
+    text: null,
+  });
   mocks.rerunRules.mockResolvedValue(0);
   mocks.previewRule.mockResolvedValue({
     matchCount: 0,
@@ -228,7 +233,7 @@ it("offers a rule for the payee, to review before it is saved", async () => {
 it("offers to update the payee's own rule, keeping its conditions", async () => {
   setActivities(activity("changed"), [activity("a")]);
   const own = rule("Cafe rule", { amountOp: "lt", amountValue: 20 });
-  mocks.getRuleOffer.mockResolvedValue({ winningRule: own, ownRule: own, priority: 5 });
+  mocks.getRuleOffer.mockResolvedValue({ winningRule: own, ownRule: own, priority: 5, text: null });
   mocks.updateRule.mockResolvedValue({});
   const { user, offerCategory } = setup();
   await offerCategory();
@@ -263,6 +268,7 @@ it("offers to raise the payee's own rule over the one used before it", async () 
     winningRule: rule("Restaurants", { priority: 90 }),
     ownRule: rule("Cafe rule"),
     priority: 91,
+    text: null,
   });
   const { offerCategory } = setup();
   await offerCategory();
@@ -280,6 +286,7 @@ it("offers an exception to a rule that is not the payee's own", async () => {
     winningRule: rule("Restaurants", { priority: 90, isGlobal: false, accountId: "acct-1" }),
     ownRule: null,
     priority: 91,
+    text: null,
   });
   mocks.createRule.mockResolvedValue({});
   const { user, offerCategory } = setup();
@@ -320,7 +327,63 @@ it("offers no rule when none is needed, only the payee's other transactions", as
   expect(offered()?.[1].cancel).toBe(false);
 });
 
-it("offers nothing for a transaction without a payee, or when it cannot look", async () => {
+it("offers a rule for the bank text of a transaction without a payee", async () => {
+  setActivities(activity("changed", { payee: null }), [activity("a")]);
+  const text = { pattern: "CORNER COFFEE", name: "Corner Coffee" };
+  mocks.getRuleOffer.mockResolvedValue({ winningRule: null, ownRule: null, priority: 0, text });
+  mocks.createRule.mockResolvedValue({});
+  const { user, offerCategory } = setup();
+  await offerCategory();
+  const [message, options] = offered()!;
+  expect(message).toBe('Always use Coffee for "CORNER COFFEE"?');
+  expect(options.action?.label).toBe("Create a rule");
+  // The rule covers the others, which have no payee to find them by.
+  expect(options.cancel).toBe(false);
+  expect(mocks.search).toHaveBeenCalledOnce();
+
+  act(() => options.action?.onClick());
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(mocks.createRule).not.toHaveBeenCalled();
+  await user.click(dialog.getByRole("button", { name: "Create rule" }));
+  await waitFor(() => expect(mocks.createRule).toHaveBeenCalledOnce());
+  expect(mocks.createRule.mock.lastCall?.[0]).toMatchObject({
+    name: "Corner Coffee",
+    matchType: "contains",
+    pattern: "CORNER COFFEE",
+    matchPayeeId: null,
+    payeeId: null,
+    priority: 0,
+    ...coffee,
+  });
+});
+
+it("makes an exception for the bank text when another rule decides", async () => {
+  setActivities(activity("changed", { payee: null }));
+  mocks.getRuleOffer.mockResolvedValue({
+    winningRule: rule("Restaurants", { priority: 90 }),
+    ownRule: null,
+    priority: 91,
+    text: { pattern: "CORNER COFFEE", name: "Corner Coffee" },
+  });
+  mocks.createRule.mockResolvedValue({});
+  const { user, offerCategory } = setup();
+  await offerCategory();
+  const [message, options] = offered()!;
+  expect(message).toBe('The rule "Restaurants" sets Eating out.');
+  expect(options.action?.label).toBe("Make an exception");
+  act(() => options.action?.onClick());
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "Create rule" }));
+  await waitFor(() => expect(mocks.createRule).toHaveBeenCalledOnce());
+  expect(mocks.createRule.mock.lastCall?.[0]).toMatchObject({
+    matchType: "contains",
+    pattern: "CORNER COFFEE",
+    priority: 91,
+  });
+});
+
+it("offers nothing when there is no rule or payee, or when it cannot look", async () => {
+  mocks.getRuleOffer.mockResolvedValue(null);
   setActivities(activity("changed", { payee: null }), [activity("a")]);
   mocks.listSimilarActivities.mockResolvedValue([activity("a")]);
   const { offerCategory, offerPayee } = setup();

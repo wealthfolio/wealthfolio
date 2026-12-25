@@ -30,7 +30,7 @@ import { invalidateSpendingCaches } from "../lib/invalidation";
 import { OFFER_TOAST_CLASS } from "../lib/toast";
 import type { CashActivity } from "../types/cash-activity";
 import type { PayeeSummary } from "../types/payee";
-import type { RuleOffer } from "../types/rule";
+import type { CategorizationRule, RuleOffer } from "../types/rule";
 import { RuleEditModal } from "./rule-edit-modal";
 import { ruleFromForm, type RuleFormCategoryOption } from "./rule-form";
 
@@ -52,9 +52,10 @@ interface Offer {
   activities: CashActivity[];
 }
 
-/** A rule to review: the payee's own one changed, or a new one. */
+/** A rule to review: the merchant's own one changed, or a new one. */
 interface RuleReview {
-  payee: PayeeSummary;
+  /** Without one, a new rule matches the offer's text. */
+  payee?: PayeeSummary;
   category: CategoryChoice;
   offer: RuleOffer;
 }
@@ -79,7 +80,7 @@ export function useTransactionFollowUps() {
     [],
   );
 
-  /** After a category was chosen for a transaction that has a payee. */
+  /** After a category was chosen for a transaction. */
   const offerCategory = useCallback(
     async (activityId: string, category: CategoryChoice) => {
       // A new offer replaces the last one in place. Dismissing it first would
@@ -87,31 +88,30 @@ export function useTransactionFollowUps() {
       // a dismissal by its ID two frames late.
       try {
         const activity = await getActivity(activityId);
-        const payee = activity?.payee;
-        if (!payee) {
-          toast.dismiss(CATEGORY_OFFER);
-          return;
-        }
-        const [ruleOffer, { items }] = await Promise.all([
+        const payee = activity?.payee ?? undefined;
+        const [ruleOffer, others] = await Promise.all([
           getRuleOffer(activityId),
-          searchCashActivities({
-            payeeIds: [payee.id],
-            status: "uncategorized",
-            limit: MAX_OFFERED,
-          }),
+          payee
+            ? searchCashActivities({
+                payeeIds: [payee.id],
+                status: "uncategorized",
+                limit: MAX_OFFERED,
+              })
+            : undefined,
         ]);
         // A payee can be on both spending and income, which have their own
         // categories.
-        const activities = items.filter(
+        const activities = (others?.items ?? []).filter(
           (other) =>
             other.id !== activityId &&
-            other.cashFlowBucket === activity.cashFlowBucket &&
+            other.cashFlowBucket === activity?.cashFlowBucket &&
             other.splits.length === 0,
         );
-        const applyToOthers = activities.length > 0 && {
-          label: t("spending:followUp.applyToOthers", { count: activities.length }),
-          onClick: () => setOffer({ payee, category, activities }),
-        };
+        const applyToOthers = payee !== undefined &&
+          activities.length > 0 && {
+            label: t("spending:followUp.applyToOthers", { count: activities.length }),
+            onClick: () => setOffer({ payee, category, activities }),
+          };
         const reviewRule = ruleOffer && {
           label: t(ruleActionKey(ruleOffer)),
           onClick: () => setRule({ payee, category, offer: ruleOffer }),
@@ -121,8 +121,8 @@ export function useTransactionFollowUps() {
           return;
         }
         toast(
-          (ruleOffer && conflictMessage(t, ruleOffer, categoryOptions)) ??
-            t("spending:followUp.category", { name: payee.name }),
+          (ruleOffer && ruleMessage(t, ruleOffer, category, categoryOptions)) ??
+            t("spending:followUp.category", { name: payee?.name ?? ruleOffer?.text?.name }),
           {
             id: CATEGORY_OFFER,
             duration: OFFER_DURATION,
@@ -184,24 +184,31 @@ function ruleActionKey({ winningRule, ownRule }: RuleOffer) {
   return winningRule ? "spending:followUp.makeException" : "spending:followUp.createRule";
 }
 
-/** Which rule stands in the way of the chosen category, if one does. */
-function conflictMessage(
+/**
+ * Which rule stands in the way of the chosen category, or else the text a new
+ * one is for.
+ */
+function ruleMessage(
   t: TFunction,
-  { winningRule, ownRule }: RuleOffer,
+  { winningRule, ownRule, text }: RuleOffer,
+  chosen: CategoryChoice,
   categoryOptions: RuleFormCategoryOption[],
 ): string | undefined {
-  if (!winningRule) return undefined;
+  const labelOf = (of: Pick<CategorizationRule, "taxonomyId" | "categoryId">) =>
+    categoryOptions.find(
+      ({ taxonomyId, categoryId }) => taxonomyId === of.taxonomyId && categoryId === of.categoryId,
+    )?.label;
+  if (!winningRule) {
+    const category = labelOf(chosen);
+    return text && category
+      ? t("spending:followUp.textRule", { text: text.pattern, category })
+      : undefined;
+  }
   if (ownRule && ownRule.id !== winningRule.id) {
     return t("spending:followUp.ruleUsedBefore", { winner: winningRule.name, rule: ownRule.name });
   }
-  const category = categoryOptions.find(
-    ({ taxonomyId, categoryId }) =>
-      taxonomyId === winningRule.taxonomyId && categoryId === winningRule.categoryId,
-  );
-  return (
-    category &&
-    t("spending:followUp.ruleSets", { rule: winningRule.name, category: category.label })
-  );
+  const category = labelOf(winningRule);
+  return category && t("spending:followUp.ruleSets", { rule: winningRule.name, category });
 }
 
 /** The transaction as it is now, as its payee may have just changed. */
@@ -297,7 +304,7 @@ function ApplyDialog({ payee, category, activities, onClose }: Offer & { onClose
 function RuleReviewDialog({
   payee,
   category,
-  offer: { winningRule, ownRule, priority },
+  offer: { winningRule, ownRule, priority, text },
   onClose,
 }: RuleReview & { onClose: () => void }) {
   const { categoryOptions, accountOptions } = useRuleFormOptions();
@@ -311,9 +318,9 @@ function RuleReviewDialog({
       rule={ownRule ?? undefined}
       initialValues={{
         ...(!ownRule && {
-          name: payee.name,
-          matchType: "payee",
-          matchPayee: { id: payee.id },
+          ...(payee
+            ? { name: payee.name, matchType: "payee", matchPayee: { id: payee.id } }
+            : text && { ...text, matchType: "contains" }),
           // An exception holds where the rule it is made to does.
           accountId: winningRule && !winningRule.isGlobal ? winningRule.accountId : null,
         }),

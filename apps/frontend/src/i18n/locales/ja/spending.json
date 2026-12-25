@@ -1249,6 +1249,7 @@
     "makeException": "例外を作成",
     "ruleSets": "ルール「{{rule}}」は「{{category}}」を設定します。",
     "ruleUsedBefore": "ルール「{{winner}}」は「{{rule}}」より先に使われます。",
+    "textRule": "「{{text}}」には常に「{{category}}」を使用しますか？",
     "applyToOthers_one": "他の {{count}} 件に適用",
     "applyToOthers_other": "他の {{count}} 件に適用",
     "payee_one": "支払先のない類似の取引が {{count}} 件あります。",

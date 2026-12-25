@@ -1260,6 +1260,7 @@
     "makeException": "Make an exception",
     "ruleSets": "The rule \"{{rule}}\" sets {{category}}.",
     "ruleUsedBefore": "The rule \"{{winner}}\" is used before \"{{rule}}\".",
+    "textRule": "Always use {{category}} for \"{{text}}\"?",
     "applyToOthers_one": "Apply to {{count}} other",
     "applyToOthers_other": "Apply to {{count}} others",
     "payee_one": "{{count}} similar transaction has no payee.",

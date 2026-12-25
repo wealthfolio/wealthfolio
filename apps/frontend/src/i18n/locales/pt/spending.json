@@ -1330,6 +1330,7 @@
     "makeException": "Criar uma exceção",
     "ruleSets": "A regra \"{{rule}}\" define {{category}}.",
     "ruleUsedBefore": "A regra \"{{winner}}\" é usada antes de \"{{rule}}\".",
+    "textRule": "Usar sempre {{category}} para \"{{text}}\"?",
     "applyToOthers_one": "Aplicar a mais {{count}}",
     "applyToOthers_many": "Aplicar a mais {{count}}",
     "applyToOthers_other": "Aplicar a mais {{count}}",

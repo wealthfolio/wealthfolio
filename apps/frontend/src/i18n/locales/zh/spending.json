@@ -1249,6 +1249,7 @@
     "makeException": "创建例外",
     "ruleSets": "规则“{{rule}}”会设为“{{category}}”。",
     "ruleUsedBefore": "规则“{{winner}}”先于“{{rule}}”使用。",
+    "textRule": "始终将“{{text}}”归为“{{category}}”？",
     "applyToOthers_one": "应用到其他 {{count}} 笔",
     "applyToOthers_other": "应用到其他 {{count}} 笔",
     "payee_one": "有 {{count}} 笔类似交易没有收款方。",

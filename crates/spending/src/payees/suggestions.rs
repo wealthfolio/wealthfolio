@@ -96,12 +96,27 @@ const GENERIC: &[&str] = &[
     "overboeking",
     "prelevement",
     "prélèvement",
+    // Card payments, with the card's number or a date after them.
+    "compra",
+    "pago",
+    "tarjeta",
+    "tarj",
+    "paiement",
+    "achat",
+    "facture",
+    "carte",
+    "cb",
+    "cartao",
+    "cartão",
+    "pagamento",
+    "carta",
+    "kartenzahlung",
 ];
 
-/// Words that join [`GENERIC`] words, as in `CUOTA DE PRÉSTAMO` or
-/// `TRANSFERENCIA A ANA`. They are left out only after one: `DE BIJENKORF`
-/// is a name.
-const CONNECTORS: &[&str] = &["de", "a"];
+/// Words that join [`GENERIC`] words, as in `CUOTA DE PRÉSTAMO`,
+/// `TRANSFERENCIA A ANA` or `PAIEMENT PAR CARTE`. They are left out only after
+/// one: `DE BIJENKORF` is a name.
+const CONNECTORS: &[&str] = &["de", "a", "con", "en", "par", "du"];
 
 /// Words of [`GENERIC`] that say money was moved rather than spent.
 const TRANSFER_WORDS: &[&str] = &[
@@ -175,13 +190,17 @@ pub struct SuggestedPayee {
     /// `Joe's Diner` and `JOES DINER` are one, and `North County Animal
     /// Hospital` and `North County Animal Pharmacy` are two.
     pub key: String,
+    /// The words of the text the name comes from, as names are compared:
+    /// `amzn mktp` for Amazon.
+    pub(super) words: String,
 }
 
 impl SuggestedPayee {
-    fn brand(brand: &brands::Brand) -> Self {
+    fn brand((brand, words): (&brands::Brand, String)) -> Self {
         Self {
             name: brand.name.clone(),
             key: normalize_payee_name(&brand.name),
+            words: normalize_payee_name(&words),
         }
     }
 }
@@ -312,9 +331,11 @@ fn payee_named(text: &str) -> Option<SuggestedPayee> {
         .map(|word| display_word(word))
         .collect::<Vec<_>>()
         .join(" ");
+    let key = normalize_payee_name(&words.join(" "));
     (name.chars().count() <= MAX_PAYEE_NAME_CHARS).then(|| SuggestedPayee {
         name,
-        key: normalize_payee_name(&words.join(" ")),
+        words: key.clone(),
+        key,
     })
 }
 
@@ -343,11 +364,12 @@ pub fn is_transfer_text(text: &str) -> bool {
         .any(|word| TRANSFER_WORDS.contains(&clean(word)))
 }
 
-/// The brand the longest run of leading words names.
-fn leading_brand(words: &[&str]) -> Option<&'static brands::Brand> {
+/// The brand the longest run of leading words names, and those words.
+fn leading_brand(words: &[&str]) -> Option<(&'static brands::Brand, String)> {
     (1..=words.len().min(MAX_BRAND_WORDS))
         .rev()
-        .find_map(|count| brands::match_name(&words[..count].join(" ")))
+        .map(|count| words[..count].join(" "))
+        .find_map(|words| brands::match_name(&words).map(|brand| (brand, words)))
 }
 
 /// Whether a leading word is a payment service before the merchant: a short
@@ -381,11 +403,22 @@ fn is_reference(word: &str) -> bool {
         || word.contains('/')
         || word.starts_with("www.")
         || word.starts_with("http")
+        || is_masked_number(word)
+}
+
+/// A card number with digits hidden, as `4021XXXXXXXX1234`, `X1234` or `XXXX`.
+/// `X` alone is a name.
+fn is_masked_number(word: &str) -> bool {
+    let word = clean(word);
+    word.len() > 1 && word.chars().all(|c| c == 'x' || c.is_ascii_digit())
 }
 
 /// The parts of a word where a number of three or more digits meets letters,
 /// as a fixed-width bank field glues them: `0123SPRINGFIELD`.
 fn split_glued_number(word: &str) -> Vec<&str> {
+    if is_masked_number(word) {
+        return vec![word];
+    }
     let mut runs: Vec<(bool, usize, usize)> = Vec::new();
     for (at, c) in word.char_indices() {
         let numeric = c.is_numeric();
@@ -743,6 +776,38 @@ mod tests {
                 Some(name),
                 "{text:?}"
             );
+        }
+    }
+
+    /// The words for a card payment and the card's number come before the
+    /// merchant. Taken as its name, they would be on nearly every row.
+    #[test]
+    fn card_payment_words_and_masked_numbers_are_left_out() {
+        for (text, name) in [
+            (
+                "COMPRA TARJ. 4021XXXXXXXX1234 MERCADONA VALENCIA",
+                Some("Mercadona Valencia"),
+            ),
+            ("COMPRA CON TARJETA 1234 EN BAR SOL", Some("Bar Sol")),
+            (
+                "CARTE 12/11/26 BOULANGERIE PAUL CB*4021",
+                Some("Boulangerie Paul Cb"),
+            ),
+            ("PAIEMENT PAR CARTE X1234 LE FOURNIL", Some("Le Fournil")),
+            ("FACTURE CARTE DU 121126 LE FOURNIL", Some("Le Fournil")),
+            ("COMPRA CARTAO 1234 PADARIA SOL", Some("Padaria Sol")),
+            ("PAGAMENTO CARTA 1234 BAR ROMA", Some("Bar Roma")),
+            ("KARTENZAHLUNG 1234 CAFE MITTE", Some("Cafe Mitte")),
+            ("VISA XXXX XXXX XXXX 1234 BEAN CAFE", Some("Bean Cafe")),
+            ("BEAN CAFE XXXXXXXXXXXX1234", Some("Bean Cafe")),
+            ("COMPRA TARJ. 4021XXXXXXXX1234", None),
+            ("PAIEMENT CB", None),
+            // Words of a name stay where they do not lead.
+            ("A LA CARTE 1234", Some("A La Carte")),
+            ("X CORP", Some("X Corp")),
+            ("XXL SPORT 0042", Some("XXL Sport")),
+        ] {
+            assert_eq!(suggested_payee_name(text).as_deref(), name, "{text:?}");
         }
     }
 
