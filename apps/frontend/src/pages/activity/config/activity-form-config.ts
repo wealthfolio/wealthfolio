@@ -208,6 +208,7 @@ export const ACTIVITY_FORM_CONFIG: Record<
     toPayload: (data) => {
       const d = data as BuyFormValues & { needsReview?: boolean };
       return {
+        ...(d.includeCashDeposit && { includeCashDeposit: true }),
         // Set by the form only when the user confirmed a custom total.
         ...(d.needsReview !== undefined && { needsReview: d.needsReview }),
         accountId: d.accountId,

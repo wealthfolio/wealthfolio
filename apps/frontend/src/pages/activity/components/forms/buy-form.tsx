@@ -9,6 +9,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useNumberFormatting, Spinner } from "@wealthfolio/ui";
 import { Alert, AlertDescription } from "@wealthfolio/ui/components/ui/alert";
 import { Button } from "@wealthfolio/ui/components/ui/button";
+import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
+import { Label } from "@wealthfolio/ui/components/ui/label";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import type { TFunction } from "i18next";
 import { useEffect, useMemo, useRef } from "react";
@@ -166,6 +168,7 @@ export const createBuyFormSchema = (t?: TFunction) =>
           ),
         })
         .optional(),
+      includeCashDeposit: z.boolean().default(false),
       // Fee and tax lines (metadata.charges)
       ...createChargeLineFields(t),
     })
@@ -307,6 +310,7 @@ export function BuyForm({
       comment: null,
       subtype: null,
       fxRate: undefined,
+      includeCashDeposit: false,
       quoteMode: QuoteMode.MARKET,
       exchangeMic: undefined,
       // Option defaults
@@ -676,6 +680,23 @@ export function BuyForm({
             label={t("activity:form.label_notes")}
             placeholder={t("activity:form.placeholder_note")}
           />
+          {!isEditing && (
+            <div className="flex items-start gap-3 rounded-md border p-3">
+              <Checkbox
+                id="includeCashDeposit"
+                checked={watch("includeCashDeposit")}
+                onCheckedChange={(checked) => setValue("includeCashDeposit", !!checked)}
+              />
+              <div className="grid gap-1.5 leading-none">
+                <Label htmlFor="includeCashDeposit" className="text-sm font-medium">
+                  {t("activity:form.include_cash_deposit")}
+                </Label>
+                <p className="text-muted-foreground text-xs">
+                  {t("activity:form.include_cash_deposit_hint")}
+                </p>
+              </div>
+            </div>
+          )}
         </AdvancedOptionsSection>
 
         {/* Action Buttons */}

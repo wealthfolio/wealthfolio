@@ -136,6 +136,7 @@ export function useActivityMutations(
         isExternal: _isExternal,
         direction: _direction,
         toAccountId: _toAccountId,
+        includeCashDeposit,
         sourceAmount: _sourceAmount,
         destinationAmount: _destinationAmount,
         sourceCurrency: _sourceCurrency,
@@ -161,6 +162,7 @@ export function useActivityMutations(
         isExternal?: boolean;
         direction?: string;
         toAccountId?: string;
+        includeCashDeposit?: boolean;
         sourceAmount?: number;
         destinationAmount?: number;
         sourceCurrency?: string;
@@ -196,6 +198,30 @@ export function useActivityMutations(
         // Serialize metadata object to JSON string for backend
         metadata: metadata ? JSON.stringify(metadata) : undefined,
       };
+
+      if (includeCashDeposit && createPayload.activityType === ActivityType.BUY) {
+        const buy = await createActivity(createPayload);
+        // Saved after the buy to deposit exactly what the backend priced it at.
+        try {
+          await createActivity({
+            accountId: buy.accountId,
+            activityType: ActivityType.DEPOSIT,
+            activityDate: createPayload.activityDate,
+            amount: buy.amount,
+            currency: buy.currency,
+            fxRate: createPayload.fxRate,
+            comment: `Cash deposit for ${assetId ?? "buy"} purchase`,
+          });
+        } catch (error) {
+          // The buy is saved, so failing the mutation would invite a second one.
+          logger.error(`Error adding cash deposit: ${String(error)}`);
+          toast.error(i18n.t("activity:form.cash_deposit_failed"), {
+            description: String(error),
+          });
+        }
+        return buy;
+      }
+
       // Backend handles quote creation for MANUAL pricing mode
       return await createActivity(createPayload);
     },

@@ -33,6 +33,10 @@ vi.mock("@/hooks/use-holdings", () => ({
   useHoldings: holdingsHook.useHoldings,
 }));
 
+vi.mock("@wealthfolio/ui/components/ui/checkbox", () => ({
+  Checkbox: ({ id }: { id: string }) => <input id={id} type="checkbox" />,
+}));
+
 // Mock the fields components
 vi.mock("../fields", async () => {
   const { useFormContext } =
@@ -455,6 +459,15 @@ describe("BuyForm", () => {
       expect(screen.getByTestId("input-fee")).toBeInTheDocument();
       // Amount is now calculated and displayed as text, not as an input field
       expect(screen.getByTestId("textarea-comment")).toBeInTheDocument();
+    });
+
+    it("offers the cash deposit option only for a new buy", () => {
+      const { unmount } = render(<BuyForm accounts={mockAccounts} onSubmit={mockOnSubmit} />);
+      expect(screen.getByLabelText("Include cash deposit")).toBeInTheDocument();
+      unmount();
+
+      render(<BuyForm accounts={mockAccounts} onSubmit={mockOnSubmit} isEditing />);
+      expect(screen.queryByLabelText("Include cash deposit")).not.toBeInTheDocument();
     });
 
     it("renders submit button with correct text for new buy", () => {
