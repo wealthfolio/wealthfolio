@@ -107,25 +107,18 @@ pub(crate) fn market_fetch_end_date(
     time_utils::market_calendar_date(now, exchange_mic, is_continuous_market(instrument_type))
 }
 
-/// The latest session to have begun on the asset's market, and when it ends. Without
-/// known exchange hours, each weekday in UTC is a session.
-fn latest_session(now: DateTime<Utc>, asset: &Asset) -> (NaiveDate, DateTime<Utc>) {
+/// The day of the latest session to have begun on the asset's market.
+fn latest_session_day(now: DateTime<Utc>, asset: &Asset) -> NaiveDate {
     let mic = asset.instrument_exchange_mic.as_deref();
     let instrument_type = asset.instrument_type.as_ref();
-    let end = |day: NaiveDate| {
-        time_utils::market_close(day, mic)
-            .unwrap_or_else(|| (day + Duration::days(1)).and_time(NaiveTime::MIN).and_utc())
-    };
-
     let today = market_fetch_end_date(now, mic, instrument_type);
     let has_begun = time_utils::market_close(today, mic)
         .is_none_or(|close| now >= close - Duration::hours(MARKET_SESSION_HOURS));
-    let day = if has_begun {
+    if has_begun {
         today
     } else {
         effective_market_today(now, mic, instrument_type)
-    };
-    (day, end(day))
+    }
 }
 
 /// Whether the periodic sync fetches this asset now. The caller checks its providers.
@@ -144,33 +137,31 @@ fn is_due(
     if age >= Duration::zero() && age < Duration::minutes(MIN_SCHEDULED_SYNC_AGE_MINUTES) {
         return false;
     }
-
-    let is_continuous = is_continuous_market(asset.instrument_type.as_ref());
-    let (session_day, session_end) = latest_session(now, asset);
-    match pass {
-        ScheduledPass::Full => {
-            let has_final_price = !is_continuous
-                && quote_max.is_some_and(|day| day >= session_day)
-                && last_synced_at >= session_end + Duration::hours(FINAL_PRICE_DELAY_HOURS);
-            // A failed sync leaves the time of the last successful one in place.
-            state.error_count > 0
-                || matches!(category, SyncCategory::NeedsBackfill)
-                || !has_final_price
-        }
-        ScheduledPass::OpenMarkets => {
-            let grace = Duration::minutes(time_utils::DEFAULT_MARKET_CLOSE_GRACE_MINUTES);
-            let has_known_hours = asset.kind == AssetKind::Fx
-                || time_utils::market_close(session_day, asset.instrument_exchange_mic.as_deref())
-                    .is_some();
-            // Each failure counts towards MAX_SYNC_ERRORS, so don't retry it hourly.
-            state.error_count == 0
-                && matches!(category, SyncCategory::Active)
-                && quote_max.is_some_and(|day| {
-                    session_day - day <= Duration::days(MAX_HOURLY_PRICE_AGE_DAYS)
-                })
-                && (is_continuous || has_known_hours && last_synced_at < session_end + grace)
-        }
+    if pass == ScheduledPass::Full {
+        return true;
     }
+
+    let session_day = latest_session_day(now, asset);
+    let is_quoted =
+        quote_max.is_some_and(|day| session_day - day <= Duration::days(MAX_HOURLY_PRICE_AGE_DAYS));
+    // Each failure counts towards MAX_SYNC_ERRORS, so don't retry it hourly.
+    if state.error_count > 0 || !matches!(category, SyncCategory::Active) || !is_quoted {
+        return false;
+    }
+    if is_continuous_market(asset.instrument_type.as_ref()) {
+        return true;
+    }
+    let close = if asset.kind == AssetKind::Fx {
+        Some(
+            (session_day + Duration::days(1))
+                .and_time(NaiveTime::MIN)
+                .and_utc(),
+        )
+    } else {
+        time_utils::market_close(session_day, asset.instrument_exchange_mic.as_deref())
+    };
+    let grace = Duration::minutes(time_utils::DEFAULT_MARKET_CLOSE_GRACE_MINUTES);
+    close.is_some_and(|close| last_synced_at < close + grace)
 }
 
 /// Whether every provider asked before `data_source`, which served the last quotes,
@@ -2113,186 +2104,130 @@ mod tests {
         held(AssetKind::Investment, InstrumentType::Equity, Some("XNAS"))
     }
 
-    /// Which passes at `now` fetch an active holding, last synced at `synced`, whose
-    /// latest price is of `priced`: `(full, open markets)`.
-    fn due(asset: &Asset, now: &str, synced: &str, priced: &str) -> (bool, bool) {
+    /// Whether an hourly pass at `now` fetches an active holding, last synced at
+    /// `synced`, whose latest price is of `priced`.
+    fn due_hourly(asset: &Asset, now: &str, synced: &str, priced: &str) -> bool {
         let mut state = QuoteSyncState::new("asset".into(), DATA_SOURCE_YAHOO.into());
         state.last_synced_at = Some(at(synced));
-        let is_due = |pass| {
-            is_due(
-                pass,
-                at(now),
-                asset,
-                Some(&state),
-                &SyncCategory::Active,
-                Some(priced.parse().unwrap()),
-            )
-        };
-        (
-            is_due(ScheduledPass::Full),
-            is_due(ScheduledPass::OpenMarkets),
+        is_due(
+            ScheduledPass::OpenMarkets,
+            at(now),
+            asset,
+            Some(&state),
+            &SyncCategory::Active,
+            Some(priced.parse().unwrap()),
         )
     }
 
-    // The week of Monday 2026-12-07. New York is UTC-5: a session counts from 12:00 to
-    // the 21:00 close, and its price is final when fetched from 03:00 the next day.
-
     #[test]
-    fn an_open_market_is_synced_by_every_pass() {
+    fn a_stock_is_synced_hourly_from_the_session_until_once_after_the_close() {
+        // New York is UTC-5: Tuesday 8's session counts from 12:00 to the 21:00 close.
         let stock = us_stock();
-        let due = |now, synced, priced| due(&stock, now, synced, priced);
-        assert_eq!(
-            due("2026-12-08T12:00:00Z", "2026-12-08T03:30:00Z", "2026-12-07"),
-            (true, true)
-        );
-        assert_eq!(
-            due("2026-12-08T16:00:00Z", "2026-12-08T15:00:00Z", "2026-12-08"),
-            (true, true)
-        );
-        // Before the session, its predecessor's final price is all there is.
-        assert_eq!(
-            due("2026-12-08T11:59:00Z", "2026-12-08T03:30:00Z", "2026-12-07"),
-            (false, false)
-        );
-    }
-
-    #[test]
-    fn a_closed_market_is_synced_until_its_price_is_final() {
-        let stock = us_stock();
-        let due = |now, synced, priced| due(&stock, now, synced, priced);
-        // Hourly passes stop after one sync past the close and its grace period.
-        assert_eq!(
-            due("2026-12-08T22:30:00Z", "2026-12-08T21:30:00Z", "2026-12-08"),
-            (true, true)
-        );
-        assert_eq!(
-            due("2026-12-08T23:30:00Z", "2026-12-08T22:30:00Z", "2026-12-08"),
-            (true, false)
-        );
-        // From then on, only a price fetched too early for a late one is refetched.
-        assert_eq!(
-            due("2026-12-09T04:00:00Z", "2026-12-09T02:59:00Z", "2026-12-08"),
-            (true, false)
-        );
-        assert_eq!(
-            due("2026-12-09T04:00:00Z", "2026-12-09T03:00:00Z", "2026-12-08"),
-            (false, false)
-        );
-        // Friday's final price holds for the weekend.
-        assert_eq!(
-            due("2026-12-13T18:00:00Z", "2026-12-12T03:00:00Z", "2026-12-11"),
-            (false, false)
-        );
-        // The computer slept through Friday's close.
-        assert_eq!(
-            due("2026-12-13T18:00:00Z", "2026-12-11T15:00:00Z", "2026-12-11"),
-            (true, true)
-        );
-    }
-
-    #[test]
-    fn a_session_without_a_price_is_checked_by_full_passes() {
-        // A holiday, or a fund whose price is late.
-        assert_eq!(
-            due(
-                &us_stock(),
-                "2026-12-09T06:00:00Z",
-                "2026-12-09T04:00:00Z",
-                "2026-12-07"
+        for (now, synced, priced, expected) in [
+            // Monday's price is all there is before the session.
+            (
+                "2026-12-08T11:59:00Z",
+                "2026-12-08T03:30:00Z",
+                "2026-12-07",
+                false,
             ),
-            (true, false)
-        );
+            (
+                "2026-12-08T12:00:00Z",
+                "2026-12-08T03:30:00Z",
+                "2026-12-07",
+                true,
+            ),
+            (
+                "2026-12-08T16:00:00Z",
+                "2026-12-08T15:00:00Z",
+                "2026-12-08",
+                true,
+            ),
+            // The last sync came before the close and its grace period, then after.
+            (
+                "2026-12-08T22:30:00Z",
+                "2026-12-08T21:30:00Z",
+                "2026-12-08",
+                true,
+            ),
+            (
+                "2026-12-08T23:30:00Z",
+                "2026-12-08T22:30:00Z",
+                "2026-12-08",
+                false,
+            ),
+            // The computer slept through Friday's close.
+            (
+                "2026-12-13T18:00:00Z",
+                "2026-12-11T15:00:00Z",
+                "2026-12-11",
+                true,
+            ),
+            (
+                "2026-12-13T18:00:00Z",
+                "2026-12-11T22:30:00Z",
+                "2026-12-11",
+                false,
+            ),
+            // In summer, the session starts an hour earlier in UTC.
+            (
+                "2026-07-07T11:00:00Z",
+                "2026-07-07T02:00:00Z",
+                "2026-07-06",
+                true,
+            ),
+        ] {
+            assert_eq!(due_hourly(&stock, now, synced, priced), expected, "{now}");
+        }
     }
 
     #[test]
     fn a_session_follows_the_clock_of_its_exchange() {
-        // Tokyo is UTC+9: Tuesday's session counts from Monday 21:00 to Tuesday 06:00.
+        // Tokyo is UTC+9: Tuesday 8's session counts from Monday 21:00 to Tuesday 06:00.
         let tokyo = held(AssetKind::Investment, InstrumentType::Equity, Some("XTKS"));
-        assert_eq!(
-            due(
-                &tokyo,
-                "2026-12-07T21:00:00Z",
-                "2026-12-07T13:00:00Z",
-                "2026-12-07"
-            ),
-            (true, true)
-        );
-        assert_eq!(
-            due(
-                &tokyo,
-                "2026-12-08T14:00:00Z",
-                "2026-12-08T12:00:00Z",
-                "2026-12-08"
-            ),
-            (false, false)
-        );
-        // New York closes an hour earlier in UTC in summer.
-        let stock = us_stock();
-        assert_eq!(
-            due(
-                &stock,
-                "2026-07-07T11:00:00Z",
-                "2026-07-07T02:00:00Z",
-                "2026-07-06"
-            ),
-            (true, true)
-        );
+        let due = |now, synced, priced| due_hourly(&tokyo, now, synced, priced);
+        assert!(due(
+            "2026-12-07T21:00:00Z",
+            "2026-12-07T13:00:00Z",
+            "2026-12-07"
+        ));
+        assert!(!due(
+            "2026-12-08T14:00:00Z",
+            "2026-12-08T12:00:00Z",
+            "2026-12-08"
+        ));
     }
 
     #[test]
     fn crypto_never_closes_and_currencies_pause_on_weekends() {
         let crypto = held(AssetKind::Investment, InstrumentType::Crypto, None);
         let currency = held(AssetKind::Fx, InstrumentType::Fx, None);
+        let option = held(AssetKind::Investment, InstrumentType::Option, None);
         let sunday = |asset| {
-            due(
+            due_hourly(
                 asset,
                 "2026-12-13T18:00:00Z",
                 "2026-12-13T17:00:00Z",
                 "2026-12-13",
             )
         };
-        assert_eq!(sunday(&crypto), (true, true));
-        assert_eq!(sunday(&currency), (false, false));
-        let wednesday = due(
-            &currency,
-            "2026-12-09T03:00:00Z",
-            "2026-12-09T02:00:00Z",
-            "2026-12-09",
-        );
-        assert_eq!(wednesday, (true, true));
+        assert!(sunday(&crypto));
+        assert!(!sunday(&currency));
+        let wednesday = |asset| {
+            due_hourly(
+                asset,
+                "2026-12-09T16:00:00Z",
+                "2026-12-09T15:00:00Z",
+                "2026-12-09",
+            )
+        };
+        assert!(wednesday(&currency));
+        // Its hours are not known.
+        assert!(!wednesday(&option));
     }
 
     #[test]
-    fn holdings_without_known_hours_wait_for_full_passes() {
-        let option = held(AssetKind::Investment, InstrumentType::Option, None);
-        let on = |now, synced, priced| due(&option, now, synced, priced);
-        assert_eq!(
-            on("2026-12-08T16:00:00Z", "2026-12-08T15:00:00Z", "2026-12-08"),
-            (true, false)
-        );
-        assert_eq!(
-            on("2026-12-13T18:00:00Z", "2026-12-12T06:00:00Z", "2026-12-11"),
-            (false, false)
-        );
-    }
-
-    #[test]
-    fn a_holding_synced_moments_ago_is_left_out() {
-        let stock = us_stock();
-        let due = |now, synced| due(&stock, now, synced, "2026-12-08");
-        assert_eq!(
-            due("2026-12-08T16:02:00Z", "2026-12-08T16:00:00Z"),
-            (false, false)
-        );
-        // The clock was set back: don't wait for it to catch up.
-        assert_eq!(
-            due("2026-12-08T16:00:00Z", "2026-12-08T19:00:00Z"),
-            (true, true)
-        );
-    }
-
-    #[test]
-    fn hourly_passes_leave_troubled_holdings_to_full_passes() {
+    fn full_passes_leave_out_only_what_was_just_synced() {
         let stock = us_stock();
         let passes = |state: Option<&QuoteSyncState>, category, priced: &str| {
             [ScheduledPass::Full, ScheduledPass::OpenMarkets].map(|pass| {
@@ -2306,48 +2241,34 @@ mod tests {
                 )
             })
         };
+        let (every_pass, full_only) = ([true, true], [true, false]);
         let mut state = QuoteSyncState::new("asset".into(), DATA_SOURCE_YAHOO.into());
-        let full_only = [true, false];
-
         assert_eq!(passes(None, SyncCategory::New, "2026-12-08"), full_only);
         assert_eq!(
             passes(Some(&state), SyncCategory::New, "2026-12-08"),
             full_only
         );
 
+        let active =
+            |state: &QuoteSyncState| passes(Some(state), SyncCategory::Active, "2026-12-08");
+        state.last_synced_at = Some(at("2026-12-08T15:58:00Z"));
+        assert_eq!(active(&state), [false, false]);
+        // The clock was set back: don't wait for it to catch up.
+        state.last_synced_at = Some(at("2026-12-08T19:00:00Z"));
+        assert_eq!(active(&state), every_pass);
         state.last_synced_at = Some(at("2026-12-08T15:00:00Z"));
-        let healthy = passes(Some(&state), SyncCategory::Active, "2026-12-08");
-        assert_eq!(healthy, [true, true]);
+        assert_eq!(active(&state), every_pass);
+
         for category in [SyncCategory::NeedsBackfill, SyncCategory::RecentlyClosed] {
             assert_eq!(passes(Some(&state), category, "2026-12-08"), full_only);
         }
-        let unquoted = passes(Some(&state), SyncCategory::Active, "2026-11-30");
-        assert_eq!(unquoted, full_only);
-        state.mark_sync_failed("rate limited".into());
+        // The provider stopped quoting it.
         assert_eq!(
-            passes(Some(&state), SyncCategory::Active, "2026-12-08"),
+            passes(Some(&state), SyncCategory::Active, "2026-11-30"),
             full_only
         );
-    }
-
-    #[test]
-    fn a_final_price_does_not_hide_missing_older_ones_or_a_failure() {
-        let full_pass = |state: &QuoteSyncState, category| {
-            is_due(
-                ScheduledPass::Full,
-                at("2026-12-13T18:00:00Z"),
-                &us_stock(),
-                Some(state),
-                &category,
-                Some("2026-12-11".parse().unwrap()),
-            )
-        };
-        let mut state = QuoteSyncState::new("asset".into(), DATA_SOURCE_YAHOO.into());
-        state.last_synced_at = Some(at("2026-12-12T03:00:00Z"));
-        assert!(!full_pass(&state, SyncCategory::Active));
-        assert!(full_pass(&state, SyncCategory::NeedsBackfill));
-        state.mark_sync_failed("offline".into());
-        assert!(full_pass(&state, SyncCategory::Active));
+        state.mark_sync_failed("rate limited".into());
+        assert_eq!(active(&state), full_only);
     }
 
     #[test]

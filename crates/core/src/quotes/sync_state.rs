@@ -52,7 +52,7 @@ pub enum SyncMode {
 /// The holdings a run of the periodic sync looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScheduledPass {
-    /// Every holding, except the ones whose final price is already stored.
+    /// Every holding.
     Full,
     /// Only holdings whose market is open, or closed since their last sync.
     OpenMarkets,
