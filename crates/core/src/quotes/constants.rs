@@ -92,10 +92,6 @@ pub const MIN_SCHEDULED_SYNC_AGE_MINUTES: i64 = 30;
 /// opening times, so this is longer than a regular session.
 pub const MARKET_SESSION_HOURS: i64 = 9;
 
-/// Hours after the close at which a stored price counts as final. Funds publish
-/// theirs in the evening, and some exchanges trade past their listed close.
-pub const FINAL_PRICE_DELAY_HOURS: i64 = 6;
-
 /// A holding without a price for this many days is no longer synced hourly: its
 /// provider has stopped quoting it.
 pub const MAX_HOURLY_PRICE_AGE_DAYS: i64 = 7;
