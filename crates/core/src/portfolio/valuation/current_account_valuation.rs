@@ -17,7 +17,7 @@ use crate::{
             CurrentValuationSummary, ValuationStatus,
         },
     },
-    quotes::{LatestQuotePair, QuoteServiceTrait},
+    quotes::{sync::market_fetch_end_date, LatestQuotePair, QuoteServiceTrait},
     utils::occ_symbol::parse_occ_symbol,
 };
 
@@ -158,9 +158,8 @@ impl<'a> CurrentAccountValuationService<'a> {
             .collect())
     }
 
-    /// Latest usable quote of each held asset. Crypto quotes are dated in UTC,
-    /// where the day starts before the user's in time zones behind UTC, so for
-    /// crypto the limit is the later of the user's day and the UTC day.
+    /// Latest usable quote of each held asset. A quote carries its market's day,
+    /// which can start before the user's, so the limit is the later of the two.
     async fn load_latest_quotes(
         &self,
         snapshots: &HashMap<String, AccountStateSnapshot>,
@@ -168,20 +167,20 @@ impl<'a> CurrentAccountValuationService<'a> {
         user_day: NaiveDate,
         now: DateTime<Utc>,
     ) -> Result<HashMap<String, LatestQuotePair>> {
-        let crypto_day = user_day.max(now.date_naive());
-        let (crypto, other): (Vec<String>, Vec<String>) = quoted_asset_ids(snapshots, assets_by_id)
-            .into_iter()
-            .partition(|asset_id| {
-                assets_by_id
-                    .get(asset_id)
-                    .is_some_and(|asset| asset.instrument_type == Some(InstrumentType::Crypto))
+        let mut ids_by_last_day: HashMap<NaiveDate, Vec<String>> = HashMap::new();
+        for asset_id in quoted_asset_ids(snapshots, assets_by_id) {
+            let last_day = assets_by_id.get(&asset_id).map_or(user_day, |asset| {
+                user_day.max(market_fetch_end_date(
+                    now,
+                    asset.instrument_exchange_mic.as_deref(),
+                    asset.instrument_type.as_ref(),
+                ))
             });
+            ids_by_last_day.entry(last_day).or_default().push(asset_id);
+        }
 
         let mut latest_quotes = HashMap::new();
-        for (asset_ids, last_day) in [(other, user_day), (crypto, crypto_day)] {
-            if asset_ids.is_empty() {
-                continue;
-            }
+        for (last_day, asset_ids) in ids_by_last_day {
             let mut quotes = self
                 .quote_service
                 .get_latest_quotes_as_of(&asset_ids, last_day)?
