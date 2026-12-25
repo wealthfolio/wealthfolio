@@ -32,7 +32,7 @@ use crate::portfolio::projection::{
 use crate::portfolio::snapshot::{
     reconcile_quote_sync_from_latest_account_snapshots, SnapshotServiceTrait,
 };
-use crate::quotes::{MarketSyncMode, SyncMode, SyncResult, DEFAULT_HISTORY_DAYS};
+use crate::quotes::{MarketSyncMode, ScheduledPass, SyncMode, SyncResult, DEFAULT_HISTORY_DAYS};
 use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
 
 #[cfg(test)]
@@ -303,7 +303,9 @@ impl PortfolioCoordinator {
         if request.market_sync.requires_sync() {
             report.market_sync = Some(self.market_sync(&request.market_sync, observer).await);
         }
-        observer.update_started();
+        if !matches!(request.market_sync, MarketSyncMode::Scheduled(_)) {
+            observer.update_started();
+        }
         match self.execute(request).await {
             Ok((account_ids, plans, failures)) => {
                 report.account_ids = account_ids;
@@ -355,7 +357,9 @@ impl PortfolioCoordinator {
     ) -> std::result::Result<SyncResult, String> {
         // Position status from the latest holdings feeds quote sync planning.
         self.reconcile_quote_sync().await;
-        observer.market_sync_started();
+        if !matches!(mode, MarketSyncMode::Scheduled(_)) {
+            observer.market_sync_started();
+        }
         let asset_ids = mode.asset_ids().cloned();
         let result = match mode.to_sync_mode() {
             Some(sync_mode) => self.deps.sources.quotes.sync(sync_mode, asset_ids).await,
@@ -747,9 +751,22 @@ impl PortfolioCoordinator {
     }
 }
 
+/// Every this many runs, the periodic sync looks at all holdings instead of only
+/// those whose market is open.
+const RUNS_PER_FULL_PASS: u64 = 6;
+
+fn scheduled_pass(run: u64) -> ScheduledPass {
+    if run.is_multiple_of(RUNS_PER_FULL_PASS) {
+        ScheduledPass::Full
+    } else {
+        ScheduledPass::OpenMarkets
+    }
+}
+
 /// The app's periodic market sync, shared by both hosts: after
-/// `initial_delay`, every `interval` the quotes are synced incrementally and
-/// the portfolio is updated (new quotes, a new day). Never panics.
+/// `initial_delay`, every `interval` the quotes that are due are synced and
+/// the portfolio is updated (new quotes, a new day). It reports results and
+/// failures, but not that it started. Never panics.
 pub async fn run_periodic_update(
     coordinator: Arc<PortfolioCoordinator>,
     observer: Arc<dyn JobObserver>,
@@ -761,10 +778,11 @@ pub async fn run_periodic_update(
         "Periodic portfolio update started (interval: {}h)",
         interval.as_secs() / 3600
     );
+    let mut run = 0;
     loop {
         let report = coordinator
             .update_all(
-                MarketSyncMode::Incremental { asset_ids: None },
+                MarketSyncMode::Scheduled(scheduled_pass(run)),
                 observer.as_ref(),
             )
             .await;
@@ -773,6 +791,7 @@ pub async fn run_periodic_update(
             report.account_ids.len(),
             report.failures.len()
         );
+        run += 1;
         tokio::time::sleep(interval).await;
     }
 }

@@ -1911,6 +1911,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn scheduled_sync_leaves_out_what_a_manual_refresh_fetches() {
+        use wealthfolio_core::quotes::{
+            AssetSkipReason, QuoteSyncServiceTrait, ScheduledPass, SyncMode,
+        };
+
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let provider = Arc::new(DailyProvider::default());
+        let (_repo, _states, sync, _temp) = sync_for_held_assets(
+            std::slice::from_ref(&provider),
+            &["AAPL".to_string()],
+            day(2023, 3, 1),
+            day(2023, 1, 1),
+        )
+        .await;
+        let requests = || provider.requests.lock().unwrap().len();
+
+        // Never synced: hourly passes leave it to the full one.
+        let hourly = SyncMode::Scheduled(ScheduledPass::OpenMarkets);
+        let result = sync.sync(hourly, None).await.unwrap();
+        assert_eq!((result.synced, requests()), (0, 0));
+        let full = SyncMode::Scheduled(ScheduledPass::Full);
+        let result = sync.sync(full, None).await.unwrap();
+        assert_eq!((result.synced, requests()), (1, 1));
+
+        // Just synced: nothing is due, but a manual refresh fetches it again.
+        for pass in [ScheduledPass::Full, ScheduledPass::OpenMarkets] {
+            let result = sync.sync(SyncMode::Scheduled(pass), None).await.unwrap();
+            assert_eq!(
+                result.skipped_reasons,
+                [("AAPL".to_string(), AssetSkipReason::NotDue)]
+            );
+        }
+        assert_eq!(requests(), 1);
+        sync.sync(SyncMode::Incremental, None).await.unwrap();
+        assert_eq!(requests(), 2);
+    }
+
+    #[tokio::test]
     async fn incremental_sync_resumes_only_for_active_fx_after_reconciliation() {
         use wealthfolio_core::quotes::{
             AssetSkipReason, MarketDataClient, QuoteService, QuoteServiceTrait, QuoteSyncService,
