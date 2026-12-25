@@ -21,6 +21,8 @@ const initialState = {
   isBarBroken: false,
   isSheetBroken: false,
   isUpdateBroken: false,
+  /** The bar is not set up until this resolves. */
+  barGate: Promise.resolve(),
   /** The bar hides and shows, but doesn't say so until this resolves. */
   hidingGate: Promise.resolve(),
   /** Sheets are not presented until this resolves. */
@@ -72,12 +74,13 @@ export const nativeNavigation = {
 
 /** The native navigation functions of `@/adapters`, for `vi.mock`. */
 export const fakeNativeNavigationAdapter = {
-  setNativeTabBar(config: NativeTabBarConfig, handlers: NativeTabBarHandlers) {
-    if (nativeNavigation.isBarBroken) return Promise.reject(new Error("No tab bar"));
+  async setNativeTabBar(config: NativeTabBarConfig, handlers: NativeTabBarHandlers) {
+    await nativeNavigation.barGate;
+    if (nativeNavigation.isBarBroken) throw new Error("No tab bar");
     nativeNavigation.bar = config;
     barHandlers = handlers;
     nativeNavigation.selectedId = config.selectedId;
-    return Promise.resolve({ height: 83 });
+    return { height: 83 };
   },
   selectNativeTab(id: string | null) {
     if (nativeNavigation.isBarBroken) return Promise.reject(new Error("No tab bar"));

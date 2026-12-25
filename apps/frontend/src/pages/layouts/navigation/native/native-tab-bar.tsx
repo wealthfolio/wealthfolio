@@ -91,10 +91,11 @@ export function NativeTabBar({
         ),
       );
       if (cancelled) return;
+      const shownId = readSelectedId();
       const bar = await setNativeTabBar(
         {
           tabs: tabs.map((tab, index) => ({ ...tab, icon: drawn[index] })),
-          selectedId: readSelectedId(),
+          selectedId: shownId,
           rtl,
           dark,
           tint,
@@ -104,7 +105,10 @@ export function NativeTabBar({
           onHeightChanged: (next) => changeHeight(next),
         },
       );
-      if (!cancelled) changeHeight(bar.height);
+      if (cancelled) return;
+      changeHeight(bar.height);
+      // The route may have changed before the bar was there to follow it.
+      if (readSelectedId() !== shownId) await selectNativeTab(readSelectedId());
     };
     show().catch((error: unknown) => {
       if (!cancelled) giveUp(error);
