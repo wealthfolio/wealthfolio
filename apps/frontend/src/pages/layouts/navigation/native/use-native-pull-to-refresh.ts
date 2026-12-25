@@ -1,5 +1,5 @@
 import { finishNativeRefresh, followNativePull } from "@/adapters";
-import { useCallback, useRef, useState, type TouchEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type TouchEvent } from "react";
 
 type TouchHandler = (event: TouchEvent<HTMLElement>) => void;
 
@@ -52,6 +52,14 @@ export function useNativePullToRefresh({
     closeGapRef.current = null;
     finishNativeRefresh().catch(warn);
   }, []);
+
+  // The spinner is over the web view, so it would outlive the page.
+  useEffect(
+    () => () => {
+      if (closeGapRef.current) hideSpinner();
+    },
+    [hideSpinner],
+  );
 
   const refresh = async (scroller: Element, bottomBars: BottomBar[]) => {
     setIsRefreshing(true);
