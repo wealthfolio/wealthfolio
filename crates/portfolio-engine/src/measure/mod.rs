@@ -74,7 +74,7 @@ pub struct MeasureInputs<'a> {
     /// What Sharpe and Sortino measure the returns against. Accounts and
     /// scopes are measured in the base currency, so it is the base
     /// currency's rate or none.
-    pub risk_free: RiskFreeRate,
+    pub risk_free: RiskFreeRate<'a>,
 }
 
 pub(crate) enum PoolChange {
@@ -85,7 +85,7 @@ pub(crate) enum PoolChange {
 
 /// The rate Sharpe and Sortino measure a series' returns against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum RiskFreeRate {
+pub enum RiskFreeRate<'a> {
     /// No rate is set: they measure against 0%.
     #[default]
     Zero,
@@ -95,6 +95,17 @@ pub enum RiskFreeRate {
     /// A yearly rate set for another currency than the series is in: Sharpe
     /// and Sortino are withheld, and the rate is still reported.
     OtherCurrency(Decimal),
+    Security(&'a RiskFreeSecurity),
+}
+
+/// Long absences are treated as missing data, not as days of flat accrual.
+pub const MAX_RISK_FREE_QUOTE_GAP_DAYS: i64 = 10;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct RiskFreeSecurity {
+    pub asset: RiskFreeAsset,
+    /// Local closes in ascending date order, with at most one close per day.
+    pub closes: Result<Vec<(NaiveDate, Decimal)>, RatioNote>,
 }
 
 /// Revaluation of opening cash exposure, priced before measurement. These
@@ -415,13 +426,18 @@ pub fn measure_account(
     check_cash_fx_prepared(inputs, scope, window, profile)?;
     let (history, opening) = inputs.measured_history(account, window);
     if history.len() < 2 {
-        return Ok(empty_response(
+        let day = history.first().map(|d| d.date);
+        let mut result = empty_response(
             account.as_str(),
             inputs.base(),
-            history.first().map(|d| d.date).or(window.start),
-            history.last().map(|d| d.date).or(window.end),
+            day.or(window.start),
+            day.or(window.end),
             QualityNote::TwoValuationPointsRequired,
-        ));
+        );
+        if profile == MeasureProfile::Full {
+            result.risk = twr::single_point_risk(day, inputs.risk_free);
+        }
+        return Ok(result);
     }
     let holdings = inputs.tracking(account) == TrackingMode::Holdings;
     let baseline = inputs.attribution_baseline(holdings, window.start, scope);
@@ -521,13 +537,18 @@ pub fn measure_scope(
         }
     };
     if history.len() < 2 {
-        return Ok(empty_response(
+        let day = history.first().map(|d| d.date);
+        let mut result = empty_response(
             scope_id,
             base,
-            history.first().map(|d| d.date).or(window.start),
-            history.last().map(|d| d.date).or(window.end),
+            day.or(window.start),
+            day.or(window.end),
             QualityNote::TwoValuationPointsRequired,
-        ));
+        );
+        if profile == MeasureProfile::Full {
+            result.risk = twr::single_point_risk(day, inputs.risk_free);
+        }
+        return Ok(result);
     }
 
     let baseline = inputs.attribution_baseline(has_holdings, window.start, scope);
@@ -611,7 +632,7 @@ struct PerformanceOptions<'a> {
     profile: MeasureProfile,
     account_is_base: bool,
     currency: &'a Currency,
-    risk_free: RiskFreeRate,
+    risk_free: RiskFreeRate<'a>,
 }
 
 /// Legacy `compute_account_performance_with_flow_basis` (base currency).
@@ -808,6 +829,7 @@ fn performance_core(
         risk_from_samples(
             &risk_samples,
             Some(actual_start),
+            (twr.start.unwrap_or(actual_start), actual_end),
             ratio_return(
                 twr_annualized,
                 twr.start.unwrap_or(actual_start),

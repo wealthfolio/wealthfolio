@@ -108,11 +108,12 @@ describe("Addon Type Bridge", () => {
       );
     });
 
-    it("keeps the orders of accounts and groups out of the settings add-ons read and write", async () => {
+    it("keeps account and group order and the risk-free security ID out of add-on settings", async () => {
       const stored = {
         theme: "dark",
         accountOrder: ["account-1"],
         accountGroupOrder: ["grp:Retirement"],
+        riskFreeAssetId: "proxy",
       };
       const updateSettings = vi.fn().mockResolvedValue(stored);
       const sdkAPI = createSDKHostAPIBridge(
@@ -123,9 +124,10 @@ describe("Addon Type Bridge", () => {
         "test-addon",
       );
 
-      expect(await sdkAPI.settings.get()).toEqual({ theme: "dark" });
-      expect(await sdkAPI.settings.update(stored as never)).toEqual({ theme: "dark" });
-      expect(updateSettings).toHaveBeenCalledWith({ theme: "dark" });
+      const update = { ...stored, riskFreeAssetId: "other-proxy" };
+      expect(await sdkAPI.settings.get()).toStrictEqual({ theme: "dark" });
+      expect(await sdkAPI.settings.update(update)).toStrictEqual({ theme: "dark" });
+      expect(updateSettings.mock.calls).toStrictEqual([[{ theme: "dark" }]]);
     });
 
     it("should guard and forward historical exchange-rate lookups", async () => {

@@ -1,6 +1,7 @@
 use super::SettingsRepositoryTrait;
+use crate::assets::{Asset, AssetKind, AssetRepositoryTrait};
 use crate::errors::{DatabaseError, Error, Result};
-use crate::fx::currency::get_normalization_rule;
+use crate::fx::currency::{get_normalization_rule, same_currency};
 use crate::fx::FxServiceTrait;
 use crate::settings::{risk_free_rate_from_percent, Settings, SettingsUpdate, GAIN_COLORS};
 use crate::utils::time_utils::canonicalize_timezone;
@@ -243,6 +244,19 @@ pub trait SettingsServiceTrait: Send + Sync {
 pub struct SettingsService {
     settings_repository: Arc<dyn SettingsRepositoryTrait>,
     fx_service: Arc<dyn FxServiceTrait>,
+    assets: Arc<dyn AssetRepositoryTrait>,
+}
+
+/// Checks that the selected investment matches the effective base currency.
+pub fn validate_risk_free_asset(asset: Option<&Asset>, base: Option<&str>) -> Result<()> {
+    if asset.zip(base).is_some_and(|(asset, base)| {
+        asset.kind == AssetKind::Investment && same_currency(&asset.quote_ccy, base)
+    }) {
+        return Ok(());
+    }
+    Err(Error::InvalidConfigValue(
+        "The risk-free security must be an existing investment in the base currency".into(),
+    ))
 }
 
 // Implement the trait for SettingsService
@@ -293,6 +307,30 @@ impl SettingsServiceTrait for SettingsService {
         }
         if let Some(ref base_currency) = normalized_settings.base_currency {
             validate_base_currency(base_currency)?;
+        }
+        if let Some(id) = normalized_settings
+            .risk_free_asset_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+        {
+            if normalized_settings
+                .risk_free_rate_percent
+                .as_deref()
+                .is_some_and(|rate| !rate.is_empty())
+            {
+                return Err(Error::InvalidConfigValue(
+                    "Choose one risk-free source".into(),
+                ));
+            }
+            let base = normalized_settings
+                .base_currency
+                .as_deref()
+                .or(current_base_currency.as_deref());
+            let asset = self.assets.list_by_asset_ids(&[id.to_string()])?.pop();
+            validate_risk_free_asset(asset.as_ref(), base)?;
+            normalized_settings.risk_free_rate_percent = Some(String::new());
+        } else if normalized_settings.risk_free_rate_percent.is_some() {
+            normalized_settings.risk_free_asset_id = Some(String::new());
         }
 
         // Validate the whole update first: a rejected update must not change the
@@ -355,10 +393,12 @@ impl SettingsService {
     pub fn new(
         settings_repository: Arc<dyn SettingsRepositoryTrait>,
         fx_service: Arc<dyn FxServiceTrait>,
+        assets: Arc<dyn AssetRepositoryTrait>,
     ) -> Self {
         SettingsService {
             settings_repository,
             fx_service,
+            assets,
         }
     }
 

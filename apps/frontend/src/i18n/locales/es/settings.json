@@ -18,6 +18,7 @@
   "settings_updated_description": "Tus ajustes se han actualizado correctamente.",
   "settings_update_error_title": "Algo salió mal.",
   "settings_update_error_description": "Se produjo un problema al actualizar tus ajustes.",
+  "risk_free_security_unconfirmed": "No se pudo confirmar el valor sin riesgo seleccionado.",
   "general_page_description": "Gestiona los ajustes y preferencias generales de la aplicación.",
   "currency_select_error": "Selecciona una divisa base.",
   "currency_code_error": "Introduce un código de divisa válido de 3 letras, como USD.",

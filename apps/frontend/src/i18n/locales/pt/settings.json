@@ -18,6 +18,7 @@
   "settings_updated_description": "Suas configurações foram atualizadas com sucesso.",
   "settings_update_error_title": "Algo deu errado.",
   "settings_update_error_description": "Ocorreu um problema ao atualizar suas configurações.",
+  "risk_free_security_unconfirmed": "Não foi possível confirmar o ativo sem risco selecionado.",
   "general_page_description": "Gerencie as configurações e preferências gerais do aplicativo.",
   "currency_select_error": "Selecione uma moeda base.",
   "currency_code_error": "Insira um código de moeda válido de 3 letras, como USD.",

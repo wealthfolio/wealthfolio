@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const web = vi.hoisted(() => ({
   isWeb: false,
@@ -9,6 +10,8 @@ const web = vi.hoisted(() => ({
 
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
+  calculatePerformanceHistory: vi.fn(),
+  calculatePerformanceSummary: vi.fn(),
   getHoldings: vi.fn(),
   get isWeb() {
     return web.isWeb;
@@ -17,6 +20,7 @@ vi.mock("@/adapters", async (importOriginal) => ({
     return !web.isWeb;
   },
   openUrlInBrowser: vi.fn().mockResolvedValue(undefined),
+  updateSettings: vi.fn(),
   registerAddonRedirectFlow: web.register,
   pollAddonRedirectFlow: web.poll,
   releaseAddonRedirectFlow: web.release,
@@ -27,9 +31,16 @@ vi.mock("@/features/profiles/session", async (importOriginal) => ({
   profileScope: vi.fn(() => "scope-1"),
 }));
 
-import { getHoldings, openUrlInBrowser } from "@/adapters";
+import {
+  calculatePerformanceHistory,
+  calculatePerformanceSummary,
+  getHoldings,
+  openUrlInBrowser,
+  updateSettings,
+} from "@/adapters";
 import { HoldingType } from "@/lib/constants";
-import type { Holding } from "@/lib/types";
+import { QueryKeys } from "@/lib/query-keys";
+import type { Holding, PerformanceResult, Settings } from "@/lib/types";
 import { profileScope } from "@/features/profiles/session";
 import {
   deliverAddonRedirectCallback,
@@ -49,6 +60,7 @@ import {
   markInitialAddonLoadSettled,
   registerAddonNavItem,
   registerAddonRoute,
+  setAddonQueryClient,
   setInstalledAddonIds,
   subscribeToNavigationUpdates,
 } from "./addons-runtime-context";
@@ -259,6 +271,96 @@ describe("addon portfolio holdings", () => {
     await expect(api.portfolio.getHoldings("TOTAL")).resolves.toEqual(holdings);
     await expect(api.portfolio.getHoldings("account-a")).resolves.toEqual([holdings[0]]);
   });
+});
+
+describe("addon performance", () => {
+  it.each(["getProfile", "updateProfile"])(
+    "filters the selected risk-free security with asset grant %s",
+    async (assetGrant) => {
+      const ratios = {
+        riskFreeRate: 0.03,
+        sharpeVolatility: 0.1,
+        sharpeRatio: 1.2,
+        sortinoRatio: 1.5,
+      };
+      const riskFreeAsset = { id: "proxy", name: "Synthetic cash fund" };
+      const response = {
+        scope: { id: "account-a", currency: "USD" },
+        risk: { ...ratios, riskFreeAsset },
+      } as PerformanceResult;
+      vi.mocked(calculatePerformanceHistory).mockResolvedValue(response);
+      vi.mocked(calculatePerformanceSummary).mockResolvedValue(response);
+      const api = createAddonHostAPI("performance-addon", [
+        {
+          category: "performance",
+          purpose: "Read performance",
+          functions: ["calculateHistory", "calculateSummary"].map((name) => ({
+            name,
+            isDeclared: true,
+            isDetected: true,
+          })),
+        },
+        {
+          category: "assets",
+          purpose: "Access asset profiles",
+          functions: [{ name: assetGrant, isDeclared: true, isDetected: true }],
+        },
+      ]);
+      const expectedRisk = assetGrant === "getProfile" ? response.risk : ratios;
+      const [history, scopedHistory, summary] = await Promise.all([
+        api.performance.calculateHistory("account", "account-a"),
+        api.performance.calculateHistory("account", {
+          type: "accounts",
+          accountIds: ["account-a"],
+        }),
+        api.performance.calculateSummary({ itemType: "account", itemId: "account-a" }),
+      ]);
+
+      for (const result of [history, scopedHistory, summary]) {
+        expect(result).toStrictEqual({ ...response, risk: expectedRisk });
+      }
+      expect(response.risk.riskFreeAsset).toEqual(riskFreeAsset);
+    },
+  );
+});
+
+describe("addon settings", () => {
+  it.each([{ riskFreeRatePercent: "4" }, { baseCurrency: "EUR" }])(
+    "refreshes risk-free caches after saving %j",
+    async (update) => {
+      vi.mocked(updateSettings).mockResolvedValueOnce(update as Settings);
+      const queryClient = new QueryClient();
+      onTestFinished(() => {
+        setAddonQueryClient(undefined);
+        queryClient.clear();
+      });
+      setAddonQueryClient(queryClient);
+
+      const settingsKey = [QueryKeys.SETTINGS];
+      const historyKey = [QueryKeys.PERFORMANCE_HISTORY, "account", "account-a"];
+      const summaryKey = [QueryKeys.PERFORMANCE_SUMMARY, "account", "account-a"];
+      queryClient.setQueryData(settingsKey, { riskFreeAssetId: "proxy" });
+      queryClient.setQueryData(summaryKey, { riskFreeAssetId: "proxy" });
+      void queryClient
+        .fetchQuery({ queryKey: historyKey, queryFn: () => new Promise(() => {}) })
+        .catch(() => undefined);
+      expect(queryClient.getQueryState(historyKey)?.fetchStatus).toBe("fetching");
+
+      const api = createAddonHostAPI("settings-addon", [
+        {
+          category: "settings",
+          purpose: "Update settings",
+          functions: [{ name: "update", isDeclared: true, isDetected: true }],
+        },
+      ]);
+      await expect(api.settings.update(update)).resolves.toEqual(update);
+
+      expect(queryClient.getQueryState(historyKey)?.fetchStatus).toBe("idle");
+      for (const queryKey of [settingsKey, historyKey, summaryKey]) {
+        expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+      }
+    },
+  );
 });
 
 describe("addon approved network hosts", () => {

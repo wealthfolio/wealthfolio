@@ -1494,8 +1494,9 @@ export type RiskRatioNote =
   | 'TOTAL_LOSS'
   /** The risk-free rate is set for the base currency, and the line is in another. */
   | 'OTHER_CURRENCY'
-  /** Sortino with a nonzero risk-free rate: no return fell below its share of it. */
-  | 'NONE_BELOW_RISK_FREE';
+  /** Sortino with a security or a nonzero fixed rate: no return fell below its target. */
+  | 'NONE_BELOW_RISK_FREE'
+  | 'RISK_FREE_PRICES_MISSING';
 
 export interface PerformanceRisk {
   volatility?: number | null;
@@ -1506,12 +1507,16 @@ export interface PerformanceRisk {
   drawdownDurationDays?: number | null;
   /** Yearly time-weighted return over the max drawdown; from one year of history. */
   calmarRatio?: number | null;
-  /** Yearly time-weighted return less the risk-free rate, over volatility. */
+  /** Yearly time-weighted return less the risk-free rate, over sharpeVolatility for a security source and volatility otherwise. */
   sharpeRatio?: number | null;
   /** Yearly time-weighted return less the risk-free rate, over the downside deviation below each period's share of it. */
   sortinoRatio?: number | null;
-  /** Yearly risk-free rate set for the base currency when the risk figures were read (0.065 for 6.5%); missing without one. Sharpe and Sortino use it for a line in the base currency. */
+  /** Fixed yearly rate or the security's annualized return over the measured window (0.065 for 6.5%). */
   riskFreeRate?: number | null;
+  /** Selected security, including when its return is unavailable. Requires the `assets.getProfile` permission. */
+  riskFreeAsset?: { id: string; name: string } | null;
+  /** Annualized volatility of excess returns when using a security proxy. */
+  sharpeVolatility?: number | null;
   /** Why each ratio is missing, when the risk figures were computed. */
   calmarUnavailableReason?: RiskRatioNote | null;
   sharpeUnavailableReason?: RiskRatioNote | null;

@@ -195,6 +195,7 @@ async fn build_context(
     let settings_service = Arc::new(SettingsService::new(
         settings_repository.clone(),
         fx_service.clone(),
+        asset_repository.clone(),
     ));
 
     // Spending settings service (uses the same app_settings k/v store)

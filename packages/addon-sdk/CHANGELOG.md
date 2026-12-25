@@ -6,6 +6,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- The app can use a base-currency investment as the risk-free source.
+  `PerformanceRisk.riskFreeAsset` identifies it, `riskFreeRate` reports its
+  annualized return over the measured window, and `sharpeVolatility` reports the
+  volatility of excess returns used for Sharpe. `RISK_FREE_PRICES_MISSING` means
+  usable stored prices were unavailable for the window. (#2875)
+
+  Performance history and summary include `riskFreeAsset` only for addons with
+  the `assets.getProfile` permission. Addons should use the returned
+  `sharpeRatio` and `sortinoRatio`. Recomputing Sharpe for a security source
+  requires an available `riskFreeRate` and a nonzero `sharpeVolatility`.
+
 ### Changed
 
 - Saving an activity or a holdings snapshot no longer changes how a stored asset

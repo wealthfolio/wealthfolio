@@ -539,6 +539,18 @@ pub trait QuoteServiceTrait: Send + Sync {
         ))
     }
 
+    /// One preferred stored close per day, in the unit recorded on the quote.
+    fn get_stored_daily_quotes(
+        &self,
+        _asset_id: &str,
+        _start: NaiveDate,
+        _end: NaiveDate,
+    ) -> Result<Vec<Quote>> {
+        Err(Error::Repository(
+            "Reading stored daily quotes is not supported".into(),
+        ))
+    }
+
     /// Get all historical quotes grouped by symbol.
     fn get_all_historical_quotes(&self) -> Result<HashMap<String, Vec<(NaiveDate, Quote)>>>;
 
@@ -1479,6 +1491,20 @@ where
         end: Option<NaiveDate>,
     ) -> Result<Vec<Quote>> {
         self.quote_store.all_sources_in_range(asset_id, start, end)
+    }
+
+    fn get_stored_daily_quotes(
+        &self,
+        asset_id: &str,
+        start: NaiveDate,
+        end: NaiveDate,
+    ) -> Result<Vec<Quote>> {
+        self.quote_store.range(
+            &AssetId::new(asset_id),
+            Day::new(start),
+            Day::new(end),
+            None,
+        )
     }
 
     fn get_manual_quotes(&self, asset_id: &str) -> Result<Vec<Quote>> {

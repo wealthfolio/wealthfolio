@@ -6,10 +6,11 @@ import { isAlternativeAssetKind } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { Asset } from "@/lib/types";
 
-export function useAssets() {
+export function useAssets(enabled = true) {
   const { data, isLoading, isSuccess, isError, error } = useQuery<Asset[], Error>({
     queryKey: [QueryKeys.ASSETS],
     queryFn: getAssets,
+    enabled,
   });
 
   // Memoized so callers can depend on the list.

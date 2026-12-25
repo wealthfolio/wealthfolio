@@ -1267,6 +1267,7 @@
   "settings_updated_description": "Ihre Einstellungen wurden erfolgreich aktualisiert.",
   "settings_update_error_title": "Etwas ist schiefgelaufen.",
   "settings_update_error_description": "Beim Aktualisieren Ihrer Einstellungen ist ein Problem aufgetreten.",
+  "risk_free_security_unconfirmed": "Das ausgewählte risikofreie Wertpapier konnte nicht bestätigt werden.",
   "quote_help_format_comment_1": "# Erforderliche Spalten: symbol, date, close",
   "quote_help_format_comment_2": "# Optional: open, high, low, volume, currency",
   "quote_help_format_comment_3": "# Alternative Datumsformate werden unterstützt:",

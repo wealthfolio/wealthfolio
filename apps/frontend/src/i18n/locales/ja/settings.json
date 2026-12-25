@@ -18,6 +18,7 @@
   "settings_updated_description": "設定が正常に更新されました。",
   "settings_update_error_title": "エラーが発生しました。",
   "settings_update_error_description": "設定の更新中に問題が発生しました。",
+  "risk_free_security_unconfirmed": "選択した無リスクの銘柄を確認できませんでした。",
   "general_page_description": "アプリケーションの一般設定と各種オプションを管理します。",
   "currency_select_error": "基準通貨を選択してください。",
   "currency_code_error": "USD などの有効な3文字の通貨コードを入力してください。",

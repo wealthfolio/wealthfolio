@@ -44,6 +44,8 @@ pub const DEFAULT_RETURN_METRIC: &str = "irr";
 /// Unset, or saved empty, they measure against 0%. Device-local, like the
 /// return method.
 pub const RISK_FREE_RATE_PERCENT_KEY: &str = "risk_free_rate_percent";
+/// Device-local ID of the investment whose stored closes track the risk-free return.
+pub const RISK_FREE_ASSET_ID_KEY: &str = "risk_free_asset_id";
 
 /// The yearly rate a risk-free rate setting gives, as a fraction (0.065 for
 /// "6.5"). A rate must be above -100%, which has no log return, and at most
@@ -88,6 +90,8 @@ pub struct Settings {
     /// See [`RISK_FREE_RATE_PERCENT_KEY`]; `None` without a rate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub risk_free_rate_percent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk_free_asset_id: Option<String>,
     /// Versioned dashboard preferences; the frontend validates the layout schema.
     #[serde(default)]
     pub insights_overview_layout: Option<serde_json::Map<String, serde_json::Value>>,
@@ -127,6 +131,7 @@ impl Default for Settings {
             restore_reconnect_required: false,
             default_return_metric: DEFAULT_RETURN_METRIC.to_string(),
             risk_free_rate_percent: None,
+            risk_free_asset_id: None,
             insights_overview_layout: None,
             account_order: Vec::new(),
             account_group_order: Vec::new(),
@@ -155,6 +160,8 @@ pub struct SettingsUpdate {
     pub default_return_metric: Option<String>,
     /// A yearly rate in percent; an empty string removes the rate.
     pub risk_free_rate_percent: Option<String>,
+    /// An existing investment in the base currency; empty clears the security.
+    pub risk_free_asset_id: Option<String>,
     pub insights_overview_layout: Option<serde_json::Map<String, serde_json::Value>>,
     /// Replaces the whole order.
     pub account_order: Option<Vec<String>>,
