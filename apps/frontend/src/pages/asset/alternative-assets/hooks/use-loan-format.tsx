@@ -6,6 +6,7 @@ import {
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
+import { LOAN_RATE_DECIMALS } from "../lib/loan-events";
 
 /** Shared formatting for the loan overview and history; amounts follow balance privacy. */
 export function useLoanFormat(currency: string) {
@@ -31,7 +32,10 @@ export function useLoanFormat(currency: string) {
       dates.formatCalendarDate(value, { day: "numeric", month: "short" }),
     month: (value: string) => dates.formatCalendarDate(value, { month: "short", year: "numeric" }),
     rate: (value: number) =>
-      numbers.formatDecimal(value / 100, { style: "percent", maximumFractionDigits: 2 }),
+      numbers.formatDecimal(value / 100, {
+        style: "percent",
+        maximumFractionDigits: LOAN_RATE_DECIMALS,
+      }),
     duration: (months: number) => {
       const years =
         months >= 12

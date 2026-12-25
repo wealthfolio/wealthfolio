@@ -29,6 +29,7 @@ import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import type { LoanCalculation } from "@/adapters/shared/alternative-assets";
 import type { Quote } from "@/lib/types";
 import { cn, formatDateISO } from "@/lib/utils";
+import { LOAN_RATE_DECIMALS } from "../lib/loan-events";
 import {
   balanceAt,
   confirmedLoanBalances,
@@ -167,7 +168,7 @@ export function LoanTimeline({
       <>
         {formatting.formatDecimal(event.annualRate / 100, {
           style: "percent",
-          maximumFractionDigits: 2,
+          maximumFractionDigits: LOAN_RATE_DECIMALS,
         })}
         {event.paymentAmount != null && (
           <>

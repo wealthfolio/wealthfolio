@@ -87,4 +87,26 @@ describe("AssetDetailsSheet unsaved edits", () => {
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     expect(onSave.mock.calls[0][3]).toBe("");
   });
+
+  it("shows and saves an interest rate in eighths of a percent", async () => {
+    const onSave = vi.fn();
+    const asset = {
+      ...loan,
+      metadata: {
+        sub_type: "mortgage",
+        original_amount: "1200",
+        origination_date: "2026-08-01",
+        interest_rate: "6.125",
+      },
+    };
+    render(<AssetDetailsSheet {...props} onSave={onSave} open asset={asset} />);
+    const rate = screen.getByRole("textbox", { name: "Interest rate" });
+    expect(rate).toHaveValue("6.125");
+
+    fireEvent.change(rate, { target: { value: "6.375" } });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][4]).toMatchObject({ interestRate: 6.375 });
+  });
 });

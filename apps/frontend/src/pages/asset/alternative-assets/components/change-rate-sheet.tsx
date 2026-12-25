@@ -21,6 +21,7 @@ import { useTranslation } from "react-i18next";
 import { formatDateISO } from "@/lib/utils";
 import { parseISO } from "date-fns";
 import { inheritedLoanSettings } from "../lib/loan-event-editing";
+import { LOAN_RATE_DECIMALS } from "../lib/loan-events";
 
 export interface LoanRateChangeInput {
   effectiveDate: Date;
@@ -37,9 +38,6 @@ interface ChangeRateSheetProps {
   today: string;
   onSubmit: (change: LoanRateChangeInput) => Promise<void>;
 }
-
-/** As many decimals as Quick Add and Recalculate store, so a stored rate shows exactly. */
-const RATE_DECIMALS = 8;
 
 /** The rate in effect on a calendar day, including that day's recorded events. */
 function rateOn(metadata: Record<string, unknown>, date: Date) {
@@ -128,7 +126,7 @@ export function ChangeRateSheet({
                 id={rateInputId}
                 value={newRate}
                 onValueChange={(value) => setNewRate(value == null ? "" : String(value))}
-                maxDecimalPlaces={RATE_DECIMALS}
+                maxDecimalPlaces={LOAN_RATE_DECIMALS}
                 className="pe-8"
                 disabled={isSubmitting}
               />
@@ -141,7 +139,7 @@ export function ChangeRateSheet({
                 {t("asset:loanActions.rate_in_effect", {
                   rate: formatDecimal(currentRate / 100, {
                     style: "percent",
-                    maximumFractionDigits: RATE_DECIMALS,
+                    maximumFractionDigits: LOAN_RATE_DECIMALS,
                   }),
                 })}
               </p>
