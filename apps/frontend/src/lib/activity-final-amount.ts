@@ -119,8 +119,10 @@ export function calculateConvertedAmount(amount: string, fxRate: string): string
   const a = parseScaledDecimal(amount);
   const b = parseScaledDecimal(fxRate);
   const scale = a.scale + b.scale;
-  const digits = String(a.digits * b.digits).padStart(scale + 1, "0");
-  return scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+  const product = a.digits * b.digits;
+  const sign = product < 0n ? "-" : "";
+  const digits = (product < 0n ? -product : product).toString().padStart(scale + 1, "0");
+  return sign + (scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`);
 }
 
 interface TradeCashInputs {
