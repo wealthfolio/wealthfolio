@@ -5,6 +5,7 @@ import {
   now,
   parseDate,
   parseDateTime,
+  today,
 } from "@internationalized/date";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -18,10 +19,12 @@ import {
 } from "react-aria-components/DatePicker";
 import { Dialog } from "react-aria-components/Dialog";
 import { Group } from "react-aria-components/Group";
+import { useLocale } from "react-aria-components/I18nProvider";
 import { Popover } from "react-aria-components/Popover";
 
 import { Calendar } from "./calendar-rac";
 import { DateInput } from "./datefield-rac";
+import { dateSegmentNumber } from "../../lib/date-segment";
 import { cn } from "../../lib/utils";
 import { Button as UiButton } from "./button";
 import { Input } from "./input";
@@ -81,6 +84,12 @@ function fromDateValue(value: DateValue | null): Date | undefined {
   return undefined;
 }
 
+/** The full year for one typed as "26": the closest to today, as `yy` is read on CSV import. */
+function expandShortYear(year: number): number {
+  const latest = today(getLocalTimeZone()).year + 49;
+  return latest - ((latest - year) % 100);
+}
+
 interface DatePickerInputProps extends Omit<
   RacDatePickerProps<DateValue>,
   "value" | "onChange" | "children" | "className" | "granularity"
@@ -107,9 +116,11 @@ export function DatePickerInput({
   onInteractionEnd,
   "data-testid": testId,
   appearance = "field",
+  onBlur,
   ...props
 }: DatePickerInputProps) {
   const { t } = useTranslation();
+  const { locale } = useLocale();
   const scopeProps = usePortalScopeProps();
   const actualGranularity = React.useMemo(() => {
     if (enableTime) {
@@ -120,12 +131,32 @@ export function DatePickerInput({
 
   const racValue = React.useMemo(() => toDateValue(value, actualGranularity), [value, actualGranularity]);
 
+  const latestValueRef = React.useRef(racValue);
+  latestValueRef.current = racValue;
+
   const handleRacChange = React.useCallback(
     (newValue: DateValue | null) => {
+      // Updated here too: leaving the field first moves an impossible day, like
+      // 31 February, to a real one, and handleBlur needs that date.
+      latestValueRef.current = newValue;
       onChange(fromDateValue(newValue));
     },
     [onChange],
   );
+
+  // Waits for the field to lose focus: "20" may be the start of "2026".
+  const handleBlur = (event: React.FocusEvent<Element>) => {
+    const date = latestValueRef.current;
+    const field = event.currentTarget;
+    // A cleared segment keeps its old number in the date, so there is no year to read yet.
+    if (date && date.year < 100 && !field.querySelector("[data-placeholder]")) {
+      // "00" is reported as year 1.
+      const yearSegment = field.querySelector<HTMLElement>('[data-type="year"]');
+      const isZero = yearSegment !== null && dateSegmentNumber(yearSegment, locale) === 0;
+      handleRacChange(date.set({ year: expandShortYear(isZero ? 0 : date.year) }));
+    }
+    onBlur?.(event);
+  };
 
   // In a phone form's sheet the calendar opens as a screen of that sheet, full
   // size, like the form's other pickers; the date can still be typed.
@@ -142,6 +173,7 @@ export function DatePickerInput({
     <RacDatePicker
       value={racValue}
       onChange={handleRacChange}
+      onBlur={handleBlur}
       isDisabled={disabled}
       granularity={actualGranularity}
       aria-label={t("ui:datePicker.dateLabel", "Date")}
