@@ -1344,20 +1344,25 @@ impl crate::accounts::AccountServiceTrait for ScenarioAccounts {
     }
 }
 
-/// Gives the only asset the first type, and adds a copy of it, with its trades
-/// and quotes, for each other type.
-fn hold_one_asset_per_type(
+/// Makes the only asset the first listing (type and exchange), and adds a copy
+/// of it, with its trades and quotes, for each other listing.
+fn hold_one_asset_per_listing(
     facts: &mut ScenarioFacts,
-    instrument_types: &[crate::assets::InstrumentType],
+    listings: &[(crate::assets::InstrumentType, Option<&str>)],
 ) {
     let asset = facts.assets[0].clone();
     let (activities, quotes) = (facts.activities.clone(), facts.quotes.clone());
-    facts.assets[0].instrument_type = Some(instrument_types[0].clone());
-    for (n, instrument_type) in instrument_types.iter().enumerate().skip(1) {
+    let set_listing = |asset: &mut crate::assets::Asset, n: usize| {
+        let (instrument_type, mic) = &listings[n];
+        asset.instrument_type = Some(instrument_type.clone());
+        asset.instrument_exchange_mic = mic.map(str::to_string);
+    };
+    set_listing(&mut facts.assets[0], 0);
+    for n in 1..listings.len() {
         let copy_id = |id: &str| format!("{id}-{n}");
         let mut copy = asset.clone();
         copy.id = copy_id(&asset.id);
-        copy.instrument_type = Some(instrument_type.clone());
+        set_listing(&mut copy, n);
         facts.assets.push(copy);
         for activity in &activities {
             if activity.asset_id.as_deref() == Some(asset.id.as_str()) {
@@ -1378,30 +1383,37 @@ fn hold_one_asset_per_type(
     }
 }
 
-/// Crypto quotes are dated in UTC. In the evening of a time zone behind UTC,
-/// the newest one carries the next day, and the current total uses it.
+/// A quote carries the day of its exchange, or the UTC day without one. When
+/// that day starts before the user's next one, the current total uses its quote.
 #[tokio::test]
-async fn the_current_total_follows_crypto_quotes_of_the_utc_day() {
+async fn the_current_total_follows_quotes_of_the_market_day() {
     use crate::assets::{AssetService, InstrumentType};
     use crate::portfolio::valuation::CurrentAccountValuationService;
     use chrono::TimeZone;
 
-    use InstrumentType::{Crypto, Equity};
+    use InstrumentType::{Crypto, Equity, Metal};
 
+    let crypto = (Crypto, None);
+    let new_york = (Equity, Some("XNYS"));
     // Twenty units of each asset, quoted 130 on the last day and 125 before. The
     // user's day is the last day or the one before it, and the hours count from
     // its start in UTC.
     let cases = [
-        (vec![Crypto], 1, 23, dec!(2500)),
-        (vec![Crypto], 1, 25, dec!(2600)),
-        // A quote dated after the user's day is a future one for a stock.
-        (vec![Equity], 1, 25, dec!(2500)),
+        (vec![crypto.clone()], 1, 23, dec!(2500)),
+        (vec![crypto.clone()], 1, 25, dec!(2600)),
+        (vec![(Metal, None)], 1, 25, dec!(2600)),
+        // Priced by hand: a trade dates its quote in UTC.
+        (vec![(Equity, None)], 1, 25, dec!(2600)),
+        // Still the user's day in New York, already the next in Tokyo and Sydney.
+        (vec![new_york.clone()], 1, 25, dec!(2500)),
+        (vec![(Equity, Some("XTKS"))], 1, 25, dec!(2600)),
+        (vec![(Equity, Some("XASX"))], 1, 23, dec!(2600)),
         // Each asset keeps its own limit.
-        (vec![Crypto, Equity], 1, 25, dec!(5100)),
+        (vec![crypto.clone(), new_york], 1, 25, dec!(5100)),
         // Ahead of UTC, the user's day is the later one.
-        (vec![Crypto], 0, -1, dec!(2600)),
+        (vec![crypto], 0, -1, dec!(2600)),
     ];
-    for (instrument_types, days_before, hours, value) in cases {
+    for (listings, days_before, hours, value) in cases {
         let mut facts = scenario("NOM-TRADE-01").facts();
         facts.base_currency = "USD".to_string();
         facts.accounts[0].currency = "USD".to_string();
@@ -1409,7 +1421,19 @@ async fn the_current_total_follows_crypto_quotes_of_the_utc_day() {
         facts.quotes.sort_by_key(|quote| quote.timestamp);
         let last_quote_day = facts.quotes.last().unwrap().timestamp.date_naive();
         let today = last_quote_day - chrono::Duration::days(days_before);
-        hold_one_asset_per_type(&mut facts, &instrument_types);
+        if today < last_quote_day {
+            // Holdings keep the user's day: a trade of the next one doesn't count.
+            let mut buy = facts
+                .activities
+                .iter()
+                .find(|a| a.id.starts_with("buy"))
+                .unwrap()
+                .clone();
+            buy.id = "next-day-buy".to_string();
+            buy.activity_date = facts.quotes.last().unwrap().timestamp;
+            facts.activities.push(buy);
+        }
+        hold_one_asset_per_listing(&mut facts, &listings);
         let account = facts.accounts[0].clone();
         let ids = [account.id.clone()];
         let h = harness(facts).await;
@@ -1442,7 +1466,7 @@ async fn the_current_total_follows_crypto_quotes_of_the_utc_day() {
         .unwrap();
         assert_eq!(
             current.summary.investment_market_value_base, value,
-            "{instrument_types:?} at {now}, user's day {today}"
+            "{listings:?} at {now}, user's day {today}"
         );
     }
 }

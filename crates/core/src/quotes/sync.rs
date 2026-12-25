@@ -97,7 +97,9 @@ fn effective_market_today(
     time_utils::market_effective_date(now, exchange_mic, is_continuous_market(instrument_type))
 }
 
-fn market_fetch_end_date(
+/// The last day a sync fetches quotes for: today on the asset's exchange, or in
+/// UTC without one. Weekends count only for crypto.
+pub(crate) fn market_fetch_end_date(
     now: DateTime<Utc>,
     exchange_mic: Option<&str>,
     instrument_type: Option<&InstrumentType>,
