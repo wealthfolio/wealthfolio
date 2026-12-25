@@ -21,7 +21,7 @@ use wealthfolio_spending::cash_activities::{
 };
 use wealthfolio_spending::categorization_rules::{
     CategorizationRule, CategorizationRunSummary, ImportPresetResult, NewCategorizationRule,
-    RemovePresetResult, RulePresetSummary, RulePreview, UpdateCategorizationRule,
+    RemovePresetResult, RuleOffer, RulePresetSummary, RulePreview, UpdateCategorizationRule,
 };
 use wealthfolio_spending::events::{Event, EventType, NewEvent, NewEventType, UpdateEvent};
 use wealthfolio_spending::insight::{SpendingInsight, SpendingInsightRequest};
@@ -480,6 +480,28 @@ pub async fn rerun_categorization_rules_detailed(
         .rerun_detailed(&settings.account_ids, only_uncategorized)
         .await
         .map_err(|e| format!("Failed to re-run rules: {}", e))
+}
+
+/// The rule to offer after the user chose this transaction's category.
+#[tauri::command]
+pub async fn get_rule_offer(
+    activity_id: String,
+    state: ProfileAccess,
+) -> Result<Option<RuleOffer>, String> {
+    let context = state.context()?;
+    let settings = context
+        .spending_settings_service()
+        .get()
+        .await
+        .map_err(|e| format!("Failed to load spending settings: {}", e))?;
+    if !settings.enabled {
+        return Ok(None);
+    }
+    context
+        .categorization_rules_service()
+        .rule_offer(&settings.account_ids, &activity_id)
+        .await
+        .map_err(|e| format!("Failed to find a rule to offer: {}", e))
 }
 
 /// What a rule not yet saved would match among the spending transactions.

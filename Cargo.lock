@@ -7652,6 +7652,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-native-navigation"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+ "workspace-hack",
+]
+
+[[package]]
 name = "tauri-plugin-shell"
 version = "2.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8828,6 +8837,7 @@ dependencies = [
  "tauri-plugin-haptics",
  "tauri-plugin-log",
  "tauri-plugin-mobile-share",
+ "tauri-plugin-native-navigation",
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
@@ -9842,6 +9852,8 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "cipher 0.5.2",
+ "cookie",
+ "core-foundation-sys",
  "crc32fast",
  "crossbeam-utils",
  "crypto-common 0.2.2",

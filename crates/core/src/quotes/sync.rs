@@ -97,7 +97,9 @@ fn effective_market_today(
     time_utils::market_effective_date(now, exchange_mic, is_continuous_market(instrument_type))
 }
 
-fn market_fetch_end_date(
+/// The last day a sync fetches quotes for: today on the asset's exchange, or in
+/// UTC without one. Weekends count only for crypto.
+pub(crate) fn market_fetch_end_date(
     now: DateTime<Utc>,
     exchange_mic: Option<&str>,
     instrument_type: Option<&InstrumentType>,
@@ -1975,6 +1977,21 @@ where
 mod tests {
     use super::*;
     use crate::quotes::sync_state::MarketSyncMode;
+
+    #[test]
+    fn fetch_end_is_the_market_day_and_only_crypto_has_weekends() {
+        let day = |day| NaiveDate::from_ymd_opt(2025, 1, day).unwrap();
+        // 01:00 UTC on Saturday 18 and on Monday 20: the evening before in New York.
+        let end = |utc_day, mic, instrument_type| {
+            let now = day(utc_day).and_hms_opt(1, 0, 0).unwrap().and_utc();
+            market_fetch_end_date(now, mic, Some(&instrument_type))
+        };
+        assert_eq!(end(18, None, InstrumentType::Crypto), day(18));
+        assert_eq!(end(18, None, InstrumentType::Metal), day(17));
+        assert_eq!(end(18, Some("XTKS"), InstrumentType::Equity), day(17));
+        assert_eq!(end(20, Some("XTKS"), InstrumentType::Equity), day(20));
+        assert_eq!(end(20, Some("XNYS"), InstrumentType::Equity), day(17));
+    }
 
     #[test]
     fn initial_fx_history_is_retried_until_first_success() {

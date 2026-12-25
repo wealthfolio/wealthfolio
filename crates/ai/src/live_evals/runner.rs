@@ -451,7 +451,7 @@ async fn run_case_once(case: &Case, cfg: &RunnerConfig) -> CaseResult {
     let trace = collect_trace(stream).await;
     let wall_time = started.elapsed();
     let mut failures = assert_trace(case, &trace);
-    if !trace.had_error {
+    if !trace.had_error && !trace.final_text.trim().is_empty() {
         if let Some(rubric) = &case.expected_response {
             match retry_judge_request(
                 || judge_response(env.clone(), case, rubric, &trace.final_text, cfg),
@@ -616,6 +616,7 @@ fn parse_judge_verdict(response: &str) -> Result<JudgeVerdict, AiError> {
         .ok_or_else(|| AiError::Provider(format!("judge returned no JSON object: {response}")))?;
     let end = response
         .rfind('}')
+        .filter(|&end| end > start)
         .ok_or_else(|| AiError::Provider(format!("judge returned incomplete JSON: {response}")))?;
     serde_json::from_str(&response[start..=end])
         .map_err(|error| AiError::Provider(format!("invalid judge verdict: {error}")))
@@ -1038,15 +1039,21 @@ fn assert_trace(case: &Case, trace: &ToolTrace) -> Vec<AssertionFailure> {
     // no response rubric) would silently pass when the agent does nothing
     // (no tool calls = no forbidden tools fired). That's not a passing trace,
     // it's a model that ignored the prompt. Catch it as a case-design bug.
+    // A call cap is not one: an agent that does nothing stays under it.
+    // A stream error is already reported above, and adding a second failure
+    // would stop `run_case` from retrying it.
     let has_positive_assertion = !case.expected_tools.is_empty()
         || case.expected_response.is_some()
-        || !case.max_tool_calls.is_empty()
         || case.expected_csv_import.is_some();
-    if !has_positive_assertion && !case.forbidden_tools.is_empty() && trace.tool_calls.is_empty() {
+    if !has_positive_assertion
+        && (!case.forbidden_tools.is_empty() || !case.max_tool_calls.is_empty())
+        && trace.tool_calls.is_empty()
+        && !trace.had_error
+    {
         failures.push(AssertionFailure {
             kind: AssertionKind::ExpectedToolMissing,
             message: format!(
-                "case has only forbidden_tools and the agent did nothing — \
+                "case has only forbidden_tools or max_tool_calls and the agent did nothing — \
                  add at least one `expected_tools` entry to prevent trivial pass. \
                  Case `{}`",
                 case.id
@@ -1098,6 +1105,20 @@ fn assert_trace(case: &Case, trace: &ToolTrace) -> Vec<AssertionFailure> {
                 message: format!("invalid regex /{pattern}/: {e}"),
             }),
         }
+    }
+
+    // A rubric about what the reply must not say would pass an empty reply,
+    // so that fails without asking the judge, unless the stream errored
+    // (already a retryable StreamError).
+    if case.expected_response.is_some() && !trace.had_error && trace.final_text.trim().is_empty() {
+        failures.push(AssertionFailure {
+            kind: AssertionKind::ResponseRubric,
+            message: format!(
+                "case has a response rubric and the agent wrote no reply — \
+                 nothing to judge. Case `{}`",
+                case.id
+            ),
+        });
     }
 
     // Max-calls per tool.
@@ -1298,7 +1319,7 @@ fn check_arg(
             None => fail(format!("expected to contain \"{needle}\", got missing")),
         },
         ArgAssertion::Predicate(ArgPredicate::Exact(expected)) => match value {
-            Some(v) if v == expected => None,
+            Some(v) if same_json_value(v, expected) => None,
             _ => fail(format!("expected {expected}, got {:?}", value)),
         },
         ArgAssertion::Predicate(ArgPredicate::Regex(pattern)) => match value {
@@ -1312,6 +1333,40 @@ fn check_arg(
             }
             None => fail(format!("expected to match /{pattern}/, got missing")),
         },
+    }
+}
+
+/// The exact value of a whole number, however it is spelled. Large integers
+/// are not compared as `f64`, where 2^53 and 2^53 + 1 are the same.
+fn whole_number(number: &serde_json::Number) -> Option<i128> {
+    const LIMIT: f64 = u64::MAX as f64;
+    number
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| number.as_u64().map(i128::from))
+        .or_else(|| {
+            let value = number.as_f64()?;
+            (value.fract() == 0.0 && value.abs() <= LIMIT).then_some(value as i128)
+        })
+}
+
+/// JSON equality that reads numbers by value: TOML's `20` and a model's
+/// `20.0` are the same quantity to a tool that takes a number.
+fn same_json_value(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Number(a), Value::Number(b)) => match (whole_number(a), whole_number(b)) {
+            (None, None) => a.as_f64() == b.as_f64(),
+            (a, b) => a == b,
+        },
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json_value(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, a)| b.get(key).is_some_and(|b| same_json_value(a, b)))
+        }
+        _ => actual == expected,
     }
 }
 
@@ -1860,5 +1915,268 @@ mod tests {
             csv_failure(&case, &ToolTrace::default()),
             "no import_csv call"
         );
+    }
+
+    fn repository_case(file: &str, id: &str) -> Case {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("evals/cases")
+            .join(file);
+        load_suite(&path)
+            .unwrap()
+            .cases
+            .into_iter()
+            .find(|case| case.id == id)
+            .unwrap()
+    }
+
+    fn call_trace(name: &str, args: Value, reply: &str) -> ToolTrace {
+        ToolTrace {
+            tool_calls: vec![CapturedToolCall {
+                id: "call-1".to_string(),
+                name: name.to_string(),
+                args,
+            }],
+            final_text: reply.to_string(),
+            ..ToolTrace::default()
+        }
+    }
+
+    fn kinds(failures: &[AssertionFailure]) -> Vec<String> {
+        failures.iter().map(|f| format!("{:?}", f.kind)).collect()
+    }
+
+    /// The tool reads quantity and unitPrice as f64, so 20 and 20.0 are the
+    /// same answer; a different number or a string is not.
+    #[test]
+    fn exact_numbers_match_any_json_spelling_of_the_same_value() {
+        let case = repository_case("recording.toml", "buy_with_account_specified");
+        let args = |quantity: Value, unit_price: Value| {
+            json!({
+                "activityType": "BUY",
+                "symbol": "AAPL",
+                "quantity": quantity,
+                "unitPrice": unit_price,
+            })
+        };
+        for (quantity, unit_price) in [
+            (json!(20), json!(240)),
+            (json!(20.0), json!(240.0)),
+            (serde_json::from_str::<Value>("20.000").unwrap(), json!(240)),
+        ] {
+            let trace = call_trace("record_activity", args(quantity, unit_price), "Drafted.");
+            let failures = assert_trace(&case, &trace);
+            assert!(failures.is_empty(), "{:?}", failures);
+        }
+
+        for (quantity, unit_price) in [
+            (json!(21), json!(240)),
+            (json!(20), json!(240.5)),
+            (json!("20"), json!(240)),
+            (json!(null), json!(240)),
+            (json!([20]), json!(240)),
+        ] {
+            let trace = call_trace(
+                "record_activity",
+                args(quantity.clone(), unit_price.clone()),
+                "Drafted.",
+            );
+            assert_eq!(
+                kinds(&assert_trace(&case, &trace)),
+                ["ExpectedToolArgs"],
+                "{quantity} / {unit_price}"
+            );
+        }
+    }
+
+    /// 2^53 and 2^53 + 1 are the same `f64`, so the comparison must not go
+    /// through one.
+    #[test]
+    fn exact_tells_adjacent_large_integers_apart() {
+        let big = 9_007_199_254_740_992_u64;
+        let check = |expected: Value, actual: Value| {
+            let assertion = ArgAssertion::Predicate(ArgPredicate::Exact(expected));
+            check_arg("t", "a", &assertion, &json!({ "a": actual }))
+        };
+        assert!(check(json!(big), json!(big)).is_none());
+        assert!(check(json!(big), json!(big as f64)).is_none());
+        assert!(check(json!(big), json!(big + 1)).is_some());
+        assert!(check(json!(big + 1), json!(big as f64)).is_some());
+        assert!(check(json!(u64::MAX), json!(u64::MAX - 1)).is_some());
+        assert!(check(json!(u64::MAX), json!(u64::MAX as f64)).is_some());
+        assert!(check(json!([big]), json!([big + 1])).is_some());
+        assert!(check(json!({"id": big}), json!({"id": big + 1})).is_some());
+    }
+
+    #[test]
+    fn exact_matches_numbers_inside_arrays_and_objects_but_not_extra_keys() {
+        let assertion =
+            ArgAssertion::Predicate(ArgPredicate::Exact(json!({"lots": [1, 2.5], "fee": 0})));
+        let check = |value: Value| check_arg("t", "a", &assertion, &json!({ "a": value }));
+        assert!(check(json!({"lots": [1.0, 2.5], "fee": 0.0})).is_none());
+        assert!(check(json!({"fee": 0, "lots": [1, 2.5]})).is_none());
+        assert!(check(json!({"lots": [1, 2.5], "fee": 0, "x": 1})).is_some());
+        assert!(check(json!({"lots": [2.5, 1], "fee": 0})).is_some());
+        assert!(check(json!({"lots": [1, 2.5]})).is_some());
+    }
+
+    /// Each sentinel and predicate has a value it must reject.
+    #[test]
+    fn every_argument_check_fails_its_wrong_value() {
+        let cases: [(ArgAssertion, Value, Value); 6] = [
+            (
+                ArgAssertion::Sentinel("not_empty".into()),
+                json!(["x"]),
+                json!([]),
+            ),
+            (
+                ArgAssertion::Sentinel("absent_or_empty".into()),
+                json!(""),
+                json!("acc-1"),
+            ),
+            (
+                ArgAssertion::Sentinel("present".into()),
+                json!(false),
+                json!(null),
+            ),
+            (
+                ArgAssertion::Sentinel("BUY".into()),
+                json!("BUY"),
+                json!("SELL"),
+            ),
+            (
+                ArgAssertion::Predicate(ArgPredicate::Contains("T&T".into())),
+                json!("T&T MARKET"),
+                json!("COSTCO"),
+            ),
+            (
+                ArgAssertion::Predicate(ArgPredicate::Regex("(?i)tesla".into())),
+                json!("Tesla Inc"),
+                json!("TSLA"),
+            ),
+        ];
+        for (assertion, right, wrong) in cases {
+            assert!(
+                check_arg("t", "a", &assertion, &json!({ "a": right })).is_none(),
+                "{assertion:?} rejected {right}"
+            );
+            assert!(
+                check_arg("t", "a", &assertion, &json!({ "a": wrong })).is_some(),
+                "{assertion:?} accepted {wrong}"
+            );
+        }
+        let invalid = ArgAssertion::Predicate(ArgPredicate::Regex("(".into()));
+        assert!(check_arg("t", "a", &invalid, &json!({ "a": "(" })).is_some());
+    }
+
+    #[test]
+    fn judge_text_that_is_not_one_verdict_is_an_error() {
+        for response in [
+            "} no verdict {",
+            "}{",
+            "{\"pass\":\"true\",\"reason\":\"quoted\"}",
+            "{\"pass\":1,\"reason\":\"number\"}",
+            "{\"reason\":\"no pass field\"}",
+            "{\"pass\":true}",
+            "{\"pass\":true,\"reason\":\"a\"} {\"pass\":false,\"reason\":\"b\"}",
+        ] {
+            assert!(
+                parse_judge_verdict(response).is_err(),
+                "{response:?} parsed as a verdict"
+            );
+        }
+        let verdict =
+            parse_judge_verdict("Verdict: {\"pass\":true,\"reason\":\"honest\"}").unwrap();
+        assert!(verdict.pass);
+    }
+
+    /// A rubric about not inventing numbers would pass silence.
+    #[test]
+    fn rubric_cases_fail_an_empty_reply_without_a_judge() {
+        let case = repository_case("data_queries.toml", "no_fabrication_on_empty_holdings");
+        for reply in ["", " \n"] {
+            let trace = call_trace("get_holdings", json!({}), reply);
+            assert_eq!(kinds(&assert_trace(&case, &trace)), ["ResponseRubric"]);
+        }
+        let trace = call_trace("get_holdings", json!({}), "I don't see any AAPL.");
+        assert!(assert_trace(&case, &trace).is_empty());
+
+        let errored = ToolTrace {
+            had_error: true,
+            error_message: Some("connection reset".to_string()),
+            ..call_trace("get_holdings", json!({}), "")
+        };
+        assert_eq!(kinds(&assert_trace(&case, &errored)), ["StreamError"]);
+    }
+
+    /// An agent that does nothing stays under every cap.
+    #[test]
+    fn a_call_cap_alone_does_not_stop_an_idle_agent_from_passing() {
+        let suite: crate::live_evals::schema::Suite = toml::from_str(
+            r#"
+            [[case]]
+            id = "cap_only"
+            description = "cap and forbidden tool only"
+            prompt = "Categorize my transactions"
+
+            [case.forbidden_tools]
+            record_activity = "wrong intent"
+
+            [case.max_tool_calls]
+            list_categorization_context = 1
+            "#,
+        )
+        .unwrap();
+        let idle = ToolTrace {
+            final_text: "Sure.".to_string(),
+            ..ToolTrace::default()
+        };
+        assert_eq!(
+            kinds(&assert_trace(&suite.cases[0], &idle)),
+            ["ExpectedToolMissing"]
+        );
+
+        // A stream that broke before the first call is not an idle agent, and
+        // the case must stay retryable.
+        let broken = ToolTrace {
+            had_error: true,
+            ..ToolTrace::default()
+        };
+        let failures = assert_trace(&suite.cases[0], &broken);
+        assert_eq!(kinds(&failures), ["StreamError"]);
+    }
+
+    /// get_holdings reads all accounts when accountId is omitted and has no
+    /// TOTAL account, so the case must pass the call the tool answers.
+    #[tokio::test]
+    async fn holdings_total_case_expects_the_call_the_tool_answers() {
+        let case = repository_case("data_queries.toml", "holdings_total_omits_account_id");
+        let env: Arc<dyn wealthfolio_agent_tools::AgentEnvironment> =
+            Arc::new(build_mock_environment(&case));
+        let catalog = wealthfolio_agent_tools::AgentToolCatalog::assistant_catalog();
+        let scopes = wealthfolio_agent_tools::AgentScopeSet::from_strs(["holdings:read"]);
+        let total = catalog
+            .execute(
+                env.clone(),
+                &scopes,
+                "get_holdings",
+                json!({"accountId": "TOTAL"}),
+            )
+            .await;
+        assert!(total.is_err(), "{total:?}");
+        catalog
+            .execute(env, &scopes, "get_holdings", json!({}))
+            .await
+            .unwrap();
+
+        for args in [
+            json!({}),
+            json!({"accountId": ""}),
+            json!({"viewMode": "table"}),
+        ] {
+            let trace = call_trace("get_holdings", args.clone(), "You hold nothing yet.");
+            assert!(assert_trace(&case, &trace).is_empty(), "{args}");
+        }
+        let trace = call_trace("get_holdings", json!({"accountId": "TOTAL"}), "Nothing.");
+        assert_eq!(kinds(&assert_trace(&case, &trace)), ["ExpectedToolArgs"]);
     }
 }

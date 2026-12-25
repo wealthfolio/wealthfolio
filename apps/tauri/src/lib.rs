@@ -152,10 +152,11 @@ mod mobile {
             let _ = handle.plugin(tauri_plugin_web_auth::init());
         }
 
-        // iOS-only native share sheet.
+        // iOS-only native share sheet, tab bar and list sheets.
         #[cfg(target_os = "ios")]
         {
             let _ = handle.plugin(tauri_plugin_mobile_share::init());
+            let _ = handle.plugin(tauri_plugin_native_navigation::init());
         }
     }
 
@@ -390,6 +391,7 @@ pub fn run() {
             commands::spending::delete_categorization_rule,
             commands::spending::rerun_categorization_rules,
             commands::spending::rerun_categorization_rules_detailed,
+            commands::spending::get_rule_offer,
             commands::spending::preview_categorization_rule,
             commands::spending::preview_categorization_rule_counts,
             commands::spending::list_rule_presets,

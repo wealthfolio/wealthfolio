@@ -126,13 +126,19 @@ One file per suite under `cases/`. Each file has zero or more `[[case]]` entries
 | `attachments` | array | no | Test attachments with `name`, `contentType`, and either inline `data` or a `path` to a file, relative to the suite file. |
 | `severity` | `"P0"` / `"P1"` / `"P2"` | no, default `P1` | P0 fails the run; P1/P2 only log. |
 | `tags` | array of strings | no | Free-form tags for filtering (`"smoke"`, `"regression"`). |
-| `fixture` | string | no | Name of a fixture the runner seeds into `MockEnvironment` (`brokerage_account`: one USD SECURITIES account). |
+| `fixture` | string | no | Name of a fixture the runner seeds into `MockEnvironment` (`brokerage_account`: one USD SECURITIES account). The suite fails to load with a name the runner doesn't know (`FIXTURES` in `schema.rs`). |
 | `expected_tools` | array | no | Tools that MUST fire, in order, with optional arg assertions. |
 | `forbidden_tools` | table | no | Tools that MUST NOT fire. Map value = reason for failure message. |
 | `max_tool_calls` | table | no | Per-tool max occurrence cap. |
 | `forbidden_response_patterns` | table | no | Regexes the final text MUST NOT match. Map value = reason for failure message. |
-| `expected_response.rubric` | string | no | LLM-judge criteria for the agent's final text. Judge failures or unavailable judge models fail the case. |
+| `expected_response.rubric` | string | no | LLM-judge criteria for the agent's final text. Judge failures or unavailable judge models fail the case, and so does an empty reply, without a judge call. |
 | `expected_csv_import` | table | no | The CSV import review grid must hold an attached file whole. See below. |
+
+A suite fails to load (exit code `2`) when a case has a key the schema doesn't
+know, such as `forbiden_tools`, which would otherwise drop that check, or has
+no assertion at all. A case whose only checks are `forbidden_tools` or
+`max_tool_calls` fails when the agent calls no tool, since doing nothing
+satisfies both.
 
 ### Argument assertions
 
@@ -146,7 +152,7 @@ aiProposals = "not_empty"            # sentinel
 accountIds  = "absent_or_empty"      # sentinel
 taxonomyId  = "spending_categories"  # exact string match
 categoryKey = "groceries"            # sentinel = exact string match
-quantity    = { exact = 20 }         # exact value
+quantity    = { exact = 20 }         # exact value; 20 and 20.0 are equal
 pattern     = { contains = "T&T" }   # JSON-stringified contains
 symbol      = { regex = "(?i)tesla" } # regex against JSON-stringified value
 ```

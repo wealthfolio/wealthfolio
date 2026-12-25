@@ -133,7 +133,7 @@ export function inferExpenseReversalBoundary(
 export function reconcileExpenseReversalBoundary(
   currentDraft: DraftActivity,
   updates: Partial<DraftActivity>,
-  accountTypeById: ReadonlyMap<string, AccountType>,
+  accountTypeById: ReadonlyMap<string, string>,
 ): Partial<DraftActivity> {
   const changesBoundaryInputs = ["accountId", "activityType", "subtype"].some(
     (field) => field in updates,

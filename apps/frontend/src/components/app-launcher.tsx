@@ -13,7 +13,7 @@ import {
 import { useEveryAccountHoldings } from "@/hooks/use-holdings";
 import { useNameComparator } from "@/hooks/use-name-comparator";
 import { usePersistentState } from "@/hooks/use-persistent-state";
-import { useIsMobileViewport } from "@/hooks/use-platform";
+import { useIsMobileViewport, usePlatform } from "@/hooks/use-platform";
 import { HoldingType, PORTFOLIO_SCOPE_ID } from "@/lib/constants";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { Account } from "@/lib/types";
@@ -39,8 +39,9 @@ import {
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
+import { AppLauncherNativeSheet } from "./app-launcher-native-sheet";
 
-interface RecentItem {
+export interface RecentItem {
   type: "action" | "holding" | "account";
   id: string; // For actions: href, for holdings: symbol, for accounts: accountId
   label: string;
@@ -51,17 +52,17 @@ interface RecentItem {
 const MAX_RECENT_ITEMS = 2;
 const RECENT_ITEMS_KEY = "app-launcher-recent-items";
 
-interface LauncherHoldingItem {
+export interface LauncherHoldingItem {
   id: string;
   symbol: string;
   name?: string | null;
 }
-interface LauncherAccountItem {
+export interface LauncherAccountItem {
   id: string;
   name: string;
   accountType: Account["accountType"];
 }
-interface LauncherActionItem {
+export interface LauncherActionItem {
   title: string;
   href: string;
   icon?: ReactNode;
@@ -72,7 +73,12 @@ interface LauncherActionItem {
   searchOnly?: boolean;
 }
 
-export function AppLauncher() {
+interface AppLauncherProps {
+  /** The app has its phone layout, which a landscape phone does and a narrow iPad doesn't. */
+  isPhoneLayout?: boolean;
+}
+
+export function AppLauncher({ isPhoneLayout = false }: AppLauncherProps) {
   const { t } = useTranslation();
   const compareNames = useNameComparator();
   const navigate = useNavigate();
@@ -95,6 +101,10 @@ export function AppLauncher() {
     toggleFocusMode,
   } = useNavigationMode();
   const isMobileViewport = useIsMobileViewport();
+  // The iOS app shows a system sheet, and the web one if it can't be presented.
+  const { isTauri, isIOS } = usePlatform();
+  const [nativeSheetUnavailable, setNativeSheetUnavailable] = useState(false);
+  const usesNativeSheet = isTauri && isIOS && isPhoneLayout && !nativeSheetUnavailable;
   const iconClassName = isMobileViewport
     ? "text-muted-foreground me-3 h-5 w-5"
     : "text-muted-foreground me-2 h-4 w-4";
@@ -146,7 +156,13 @@ export function AppLauncher() {
       // Prevent browser's default Cmd/Ctrl+K and Cmd/Ctrl+P behavior
       event.preventDefault();
       event.stopPropagation();
-      setOpen((prev) => !prev);
+      if (nativeSheetUnavailable) {
+        // The native sheet is tried again. Its search field always starts empty.
+        setNativeSheetUnavailable(false);
+        setSearch("");
+      }
+      // Over the native sheet there are no shortcuts: this is a second tap on Search.
+      setOpen((prev) => usesNativeSheet || !prev);
     };
 
     // Use capture phase to intercept before other handlers
@@ -154,7 +170,7 @@ export function AppLauncher() {
     return () => {
       document.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, []);
+  }, [nativeSheetUnavailable, usesNativeSheet]);
 
   useEffect(() => {
     setOpen(false);
@@ -839,6 +855,30 @@ export function AppLauncher() {
       </CommandList>
     </>
   );
+
+  if (usesNativeSheet) {
+    return open ? (
+      <AppLauncherNativeSheet
+        recent={filteredRecent}
+        actions={filteredActions}
+        holdings={filteredHoldings}
+        accounts={filteredAccounts}
+        isHoldingsLoading={isHoldingsLoading}
+        isAccountsLoading={isAccountsLoading}
+        getRecentLabel={recentLabel}
+        onSearchChange={setSearch}
+        onSelectRecent={handleSelectRecent}
+        onSelectAction={handleSelectAction}
+        onSelectHolding={handleSelectHolding}
+        onSelectAccount={handleSelectAccount}
+        onClose={() => {
+          setSearch("");
+          setOpen(false);
+        }}
+        onUnavailable={() => setNativeSheetUnavailable(true)}
+      />
+    ) : null;
+  }
 
   if (isMobileViewport) {
     return (

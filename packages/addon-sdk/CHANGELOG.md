@@ -19,6 +19,13 @@ and this project adheres to
   `sharpeRatio` and `sortinoRatio`. Recomputing Sharpe for a security source
   requires an available `riskFreeRate` and a nonzero `sharpeVolatility`.
 
+### Changed
+
+- Saving an activity or a holdings snapshot no longer changes how a stored asset
+  is priced. `quoteMode` on an activity's `asset`, and `dataSource: 'MANUAL'` on
+  a snapshot holding, apply only to an asset the save creates. To change a
+  stored asset, call `assets.updateQuoteMode()`.
+
 ## [3.14.1] - 2026-12-22
 
 ### Added

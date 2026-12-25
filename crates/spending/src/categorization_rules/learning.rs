@@ -3,12 +3,18 @@
 
 use std::collections::HashMap;
 
+use crate::activity_assignments::ActivityTaxonomyAssignment;
 use crate::cash_activities::CashActivity;
 use crate::payees::ActivityPayees;
 
 /// At least this many choices must agree, and be at least three in four of
 /// them, so a payee used for several things is left for the user to choose.
 const MIN_AGREEING: usize = 2;
+
+/// Whether these choices are at least three in four of all of them.
+fn most_agree(agreeing: usize, total: usize) -> bool {
+    agreeing * 4 >= total * 3
+}
 
 /// The categories chosen by hand for each payee. The choices for spending,
 /// income and saving are counted apart.
@@ -18,25 +24,17 @@ pub(super) struct CategoryVotes<'a> {
 }
 
 impl<'a> CategoryVotes<'a> {
-    /// Single, bulk and confirmed assistant choices vote. What a rule, an
-    /// import, the assistant or an earlier run set does not, so a result never
-    /// supports itself, and neither does a split row, which has no one
-    /// category. Rows of merged payees vote for the payee shown.
+    /// Rows of merged payees vote for the payee shown.
     pub fn new(
         activities: impl IntoIterator<Item = &'a CashActivity>,
         payees: &'a ActivityPayees,
     ) -> Self {
         let mut by_payee: HashMap<_, HashMap<_, usize>> = HashMap::new();
-        for row in activities.into_iter().filter(|row| row.splits.is_empty()) {
+        for row in activities {
             let Some(payee) = payees.payee(&row.activity.id) else {
                 continue;
             };
-            // A category left from before the row changed direction is not
-            // shown, so it does not vote.
-            let shown = row.assignments.iter().filter(|assignment| {
-                Some(assignment.taxonomy_id.as_str()) == row.cash_flow_bucket.taxonomy_id()
-            });
-            for chosen in shown.filter(|a| a.source.eq_ignore_ascii_case("manual")) {
+            for chosen in chosen_by_hand(row) {
                 *by_payee
                     .entry((payee.id.as_str(), chosen.taxonomy_id.as_str()))
                     .or_default()
@@ -53,9 +51,47 @@ impl<'a> CategoryVotes<'a> {
         // Three in four is never a tie.
         votes
             .iter()
-            .find(|(_, count)| **count >= MIN_AGREEING && **count * 4 >= total * 3)
+            .find(|(_, count)| **count >= MIN_AGREEING && most_agree(**count, total))
             .map(|(category_id, _)| *category_id)
     }
+}
+
+/// The categories chosen by hand that a row shows. Single, bulk and confirmed
+/// assistant choices count. What a rule, an import, the assistant or an earlier
+/// run set does not, so a result never supports itself, and neither does a
+/// split row, which has no one category. A category left from before the row
+/// changed direction is not shown.
+fn chosen_by_hand(row: &CashActivity) -> impl Iterator<Item = &ActivityTaxonomyAssignment> {
+    let shown = row.cash_flow_bucket.taxonomy_id();
+    row.assignments.iter().filter(move |assignment| {
+        row.splits.is_empty()
+            && Some(assignment.taxonomy_id.as_str()) == shown
+            && assignment.source.eq_ignore_ascii_case("manual")
+    })
+}
+
+/// Whether the user mostly chooses this category for the merchant when not
+/// keeping the one its rule gives. One choice is enough.
+pub(super) fn mostly_chosen(
+    rows: &[CashActivity],
+    of_merchant: impl Fn(&CashActivity) -> bool,
+    taxonomy_id: &str,
+    category_id: &str,
+    rule_category_id: Option<&str>,
+) -> bool {
+    let (mut agreeing, mut total) = (0, 0);
+    for row in rows {
+        let choice = chosen_by_hand(row).find(|chosen| {
+            chosen.taxonomy_id == taxonomy_id
+                && Some(chosen.category_id.as_str()) != rule_category_id
+        });
+        let Some(choice) = choice.filter(|_| of_merchant(row)) else {
+            continue;
+        };
+        total += 1;
+        agreeing += usize::from(choice.category_id == category_id);
+    }
+    agreeing > 0 && most_agree(agreeing, total)
 }
 
 #[cfg(test)]

@@ -296,6 +296,7 @@ export interface AssetResolutionInput {
   exchangeMic?: string;
   kind?: string;
   name?: string;
+  /** Pricing of an asset the save creates. A stored asset keeps its own. */
   quoteMode?: QuoteMode;
   quoteCcy?: string;
   instrumentType?: string;

@@ -11,9 +11,9 @@ vi.mock("@/hooks/use-haptic-feedback", () => ({
   useHapticFeedback: () => ({ triggerHaptic: vi.fn() }),
 }));
 
-function touch(y: number, target: HTMLElement, currentTarget: HTMLElement) {
+function touch(y: number, target: HTMLElement, currentTarget: HTMLElement, x = 100) {
   return {
-    touches: [{ clientX: 100, clientY: y }],
+    touches: [{ clientX: x, clientY: y }],
     target,
     currentTarget,
     preventDefault: () => undefined,
@@ -60,6 +60,49 @@ it("refreshes when a pull past the activation point ends", () => {
 
   expect(onRefresh).toHaveBeenCalledOnce();
   expect(content.style.transform).toBe("translateY(0px)");
+});
+
+it.each([
+  [
+    "a diagonal swipe",
+    [
+      { x: 180, y: 200 },
+      { x: 300, y: 350 },
+    ],
+    0,
+  ],
+  [
+    "a pull that turns sideways",
+    [
+      { x: 100, y: 350 },
+      { x: 250, y: 350 },
+    ],
+    0,
+  ],
+  [
+    "a pull that starts slanted",
+    [
+      { x: 109, y: 110 },
+      { x: 150, y: 350 },
+    ],
+    1,
+  ],
+])("tells a pull from a swipe: %s", (_name, moves, refreshes) => {
+  const onRefresh = vi.fn(async () => undefined);
+  const container = document.createElement("div");
+  const content = document.createElement("div");
+  content.setAttribute("data-ptr-content", "");
+  container.appendChild(content);
+  document.body.appendChild(container);
+  const { result } = renderHook(() => usePullToRefresh({ onRefresh }));
+
+  act(() => result.current[1].onTouchStart(touch(100, content, container)));
+  for (const { x, y } of moves)
+    act(() => result.current[1].onTouchMove(touch(y, content, container, x)));
+  expect(content.style.transform).toBe(`translateY(${refreshes ? 80 : 0}px)`);
+  act(() => result.current[1].onTouchEnd(touch(350, content, container)));
+
+  expect(onRefresh).toHaveBeenCalledTimes(refreshes);
 });
 
 it("ignores a drag in a sheet, whose touches React also sends to the page", () => {

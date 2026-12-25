@@ -101,6 +101,7 @@ export interface ChatReviewGridProps {
   onBulkSkip: (rowIndexes: number[]) => void;
   onBulkUnskip: (rowIndexes: number[]) => void;
   onBulkForceImport: (rowIndexes: number[]) => void;
+  onBulkSetAccount: (rowIndexes: number[], accountId: string) => void;
   importProfile?: ActivityImportProfile;
 }
 
@@ -113,6 +114,7 @@ export const ChatReviewGrid = memo(function ChatReviewGrid({
   onBulkSkip,
   onBulkUnskip,
   onBulkForceImport,
+  onBulkSetAccount,
   importProfile,
 }: ChatReviewGridProps) {
   const [selectedRows, setSelectedRows] = useState<number[]>([]);
@@ -146,6 +148,14 @@ export const ChatReviewGrid = memo(function ChatReviewGrid({
     [onBulkForceImport],
   );
 
+  const handleBulkSetAccount = useCallback(
+    (rowIndexes: number[], accountId: string) => {
+      onBulkSetAccount(rowIndexes, accountId);
+      setSelectedRows([]);
+    },
+    [onBulkSetAccount],
+  );
+
   return (
     <div className="space-y-2">
       <FilterPills filter={filter} onFilterChange={onFilterChange} stats={stats} />
@@ -165,6 +175,7 @@ export const ChatReviewGrid = memo(function ChatReviewGrid({
             onBulkSkip={handleBulkSkip}
             onBulkUnskip={handleBulkUnskip}
             onBulkForceImport={handleBulkForceImport}
+            onBulkSetAccount={handleBulkSetAccount}
             importProfile={importProfile}
           />
         </div>
@@ -178,6 +189,7 @@ export const ChatReviewGrid = memo(function ChatReviewGrid({
             onBulkSkip={handleBulkSkip}
             onBulkUnskip={handleBulkUnskip}
             onBulkForceImport={handleBulkForceImport}
+            onBulkSetAccount={handleBulkSetAccount}
             importProfile={importProfile}
             gridHeight={400}
           />
