@@ -858,6 +858,14 @@ pub fn project_retirement(
     project_retirement_with_mode(plan, current_portfolio, RetirementTimingMode::Fire, as_of)
 }
 
+/// The required amount comes out of a search and lands a hair above the exact
+/// figure, so a balance within half a cent of it has reached it.
+const CAPITAL_TOLERANCE: f64 = 0.005;
+
+pub(crate) fn capital_covers(portfolio: f64, required: f64) -> bool {
+    portfolio + CAPITAL_TOLERANCE >= required
+}
+
 pub(crate) fn retirement_start_decision(
     mode: RetirementTimingMode,
     age: u32,
@@ -868,14 +876,14 @@ pub(crate) fn retirement_start_decision(
     match mode {
         RetirementTimingMode::Fire
             if age >= target_age
-                && required_capital.is_some_and(|required| portfolio >= required) =>
+                && required_capital.is_some_and(|required| capital_covers(portfolio, required)) =>
         {
             Some(RetirementStartReason::Funded)
         }
         RetirementTimingMode::Fire => None,
         RetirementTimingMode::Traditional
             if age >= target_age
-                && required_capital.is_some_and(|required| portfolio >= required) =>
+                && required_capital.is_some_and(|required| capital_covers(portfolio, required)) =>
         {
             Some(RetirementStartReason::Funded)
         }
@@ -961,7 +969,9 @@ pub(crate) fn project_retirement_with_mode_cached(
 
         if !in_fire {
             let required = required_capital_for(plan, age, required_capital_cache);
-            if fire_age.is_none() && required.is_some_and(|target| portfolio >= target) {
+            if fire_age.is_none()
+                && required.is_some_and(|target| capital_covers(portfolio, target))
+            {
                 fire_age = Some(age);
                 fire_year = Some(year);
                 portfolio_at_fire = portfolio;
@@ -1081,7 +1091,8 @@ pub(crate) fn project_retirement_with_mode_cached(
                 annual_taxes: Some(outcome.tax_amount),
                 gross_withdrawal: Some(outcome.gross_withdrawal),
                 planned_expenses: Some(total_expenses),
-                funded_expenses: Some(outcome.spending_funded + income),
+                // Income above the budget pays for nothing in the plan.
+                funded_expenses: Some((outcome.spending_funded + income).min(total_expenses)),
                 annual_shortfall: Some(shortfall),
             });
 

@@ -81,7 +81,7 @@ pub fn run_monte_carlo_with_mode_and_seed(
     let default_post_payout_return = plan_retirement_return(plan);
 
     // paths[sim] = (year_values, survived, fi_age)
-    let sim_results: Vec<(Vec<f64>, bool, Option<u32>)> = (0..n_sims)
+    let sim_results: Vec<(Vec<f64>, f64, bool, Option<u32>)> = (0..n_sims)
         .into_par_iter()
         .map(|sim_idx| {
             let sim_seed = splitmix64(base_seed ^ sim_idx as u64);
@@ -89,7 +89,7 @@ pub fn run_monte_carlo_with_mode_and_seed(
             let mut buckets = initial_withdrawal_buckets(&tax_clone, current_portfolio);
             let mut in_fire = false;
             let mut sim_fi_age: Option<u32> = None;
-            let mut essential_funded_every_year = true;
+            let mut spending_funded_every_year = true;
             let mut path = Vec::with_capacity(horizon_years as usize + 1);
             let mut cumulative_inflation = 1.0_f64;
             let mut sim_resolved_payouts: Option<&HashMap<String, f64>> = None;
@@ -103,7 +103,9 @@ pub fn run_monte_carlo_with_mode_and_seed(
 
                 if !in_fire {
                     let required = per_age_capitals[i as usize];
-                    if sim_fi_age.is_none() && required.is_some_and(|target| portfolio >= target) {
+                    if sim_fi_age.is_none()
+                        && required.is_some_and(|target| capital_covers(portfolio, target))
+                    {
                         sim_fi_age = Some(age);
                     }
                     if retirement_start_decision(mode, age, target_fire_age, portfolio, required)
@@ -148,7 +150,7 @@ pub fn run_monte_carlo_with_mode_and_seed(
 
                 if in_fire {
                     let grown_buckets = apply_growth(buckets, annual_return);
-                    let (total_expenses, essential_expenses) = annual_expenses_at_year_stochastic(
+                    let (total_expenses, _) = annual_expenses_at_year_stochastic(
                         &expenses_clone,
                         age,
                         i,
@@ -173,10 +175,10 @@ pub fn run_monte_carlo_with_mode_and_seed(
                         age,
                     );
 
-                    // Track essential spending funding
-                    let essential_gap = (essential_expenses - income).max(0.0);
-                    if outcome.spending_funded < essential_gap * FUNDING_TOLERANCE {
-                        essential_funded_every_year = false;
+                    // The same test as the main projection, so both call the same plan short.
+                    let spending_gap = (total_expenses - income).max(0.0);
+                    if is_material_shortfall(spending_gap - outcome.spending_funded, spending_gap) {
+                        spending_funded_every_year = false;
                     }
 
                     buckets = outcome.remaining_buckets;
@@ -206,22 +208,21 @@ pub fn run_monte_carlo_with_mode_and_seed(
                 cumulative_inflation *= 1.0 + annual_inflation;
             }
 
-            // Success: spending funded, portfolio survives, and the path got to retire.
-            // Keep the definition aligned across market-path runs and the deterministic planner.
-            let ending_portfolio = buckets.total();
-            let portfolio_survived = ending_portfolio > 0.0;
-            let survived = essential_funded_every_year && portfolio_survived && in_fire;
+            // Success: the path got to retire and every year's spending was paid. Money
+            // running out with the last bill still pays it, as in the main projection.
+            let ending_portfolio = buckets.total().max(0.0);
+            let survived = spending_funded_every_year && in_fire;
             // A FIRE path that never got to retire did not reach it.
             let fi_age =
                 sim_fi_age.filter(|_| in_fire || matches!(mode, RetirementTimingMode::Traditional));
-            (path, survived, fi_age)
+            (path, ending_portfolio, survived, fi_age)
         })
         .collect();
 
     let year_count = horizon_years as usize + 1;
-    let survived_count = sim_results.iter().filter(|(_, s, _)| *s).count();
+    let survived_count = sim_results.iter().filter(|(_, _, s, _)| *s).count();
     // Only collect ages where FI target was genuinely reached (fi_age is Some)
-    let mut fire_ages: Vec<u32> = sim_results.iter().filter_map(|(_, _, fa)| *fa).collect();
+    let mut fire_ages: Vec<u32> = sim_results.iter().filter_map(|(_, _, _, fa)| *fa).collect();
     fire_ages.sort_unstable();
 
     let mut p10 = Vec::with_capacity(year_count);
@@ -232,7 +233,7 @@ pub fn run_monte_carlo_with_mode_and_seed(
     let mut age_axis = Vec::with_capacity(year_count);
 
     for i in 0..year_count {
-        let mut vals: Vec<f64> = sim_results.iter().map(|(path, _, _)| path[i]).collect();
+        let mut vals: Vec<f64> = sim_results.iter().map(|(path, ..)| path[i]).collect();
         vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         p10.push(percentile(&vals, 0.1));
         p25.push(percentile(&vals, 0.25));
@@ -242,10 +243,9 @@ pub fn run_monte_carlo_with_mode_and_seed(
         age_axis.push(current_age + i as u32);
     }
 
-    let mut final_vals: Vec<f64> = sim_results
-        .iter()
-        .map(|(path, _, _)| *path.last().unwrap_or(&0.0))
-        .collect();
+    // What is left after the last year's spending. The paths above hold the balance
+    // each year opens with.
+    let mut final_vals: Vec<f64> = sim_results.iter().map(|(_, ending, ..)| *ending).collect();
     final_vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
     // None when fewer than 50% of simulations reached FI (underfunded plan)
@@ -409,7 +409,8 @@ fn risk_lab_plan_outcome(
     RiskLabPlanOutcome {
         fi_age: projection.fire_age,
         retirement_start_age: projection.retirement_start_age,
-        funded_at_goal_age: required_capital.is_some_and(|target| portfolio_at_goal >= target),
+        funded_at_goal_age: required_capital
+            .is_some_and(|target| capital_covers(portfolio_at_goal, target)),
         shortfall_at_goal_age: required_capital
             .map(|target| (target - portfolio_at_goal).max(0.0))
             .unwrap_or(0.0),
@@ -832,7 +833,7 @@ pub fn run_sorr(
                 let spending_gap = (total_expenses - income).max(0.0);
                 if is_material_shortfall(spending_gap - outcome.spending_funded, spending_gap) {
                     spending_shortfall_age.get_or_insert(age);
-                    if portfolio <= 0.0 {
+                    if outcome.remaining_buckets.total() <= 0.0 {
                         failure_age.get_or_insert(age);
                     }
                 }
@@ -1652,6 +1653,98 @@ mod tests {
             normal_return,
             0.000_001
         )));
+    }
+
+    /// Retire today for two years of 12,000 spending. Nothing grows and prices
+    /// stay put, so every path is the same and can be summed by hand.
+    fn two_year_plan() -> RetirementPlan {
+        let mut p = base_plan();
+        p.personal.current_age = 65;
+        p.personal.target_retirement_age = 65;
+        p.personal.planning_horizon_age = 66;
+        p.expenses.items[0].monthly_amount = 1_000.0;
+        p.expenses.items[0].inflation_rate = Some(0.0);
+        p.investment.pre_retirement_annual_return = 0.0;
+        p.investment.retirement_annual_return = 0.0;
+        p.investment.annual_volatility = 0.0;
+        p.investment.inflation_rate = 0.0;
+        p.investment.monthly_contribution = 0.0;
+        p
+    }
+
+    fn two_year_monte_carlo(p: &RetirementPlan, portfolio: f64) -> MonteCarloResult {
+        run_monte_carlo_with_mode_and_seed(
+            p,
+            portfolio,
+            200,
+            RetirementTimingMode::Traditional,
+            Some(42),
+        )
+    }
+
+    #[test]
+    fn monte_carlo_counts_a_plan_that_income_pays_for() {
+        let mut p = two_year_plan();
+        p.income_streams = serde_json::from_value(serde_json::json!([{
+            "id": "pension",
+            "label": "Pension",
+            "streamType": "db",
+            "startAge": 65,
+            "adjustForInflation": false,
+            "monthlyAmount": 1000.0
+        }]))
+        .unwrap();
+
+        let result = two_year_monte_carlo(&p, 0.0);
+
+        assert_eq!(result.success_rate, 1.0);
+        assert_eq!(result.final_portfolio_at_horizon.p50, 0.0);
+    }
+
+    #[test]
+    fn monte_carlo_lets_the_money_run_out_with_the_last_bill() {
+        let p = two_year_plan();
+
+        let exact = two_year_monte_carlo(&p, 24_000.0);
+        assert_eq!(exact.success_rate, 1.0);
+        assert!(approx_eq(exact.final_portfolio_at_horizon.p50, 0.0, 0.01));
+
+        // One bill short: 6,000 of the last year's 12,000 goes unpaid.
+        let short = two_year_monte_carlo(&p, 18_000.0);
+        assert_eq!(short.success_rate, 0.0);
+    }
+
+    #[test]
+    fn monte_carlo_final_balance_is_after_the_last_years_spending() {
+        let p = two_year_plan();
+
+        let result = two_year_monte_carlo(&p, 30_000.0);
+        let projection =
+            project_retirement_with_mode(&p, 30_000.0, RetirementTimingMode::Traditional, AS_OF);
+        let last = projection.year_by_year.last().unwrap();
+
+        assert!(approx_eq(last.portfolio_end_value, 6_000.0, 0.01));
+        assert!(approx_eq(
+            result.final_portfolio_at_horizon.p10,
+            6_000.0,
+            0.01
+        ));
+        assert!(approx_eq(
+            result.final_portfolio_at_horizon.p50,
+            6_000.0,
+            0.01
+        ));
+        assert!(approx_eq(
+            result.final_portfolio_at_horizon.p90,
+            6_000.0,
+            0.01
+        ));
+        // The chart series keeps the balance each year opens with.
+        assert!(approx_eq(
+            *result.percentiles.p50.last().unwrap(),
+            18_000.0,
+            0.01
+        ));
     }
 
     #[test]
