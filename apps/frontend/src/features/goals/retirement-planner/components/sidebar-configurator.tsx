@@ -643,6 +643,9 @@ export function SidebarConfigurator({
             >
               {amountFormatting.formatAmount(draft.investment.monthlyContribution, currency)}
             </ConfigRow>
+            <ConfigRow label={t("goals:sidebar.assumptions.contribution_growth_per_year")}>
+              {numberFormatting.formatPercent(draft.investment.contributionGrowthRate)}
+            </ConfigRow>
           </div>
         }
         editContent={
@@ -769,6 +772,23 @@ export function SidebarConfigurator({
               prefix={moneyPrefix}
               format={(v) => String(Math.round(v))}
               inputWidthClassName="w-56"
+            />
+            <LeverRow
+              label={t("goals:sidebar.assumptions.contribution_growth_per_year")}
+              value={draft.investment.contributionGrowthRate}
+              onChange={(v) => setInvestment("contributionGrowthRate", v)}
+              min={0}
+              max={rateSliderMaxFor(
+                draft.investment.contributionGrowthRate,
+                DEFAULT_CONTRIBUTION_GROWTH_SLIDER_MAX,
+                CONTRIBUTION_GROWTH_SLIDER_INCREMENT,
+                MAX_RETIREMENT_CONTRIBUTION_GROWTH,
+              )}
+              inputMax={MAX_RETIREMENT_CONTRIBUTION_GROWTH}
+              step={0.001}
+              suffix="%"
+              format={formatRate}
+              warning={highContributionGrowthWarning(draft.investment.contributionGrowthRate, t)}
             />
             <LeverRow
               label={t("goals:sidebar.assumptions.return_before_retirement")}
@@ -1531,11 +1551,6 @@ export function SidebarConfigurator({
             <ConfigRow label={t("goals:sidebar.assumptions.inflation")}>
               {numberFormatting.formatPercent(draft.investment.inflationRate)}
             </ConfigRow>
-            {draft.investment.contributionGrowthRate > 0 && (
-              <ConfigRow label={t("goals:sidebar.assumptions.contribution_growth_per_year")}>
-                {numberFormatting.formatPercent(draft.investment.contributionGrowthRate)}
-              </ConfigRow>
-            )}
           </div>
         }
         editContent={
@@ -1630,23 +1645,6 @@ export function SidebarConfigurator({
               suffix="%"
               format={formatRate}
               warning={highInflationWarning(draft.investment.inflationRate, t)}
-            />
-            <LeverRow
-              label={t("goals:sidebar.assumptions.contribution_growth_per_year")}
-              value={draft.investment.contributionGrowthRate}
-              onChange={(v) => setInvestment("contributionGrowthRate", v)}
-              min={0}
-              max={rateSliderMaxFor(
-                draft.investment.contributionGrowthRate,
-                DEFAULT_CONTRIBUTION_GROWTH_SLIDER_MAX,
-                CONTRIBUTION_GROWTH_SLIDER_INCREMENT,
-                MAX_RETIREMENT_CONTRIBUTION_GROWTH,
-              )}
-              inputMax={MAX_RETIREMENT_CONTRIBUTION_GROWTH}
-              step={0.001}
-              suffix="%"
-              format={formatRate}
-              warning={highContributionGrowthWarning(draft.investment.contributionGrowthRate, t)}
             />
           </div>
         }
