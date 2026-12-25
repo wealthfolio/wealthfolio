@@ -52,6 +52,10 @@ pub struct RawAsset {
     /// host decides which kinds are alternative.
     #[serde(default)]
     pub alternative: bool,
+    /// The last day an option contract trades, as the host reads it from the
+    /// asset. A position still held a week after it is worth nothing.
+    #[serde(default)]
+    pub option_expiration: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

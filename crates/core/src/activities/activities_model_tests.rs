@@ -553,6 +553,21 @@ mod tests {
     }
 
     #[test]
+    fn test_option_exercise_and_assignment_labels_are_canonicalized() {
+        for (label, canonical) in [
+            ("option_exercise", "OPTION_EXERCISE"),
+            ("Option Exercise", "OPTION_EXERCISE"),
+            ("option-assignment", "OPTION_ASSIGNMENT"),
+            ("OPTION_ASSIGNMENT", "OPTION_ASSIGNMENT"),
+        ] {
+            assert_eq!(
+                NewActivity::canonicalize_subtype(Some(label)).as_deref(),
+                Some(canonical)
+            );
+        }
+    }
+
+    #[test]
     fn test_cost_basis_subtypes_are_canonicalized() {
         assert_eq!(
             NewActivity::canonicalize_subtype_for_activity("ADJUSTMENT", Some("return_of_capital"))

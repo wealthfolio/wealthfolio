@@ -1607,6 +1607,8 @@ async fn a_zero_close_is_not_a_price_for_the_total_or_the_holdings_list() {
             total_return: None,
             total_return_pct: None,
             return_basis: None,
+            gross_cost_basis: None,
+            gross_return_basis: None,
             source_account_ids: vec![],
             metadata: None,
         }];

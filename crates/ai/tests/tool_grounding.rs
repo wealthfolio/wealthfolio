@@ -77,6 +77,8 @@ fn holding(symbol: &str, quantity: Decimal, value: Decimal, cost: Decimal) -> Ho
         total_return: None,
         total_return_pct: None,
         return_basis: None,
+        gross_cost_basis: None,
+        gross_return_basis: None,
         day_change: None,
         day_change_pct: None,
         prev_close_value: None,

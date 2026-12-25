@@ -605,13 +605,14 @@ the asset and quantity that arrive.
 
 ### Adjustment Subtypes
 
-| Subtype                 | Description                                                    | Effect                                          |
-| ----------------------- | -------------------------------------------------------------- | ----------------------------------------------- |
-| `OPTION_EXPIRY`         | Option contract expired worthless                              | Removes `quantity` lots, no cash                |
-| `RETURN_OF_CAPITAL`     | Dividends already recorded that were a return of capital       | Cost basis and income down by `amount`, no cash |
-| `NOTIONAL_DISTRIBUTION` | Taxable distribution reinvested without new units (phantom)    | Cost basis and income up by `amount`, no cash   |
-| `CONVERSION_OUT`        | Units leaving in a conversion, paired with a `CONVERSION_IN`   | Removes `quantity` lots at cost, no cash        |
-| `CONVERSION_IN`         | Units arriving in a conversion, paired with a `CONVERSION_OUT` | Opens the leaving lots as this asset, no cash   |
+| Subtype                                | Description                                                    | Effect                                                                                                     |
+| -------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `OPTION_EXPIRY`                        | Option contract expired worthless                              | Removes `quantity` lots, no cash                                                                           |
+| `OPTION_EXERCISE`, `OPTION_ASSIGNMENT` | Option contract exercised or assigned, as brokers sync it      | Without cash, removes `quantity` lots like an expiry; the shares are their own trade. With cash, no effect |
+| `RETURN_OF_CAPITAL`                    | Dividends already recorded that were a return of capital       | Cost basis and income down by `amount`, no cash                                                            |
+| `NOTIONAL_DISTRIBUTION`                | Taxable distribution reinvested without new units (phantom)    | Cost basis and income up by `amount`, no cash                                                              |
+| `CONVERSION_OUT`                       | Units leaving in a conversion, paired with a `CONVERSION_IN`   | Removes `quantity` lots at cost, no cash                                                                   |
+| `CONVERSION_IN`                        | Units arriving in a conversion, paired with a `CONVERSION_OUT` | Opens the leaving lots as this asset, no cash                                                              |
 
 ---
 
