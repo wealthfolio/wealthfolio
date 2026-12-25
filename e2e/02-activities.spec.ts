@@ -392,7 +392,8 @@ test.describe("Activity Creation Tests", () => {
   async function expandAdvancedOptions() {
     const advancedButton = page.getByTestId("advanced-options-button");
     await expect(advancedButton).toBeVisible({ timeout: 5000 });
-    await advancedButton.click();
+    if ((await advancedButton.getAttribute("aria-expanded")) !== "true")
+      await advancedButton.click();
     // Wait for collapsible content to expand
     await page.waitForTimeout(500);
     // Wait for FX Rate field to be visible
@@ -896,7 +897,10 @@ test.describe("Activity Creation Tests", () => {
     const editDialog = await openActivityEditor("Credit", credit.notes);
     await expect(editDialog.getByTestId("account-select")).toContainText(credit.account);
     const amountInput = await expectInputNumber(editDialog, "amount-input", credit.amount);
-    await editDialog.getByTestId("advanced-options-button").click();
+    await expect(editDialog.getByTestId("advanced-options-button")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     await expect(editDialog.getByTestId("subtype-select")).toContainText("Trading Rebate");
     await expect(editDialog.getByTestId("notes-input")).toHaveValue(credit.notes);
 
@@ -937,7 +941,10 @@ test.describe("Activity Creation Tests", () => {
     await cashDialog.getByTestId("quantity-input").fill(String(adjustment.quantity));
     await cashDialog.getByTestId("unit-price-input").fill(String(adjustment.unitPrice));
     await cashDialog.getByTestId("amount-input").fill(String(adjustment.securitiesAmount));
-    await cashDialog.getByTestId("advanced-options-button").click();
+    await expect(cashDialog.getByTestId("advanced-options-button")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     await cashDialog.getByTestId("subtype-select").click();
     await expect(page.getByRole("listbox")).toBeVisible();
     await expect(page.getByRole("option", { name: "Option Expiry", exact: true })).toHaveCount(0);
@@ -1011,7 +1018,10 @@ test.describe("Activity Creation Tests", () => {
     await expectInputNumber(dialog, "quantity-input", adjustment.quantity);
     await expectInputNumber(dialog, "unit-price-input", 0);
     await expectInputNumber(dialog, "amount-input", 0);
-    await dialog.getByTestId("advanced-options-button").click();
+    await expect(dialog.getByTestId("advanced-options-button")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     await expect(dialog.getByTestId("subtype-select")).toContainText("Option Expiry");
 
     await dialog.getByTestId("quantity-input").fill(String(adjustment.updatedQuantity));

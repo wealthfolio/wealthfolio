@@ -1,7 +1,8 @@
 import { useState, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useFormContext, useWatch, type FieldPath, type FieldValues } from "react-hook-form";
-import { cn } from "@/lib/utils";
+import { get, useFormContext, useWatch, type FieldPath, type FieldValues } from "react-hook-form";
+import { cn, normalizeCurrency } from "@/lib/utils";
+import { usePersistentState } from "@/hooks/use-persistent-state";
 import {
   Collapsible,
   CollapsibleContent,
@@ -26,9 +27,27 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { localizeActivitySubtypeName } from "@/lib/activity-utils";
 import { SUBTYPES_BY_ACTIVITY_TYPE, type ActivityType } from "@/lib/constants";
 
+const dismissedByControl = new WeakMap<object, { defaults: unknown }>();
+
+function hasText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function hasDifferentCurrency(value: unknown, defaultCurrency?: string) {
+  return (
+    hasText(value) &&
+    hasText(defaultCurrency) &&
+    normalizeCurrency(value) !== normalizeCurrency(defaultCurrency)
+  );
+}
+
 interface AdvancedOptionsSectionProps<TFieldValues extends FieldValues = FieldValues> {
   /** Field name for the currency value */
   currencyName?: FieldPath<TFieldValues>;
+  /** Default currencies for additional fields rendered inside the section */
+  currencyDefaults?: Record<string, string | undefined>;
+  /** New forms ignore seeded currencies when deciding whether to open */
+  isEditing?: boolean;
   /** Field name for the FX rate value */
   fxRateName?: FieldPath<TFieldValues>;
   /** Field name for the subtype value */
@@ -39,8 +58,12 @@ interface AdvancedOptionsSectionProps<TFieldValues extends FieldValues = FieldVa
   subtypeOptions?: readonly string[];
   /** Asset currency (from selected symbol) */
   assetCurrency?: string;
+  /** Stored asset currency for disclosure; null suppresses a live fallback when unknown */
+  disclosureAssetCurrency?: string | null;
   /** Account currency (from selected account) */
   accountCurrency?: string;
+  /** Account currency used only to decide whether to open */
+  disclosureAccountCurrency?: string | null;
   /** Base currency (user's default) */
   baseCurrency?: string;
   /** Whether to show the currency field */
@@ -69,12 +92,16 @@ interface AdvancedOptionsSectionProps<TFieldValues extends FieldValues = FieldVa
  */
 export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldValues>({
   currencyName,
+  currencyDefaults,
+  isEditing,
   fxRateName,
   subtypeName,
   activityType,
   subtypeOptions,
   assetCurrency,
+  disclosureAssetCurrency,
   accountCurrency,
+  disclosureAccountCurrency,
   baseCurrency,
   showCurrency = true,
   showFxRate = true,
@@ -88,9 +115,56 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
 }: AdvancedOptionsSectionProps<TFieldValues>) {
   const { t } = useTranslation(["activity"]);
   const isMobile = variant === "mobile";
-  const [isOpen, setIsOpen] = useState(defaultOpen);
-  const { control } = useFormContext<TFieldValues>();
+  const [rememberedOpen, setRememberedOpen] = usePersistentState(
+    "activity-advanced-options-open",
+    defaultOpen,
+  );
+  const {
+    control,
+    formState: { defaultValues },
+  } = useFormContext<TFieldValues>();
+  // A manual close belongs to this form baseline, including child remounts.
+  const [, refreshDismissal] = useState(0);
+  const dismissal = dismissedByControl.get(control);
+  const isDismissed = dismissal !== undefined && dismissal.defaults === defaultValues;
   const triggerTitle = title ?? t("activity:form.advanced_options");
+
+  const availableSubtypes = useMemo(() => {
+    if (!showSubtype) return [];
+    if (subtypeOptions) return subtypeOptions;
+    if (!activityType) return [];
+    return SUBTYPES_BY_ACTIVITY_TYPE[activityType] ?? [];
+  }, [activityType, showSubtype, subtypeOptions]);
+
+  const initialCurrency =
+    isEditing !== false && showCurrency && currencyName ? get(defaultValues, currencyName) : null;
+  const assetDefault =
+    disclosureAssetCurrency === undefined ? assetCurrency : disclosureAssetCurrency;
+  const accountDefault =
+    disclosureAccountCurrency === undefined ? accountCurrency : disclosureAccountCurrency;
+  const defaultCurrency = assetDefault?.trim() || accountDefault?.trim() || baseCurrency?.trim();
+  const initialFxRate = showFxRate && fxRateName ? get(defaultValues, fxRateName) : null;
+  const initialSubtype =
+    showSubtype && subtypeName && availableSubtypes.length > 0
+      ? get(defaultValues, subtypeName)
+      : null;
+  const hasContent =
+    (Boolean(children) &&
+      [
+        get(defaultValues, "description"),
+        get(defaultValues, "comment"),
+        get(defaultValues, "notes"),
+      ].some(hasText)) ||
+    hasText(initialSubtype) ||
+    hasDifferentCurrency(initialCurrency, defaultCurrency) ||
+    (isEditing !== false &&
+      Object.entries(currencyDefaults ?? {}).some(([name, defaultCurrency]) =>
+        hasDifferentCurrency(get(defaultValues, name), defaultCurrency),
+      )) ||
+    ((typeof initialFxRate === "number" || typeof initialFxRate === "string") &&
+      Number.isFinite(Number(initialFxRate)) &&
+      Number(initialFxRate) > 0);
+  const isOpen = !isDismissed && (rememberedOpen || hasContent);
 
   const watchedCurrency = useWatch({
     control,
@@ -108,14 +182,6 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
     typeof watchedFxRate === "number" && Number.isFinite(watchedFxRate) && watchedFxRate > 0
       ? watchedFxRate.toString()
       : "?";
-
-  // Get available subtypes for the current activity type
-  const availableSubtypes = useMemo(() => {
-    if (!showSubtype) return [];
-    if (subtypeOptions) return subtypeOptions;
-    if (!activityType) return [];
-    return SUBTYPES_BY_ACTIVITY_TYPE[activityType] ?? [];
-  }, [activityType, showSubtype, subtypeOptions]);
 
   // Get prioritized currency list: asset currency, account currency, base currency
   // Remove duplicates while preserving order
@@ -298,7 +364,12 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
   return (
     <Collapsible
       open={isOpen}
-      onOpenChange={setIsOpen}
+      onOpenChange={(open) => {
+        if (open) dismissedByControl.delete(control);
+        else dismissedByControl.set(control, { defaults: defaultValues });
+        refreshDismissal((value) => value + 1);
+        setRememberedOpen(open);
+      }}
       className={cn(
         "w-full",
         dashed && "border-border rounded-lg border border-dashed px-4 py-1",

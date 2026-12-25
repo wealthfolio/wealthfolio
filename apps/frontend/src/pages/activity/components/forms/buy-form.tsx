@@ -260,6 +260,7 @@ interface BuyFormProps {
   isEditing?: boolean;
   /** Asset currency (from selected symbol) for advanced options */
   assetCurrency?: string;
+  disclosureAssetCurrency?: string | null;
 }
 
 export function BuyForm({
@@ -270,6 +271,7 @@ export function BuyForm({
   isLoading = false,
   isEditing = false,
   assetCurrency,
+  disclosureAssetCurrency,
 }: BuyFormProps) {
   const { t } = useTranslation(["activity"]);
   const formatting = useNumberFormatting();
@@ -662,10 +664,12 @@ export function BuyForm({
         <AdvancedOptionsSection
           title={t("activity:form.section_advanced_notes")}
           dashed
+          isEditing={isEditing}
           currencyName="currency"
           fxRateName="fxRate"
           activityType={ActivityType.BUY}
           assetCurrency={assetCurrencyFromSymbol ?? normalizeCurrency(assetCurrency)}
+          disclosureAssetCurrency={disclosureAssetCurrency}
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
           showSubtype={false}

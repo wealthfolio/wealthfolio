@@ -425,6 +425,8 @@ export function MobileDetailsStep({
   });
 
   const selectedAccount = filteredAccounts.find((acc) => acc.value === accountId);
+  // Existing restricted accounts still own their stored currency.
+  const disclosureAccount = accounts.find((acc) => acc.value === accountId);
   // Cash income asks for the amount received; credit-card interest is a charge.
   // Cards are blocked for new entries, so look the account up unfiltered.
   const isReceivedIncome =
@@ -1344,13 +1346,29 @@ export function MobileDetailsStep({
             variant="mobile"
             dashed
             title={t("activity:form.section_advanced_notes")}
+            isEditing={isEditing}
             currencyName="currency"
             fxRateName="fxRate"
             subtypeName="subtype"
             activityType={activityType as ActivityType}
             assetCurrency={assetCurrency}
+            disclosureAssetCurrency={
+              isEditing ? (originalActivity?.assetQuoteCcy ?? null) : undefined
+            }
             accountCurrency={accountCurrency}
+            disclosureAccountCurrency={
+              isEditing ? (disclosureAccount?.currency ?? null) : undefined
+            }
             baseCurrency={baseCurrency}
+            currencyDefaults={
+              needsInternalCashTransferAmounts && !isSameAccountCashTransfer
+                ? {
+                    sourceCurrency: disclosureAccount?.currency,
+                    destinationCurrency: accounts.find((acc) => acc.value === toAccountId)
+                      ?.currency,
+                  }
+                : undefined
+            }
             showSubtype={!isDividendActivity && !isInterestActivity}
             showCurrency={!isTransfer || isExternal}
             showFxRate={!isTransfer || isExternal}

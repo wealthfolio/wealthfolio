@@ -262,6 +262,7 @@ interface SellFormProps {
   originalActivity?: Partial<ActivityDetails>;
   /** Asset currency (from selected symbol) for advanced options */
   assetCurrency?: string;
+  disclosureAssetCurrency?: string | null;
 }
 
 export function SellForm({
@@ -273,6 +274,7 @@ export function SellForm({
   isEditing = false,
   originalActivity,
   assetCurrency,
+  disclosureAssetCurrency,
 }: SellFormProps) {
   const { t } = useTranslation(["activity"]);
   const formatting = useNumberFormatting();
@@ -757,10 +759,12 @@ export function SellForm({
         <AdvancedOptionsSection
           title={t("activity:form.section_advanced_notes")}
           dashed
+          isEditing={isEditing}
           currencyName="currency"
           fxRateName="fxRate"
           activityType={ActivityType.SELL}
           assetCurrency={assetCurrencyFromSymbol ?? normalizeCurrency(assetCurrency)}
+          disclosureAssetCurrency={disclosureAssetCurrency}
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
           showSubtype={false}

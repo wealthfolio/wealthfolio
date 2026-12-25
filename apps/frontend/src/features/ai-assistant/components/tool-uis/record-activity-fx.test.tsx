@@ -40,6 +40,7 @@ import "./record-activity-tool-ui";
 describe.each(["FEE", "TAX"])("editing an AI %s draft", (activityType) => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     adapter.createActivity.mockResolvedValue({ id: "created-charge" });
   });
 
@@ -71,7 +72,10 @@ describe.each(["FEE", "TAX"])("editing an AI %s draft", (activityType) => {
       );
       const user = userEvent.setup();
       await user.click(screen.getByRole("button", { name: "Edit" }));
-      await user.click(screen.getByTestId("advanced-options-button"));
+      expect(screen.getByTestId("advanced-options-button")).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
       await user.type(screen.getByRole("textbox", { name: /notes/i }), "Edited note only");
       if (edit !== "untouched") {
         await user.clear(screen.getByTestId("fx-rate-input"));
