@@ -3073,6 +3073,8 @@ export interface RetirementOverview {
   suggestedGoalAgeIfUnchanged: number | null;
   coastAmountToday: number;
   coastReached: boolean;
+  /** Today's portfolio already covers retiring now. */
+  fiReached: boolean;
   progress: number;
   taxBucketBalances: TaxBucketBalances;
   budgetBreakdown: BudgetBreakdown;

@@ -103,9 +103,7 @@ pub fn run_monte_carlo_with_mode_and_seed(
 
                 if !in_fire {
                     let required = per_age_capitals[i as usize];
-                    if sim_fi_age.is_none()
-                        && required.is_some_and(|target| capital_covers(portfolio, target))
-                    {
+                    if sim_fi_age.is_none() && required.is_some_and(|target| portfolio >= target) {
                         sim_fi_age = Some(age);
                     }
                     if retirement_start_decision(mode, age, target_fire_age, portfolio, required)
@@ -177,7 +175,7 @@ pub fn run_monte_carlo_with_mode_and_seed(
 
                     // The same test as the main projection, so both call the same plan short.
                     let spending_gap = (total_expenses - income).max(0.0);
-                    if is_material_shortfall(spending_gap - outcome.spending_funded, spending_gap) {
+                    if is_material_shortfall(spending_gap - outcome.spending_funded) {
                         spending_funded_every_year = false;
                     }
 
@@ -409,8 +407,7 @@ fn risk_lab_plan_outcome(
     RiskLabPlanOutcome {
         fi_age: projection.fire_age,
         retirement_start_age: projection.retirement_start_age,
-        funded_at_goal_age: required_capital
-            .is_some_and(|target| capital_covers(portfolio_at_goal, target)),
+        funded_at_goal_age: required_capital.is_some_and(|target| portfolio_at_goal >= target),
         shortfall_at_goal_age: required_capital
             .map(|target| (target - portfolio_at_goal).max(0.0))
             .unwrap_or(0.0),
@@ -831,7 +828,7 @@ pub fn run_sorr(
                 );
                 // The same test as the main projection, so both call the same plan short.
                 let spending_gap = (total_expenses - income).max(0.0);
-                if is_material_shortfall(spending_gap - outcome.spending_funded, spending_gap) {
+                if is_material_shortfall(spending_gap - outcome.spending_funded) {
                     spending_shortfall_age.get_or_insert(age);
                     if outcome.remaining_buckets.total() <= 0.0 {
                         failure_age.get_or_insert(age);
@@ -1712,6 +1709,120 @@ mod tests {
         // One bill short: 6,000 of the last year's 12,000 goes unpaid.
         let short = two_year_monte_carlo(&p, 18_000.0);
         assert_eq!(short.success_rate, 0.0);
+    }
+
+    /// Every calculation judges the same plan by the same rule, also at the cents either
+    /// side of exactly enough.
+    #[test]
+    fn every_calculation_agrees_at_the_edge_of_enough() {
+        use super::super::dto::compute_retirement_overview;
+
+        // Two years of 12,000 with no growth.
+        let flat = two_year_plan();
+        // 25 years of spending while the money grows at 3%.
+        let mut growing = two_year_plan();
+        growing.personal.planning_horizon_age = 89;
+        growing.expenses.items[0].monthly_amount = 3_000.05;
+        growing.investment.retirement_annual_return = 0.03;
+        // Withdrawals taxed at different rates by account.
+        let mut taxed = two_year_plan();
+        taxed.expenses.items[0].monthly_amount = 1_000.23;
+        taxed.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.15,
+            tax_deferred_withdrawal_rate: 0.30,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: None,
+            early_withdrawal_penalty_age: None,
+            country_code: None,
+            withdrawal_buckets: TaxBucketBalances {
+                taxable: 50_000.0,
+                tax_deferred: 30_000.0,
+                tax_free: 20_000.0,
+            },
+        });
+        // A fee above the return, so the money shrinks.
+        let mut shrinking = two_year_plan();
+        shrinking.personal.planning_horizon_age = 95;
+        shrinking.expenses.items[0].monthly_amount = 1_000.92;
+        shrinking.investment.annual_investment_fee_rate = 0.01;
+        // A pension that leaves 60 cents a year unpaid.
+        let mut nearly_covered = growing.clone();
+        nearly_covered.income_streams = serde_json::from_value(serde_json::json!([{
+            "id": "pension",
+            "label": "Pension",
+            "streamType": "db",
+            "startAge": 65,
+            "adjustForInflation": false,
+            "monthlyAmount": 3000.0
+        }]))
+        .unwrap();
+
+        assert_eq!(
+            compute_required_capital(&flat, 65).map(|required| (required * 100.0).round()),
+            Some(2_400_000.0)
+        );
+        assert!(compute_required_capital(&nearly_covered, 65).unwrap() > 1.0);
+
+        for (name, plan) in [
+            ("flat", flat),
+            ("growing", growing),
+            ("taxed", taxed),
+            ("shrinking", shrinking),
+            ("nearly covered", nearly_covered),
+        ] {
+            let required = compute_required_capital(&plan, 65).unwrap();
+            let cent_below = (required * 100.0).floor() / 100.0;
+            for cents in [-100.0_f64, -1.0, 0.0, 1.0, 2.0, 100.0] {
+                let balance = ((cent_below + cents / 100.0) * 100.0).round() / 100.0;
+                if balance <= 0.0 {
+                    continue;
+                }
+                let enough = balance >= required;
+                let label = format!("{name} with {balance}, needs {required}");
+
+                let overview = compute_retirement_overview(&plan, balance, "traditional", AS_OF);
+                assert_eq!(overview.funded_at_goal_age, enough, "funded, {label}");
+                assert_eq!(
+                    overview.shortfall_at_goal_age == 0.0,
+                    enough,
+                    "gap, {label}"
+                );
+                assert_eq!(
+                    overview.spending_shortfall_age.is_none(),
+                    enough,
+                    "unpaid, {label}"
+                );
+                assert_eq!(overview.failure_age.is_none(), enough, "runs out, {label}");
+                assert_eq!(overview.status == "on_track", enough, "status, {label}");
+
+                let simulated = two_year_monte_carlo(&plan, balance);
+                assert_eq!(simulated.success_rate == 1.0, enough, "paths, {label}");
+                assert_eq!(simulated.success_rate == 0.0, !enough, "no paths, {label}");
+
+                let steady = &run_sorr(&plan, balance, 65)[0];
+                assert_eq!(steady.survived, enough, "steady path, {label}");
+
+                let fire = compute_retirement_overview(&plan, balance, "fire", AS_OF);
+                assert_eq!(fire.status == "achieved", enough, "FIRE status, {label}");
+                assert_eq!(fire.fi_reached, enough, "FIRE reached, {label}");
+                assert_eq!(fire.coast_reached, enough, "coast, {label}");
+                // A FIRE plan waits until it is funded, so compare its two calculations.
+                let fire_lasts =
+                    fire.retirement_start_age.is_some() && fire.spending_shortfall_age.is_none();
+                let fire_paths = run_monte_carlo_with_mode_and_seed(
+                    &plan,
+                    balance,
+                    200,
+                    RetirementTimingMode::Fire,
+                    Some(42),
+                );
+                assert_eq!(
+                    fire_paths.success_rate == 1.0,
+                    fire_lasts,
+                    "FIRE paths, {label}"
+                );
+            }
+        }
     }
 
     #[test]

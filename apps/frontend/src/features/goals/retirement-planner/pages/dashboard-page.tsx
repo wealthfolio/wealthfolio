@@ -225,7 +225,6 @@ export default function DashboardPage({
   );
 
   // All numbers come from the backend DTO
-  const retireTodayTarget = retirementOverview?.netFireTarget ?? 0;
   const targetReconciliation = retirementOverview?.targetReconciliation;
   const fallbackInflationFactorToGoal = boundedInflationFactor(
     plan.investment.inflationRate,
@@ -321,10 +320,27 @@ export default function DashboardPage({
     Math.max(0, coverageAnnualSpending - coverageIncomeAppliedAnnual),
     coverageAnnualPortfolioGap,
   );
-  const coverageUnfundedAnnual =
-    coverageAnnualSpending - coverageIncomeAppliedAnnual - coveragePortfolioAppliedAnnual;
-  // The engine also ignores gaps this small, which are only rounding noise.
-  const coverageShortfallAnnual = coverageUnfundedAnnual > 1 ? coverageUnfundedAnnual : 0;
+  // The engine says what a retirement year leaves unpaid, in that year's money. Without
+  // its figure the page subtracts, to the cent so that rounding is not shown as a gap.
+  const coverageIncomeAppliedNominal = Math.min(
+    coverageAnnualSpendingNominal,
+    coverageAnnualIncomeNominal,
+  );
+  const coverageUnfundedNominal =
+    coverageSnapshot?.annualShortfall ??
+    Math.round(
+      (coverageAnnualSpendingNominal -
+        coverageIncomeAppliedNominal -
+        Math.min(
+          coverageAnnualSpendingNominal - coverageIncomeAppliedNominal,
+          coverageAnnualPortfolioGapNominal,
+        )) *
+        100,
+    ) / 100;
+  const coverageShortfallAnnual =
+    chartValueMode === "nominal"
+      ? coverageUnfundedNominal
+      : toTodayValueAtAge(coverageUnfundedNominal, fireAgeForBudget);
   const coveragePortfolioAppliedMonthly = coveragePortfolioAppliedAnnual / 12;
   const coverageShortfallMonthly = coverageShortfallAnnual / 12;
   const coverageIncomePct =
@@ -446,8 +462,8 @@ export default function DashboardPage({
   const isFinanciallyIndependent =
     !isTraditionalMode &&
     effectiveFiAge != null &&
-    portfolioNow >= retireTodayTarget &&
-    retireTodayTarget > 0;
+    // The backend compares the portfolio with the amount needed to retire today.
+    (retirementOverview?.fiReached ?? false);
   const yearsFromDesired =
     effectiveFiAge != null ? effectiveFiAge - plan.personal.targetRetirementAge : null;
   const traditionalStatus = retirementOverview?.successStatus;

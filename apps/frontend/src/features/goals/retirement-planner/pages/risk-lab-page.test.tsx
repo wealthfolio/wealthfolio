@@ -100,3 +100,26 @@ it("says a plan runs short only when it is not funded", async () => {
   // One unfunded cell in each of the two maps; the funded ones also end at zero.
   expect(await screen.findAllByText("Runs short", {}, { timeout: 3_000 })).toHaveLength(2);
 });
+
+it("marks the lower outcome as bad only when paths run short, not when they end at zero", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Every path lasts and ends at zero, as when a pension pays for the plan.
+  const { unmount } = render(page(client, overview(100_000, 0)));
+  const lasting = await screen.findByText("Lower outcome", {}, { timeout: 3_000 });
+  expect(lasting.nextElementSibling).not.toHaveClass("text-destructive");
+  unmount();
+
+  adapters.runRetirementMonteCarlo.mockResolvedValue({
+    successRate: 0.5,
+    medianFireAge: 65,
+    percentiles: { p10: [], p25: [], p50: [], p75: [], p90: [] },
+    ageAxis: [],
+    finalPortfolioAtHorizon: { p10: 0, p25: 0, p50: 0, p75: 0, p90: 0 },
+    nSimulations: 5_000,
+  } satisfies MonteCarloResult);
+  render(
+    page(new QueryClient({ defaultOptions: { queries: { retry: false } } }), overview(100_000, 0)),
+  );
+  const short = await screen.findByText("Lower outcome", {}, { timeout: 3_000 });
+  expect(short.nextElementSibling).toHaveClass("text-destructive");
+});

@@ -1089,7 +1089,13 @@ function MonteCarloDistributionSection({
                   percentile: 10,
                   age: plan.personal.planningHorizonAge,
                 })}
-                tone={result.finalPortfolioAtHorizon.p10 > 0 ? "default" : "bad"}
+                // A path that pays every year can end at zero, so nothing left is bad
+                // only when the lower outcome is a path that ran short.
+                tone={
+                  result.finalPortfolioAtHorizon.p10 > 0 || result.successRate >= 0.9
+                    ? "default"
+                    : "bad"
+                }
               />
               <SimulationMetric
                 label={t("goals:risk_lab.montecarlo.middle_path")}

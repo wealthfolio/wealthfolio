@@ -4,7 +4,7 @@ use chrono::Datelike;
 use rand::Rng;
 use rand_distr::{Distribution, StandardNormal};
 
-use super::dto::MIN_MATERIAL_SHORTFALL;
+use super::dto::is_material_shortfall;
 use super::model::*;
 use super::withdrawal::{
     add_contribution, apply_growth, apply_planned_spending_withdrawal, initial_withdrawal_buckets,
@@ -778,17 +778,14 @@ fn retirement_feasible_from_capital(
         let outcome =
             apply_planned_spending_withdrawal(&grown_buckets, expenses, income, &plan.tax, age);
         let spending_gap = (expenses - income).max(0.0);
-        if spending_gap > MIN_MATERIAL_SHORTFALL
-            && outcome.spending_funded < spending_gap * FUNDING_TOLERANCE
-        {
+        if is_material_shortfall(spending_gap - outcome.spending_funded) {
             return false;
         }
         buckets = outcome.remaining_buckets;
     }
 
-    // Starting from nothing and covering every year means income pays for it all.
-    let ending_portfolio = buckets.total();
-    ending_portfolio > 0.0 || starting_capital <= 0.0
+    // Every year is paid. Ending at nothing with the last year paid is enough.
+    true
 }
 
 /// Schedule-feasibility FI trigger computed by reusing the retirement ledger
@@ -858,14 +855,6 @@ pub fn project_retirement(
     project_retirement_with_mode(plan, current_portfolio, RetirementTimingMode::Fire, as_of)
 }
 
-/// The required amount comes out of a search and lands a hair above the exact
-/// figure, so a balance within half a cent of it has reached it.
-const CAPITAL_TOLERANCE: f64 = 0.005;
-
-pub(crate) fn capital_covers(portfolio: f64, required: f64) -> bool {
-    portfolio + CAPITAL_TOLERANCE >= required
-}
-
 pub(crate) fn retirement_start_decision(
     mode: RetirementTimingMode,
     age: u32,
@@ -876,14 +865,14 @@ pub(crate) fn retirement_start_decision(
     match mode {
         RetirementTimingMode::Fire
             if age >= target_age
-                && required_capital.is_some_and(|required| capital_covers(portfolio, required)) =>
+                && required_capital.is_some_and(|required| portfolio >= required) =>
         {
             Some(RetirementStartReason::Funded)
         }
         RetirementTimingMode::Fire => None,
         RetirementTimingMode::Traditional
             if age >= target_age
-                && required_capital.is_some_and(|required| capital_covers(portfolio, required)) =>
+                && required_capital.is_some_and(|required| portfolio >= required) =>
         {
             Some(RetirementStartReason::Funded)
         }
@@ -969,9 +958,7 @@ pub(crate) fn project_retirement_with_mode_cached(
 
         if !in_fire {
             let required = required_capital_for(plan, age, required_capital_cache);
-            if fire_age.is_none()
-                && required.is_some_and(|target| capital_covers(portfolio, target))
-            {
+            if fire_age.is_none() && required.is_some_and(|target| portfolio >= target) {
                 fire_age = Some(age);
                 fire_year = Some(year);
                 portfolio_at_fire = portfolio;
