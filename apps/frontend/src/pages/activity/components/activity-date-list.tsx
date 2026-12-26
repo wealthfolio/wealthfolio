@@ -13,6 +13,7 @@ import {
   localizeActivityTypeName,
 } from "@/lib/activity-utils";
 import { ActivityType } from "@/lib/constants";
+import { isNegativeCashAmount } from "@/lib/currency-decimals";
 import { formatOptionSubtitle, parseOccSymbol } from "@/lib/occ-symbol";
 import { useSettingsContext } from "@/lib/settings-provider";
 import type { ActivityDetails } from "@/lib/types";
@@ -68,9 +69,11 @@ export function ActivityDateList({
   const appTimezone = settings?.timezone?.trim() || undefined;
   const [cashAuditFilter, setCashAuditFilter] = useState<CashAuditFilter>("all");
 
+  const currency =
+    cashCurrency ?? activities[0]?.accountCurrency ?? activities[0]?.currency ?? "USD";
   const cashLedger = useMemo(
-    () => buildCashLedger(activities, endingCashBalance, isCreditCardAccount),
-    [activities, endingCashBalance, isCreditCardAccount],
+    () => buildCashLedger(activities, currency, endingCashBalance, isCreditCardAccount),
+    [activities, currency, endingCashBalance, isCreditCardAccount],
   );
   const hasCashContext =
     cashLedger.startingCashBalance !== undefined &&
@@ -85,11 +88,13 @@ export function ActivityDateList({
       return cashLedger.rows.filter(
         (row) =>
           row.cashImpact < 0 &&
-          (row.crossesNegative || (row.runningBalance !== undefined && row.runningBalance < 0)),
+          (row.crossesNegative ||
+            (row.runningBalance !== undefined &&
+              isNegativeCashAmount(row.runningBalance, currency))),
       );
     }
     return cashLedger.rows;
-  }, [cashAuditFilter, cashLedger.rows, hasCashContext]);
+  }, [cashAuditFilter, cashLedger.rows, currency, hasCashContext]);
 
   if (activities.length === 0) {
     return (
@@ -108,8 +113,6 @@ export function ActivityDateList({
     );
   }
 
-  const currency =
-    cashCurrency ?? activities[0]?.accountCurrency ?? activities[0]?.currency ?? "USD";
   const crossingRow = cashLedger.rows.find((row) => row.crossesNegative);
   const accountId = activities[0]?.accountId;
 
@@ -284,7 +287,8 @@ function ActivityDateListItem({
 function CashLedgerMeta({ row, currency }: { row: ActivityCashLedgerRow; currency: string }) {
   const formatting = useAmountFormatting();
   const { t } = useTranslation();
-  const runningBalanceIsNegative = row.runningBalance !== undefined && row.runningBalance < 0;
+  const runningBalanceIsNegative =
+    row.runningBalance !== undefined && isNegativeCashAmount(row.runningBalance, currency);
 
   return (
     <div className="bg-muted/40 mt-3 grid grid-cols-2 gap-2 rounded-md p-2 text-xs sm:grid-cols-[1fr_1fr_auto]">
@@ -336,7 +340,8 @@ function CashAuditSummary({
   cashAuditTarget?: CashAuditReviewTarget;
 }) {
   const { t } = useTranslation();
-  const isEndingNegative = endingCashBalance !== undefined && endingCashBalance < 0;
+  const isEndingNegative =
+    endingCashBalance !== undefined && isNegativeCashAmount(endingCashBalance, currency);
   const redirectTo = accountId ? `/accounts/${encodeURIComponent(accountId)}` : undefined;
 
   return (
@@ -431,10 +436,11 @@ function CashAuditAmount({
   currency: string;
 }) {
   const formatting = useAmountFormatting();
+  const isNegative = value !== undefined && isNegativeCashAmount(value, currency);
   return (
     <div>
       <p className="text-muted-foreground">{label}</p>
-      <p className={cn("font-semibold", value !== undefined && value < 0 && "text-destructive")}>
+      <p className={cn("font-semibold", isNegative && "text-destructive")}>
         {value === undefined ? "—" : formatting.formatAmount(value, currency)}
       </p>
     </div>
@@ -487,6 +493,7 @@ function getActivityTone(type: ActivityType) {
 
 function buildCashLedger(
   activities: ActivityDetails[],
+  currency: string,
   endingCashBalance?: number,
   isCreditCardAccount = false,
 ): {
@@ -515,8 +522,8 @@ function buildCashLedger(
       crossesNegative:
         previousBalance !== undefined &&
         runningBalance !== undefined &&
-        previousBalance >= 0 &&
-        runningBalance < 0,
+        !isNegativeCashAmount(previousBalance, currency) &&
+        isNegativeCashAmount(runningBalance, currency),
     };
   });
 

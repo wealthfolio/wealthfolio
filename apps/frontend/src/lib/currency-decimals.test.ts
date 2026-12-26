@@ -3,6 +3,7 @@ import { AccountType } from "./constants";
 import {
   cryptoMoneyDecimals,
   currencyFractionDigits,
+  isNegativeCashAmount,
   valueDecimalPlaces,
 } from "./currency-decimals";
 
@@ -24,6 +25,17 @@ describe("currencyFractionDigits", () => {
     expect(currencyFractionDigits("BTC")).toBe(8);
     expect(currencyFractionDigits("USDT")).toBe(2);
     expect(currencyFractionDigits(undefined)).toBe(2);
+  });
+});
+
+describe("isNegativeCashAmount", () => {
+  it("counts only amounts that stay below zero at the currency's minor unit", () => {
+    expect(isNegativeCashAmount(-0.00001, "USD")).toBe(false);
+    expect(isNegativeCashAmount(-0.005, "USD")).toBe(true);
+    expect(isNegativeCashAmount(-0.4, "JPY")).toBe(false);
+    expect(isNegativeCashAmount(-0.49999999, "JPY")).toBe(false);
+    expect(isNegativeCashAmount(-0.5, "JPY")).toBe(true);
+    expect(isNegativeCashAmount(100 - 100.005, "USD")).toBe(true);
   });
 });
 

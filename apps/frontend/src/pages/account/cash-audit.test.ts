@@ -57,6 +57,16 @@ describe("cash audit helpers", () => {
     expect(run).toBeNull();
   });
 
+  it("does not count cash that rounds to zero as negative", () => {
+    // A crypto buy priced past the cent can leave -$0.00001, shown as $0.00.
+    expect(
+      getCurrentNegativeCashRun([
+        createValuation("2026-11-02", 7502.54),
+        createValuation("2026-11-03", -0.00001),
+      ]),
+    ).toBeNull();
+  });
+
   it("uses the end-of-day cash balance for the selected activity date", () => {
     const target = buildCashAuditReviewTarget(
       createRun(createValuation("2026-03-09", -50), createValuation("2026-03-07", 20)),
