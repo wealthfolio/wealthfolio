@@ -15,7 +15,7 @@ const SUPPORTED_FORMATTING_REGIONS: &[&str] = &[
     "JP", "KR", "IT", "RO", "BG",
 ];
 const SUPPORTED_UI_LANGUAGES: &[&str] = &[
-    "en", "fr", "de", "es", "pt", "zh", "zh-Hant", "ja", "ko", "it", "ar",
+    "en", "fr", "de", "es", "pt", "zh", "zh-Hant", "ja", "ko", "it", "ar", "tr",
 ];
 
 /// Traditional Chinese is written in Taiwan, Hong Kong and Macau. Match the
@@ -497,6 +497,7 @@ mod tests {
         assert_eq!(normalize_ui_language("ja-JP"), "ja");
         assert_eq!(normalize_ui_language("ko_KR"), "ko");
         assert_eq!(normalize_ui_language("ar-SA"), "ar");
+        assert_eq!(normalize_ui_language("tr-TR"), "tr");
     }
 
     #[test]
