@@ -63,6 +63,10 @@ export const importTaxonomyJson = async (jsonStr: string): Promise<Taxonomy> => 
   return invoke<Taxonomy>("import_taxonomy_json", { jsonStr });
 };
 
+export const mergeTaxonomyJson = async (taxonomyId: string, jsonStr: string): Promise<Taxonomy> => {
+  return invoke<Taxonomy>("merge_taxonomy_json", { taxonomyId, jsonStr });
+};
+
 export const exportTaxonomyJson = async (id: string): Promise<string> => {
   return invoke<string>("export_taxonomy_json", { id });
 };
