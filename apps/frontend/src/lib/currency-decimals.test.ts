@@ -33,6 +33,8 @@ describe("isNegativeCashAmount", () => {
     expect(isNegativeCashAmount(-0.00001, "USD")).toBe(false);
     expect(isNegativeCashAmount(-0.005, "USD")).toBe(true);
     expect(isNegativeCashAmount(-0.4, "JPY")).toBe(false);
+    expect(isNegativeCashAmount(-0.49999999, "JPY")).toBe(false);
+    expect(isNegativeCashAmount(-0.5, "JPY")).toBe(true);
     expect(isNegativeCashAmount(100 - 100.005, "USD")).toBe(true);
   });
 });

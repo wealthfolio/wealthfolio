@@ -90,4 +90,5 @@ it("does not flag cash that rounds to zero as negative", () => {
 
   expect(screen.queryByText("Cash goes negative here")).not.toBeInTheDocument();
   expect(screen.queryByText("Add deposit")).not.toBeInTheDocument();
+  expect(screen.getByText("Ending cash").nextElementSibling).not.toHaveClass("text-destructive");
 });

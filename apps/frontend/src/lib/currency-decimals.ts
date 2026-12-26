@@ -116,7 +116,8 @@ export function currencyMinorUnit(currency: string | undefined): number {
 export function isNegativeCashAmount(value: number, currency: string | undefined): boolean {
   const digits = currencyFractionDigits(currency);
   // Snap float error first: 100 - 100.005 is -0.0049999999999954, exactly -0.005 in core.
-  return Number(value.toFixed(digits + 6)) <= -(10 ** -digits) / 2;
+  // Keep at least 8 decimals, the precision of stored valuations, so -0.49999999 JPY stays as is.
+  return Number(value.toFixed(Math.max(digits + 6, 8))) <= -(10 ** -digits) / 2;
 }
 
 /** Whether an instrument type names crypto ("CRYPTO", or a provider's "CRYPTOCURRENCY"). */

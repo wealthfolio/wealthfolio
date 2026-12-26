@@ -436,10 +436,11 @@ function CashAuditAmount({
   currency: string;
 }) {
   const formatting = useAmountFormatting();
+  const isNegative = value !== undefined && isNegativeCashAmount(value, currency);
   return (
     <div>
       <p className="text-muted-foreground">{label}</p>
-      <p className={cn("font-semibold", value !== undefined && value < 0 && "text-destructive")}>
+      <p className={cn("font-semibold", isNegative && "text-destructive")}>
         {value === undefined ? "—" : formatting.formatAmount(value, currency)}
       </p>
     </div>
