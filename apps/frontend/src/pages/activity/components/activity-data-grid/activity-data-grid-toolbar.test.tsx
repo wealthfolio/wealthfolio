@@ -85,6 +85,14 @@ function Harness() {
       <button type="button" onClick={(e) => grid.tableMeta?.onCellClick?.(0, "assetSymbol", e)}>
         Focus symbol
       </button>
+      <button
+        type="button"
+        onClick={() =>
+          layout.setColumnOrder(["assetSymbol", "instrumentType", "comment", "quantity"])
+        }
+      >
+        Move comment before quantity
+      </button>
       <output data-testid="focused">{grid.focusedCell?.columnId ?? "none"}</output>
       <DataGrid {...grid} height={400} />
     </>
@@ -190,7 +198,6 @@ describe("edit grid columns", () => {
   it.each(["c", "x"])(
     "copies in the order on screen after a selected column moves (%s)",
     async (key) => {
-      const user = userEvent.setup();
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
       data[0] = { ...data[0], quantity: "5", comment: "note" } as LocalTransaction;
@@ -203,8 +210,9 @@ describe("edit grid columns", () => {
       fireEvent.keyDown(grid, { key: "c", ctrlKey: true });
       await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("5\tnote"));
 
-      const panel = await openPanel(user);
-      await user.click(within(panel).getByRole("button", { name: "Move Comment up" }));
+      // Not through the Columns panel: jsdom has no elementsFromPoint, so the grid keeps its
+      // focused cell when the panel opens, takes focus back, and can close the panel.
+      fireEvent.click(screen.getByRole("button", { name: "Move comment before quantity" }));
       fireEvent.keyDown(grid, { key, ctrlKey: true });
       await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("note\t5"));
     },
