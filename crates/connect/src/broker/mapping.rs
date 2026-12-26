@@ -510,9 +510,14 @@ pub fn map_broker_activity(
     let mut needs_review_flag = flagged_by_provider || has_unbooked_cash;
 
     // Build metadata JSON
+    let provider_gave_reasons = activity
+        .mapping_metadata
+        .as_ref()
+        .is_some_and(|mapping| !mapping.reasons.is_empty());
     let metadata = build_activity_metadata(
         activity,
-        (has_unbooked_cash && !flagged_by_provider).then_some(UNBOOKED_ADJUSTMENT_REASON),
+        (has_unbooked_cash && !(flagged_by_provider && provider_gave_reasons))
+            .then_some(UNBOOKED_ADJUSTMENT_REASON),
     );
 
     let is_never_asset_type = activities::NEVER_ASSET_TYPES.contains(&activity_type.as_str());
@@ -979,6 +984,19 @@ mod tests {
         assert_eq!(
             reasons(&flagged_by_provider),
             serde_json::json!(["Ambiguous merger"])
+        );
+
+        // Flagged without saying why, so ours is the only reason to show.
+        let flagged_without_reason = map_test_activity(&AccountUniversalActivity {
+            id: Some("act-unexplained".to_string()),
+            activity_type: Some("ADJUSTMENT".to_string()),
+            amount: Some(9.64),
+            needs_review: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            reasons(&flagged_without_reason),
+            serde_json::json!([UNBOOKED_ADJUSTMENT_REASON])
         );
     }
 
