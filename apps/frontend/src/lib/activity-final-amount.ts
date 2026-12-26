@@ -28,14 +28,17 @@ interface ScaledDecimal {
   scale: number;
 }
 
-/** A finite number's shortest decimal form, which is how it was entered. */
-function toScaledDecimal(value: number): ScaledDecimal {
-  const [mantissa, exponent = "0"] = String(Math.abs(value)).split("e");
+function parseScaledDecimal(text: string): ScaledDecimal {
+  const [mantissa, exponent = "0"] = text.split("e");
   const [whole, fraction = ""] = mantissa.split(".");
   const scale = fraction.length - Number(exponent);
-  const magnitude = BigInt(whole + fraction);
-  const digits = value < 0 ? -magnitude : magnitude;
+  const digits = BigInt(whole + fraction);
   return scale < 0 ? { digits: digits * 10n ** BigInt(-scale), scale: 0 } : { digits, scale };
+}
+
+/** A finite number's shortest decimal form, which is how it was entered. */
+function toScaledDecimal(value: number): ScaledDecimal {
+  return parseScaledDecimal(String(value));
 }
 
 /** A form value as a non-negative exact decimal; anything else counts as zero. */
@@ -106,6 +109,20 @@ function derivedValue(
     currencyCashDigits(typeof currency === "string" ? currency : undefined),
   );
   return { exact, rounded: rounded.digits === 0n && exact.digits !== 0n ? exact : rounded };
+}
+
+/**
+ * A stored trade total converted at its FX rate, as the engine books it. Takes
+ * and returns decimal text so that no digit is rounded away.
+ */
+export function calculateConvertedAmount(amount: string, fxRate: string): string {
+  const a = parseScaledDecimal(amount);
+  const b = parseScaledDecimal(fxRate);
+  const scale = a.scale + b.scale;
+  const product = a.digits * b.digits;
+  const sign = product < 0n ? "-" : "";
+  const digits = (product < 0n ? -product : product).toString().padStart(scale + 1, "0");
+  return sign + (scale === 0 ? digits : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`);
 }
 
 interface TradeCashInputs {

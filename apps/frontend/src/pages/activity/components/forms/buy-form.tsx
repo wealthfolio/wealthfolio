@@ -9,9 +9,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useNumberFormatting, Spinner } from "@wealthfolio/ui";
 import { Alert, AlertDescription } from "@wealthfolio/ui/components/ui/alert";
 import { Button } from "@wealthfolio/ui/components/ui/button";
+import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
+import { Label } from "@wealthfolio/ui/components/ui/label";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import type { TFunction } from "i18next";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 import { useForm, type Resolver } from "react-hook-form";
 import { ActivityFormProvider } from "./fields/activity-form-provider";
 import { useTranslation } from "react-i18next";
@@ -166,6 +168,7 @@ export const createBuyFormSchema = (t?: TFunction) =>
           ),
         })
         .optional(),
+      includeCashDeposit: z.boolean().default(false),
       // Fee and tax lines (metadata.charges)
       ...createChargeLineFields(t),
     })
@@ -260,6 +263,7 @@ interface BuyFormProps {
   isEditing?: boolean;
   /** Asset currency (from selected symbol) for advanced options */
   assetCurrency?: string;
+  allowCashDeposit?: boolean;
 }
 
 export function BuyForm({
@@ -270,10 +274,13 @@ export function BuyForm({
   isLoading = false,
   isEditing = false,
   assetCurrency,
+  allowCashDeposit = !isEditing,
 }: BuyFormProps) {
   const { t } = useTranslation(["activity"]);
   const formatting = useNumberFormatting();
   const { data: settings } = useSettings();
+  // Several AI drafts can have a buy form open at once.
+  const cashDepositId = useId();
   const baseCurrency = settings?.baseCurrency;
 
   const schema = useMemo(() => createBuyFormSchema(t), [t]);
@@ -307,6 +314,7 @@ export function BuyForm({
       comment: null,
       subtype: null,
       fxRate: undefined,
+      includeCashDeposit: false,
       quoteMode: QuoteMode.MARKET,
       exchangeMic: undefined,
       // Option defaults
@@ -498,6 +506,10 @@ export function BuyForm({
     if (data.assetType === "bond") {
       data.symbolInstrumentType = data.symbolInstrumentType ?? "BOND";
     }
+    if (data.includeCashDeposit) {
+      // The deposit of a converted buy is made in the account currency.
+      (data as { accountCurrency?: string }).accountCurrency = accountCurrency;
+    }
     await onSubmit(data);
   });
 
@@ -676,6 +688,24 @@ export function BuyForm({
             label={t("activity:form.label_notes")}
             placeholder={t("activity:form.placeholder_note")}
           />
+          {allowCashDeposit && (
+            <div className="flex items-start gap-3 rounded-md border p-3">
+              <Checkbox
+                id={cashDepositId}
+                disabled={isLoading}
+                checked={watch("includeCashDeposit")}
+                onCheckedChange={(checked) => setValue("includeCashDeposit", !!checked)}
+              />
+              <div className="grid gap-1.5 leading-none">
+                <Label htmlFor={cashDepositId} className="text-sm font-medium">
+                  {t("activity:form.include_cash_deposit")}
+                </Label>
+                <p className="text-muted-foreground text-xs">
+                  {t("activity:form.include_cash_deposit_hint")}
+                </p>
+              </div>
+            </div>
+          )}
         </AdvancedOptionsSection>
 
         {/* Action Buttons */}

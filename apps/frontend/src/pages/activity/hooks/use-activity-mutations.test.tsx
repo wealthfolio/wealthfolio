@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityType } from "@/lib/constants";
 import type { ActivityDetails } from "@/lib/types";
@@ -470,6 +471,80 @@ describe("useActivityMutations", () => {
         unitPrice: "99",
       }),
     );
+  });
+
+  const fundedBuy = {
+    accountId: "acc-1",
+    activityType: ActivityType.BUY,
+    activityDate: "2026-03-19T00:00:00.000Z",
+    assetId: "AAPL260417C00150000",
+    quantity: 2,
+    unitPrice: 3,
+    fee: 1,
+    tax: 2,
+    currency: "USD",
+    symbolInstrumentType: "OPTION",
+    includeCashDeposit: true,
+  };
+
+  const savedBuy = { id: "buy-1", accountId: "acc-1", amount: "63", currency: "USD" };
+
+  it("deposits the amount the backend stored for a funded buy", async () => {
+    adapterMocks.createActivity.mockResolvedValueOnce(savedBuy);
+    const { result } = renderHook(() => useActivityMutations(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.addActivityMutation.mutateAsync(fundedBuy as never);
+    });
+
+    expect(adapterMocks.createActivity).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        activityType: ActivityType.DEPOSIT,
+        activityDate: fundedBuy.activityDate,
+        amount: "63",
+        currency: "USD",
+        idempotencyKey: "funded-buy-deposit:buy-1",
+      }),
+    );
+  });
+
+  it.each([
+    ["100.01", "1.35", "135.0135"],
+    ["1.00000001", "1.35", "1.3500000135"],
+    ["999999999.99999999", "1.37", "1369999999.9999999863"],
+  ])(
+    "deposits %s at rate %s unrounded in the account currency",
+    async (amount, fxRate, deposited) => {
+      adapterMocks.createActivity.mockResolvedValueOnce({ ...savedBuy, amount, fxRate });
+      const { result } = renderHook(() => useActivityMutations(), { wrapper: createWrapper() });
+
+      await act(async () => {
+        await result.current.addActivityMutation.mutateAsync({
+          ...fundedBuy,
+          accountCurrency: "CAD",
+        } as never);
+      });
+
+      expect(adapterMocks.createActivity).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ amount: deposited, currency: "CAD", fxRate: undefined }),
+      );
+    },
+  );
+
+  it("keeps the saved buy when its deposit fails", async () => {
+    adapterMocks.createActivity
+      .mockResolvedValueOnce(savedBuy)
+      .mockRejectedValueOnce(new Error("Rejected"));
+    const { result } = renderHook(() => useActivityMutations(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await expect(
+        result.current.addActivityMutation.mutateAsync(fundedBuy as never),
+      ).resolves.toEqual(savedBuy);
+    });
+    expect(toast.error).toHaveBeenCalled();
   });
 });
 
