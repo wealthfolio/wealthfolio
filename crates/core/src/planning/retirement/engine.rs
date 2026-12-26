@@ -4,7 +4,7 @@ use chrono::Datelike;
 use rand::Rng;
 use rand_distr::{Distribution, StandardNormal};
 
-use super::dto::is_material_shortfall;
+use super::dto::{is_material_shortfall, unpaid_spending};
 use super::model::*;
 use super::withdrawal::{
     add_contribution, apply_growth, apply_planned_spending_withdrawal, initial_withdrawal_buckets,
@@ -15,6 +15,7 @@ use crate::portfolio::fire::GlidepathSettings;
 use super::dto::{FireProjection, IncomeStreamExhaustion, YearlySnapshot};
 
 const MAX_REQUIRED_CAPITAL_DOUBLING_STEPS: usize = 128;
+const MAX_REQUIRED_CAPITAL_BISECTIONS: usize = 128;
 const MIN_RETURN_STD_DEV: f64 = 1e-9;
 const DEFAULT_INFLATION_STD_DEV: f64 = 0.015;
 const RETURN_INFLATION_CORRELATION: f64 = -0.25;
@@ -777,8 +778,7 @@ fn retirement_feasible_from_capital(
         // the planned spending schedule? This drives the dashed "need" path.
         let outcome =
             apply_planned_spending_withdrawal(&grown_buckets, expenses, income, &plan.tax, age);
-        let spending_gap = (expenses - income).max(0.0);
-        if is_material_shortfall(spending_gap - outcome.spending_funded) {
+        if is_material_shortfall(unpaid_spending(expenses, income, outcome.spending_funded)) {
             return false;
         }
         buckets = outcome.remaining_buckets;
@@ -813,9 +813,14 @@ pub fn try_compute_required_capital(plan: &RetirementPlan, retirement_age: u32) 
         return None;
     }
 
+    // Narrow until no amount lies between the two, so the result is the least that pays
+    // every year and a balance can be compared with it exactly.
     let mut lo = 0.0;
-    for _ in 0..50 {
-        let mid = (lo + hi) / 2.0;
+    for _ in 0..MAX_REQUIRED_CAPITAL_BISECTIONS {
+        let mid = lo + (hi - lo) / 2.0;
+        if mid <= lo || mid >= hi {
+            break;
+        }
         if retirement_feasible_from_capital(plan, retirement_age, mid) {
             hi = mid;
         } else {
@@ -1061,7 +1066,8 @@ pub(crate) fn project_retirement_with_mode_cached(
                 age,
             );
 
-            let shortfall = (total_expenses - outcome.spending_funded - income).max(0.0);
+            let shortfall =
+                unpaid_spending(total_expenses, income, outcome.spending_funded).max(0.0);
             let remaining_buckets = outcome.remaining_buckets;
             let portfolio_end_value = remaining_buckets.total().max(0.0);
             year_by_year.push(YearlySnapshot {

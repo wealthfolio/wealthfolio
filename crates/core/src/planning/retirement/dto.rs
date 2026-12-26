@@ -692,8 +692,14 @@ pub(crate) fn has_material_spending_shortfall(snap: &YearlySnapshot) -> bool {
     is_material_shortfall(snap.annual_shortfall.unwrap_or(0.0))
 }
 
-/// A tenth of a cent: the one allowance for rounding, smaller than any amount shown.
+/// A tenth of a cent, the one allowance for rounding.
 const ROUNDING_TOLERANCE: f64 = 0.001;
+
+/// What a year's spending is short by, after income and what the portfolio paid. Every
+/// calculation works it out here, in the same order, so they get the same figure.
+pub(crate) fn unpaid_spending(expenses: f64, income: f64, paid_from_portfolio: f64) -> f64 {
+    (expenses - income).max(0.0) - paid_from_portfolio
+}
 
 /// Whether a year left spending unpaid. Every calculation asks this one question. The
 /// required amount is the least that passes it in every year, so a balance is compared
@@ -841,8 +847,8 @@ pub fn compute_retirement_overview_with_mode(
         "on_track"
     };
 
-    let fi_reached = net_target_today_value > 0.0
-        && net_target_today.is_some_and(|target| current_portfolio >= target);
+    // Needing nothing, because income pays for it all, is reached too.
+    let fi_reached = net_target_today.is_some_and(|target| current_portfolio >= target);
 
     // Match readiness across detail views and persisted goal summaries.
     // Warnings take precedence over FI reached; traditional retirement isn't a FIRE milestone.
