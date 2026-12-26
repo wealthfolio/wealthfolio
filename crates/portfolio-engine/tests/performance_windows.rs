@@ -682,6 +682,44 @@ observed_snapshots:
 }
 
 #[test]
+fn a_zero_verification_deposit_does_not_block_returns() {
+    let with_deposit = |fields: &str| {
+        let p = pipeline(&format!(
+            r#"
+id: VERIFICATION-DEPOSIT
+policy: {{ base_currency: EUR, as_of: 2026-10-30 }}
+accounts: [{{ id: acc, currency: EUR }}]
+activities:
+  - {{ id: open, account: acc, type: DEPOSIT, date: 2026-01-01T10:00:00Z, currency: EUR, amount: 1000 }}
+  - {{ id: check, account: acc, type: DEPOSIT, date: 2026-02-01T10:00:00Z, currency: EUR, {fields} }}
+  - {{ id: earn, account: acc, type: INTEREST, date: 2026-03-01T10:00:00Z, currency: EUR, amount: 100 }}
+"#
+        ));
+        account(&p, "acc", window(None))
+    };
+
+    let verified = with_deposit("amount: 0.00");
+    assert_eq!(verified.returns.twr.period, Some(dec!(0.1)));
+    assert_eq!(verified.returns.money_weighted.period, Some(dec!(0.1)));
+    assert_eq!(verified.attribution.contributions, dec!(1000));
+
+    let missing = with_deposit("amount: null");
+    assert_eq!(missing.returns.twr.period, None);
+    assert_eq!(missing.returns.money_weighted.period, None);
+
+    for fields in [
+        "amount: 0.01",
+        "amount: 0, fee: 0.01",
+        "amount: 0, tax: 0.01",
+    ] {
+        let funded = with_deposit(fields);
+        assert_eq!(funded.attribution.contributions, dec!(1000.01), "{fields}");
+        assert!(funded.returns.twr.period.is_some(), "{fields}");
+        assert!(funded.returns.money_weighted.period.is_some(), "{fields}");
+    }
+}
+
+#[test]
 fn income_before_the_first_deposit_is_not_a_gain_on_it() {
     // A savings account is credited interest for months before any money is
     // put in. Neither method has capital to measure on until the deposit:

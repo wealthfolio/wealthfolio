@@ -619,6 +619,15 @@ fn flow_for(
         .map(|value| value.abs())
         .unwrap_or(Decimal::ZERO);
     match activity.kind {
+        // A card verification can post an explicit zero deposit. Only skip it
+        // when no charges are present: missing amounts must still gate returns.
+        Deposit
+            if activity.amount == Some(Decimal::ZERO)
+                && activity.fee.is_zero()
+                && activity.tax.is_zero() =>
+        {
+            Flow::NONE
+        }
         Deposit | Withdrawal => Flow {
             boundary: Boundary::External,
             value: FlowValue::Cash(gross_abs),
