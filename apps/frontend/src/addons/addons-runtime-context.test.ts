@@ -41,6 +41,8 @@ import {
   mountAddonExternalUrlConfirmationDialog,
   settleAddonExternalUrlConfirmation,
 } from "./addon-external-url-confirm";
+import { deleteBudgetTargets, setBudgetTargets } from "@/features/spending/adapters/budget";
+import { QueryKeys } from "@/lib/query-keys";
 import {
   clearAddonRegistrations,
   createAddonHostAPI,
@@ -49,6 +51,7 @@ import {
   markInitialAddonLoadSettled,
   registerAddonNavItem,
   registerAddonRoute,
+  setAddonQueryClient,
   setInstalledAddonIds,
   subscribeToNavigationUpdates,
 } from "./addons-runtime-context";
@@ -68,6 +71,12 @@ describe("initial add-on load", () => {
     unsubscribe();
   });
 });
+
+vi.mock("@/features/spending/adapters/budget", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/spending/adapters/budget")>()),
+  setBudgetTargets: vi.fn(),
+  deleteBudgetTargets: vi.fn(),
+}));
 
 describe("addons runtime route policy", () => {
   afterEach(() => {
@@ -855,5 +864,74 @@ describe("addon redirect flows on the web build", () => {
     expect(getAddonExternalUrlConfirmation()).toBeNull();
     expect(openUrlInBrowser).not.toHaveBeenCalled();
     expect(web.release).not.toHaveBeenCalled();
+  });
+});
+
+describe("addon budget target writes", () => {
+  const permissions = [
+    {
+      category: "budgets",
+      purpose: "Apply an annual plan to monthly budgets",
+      functions: ["setTargets", "deleteTargets"].map((name) => ({
+        name,
+        isDeclared: true,
+        isDetected: false,
+      })),
+    },
+  ];
+  const budgetViews = [
+    QueryKeys.SPENDING_BUDGET,
+    QueryKeys.SPENDING_REPORT,
+    QueryKeys.SPENDING_INSIGHT,
+  ];
+
+  function hostClient() {
+    const client = { invalidateQueries: vi.fn(), refetchQueries: vi.fn() };
+    setAddonQueryClient(client);
+    return client;
+  }
+
+  it("refreshes the Budget and Insights views after setTargets succeeds", async () => {
+    vi.mocked(setBudgetTargets).mockResolvedValueOnce([]);
+    const client = hostClient();
+    const api = createAddonHostAPI("test-addon", permissions);
+
+    await api.budgets.setTargets("2026-10", [
+      { targetType: "category", categoryId: "cat_housing", amount: 1200 },
+    ]);
+
+    for (const key of budgetViews) {
+      expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: [key] });
+    }
+  });
+
+  it("refreshes the Budget and Insights views after deleteTargets succeeds", async () => {
+    vi.mocked(deleteBudgetTargets).mockResolvedValueOnce(undefined);
+    const client = hostClient();
+    const api = createAddonHostAPI("test-addon", permissions);
+
+    await api.budgets.deleteTargets("2026-10", ["t-october"]);
+
+    expect(deleteBudgetTargets).toHaveBeenCalledWith("2026-10", ["t-october"]);
+    for (const key of budgetViews) {
+      expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: [key] });
+    }
+  });
+
+  it("leaves the caches alone when a write fails", async () => {
+    vi.mocked(setBudgetTargets).mockRejectedValueOnce(new Error("invalid input"));
+    vi.mocked(deleteBudgetTargets).mockRejectedValueOnce(new Error("invalid input"));
+    const client = hostClient();
+    const api = createAddonHostAPI("test-addon", permissions);
+
+    await expect(
+      api.budgets.setTargets("2026-10", [
+        { targetType: "category", categoryId: "cat_housing", amount: 1200 },
+      ]),
+    ).rejects.toThrow("invalid input");
+    await expect(api.budgets.deleteTargets("2026-10", ["t-other"])).rejects.toThrow(
+      "invalid input",
+    );
+    expect(client.invalidateQueries).not.toHaveBeenCalled();
   });
 });

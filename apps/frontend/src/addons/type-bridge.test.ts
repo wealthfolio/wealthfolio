@@ -4,7 +4,10 @@ import { vi, describe, it, expect } from "vitest";
 import { createPermissionGuard, createSDKHostAPIBridge, type InternalHostAPI } from "./type-bridge";
 import { deriveRuleId } from "./spending-rule-key";
 import { getPermissionCategory, isBaselineCategory } from "@wealthfolio/addon-sdk";
-import type { InternalTransferPairRequest } from "@wealthfolio/addon-sdk";
+import type {
+  BudgetTarget as SDKBudgetTarget,
+  InternalTransferPairRequest,
+} from "@wealthfolio/addon-sdk";
 
 describe("Addon Type Bridge", () => {
   describe("createSDKHostAPIBridge", () => {
@@ -566,6 +569,302 @@ describe("Addon Type Bridge", () => {
       expect(() => sdkAPI.activities.linkTransfer("activity-a", "activity-b")).toThrow(
         "Addon 'test-addon' is not allowed to call activities.linkTransfer",
       );
+    });
+  });
+
+  describe("budgets namespace", () => {
+    const budgetsGuard = (...functionNames: string[]) =>
+      createPermissionGuard("test-addon", [
+        {
+          category: "budgets",
+          purpose: "Apply an annual plan to monthly budgets",
+          functions: functionNames.map((name) => ({ name, isDeclared: true, isDetected: false })),
+        },
+      ]);
+    const loggerMocks = {
+      logError: vi.fn(),
+      logInfo: vi.fn(),
+      logWarn: vi.fn(),
+      logTrace: vi.fn(),
+      logDebug: vi.fn(),
+    };
+    const target = (id: string, periodKey: string) => ({
+      id,
+      periodKey,
+      targetType: "category",
+      taxonomyId: "spending_categories",
+      categoryId: "cat_groceries",
+      groupId: null,
+      amount: "300",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    });
+
+    it("reads groups and one period's targets from the read-only default snapshot", async () => {
+      const getBudgetReadonly = vi.fn().mockResolvedValue({
+        state: {
+          groups: [{ id: "group-needs" }],
+          targets: [target("t-default", "default"), target("t-october", "2026-10")],
+        },
+      });
+      const sdkAPI = createSDKHostAPIBridge(
+        { getBudgetReadonly, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("getGroups", "getTargets"),
+      );
+
+      expect(await sdkAPI.budgets.getGroups()).toEqual([{ id: "group-needs" }]);
+      const october = await sdkAPI.budgets.getTargets("2026-10");
+
+      expect(october.map((t) => t.id)).toEqual(["t-october"]);
+      // The read-only snapshot never seeds groups, so a read changes nothing.
+      expect(getBudgetReadonly).toHaveBeenCalledWith("default");
+    });
+
+    it("answers a write-only add-on with the targets it wrote, not the whole period", async () => {
+      const storedPeriod = [
+        { ...target("t-housing", "2026-10"), categoryId: "cat_housing" },
+        { ...target("t-groceries", "2026-10"), categoryId: "cat_groceries" },
+        {
+          ...target("t-buffer", "2026-10"),
+          targetType: "group_buffer",
+          taxonomyId: null,
+          categoryId: null,
+          groupId: "group-needs",
+        },
+      ];
+      const setBudgetTargets = vi.fn().mockResolvedValue(storedPeriod);
+      const writeOnly = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("setTargets"),
+      );
+
+      const written = await writeOnly.budgets.setTargets("2026-10", [
+        { targetType: "category", categoryId: "cat_housing", amount: 1200 },
+        { targetType: "group_buffer", groupId: "group-needs", amount: 50 },
+      ]);
+      expect(written.map((t) => t.id)).toEqual(["t-housing", "t-buffer"]);
+      // An empty batch reads nothing.
+      expect(await writeOnly.budgets.setTargets("2026-10", [])).toEqual([]);
+
+      const readWrite = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("setTargets", "getTargets"),
+      );
+      expect(await readWrite.budgets.setTargets("2026-10", [])).toHaveLength(3);
+    });
+
+    it("writes amounts in exponent form as plain decimals without changing their value", async () => {
+      const setBudgetTargets = vi.fn().mockResolvedValue([]);
+      const sdkAPI = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("setTargets"),
+      );
+
+      await sdkAPI.budgets.setTargets("2026-10", [
+        { targetType: "category", categoryId: "cat_housing", amount: 1e-7 },
+        { targetType: "category", categoryId: "cat_groceries", amount: 1.5e-7 },
+        // Too small for a fixed number of decimals: still not rounded to "0".
+        { targetType: "category", categoryId: "cat_dining", amount: 1e-21 },
+        // Stays negative, so the host refuses it instead of storing "-0".
+        { targetType: "category", categoryId: "cat_travel", amount: -1e-21 },
+        { targetType: "group_buffer", groupId: "group-needs", amount: 1e21 },
+        { targetType: "group_buffer", groupId: "group-wants", amount: 12.5 },
+        // Exponent-form strings are expanded too; plain decimal strings stay as given.
+        { targetType: "group_buffer", groupId: "group-fun", amount: "1e-7" },
+        { targetType: "group_buffer", groupId: "group-gifts", amount: "2.5E+3" },
+        { targetType: "group_buffer", groupId: "group-home", amount: "450.50" },
+        { targetType: "group_buffer", groupId: "group-misc", amount: ".1e-7" },
+        // The same value either way; the host drops the zero past its precision.
+        { targetType: "group_buffer", groupId: "group-a", amount: "1.0e-28" },
+        { targetType: "group_buffer", groupId: "group-b", amount: "1e-28" },
+      ]);
+
+      const [, sent] = setBudgetTargets.mock.calls[0];
+      expect(sent.map((target: { amount: string }) => target.amount)).toEqual([
+        "0.0000001",
+        "0.00000015",
+        "0.000000000000000000001",
+        "-0.000000000000000000001",
+        "1000000000000000000000",
+        "12.5",
+        "0.0000001",
+        "2500",
+        "450.50",
+        "0.00000001",
+        `0.${"0".repeat(27)}10`,
+        `0.${"0".repeat(27)}1`,
+      ]);
+    });
+
+    it("maps setTargets inputs to decimal strings with the spending taxonomy by default", async () => {
+      const setBudgetTargets = vi.fn().mockResolvedValue([]);
+      const sdkAPI = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("setTargets"),
+      );
+
+      await sdkAPI.budgets.setTargets("2026-10", [
+        { targetType: "category", categoryId: "cat_housing", amount: 1200 },
+        {
+          targetType: "category",
+          categoryId: "cat_groceries",
+          taxonomyId: "spending_categories",
+          amount: "450.5",
+        },
+        { targetType: "group_buffer", groupId: "group-needs", amount: 50 },
+      ]);
+
+      expect(setBudgetTargets).toHaveBeenCalledWith("2026-10", [
+        {
+          targetType: "category",
+          taxonomyId: null,
+          categoryId: "cat_housing",
+          amount: "1200",
+        },
+        {
+          targetType: "category",
+          taxonomyId: "spending_categories",
+          categoryId: "cat_groceries",
+          amount: "450.5",
+        },
+        { targetType: "group_buffer", groupId: "group-needs", amount: "50" },
+      ]);
+    });
+
+    it.each([
+      ["an unknown target type", { targetType: "unsupported", categoryId: "c", amount: 1 }],
+      ["an array amount", { targetType: "category", categoryId: "c", amount: ["1200"] }],
+      ["a non-finite amount", { targetType: "category", categoryId: "c", amount: Number.NaN }],
+      ["a missing category id", { targetType: "category", amount: 1 }],
+      ["a missing group id", { targetType: "group_buffer", amount: 1 }],
+      [
+        "a category target that also has a group id",
+        { targetType: "category", categoryId: "c", groupId: "group-needs", amount: 1 },
+      ],
+      [
+        "a group buffer that also has a category id",
+        { targetType: "group_buffer", groupId: "group-needs", categoryId: "c", amount: 1 },
+      ],
+      [
+        "a group buffer that also has a taxonomy id",
+        {
+          targetType: "group_buffer",
+          groupId: "group-needs",
+          taxonomyId: "spending_categories",
+          amount: 1,
+        },
+      ],
+    ])("rejects setTargets with %s and sends nothing", async (_, bad) => {
+      const setBudgetTargets = vi.fn().mockResolvedValue([]);
+      const sdkAPI = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("setTargets"),
+      );
+
+      await expect(
+        sdkAPI.budgets.setTargets("2026-10", [
+          { targetType: "category", categoryId: "cat_housing", amount: 1200 },
+          bad as never,
+        ]),
+      ).rejects.toThrow();
+      expect(setBudgetTargets).not.toHaveBeenCalled();
+    });
+
+    it("accepts null fields of the other target type, as getTargets returns them", async () => {
+      const setBudgetTargets = vi.fn().mockResolvedValue([]);
+      const sdkAPI = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("setTargets"),
+      );
+
+      // A target read back from getTargets type-checks as an input as it is.
+      const readBack: SDKBudgetTarget = {
+        ...target("t-october", "2026-10"),
+        targetType: "category",
+        amount: "320",
+      };
+      await sdkAPI.budgets.setTargets("2026-10", [
+        readBack,
+        {
+          targetType: "group_buffer",
+          groupId: "group-needs",
+          taxonomyId: null,
+          categoryId: null,
+          amount: 50,
+        } as never,
+      ]);
+
+      expect(setBudgetTargets).toHaveBeenCalledWith("2026-10", [
+        {
+          targetType: "category",
+          taxonomyId: "spending_categories",
+          categoryId: "cat_groceries",
+          amount: "320",
+        },
+        { targetType: "group_buffer", groupId: "group-needs", amount: "50" },
+      ]);
+    });
+
+    it("forwards deleteTargets with its period", async () => {
+      const deleteBudgetTargets = vi.fn().mockResolvedValue(undefined);
+      const sdkAPI = createSDKHostAPIBridge(
+        { deleteBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("deleteTargets"),
+      );
+
+      await sdkAPI.budgets.deleteTargets("2026-10", ["t-october"]);
+
+      expect(deleteBudgetTargets).toHaveBeenCalledWith("2026-10", ["t-october"]);
+    });
+
+    it("denies budget writes without the budgets permission", () => {
+      const setBudgetTargets = vi.fn();
+      const spendingOnly = createPermissionGuard("test-addon", [
+        {
+          category: "spending",
+          purpose: "Read reports",
+          functions: [{ name: "getReport", isDeclared: true, isDetected: false }],
+        },
+      ]);
+      const sdkAPI = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        spendingOnly,
+      );
+
+      expect(() => sdkAPI.budgets.setTargets("2026-10", [])).toThrow(
+        "Addon 'test-addon' is not allowed to call budgets.setTargets",
+      );
+      // A read-only grant does not cover writes either.
+      const readOnly = createSDKHostAPIBridge(
+        { setBudgetTargets, ...loggerMocks } as unknown as InternalHostAPI,
+        "test-addon",
+        budgetsGuard("getGroups", "getTargets"),
+      );
+      expect(() => readOnly.budgets.setTargets("2026-10", [])).toThrow(
+        "Addon 'test-addon' is not allowed to call budgets.setTargets",
+      );
+      expect(setBudgetTargets).not.toHaveBeenCalled();
+    });
+
+    it("registers the budgets permission category with a high risk level", () => {
+      const category = getPermissionCategory("budgets");
+      expect(category?.riskLevel).toBe("high");
+      expect(category?.functions).toEqual([
+        "upsertBudgetTarget",
+        "getGroups",
+        "getTargets",
+        "setTargets",
+        "deleteTargets",
+      ]);
     });
   });
 
