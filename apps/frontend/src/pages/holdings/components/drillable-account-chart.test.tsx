@@ -104,6 +104,45 @@ describe("DrillableAccountChart", () => {
     expect(screen.getByRole("button", { name: "Taxable" })).toBeTruthy();
   });
 
+  it("shows a given unavailable message without the health center link", async () => {
+    const { rerender } = renderChart();
+    await screen.findByRole("button", { name: "Taxable" });
+
+    rerender(
+      <DrillableAccountChart
+        accountIds={["a1", "a2"]}
+        accountValuations={VALUATIONS}
+        unavailableMessage="Not filtered"
+      />,
+    );
+
+    expect(screen.getByText("Not filtered")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Taxable" })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "common:component.open_health_center_for" }),
+    ).toBeNull();
+  });
+
+  it("keeps the health center link when valuation is also incomplete", async () => {
+    const { rerender } = renderChart();
+    await screen.findByRole("button", { name: "Taxable" });
+
+    rerender(
+      <DrillableAccountChart
+        accountIds={["a1", "a2"]}
+        accountValuations={VALUATIONS}
+        unavailableMessage="Not filtered"
+        isUnavailable
+      />,
+    );
+
+    expect(screen.getByText("Not filtered")).toBeTruthy();
+    expect(screen.queryByText("performance:not_available")).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "common:component.open_health_center_for" }),
+    ).toHaveAttribute("href", "/health");
+  });
+
   it("drills into a group with several accounts", async () => {
     renderChart();
     fireEvent.click(await screen.findByRole("button", { name: "Taxable" }));

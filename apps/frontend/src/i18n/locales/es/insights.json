@@ -17,6 +17,7 @@
     "explorer": {
       "lens_allocation": "Asignación",
       "lens_accounts": "Cuentas",
+      "accounts_not_type_filtered": "Los valores de las cuentas no siguen el filtro de tipo. Quítalo para verlos.",
       "lens_sectors": "Sectores",
       "lens_regions": "Regiones",
       "lens_risk": "Riesgo",

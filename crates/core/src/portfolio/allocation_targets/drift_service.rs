@@ -459,7 +459,7 @@ mod tests {
     use super::*;
     use crate::errors::Result as CoreResult;
     use crate::portfolio::allocation::{
-        AllocationHoldings, CategoryAllocation, HoldingAllocationContribution,
+        AllocationHoldings, CategoryAllocation, HoldingAllocationContribution, HoldingTypeFilter,
         PortfolioAllocations, TaxonomyAllocation, TaxonomyHoldingContributions,
     };
     use crate::portfolio::allocation_targets::model::{
@@ -796,6 +796,7 @@ mod tests {
             &self,
             _account_id: &str,
             _base_currency: &str,
+            _type_filter: Option<&HoldingTypeFilter>,
         ) -> CoreResult<PortfolioAllocations> {
             Ok(self.allocations.clone())
         }
@@ -804,6 +805,7 @@ mod tests {
             _account_ids: &[String],
             _base_currency: &str,
             _aggregated_account_id: &str,
+            _type_filter: Option<&HoldingTypeFilter>,
         ) -> CoreResult<PortfolioAllocations> {
             Ok(self.allocations.clone())
         }
@@ -813,6 +815,7 @@ mod tests {
             _base_currency: &str,
             _taxonomy_id: &str,
             _category_id: &str,
+            _type_filter: Option<&HoldingTypeFilter>,
         ) -> CoreResult<AllocationHoldings> {
             unimplemented!()
         }
@@ -823,6 +826,7 @@ mod tests {
             _taxonomy_id: &str,
             _category_id: &str,
             _aggregated_account_id: &str,
+            _type_filter: Option<&HoldingTypeFilter>,
         ) -> CoreResult<AllocationHoldings> {
             unimplemented!()
         }

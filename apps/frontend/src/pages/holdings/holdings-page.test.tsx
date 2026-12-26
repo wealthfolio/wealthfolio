@@ -1,14 +1,19 @@
+import { profilePreferenceKey } from "@/hooks/use-persistent-state";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
-import type { AccountScope, AlternativeAssetHolding } from "@/lib/types";
+import { HoldingType } from "@/lib/constants";
+import type { AccountScope, AlternativeAssetHolding, Holding } from "@/lib/types";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CASH_HOLDING_TYPE_KEY } from "./components/holdings-type-filter";
 import { HoldingsPage } from "./holdings-page";
 
 const mocks = vi.hoisted(() => ({
   useAccounts: vi.fn(),
   useHoldingsWithClosedProbe: vi.fn(),
+  HoldingsTable: vi.fn((_props: { holdings: Holding[] }) => null),
+  HoldingsTableMobile: vi.fn((_props: { holdings: Holding[]; selectedTypes: string[] }) => null),
   alternativeHoldings: [] as AlternativeAssetHolding[],
 }));
 
@@ -78,8 +83,10 @@ vi.mock("@/pages/asset/alternative-assets", () => ({
     };
   },
 }));
-vi.mock("./components/holdings-table", () => ({ HoldingsTable: () => null }));
-vi.mock("./components/holdings-table-mobile", () => ({ HoldingsTableMobile: () => null }));
+vi.mock("./components/holdings-table", () => ({ HoldingsTable: mocks.HoldingsTable }));
+vi.mock("./components/holdings-table-mobile", () => ({
+  HoldingsTableMobile: mocks.HoldingsTableMobile,
+}));
 vi.mock("./components/alternative-holdings-table", () => ({
   AlternativeHoldingsTable: ({
     holdings,
@@ -192,5 +199,52 @@ describe("HoldingsPage asset editing", () => {
     await userEvent.click(screen.getByRole("button", { name: "Edit Gold bars" }));
 
     expect(screen.getByTestId("asset-details-sheet")).toHaveTextContent("Kept in the bank vault");
+  });
+});
+
+describe("HoldingsPage saved type selection", () => {
+  const stock = {
+    id: "stock",
+    holdingType: HoldingType.SECURITY,
+    assetKind: "INVESTMENT",
+    quantity: 1,
+    instrument: { classifications: { assetType: { key: "STOCK_COMMON", name: "Stock" } } },
+  } as unknown as Holding;
+  const cash = { id: "cash", holdingType: HoldingType.CASH, quantity: 1 } as unknown as Holding;
+
+  beforeEach(() => {
+    localStorage.clear();
+    mocks.alternativeHoldings = [];
+    useAccountScopeStore.setState(initialState, true);
+    mocks.useAccounts.mockReturnValue({ accounts: [], isLoading: false });
+    mocks.useHoldingsWithClosedProbe.mockReturnValue({
+      holdings: [stock, cash],
+      isLoading: false,
+      isComplete: true,
+      hasHiddenClosedPositions: false,
+    });
+  });
+
+  it("restores the mobile selection without hiding rows from the desktop table", () => {
+    localStorage.setItem(
+      profilePreferenceKey("holdings-holding-types"),
+      JSON.stringify([CASH_HOLDING_TYPE_KEY]),
+    );
+
+    renderPage();
+
+    const mobileProps = mocks.HoldingsTableMobile.mock.lastCall?.[0];
+    expect(mobileProps?.selectedTypes).toEqual([CASH_HOLDING_TYPE_KEY]);
+    expect(mocks.HoldingsTable.mock.lastCall?.[0].holdings).toEqual([stock, cash]);
+  });
+
+  it("drops a saved type the holdings no longer include", () => {
+    const key = profilePreferenceKey("holdings-holding-types");
+    localStorage.setItem(key, JSON.stringify(["OPTION"]));
+
+    renderPage();
+
+    expect(mocks.HoldingsTableMobile.mock.lastCall?.[0].selectedTypes).toEqual([]);
+    expect(localStorage.getItem(key)).toBe("[]");
   });
 });
