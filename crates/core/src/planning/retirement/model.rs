@@ -7,8 +7,6 @@ use crate::portfolio::fire::GlidepathSettings;
 /// have fund details but no explicit monthly payout.
 pub const DEFAULT_DC_PAYOUT_ESTIMATE_RATE: f64 = 0.035;
 
-pub(crate) const FUNDING_TOLERANCE: f64 = 0.999;
-
 fn default_pre_retirement_annual_return() -> f64 {
     0.0577
 }

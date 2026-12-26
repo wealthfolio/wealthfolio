@@ -1,18 +1,15 @@
 use serde::{Deserialize, Serialize};
 
 use super::engine::{
-    annual_expenses_at_year, bounded_inflation_factor, capital_covers,
-    end_of_year_value_of_monthly_contributions, plan_accumulation_return,
-    plan_income_by_stream_at_retirement, plan_retirement_return, project_retirement,
-    project_retirement_with_mode_cached, required_capital_for, RequiredCapitalCache,
+    annual_expenses_at_year, bounded_inflation_factor, end_of_year_value_of_monthly_contributions,
+    plan_accumulation_return, plan_income_by_stream_at_retirement, plan_retirement_return,
+    project_retirement, project_retirement_with_mode_cached, required_capital_for,
+    RequiredCapitalCache,
 };
 use super::model::{
     RetirementPlan, RetirementStartReason, RetirementTimingMode, TaxBucketBalances,
 };
 use super::withdrawal::compute_gross_withdrawal;
-
-const MATERIAL_SHORTFALL_RATE: f64 = 0.001;
-pub(crate) const MIN_MATERIAL_SHORTFALL: f64 = 1.0;
 
 // ─── Output types ────────────────────────────────────────────────────────────
 
@@ -265,11 +262,10 @@ pub struct StressTestResult {
 ///   start withdrawals before the desired retirement age unless the desired age itself is
 ///   earlier.
 ///
-/// - Success (Monte Carlo): Essential spending is funded every year AND portfolio
-///   stays above zero at horizon.
+/// - Success (Monte Carlo): Retirement starts and every year's planned spending is
+///   paid through the horizon. Ending at zero with the last year paid is a success.
 ///
-/// - Failure: Any year where essential spending cannot be fully funded, or portfolio
-///   hits zero before the horizon.
+/// - Failure: Any year that leaves planned spending unpaid.
 ///
 /// - SORR rule: SORR analysis runs only when retirement actually starts. In `fire` mode
 ///   that requires FI. In `traditional` mode it runs from target retirement age.
@@ -318,6 +314,8 @@ pub struct RetirementOverview {
     pub suggested_goal_age_if_unchanged: Option<u32>,
     pub coast_amount_today: f64,
     pub coast_reached: bool,
+    /// Today's portfolio already covers retiring now.
+    pub fi_reached: bool,
     pub progress: f64, // 0.0 to 1.0
     pub tax_bucket_balances: TaxBucketBalances,
     pub budget_breakdown: BudgetBreakdown,
@@ -598,7 +596,14 @@ fn build_trajectory(
             gross_withdrawal: snap.gross_withdrawal,
             planned_expenses: snap.planned_expenses,
             funded_expenses: snap.funded_expenses,
-            annual_shortfall: snap.annual_shortfall,
+            // Rounding is not a shortfall, so the page has nothing to judge.
+            annual_shortfall: snap.annual_shortfall.map(|unpaid| {
+                if is_material_shortfall(unpaid) {
+                    unpaid
+                } else {
+                    0.0
+                }
+            }),
         })
         .collect()
 }
@@ -668,7 +673,7 @@ fn find_fi_age_accumulation_only(
     for i in 0..=(horizon as i32 - current_age as i32).max(0) as u32 {
         let age = current_age + i;
         let required = required_capital_for(plan, age, required_capital_cache);
-        if required.is_some_and(|target| capital_covers(portfolio, target)) {
+        if required.is_some_and(|target| portfolio >= target) {
             return Some(age);
         }
         let monthly_contribution =
@@ -684,12 +689,18 @@ pub(crate) fn has_material_spending_shortfall(snap: &YearlySnapshot) -> bool {
     if snap.phase != "fire" {
         return false;
     }
-    let spending_gap = (snap.planned_expenses.unwrap_or(0.0) - snap.annual_income).max(0.0);
-    is_material_shortfall(snap.annual_shortfall.unwrap_or(0.0), spending_gap)
+    is_material_shortfall(snap.annual_shortfall.unwrap_or(0.0))
 }
 
-pub(crate) fn is_material_shortfall(shortfall: f64, spending_gap: f64) -> bool {
-    shortfall > (spending_gap * MATERIAL_SHORTFALL_RATE).max(MIN_MATERIAL_SHORTFALL)
+/// A tenth of a cent: the one allowance for rounding, smaller than any amount shown.
+const ROUNDING_TOLERANCE: f64 = 0.001;
+
+/// Whether a year left spending unpaid. Every calculation asks this one question. The
+/// required amount is the least that passes it in every year, so a balance is compared
+/// with that amount exactly and no second allowance can disagree with this one.
+pub(crate) fn is_material_shortfall(shortfall: f64) -> bool {
+    // An amount too large to compute is not a number, and counts as unpaid.
+    shortfall.is_nan() || shortfall > ROUNDING_TOLERANCE
 }
 
 /// The first age the portfolio is emptied with spending still uncovered, and the first
@@ -779,8 +790,7 @@ pub fn compute_retirement_overview_with_mode(
         .unwrap_or(0.0);
 
     let required_capital_reachable = required_capital.is_some();
-    let funded_at_goal_age =
-        required_capital.is_some_and(|target| capital_covers(portfolio_at_goal, target));
+    let funded_at_goal_age = required_capital.is_some_and(|target| portfolio_at_goal >= target);
     let shortfall = required_capital
         .filter(|_| !funded_at_goal_age)
         .map(|target| (target - portfolio_at_goal).max(0.0))
@@ -831,6 +841,9 @@ pub fn compute_retirement_overview_with_mode(
         "on_track"
     };
 
+    let fi_reached = net_target_today_value > 0.0
+        && net_target_today.is_some_and(|target| current_portfolio >= target);
+
     // Match readiness across detail views and persisted goal summaries.
     // Warnings take precedence over FI reached; traditional retirement isn't a FIRE milestone.
     let status = if !required_capital_reachable
@@ -846,10 +859,7 @@ pub fn compute_retirement_overview_with_mode(
         } else {
             "on_track"
         }
-    } else if effective_fi_age.is_some()
-        && net_target_today_value > 0.0
-        && current_portfolio >= net_target_today_value
-    {
+    } else if effective_fi_age.is_some() && fi_reached {
         "achieved"
     } else if effective_fi_age.is_some_and(|age| age <= plan.personal.target_retirement_age) {
         "on_track"
@@ -917,6 +927,7 @@ pub fn compute_retirement_overview_with_mode(
         suggested_goal_age_if_unchanged: suggested_age,
         coast_amount_today: coast,
         coast_reached: required_capital_reachable && current_portfolio >= coast,
+        fi_reached,
         progress,
         tax_bucket_balances,
         budget_breakdown: budget,
@@ -1111,13 +1122,13 @@ mod tests {
             gross_withdrawal: Some(47_950.0),
             planned_expenses: Some(60_000.0),
             funded_expenses: Some(59_950.0),
-            annual_shortfall: Some(40.0),
+            annual_shortfall: Some(0.0004),
         };
 
         assert!(!has_material_spending_shortfall(&snap));
 
         let material = YearlySnapshot {
-            annual_shortfall: Some(500.0),
+            annual_shortfall: Some(40.0),
             ..snap
         };
         assert!(has_material_spending_shortfall(&material));
@@ -1435,7 +1446,7 @@ mod tests {
             .unwrap_or(0.0);
 
         assert!(
-            portfolio_at_goal >= required_capital * super::super::model::FUNDING_TOLERANCE,
+            portfolio_at_goal >= required_capital * 0.999,
             "solver returned {}, but projected only {} toward {}",
             additional,
             portfolio_at_goal,

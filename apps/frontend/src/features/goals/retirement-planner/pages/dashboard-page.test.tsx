@@ -257,6 +257,53 @@ it("shows the coverage rows in the same money as their total", () => {
   expect(row("Pension")).toContain(nominal(1_000));
 });
 
+it("takes financial independence from the backend, not from its own comparison", () => {
+  // The fixture's portfolio is 100,000 against a retire-today target of 500,000.
+  renderOverview(null, null, { status: "achieved", fiReached: true });
+  expect(screen.getAllByText("FI reached").length).toBeGreaterThan(0);
+});
+
+it("does not claim financial independence the backend has not reported", () => {
+  renderOverview(null, null, { netFireTarget: 50_000, fiReached: false });
+  expect(screen.queryByText("FI reached")).not.toBeInTheDocument();
+});
+
+it("shows what the engine reports unpaid in both value modes", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  const inflation = Math.pow(1.02, age - DEFAULT_RETIREMENT_PLAN.personal.currentAge);
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: age,
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "fire",
+          portfolioStart: 36_000 * inflation - 1.2,
+          portfolioEnd: 0,
+          annualContribution: 0,
+          annualIncome: 12_000 * inflation,
+          annualExpenses: 48_000 * inflation,
+          plannedExpenses: 48_000 * inflation,
+          netWithdrawalFromPortfolio: 36_000 * inflation - 1.2,
+          // Under a dollar in today's money, over a dollar in the year's own.
+          annualShortfall: 1.2,
+        },
+      ],
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0.02 },
+    },
+  );
+  expect(screen.getAllByText(/Unfunded/).length).toBeGreaterThan(0);
+
+  fireEvent.click(screen.getByText("Nominal"));
+  expect(screen.getAllByText(/Unfunded/).length).toBeGreaterThan(0);
+});
+
 describe("savings goal milestones on the trajectory chart", () => {
   it("lets the legend entry show and hide them", () => {
     renderWithGoalMilestones();
