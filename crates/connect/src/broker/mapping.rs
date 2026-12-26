@@ -19,6 +19,21 @@ use wealthfolio_core::fx::currency::{get_normalization_rule, normalize_amount, r
 /// Minimum confidence score to consider a mapping reliable
 const CONFIDENCE_THRESHOLD: f64 = 0.7;
 
+/// Subtypes that say what an adjustment did. Any other adjustment is skipped by
+/// the portfolio engine, so cash it carries would go missing without a word.
+const ADJUSTMENT_SUBTYPES_WITH_MEANING: [&str; 7] = [
+    activities::ACTIVITY_SUBTYPE_OPTION_EXPIRY,
+    activities::ACTIVITY_SUBTYPE_OPTION_EXERCISE,
+    activities::ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT,
+    activities::ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL,
+    activities::ACTIVITY_SUBTYPE_NOTIONAL_DISTRIBUTION,
+    activities::ACTIVITY_SUBTYPE_CONVERSION_OUT,
+    activities::ACTIVITY_SUBTYPE_CONVERSION_IN,
+];
+
+/// Replaces the provider's reasons when it saw nothing to review ("Direct match").
+const UNBOOKED_ADJUSTMENT_REASON: &str = "This adjustment has an amount, but it doesn't change your cash. If it's a tax or fee, change its type.";
+
 /// Converts a provider JSON number to `Decimal` without `Decimal::from_f64`
 /// drift.
 ///
@@ -139,7 +154,10 @@ fn normalize_source_system(value: Option<&str>) -> Option<String> {
 /// Build metadata JSON for storing in the activity record.
 ///
 /// Extracts relevant fields from the API metadata and formats them for storage.
-pub fn build_activity_metadata(activity: &AccountUniversalActivity) -> Option<String> {
+pub fn build_activity_metadata(
+    activity: &AccountUniversalActivity,
+    review_reason: Option<&str>,
+) -> Option<String> {
     let mut metadata = serde_json::Map::new();
 
     // Mini options represent 10 underlying units rather than the standard
@@ -179,6 +197,10 @@ pub fn build_activity_metadata(activity: &AccountUniversalActivity) -> Option<St
                 serde_json::json!(mapping_meta.reasons),
             );
         }
+    }
+
+    if let Some(reason) = review_reason {
+        metadata.insert("mapping_reasons".to_string(), serde_json::json!([reason]));
     }
 
     // Add raw_type from provider
@@ -479,10 +501,19 @@ pub fn map_broker_activity(
         NewActivity::canonicalize_subtype_for_activity(&activity_type, subtype.as_deref());
 
     // Calculate needs_review flag
-    let mut needs_review_flag = needs_review(activity);
+    let has_unbooked_cash = activity_type == activities::ACTIVITY_TYPE_ADJUSTMENT
+        && activity.amount.is_some_and(|amount| amount != 0.0)
+        && !subtype
+            .as_deref()
+            .is_some_and(|subtype| ADJUSTMENT_SUBTYPES_WITH_MEANING.contains(&subtype));
+    let flagged_by_provider = needs_review(activity);
+    let mut needs_review_flag = flagged_by_provider || has_unbooked_cash;
 
     // Build metadata JSON
-    let metadata = build_activity_metadata(activity);
+    let metadata = build_activity_metadata(
+        activity,
+        (has_unbooked_cash && !flagged_by_provider).then_some(UNBOOKED_ADJUSTMENT_REASON),
+    );
 
     let is_never_asset_type = activities::NEVER_ASSET_TYPES.contains(&activity_type.as_str());
 
@@ -874,6 +905,81 @@ mod tests {
             ..Default::default()
         };
         assert!(!needs_review(&activity));
+    }
+
+    #[test]
+    fn test_adjustment_with_unbooked_cash_needs_review() {
+        let mapped = |activity_type: &str, subtype: Option<&str>, amount: Option<f64>| {
+            map_test_activity(&AccountUniversalActivity {
+                id: Some("act-adjustment".to_string()),
+                activity_type: Some(activity_type.to_string()),
+                raw_type: Some(activity_type.to_string()),
+                subtype: subtype.map(str::to_string),
+                amount,
+                mapping_metadata: Some(MappingMetadata {
+                    confidence: Some(1.0),
+                    reasons: vec!["Direct match".to_string()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        };
+        let reasons = |mapped: &NewActivity| {
+            let metadata: serde_json::Value =
+                serde_json::from_str(mapped.metadata.as_deref().unwrap()).unwrap();
+            metadata["mapping_reasons"].clone()
+        };
+
+        // Schwab dividend withholding arrives like this, with no subtype of its own.
+        assert_eq!(
+            mapped("ADJUSTMENT", None, Some(-9.64)).needs_review,
+            Some(true)
+        );
+        assert_eq!(
+            mapped("ADJUSTMENT", None, Some(9.64)).needs_review,
+            Some(true)
+        );
+
+        assert_eq!(
+            mapped("ADJUSTMENT", None, Some(0.0)).needs_review,
+            Some(false)
+        );
+        assert_eq!(mapped("ADJUSTMENT", None, None).needs_review, Some(false));
+        assert_eq!(mapped("TAX", None, Some(-9.64)).needs_review, Some(false));
+        for subtype in ADJUSTMENT_SUBTYPES_WITH_MEANING {
+            assert_eq!(
+                mapped("ADJUSTMENT", Some(subtype), Some(9.64)).needs_review,
+                Some(false),
+                "{subtype}"
+            );
+        }
+
+        assert_eq!(
+            reasons(&mapped("ADJUSTMENT", None, Some(-9.64))),
+            serde_json::json!([UNBOOKED_ADJUSTMENT_REASON])
+        );
+        assert_eq!(
+            reasons(&mapped("TAX", None, Some(-9.64))),
+            serde_json::json!(["Direct match"])
+        );
+
+        // A row the provider already flagged keeps the provider's reason.
+        let flagged_by_provider = map_test_activity(&AccountUniversalActivity {
+            id: Some("act-ambiguous".to_string()),
+            activity_type: Some("ADJUSTMENT".to_string()),
+            amount: Some(9.64),
+            needs_review: true,
+            mapping_metadata: Some(MappingMetadata {
+                reasons: vec!["Ambiguous merger".to_string()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert_eq!(flagged_by_provider.needs_review, Some(true));
+        assert_eq!(
+            reasons(&flagged_by_provider),
+            serde_json::json!(["Ambiguous merger"])
+        );
     }
 
     #[test]
