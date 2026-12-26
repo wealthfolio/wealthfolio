@@ -976,6 +976,9 @@ pub(crate) fn project_retirement_with_mode_cached(
                 required,
             ) {
                 in_fire = true;
+                // Split the balance the way the required amount was worked out from it, so
+                // both do the same sums from here on. The mix does not change while saving.
+                buckets = initial_withdrawal_buckets(&plan.tax, portfolio);
                 actual_retirement_age = age;
                 retirement_start_age = Some(age);
                 retirement_start_reason = Some(start_reason);
