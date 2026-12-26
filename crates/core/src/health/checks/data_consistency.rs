@@ -7,6 +7,7 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 
 use crate::errors::Result;
+use crate::fx::currency::{currency_fraction_digits, is_below_zero_in_currency};
 use crate::health::model::{
     AffectedItem, DiagnosticDomain, DiagnosticLevel, Evidence, FixAction, HealthCategory,
     HealthDiagnostic, HealthEntityRef, HealthIssue, NavigateAction, Severity,
@@ -519,18 +520,17 @@ impl DataConsistencyCheck {
                 .iter()
                 .filter_map(|i| {
                     let ccy = i.account_currency.as_deref()?;
-                    let cash = i.cash_balance?;
-                    let total = i.total_value_at_date?;
-                    let investments = total - cash;
+                    let (cash, investments) =
+                        negative_balance_parts(i.cash_balance?, i.total_value_at_date?, ccy);
                     let date_line = i
                         .first_negative_date
                         .map(|d| format!("First went negative on {}.", d.format("%Y-%m-%d")))
                         .unwrap_or_default();
                     let breakdown = format!(
                         "Cash: {} {} | Investments: {} {}",
-                        cash.round_dp(2),
+                        in_minor_units(cash, ccy),
                         ccy,
-                        investments.round_dp(2),
+                        in_minor_units(investments, ccy),
                         ccy,
                     );
                     let likely_cause = if cash < Decimal::ZERO && investments >= Decimal::ZERO {
@@ -1242,6 +1242,31 @@ fn unknown_transfer_review_query(issues: &[&ConsistencyIssueInfo]) -> serde_json
     serde_json::Value::Object(query)
 }
 
+/// Cash and holdings of a flagged day, judged by the rule that flagged it:
+/// cash a fraction of a minor unit below zero counts as zero, and holdings
+/// are the rest of the total, so a flagged total always has a negative part.
+fn negative_balance_parts(cash: Decimal, total: Decimal, currency: &str) -> (Decimal, Decimal) {
+    let without_dust = |amount: Decimal| {
+        if amount < Decimal::ZERO && !is_below_zero_in_currency(amount, currency) {
+            Decimal::ZERO
+        } else {
+            amount
+        }
+    };
+    let cash = without_dust(cash);
+    (cash, without_dust(total - cash))
+}
+
+/// An amount rounded half away from zero to the currency's minor unit, as
+/// the negative-balance rule rounds it.
+fn in_minor_units(amount: Decimal, currency: &str) -> Decimal {
+    let digits = currency_fraction_digits(currency);
+    let mut rounded =
+        amount.round_dp_with_strategy(digits, rust_decimal::RoundingStrategy::MidpointAwayFromZero);
+    rounded.rescale(digits);
+    rounded
+}
+
 /// Activities on the day an account's balance first went negative.
 fn negative_balance_activities_query(
     issue: &ConsistencyIssueInfo,
@@ -1265,8 +1290,11 @@ fn negative_balance_diagnostic(
 ) -> HealthDiagnostic {
     let query = negative_balance_activities_query(issue);
     let route = activity_route_from_query(&query);
-    let cash = issue.cash_balance.unwrap_or_default();
-    let holdings = issue.total_value_at_date.unwrap_or_default() - cash;
+    let (cash, holdings) = negative_balance_parts(
+        issue.cash_balance.unwrap_or_default(),
+        issue.total_value_at_date.unwrap_or_default(),
+        issue.account_currency.as_deref().unwrap_or_default(),
+    );
 
     let (code, message_key, title, explanation) = if issue.issue_type
         == ConsistencyIssueType::NegativeCashBalance
@@ -2418,6 +2446,59 @@ mod tests {
             )
         );
         assert_eq!(issue.navigate_action.as_ref(), Some(review));
+    }
+
+    #[test]
+    fn negative_balance_cause_counts_cash_as_the_negative_balance_check_does() {
+        use rust_decimal_macros::dec;
+        let check = DataConsistencyCheck::new();
+        let ctx = HealthContext::new(HealthConfig::default(), "USD", 100_000.0);
+        for (cash, below_zero) in [(dec!(-0.00001), false), (dec!(-0.005), true)] {
+            // A sell with no buy took total value to -50 on the same day.
+            let mut info = negative_balance_info(
+                ConsistencyIssueType::NegativeAccountBalance,
+                "acc",
+                cash,
+                dec!(-50),
+            );
+            info.account_currency = Some("USD".to_string());
+            let issues = check.analyze(&[info], &ctx);
+            let diagnostic = &issues[0].diagnostics.as_ref().unwrap()[0];
+            let details = issues[0].details.as_deref().unwrap_or_default();
+            if below_zero {
+                assert_eq!(diagnostic.code, "CASH_AND_HOLDINGS_WENT_NEGATIVE", "{cash}");
+                assert!(details.contains("Cash: -0.01 USD"), "{cash}: {details}");
+            } else {
+                assert_eq!(diagnostic.code, "HOLDINGS_WENT_NEGATIVE", "{cash}");
+                assert!(details.contains("missing Buy"), "{cash}: {details}");
+                assert!(details.contains("Cash: 0.00 USD"), "{cash}: {details}");
+            }
+        }
+        // Each part rounds to zero, but the total is flagged: the holdings
+        // carry it, shown rounded away from zero.
+        let issues = check.analyze(
+            &[{
+                let mut info = negative_balance_info(
+                    ConsistencyIssueType::NegativeAccountBalance,
+                    "acc",
+                    dec!(-0.004),
+                    dec!(-0.008),
+                );
+                info.account_currency = Some("USD".to_string());
+                info
+            }],
+            &ctx,
+        );
+        let details = issues[0].details.as_deref().unwrap_or_default();
+        assert_eq!(
+            issues[0].diagnostics.as_ref().unwrap()[0].code,
+            "HOLDINGS_WENT_NEGATIVE"
+        );
+        assert!(
+            details.contains("Cash: 0.00 USD | Investments: -0.01 USD"),
+            "{details}"
+        );
+        assert!(details.contains("missing Buy"), "{details}");
     }
 
     #[test]

@@ -182,6 +182,20 @@ pub fn currency_minor_unit(currency: &str) -> Decimal {
     Decimal::new(1, currency_fraction_digits(currency))
 }
 
+/// The highest amount that still counts as below zero in `currency`: minus
+/// half a minor unit, the point where rounding half away from zero to the
+/// minor unit gives a negative result. Replayed activities can leave a
+/// balance such as -0.00001 USD after a crypto buy priced past the cent; it
+/// shows as zero, so it is not negative.
+pub fn negative_amount_threshold(currency: &str) -> Decimal {
+    -currency_minor_unit(currency) / Decimal::TWO
+}
+
+/// Whether an amount is below zero once rounded to the currency's minor unit.
+pub fn is_below_zero_in_currency(amount: Decimal, currency: &str) -> bool {
+    amount <= negative_amount_threshold(currency)
+}
+
 /// Resolves currency from a priority list of candidates.
 /// Returns the first non-empty candidate, or "USD" as the ultimate fallback.
 pub fn resolve_currency(candidates: &[&str]) -> String {
@@ -195,6 +209,16 @@ pub fn resolve_currency(candidates: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn below_zero_means_negative_after_rounding_to_the_minor_unit() {
+        assert!(!is_below_zero_in_currency(dec!(-0.00001), "USD"));
+        assert!(!is_below_zero_in_currency(dec!(-0.004999), "USD"));
+        assert!(is_below_zero_in_currency(dec!(-0.005), "USD"));
+        assert!(!is_below_zero_in_currency(dec!(-0.4), "JPY"));
+        assert!(is_below_zero_in_currency(dec!(-0.5), "JPY"));
+        assert!(!is_below_zero_in_currency(Decimal::ZERO, "USD"));
+    }
 
     #[test]
     fn minor_unit_follows_currency_fraction_digits() {
