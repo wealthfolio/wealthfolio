@@ -110,6 +110,8 @@ pub fn run_monte_carlo_with_mode_and_seed(
                         .is_some()
                     {
                         in_fire = true;
+                        // As in the main projection, so both do the same sums from here on.
+                        buckets = initial_withdrawal_buckets(&tax_clone, portfolio);
                         sim_retirement_age = age;
                         sim_resolved_payouts = Some(&per_age_payouts[i as usize]);
                     }
@@ -1848,6 +1850,52 @@ mod tests {
                     "FIRE paths, {label}"
                 );
             }
+        }
+    }
+
+    /// A year of saving first: the balance at retirement comes out of growing each tax
+    /// bucket, where the other calculations split it from the total. The shortfall at
+    /// 27,073.39 is a tenth of a cent exactly, so rounding alone would decide.
+    #[test]
+    fn calculations_agree_after_a_year_of_growth_in_tax_buckets() {
+        use super::super::dto::compute_retirement_overview;
+
+        let mut p = two_year_plan();
+        p.personal.current_age = 64;
+        p.expenses.items[0].monthly_amount = 1_031.0;
+        p.investment.pre_retirement_annual_return = 0.03;
+        p.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.15,
+            tax_deferred_withdrawal_rate: 0.25,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: None,
+            early_withdrawal_penalty_age: None,
+            country_code: None,
+            withdrawal_buckets: TaxBucketBalances {
+                taxable: 7_000.50,
+                tax_deferred: 8_000.06,
+                tax_free: 12_072.83,
+            },
+        });
+
+        for cents in -3..=3 {
+            let balance = ((27_073.39 + f64::from(cents) / 100.0) * 100.0_f64).round() / 100.0;
+            let overview = compute_retirement_overview(&p, balance, "traditional", AS_OF);
+            let funded = overview.funded_at_goal_age;
+            let label = format!("{balance}");
+
+            assert_eq!(
+                overview.spending_shortfall_age.is_none(),
+                funded,
+                "unpaid, {label}"
+            );
+            assert_eq!(overview.failure_age.is_none(), funded, "runs out, {label}");
+            assert_eq!(overview.status == "on_track", funded, "status, {label}");
+            let simulated = two_year_monte_carlo(&p, balance);
+            assert_eq!(simulated.success_rate == 1.0, funded, "paths, {label}");
+            assert_eq!(simulated.success_rate == 0.0, !funded, "no paths, {label}");
+            let steady = &run_sorr(&p, overview.portfolio_at_goal_age, 65)[0];
+            assert_eq!(steady.survived, funded, "steady path, {label}");
         }
     }
 
