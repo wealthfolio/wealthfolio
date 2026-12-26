@@ -267,6 +267,14 @@ export function AssetsTable({
         },
       },
       {
+        id: "name",
+        // Search ignores a column whose first row is null, so a missing name becomes "".
+        accessorFn: (row) => row.name ?? "",
+        header: () => null,
+        cell: () => null,
+        enableHiding: false,
+      },
+      {
         accessorKey: "quoteCcy",
         header: () => null,
         cell: () => null,
@@ -502,6 +510,7 @@ export function AssetsTable({
         searchBy="symbol"
         filters={filters}
         defaultColumnVisibility={{
+          name: false,
           quoteCcy: false,
           isStale: false,
           holdingStatus: false,
