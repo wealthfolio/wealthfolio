@@ -247,10 +247,11 @@ it("lists the rules that set a payee in its sheet, and adds, edits and removes t
   expect(mocks.updatePayee).not.toHaveBeenCalled();
 }, 15_000);
 
-it("shows the bank texts that find a payee in its sheet, the first five of them", async () => {
-  const texts = ["NETFLIX DIGITAL", "NFLX STREAM", "NETFLIX", "NFLX DVD", "NETFLIX INC", "NFLX 2"];
+it("shows the bank texts that find a payee in its sheet, five until asked for the rest", async () => {
+  const listed = ["NETFLIX DIGITAL", "NFLX STREAM", "NETFLIX", "NFLX DVD", "NETFLIX INC"];
+  const texts = [...listed, "NFLX 2", "NFLX 3"];
   mocks.matching.mockResolvedValue({
-    texts: texts.map((text, index) => ({ text, transactionCount: 6 - index })),
+    texts: texts.map((text, index) => ({ text, transactionCount: 7 - index })),
     unmatchedCount: 0,
     suggestedPattern: null,
     unmatchedExamples: [],
@@ -262,11 +263,37 @@ it("shows the bank texts that find a payee in its sheet, the first five of them"
     await sheet.findByText("New transactions get this payee when their bank text is one of these."),
   ).toBeInTheDocument();
   expect(sheet.getByText("NETFLIX DIGITAL")).toBeInTheDocument();
-  expect(sheet.getByText("6 transactions")).toBeInTheDocument();
+  expect(sheet.getByText("7 transactions")).toBeInTheDocument();
   expect(sheet.getByText("NETFLIX INC")).toBeInTheDocument();
   expect(sheet.queryByText("NFLX 2")).not.toBeInTheDocument();
-  expect(sheet.getByText("1 more text")).toBeInTheDocument();
   expect(mocks.matching).toHaveBeenCalledWith("p-1");
+
+  // The sheet is a form: with an edit to save, the toggle must not submit it.
+  await user.type(sheet.getByLabelText("Name"), " TV");
+  const toggle = sheet.getByRole("button", { name: "Show 2 more texts", expanded: false });
+  await user.click(toggle);
+  for (const text of texts) expect(sheet.getByText(text)).toBeInTheDocument();
+  expect(toggle).toHaveAccessibleName("Show fewer");
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+  await user.click(toggle);
+  expect(sheet.queryByText("NFLX 2")).not.toBeInTheDocument();
+  expect(toggle).toHaveAccessibleName("Show 2 more texts");
+  expect(mocks.updatePayee).not.toHaveBeenCalled();
+});
+
+it("offers no more bank texts when all of them are listed", async () => {
+  mocks.matching.mockResolvedValue({
+    texts: ["A1", "A2", "A3", "A4", "A5"].map((text) => ({ text, transactionCount: 1 })),
+    unmatchedCount: 0,
+    suggestedPattern: null,
+    unmatchedExamples: [],
+  });
+  const { user } = renderPage();
+  await user.click(await screen.findByRole("button", { name: /Netflix/ }));
+  const sheet = within(await screen.findByRole("dialog"));
+  expect(await sheet.findByText("A5")).toBeInTheDocument();
+  expect(sheet.queryByRole("button", { name: /more text/ })).not.toBeInTheDocument();
 });
 
 it("says when no bank text finds a payee", async () => {

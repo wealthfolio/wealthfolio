@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 
 import { Button, Icons } from "@wealthfolio/ui";
 
+import { cn } from "@/lib/utils";
+
 import {
   useCategorizationRuleMutations,
   useCategorizationRules,
@@ -18,7 +20,7 @@ import { RuleItem } from "./rule-item";
 /** A rule that sets a payee sets no category. */
 const NO_CATEGORIES = {};
 
-/** Bank texts listed before the rest are counted. */
+/** Bank texts listed until the user asks for the rest. */
 const SHOWN_TEXTS = 5;
 
 /**
@@ -137,9 +139,9 @@ export function PayeeMatchingRules({ payee }: { payee: Payee }) {
 function PayeeBankTexts({ payeeId }: { payeeId: string }) {
   const { t } = useTranslation();
   const { data } = usePayeeMatching(payeeId);
+  const [showsAll, setShowsAll] = useState(false);
   if (!data) return null;
-  const shown = data.texts.slice(0, SHOWN_TEXTS);
-  const hidden = data.texts.length - shown.length;
+  const shown = showsAll ? data.texts : data.texts.slice(0, SHOWN_TEXTS);
   return (
     <div className="space-y-2">
       <p className="text-muted-foreground text-xs">
@@ -151,7 +153,7 @@ function PayeeBankTexts({ payeeId }: { payeeId: string }) {
         <ul className="divide-y rounded-md border">
           {shown.map(({ text, transactionCount }) => (
             <li key={text} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
-              <code dir="auto" className="min-w-0 truncate font-mono">
+              <code dir="auto" className="min-w-0 font-mono break-words rtl:text-right">
                 {text}
               </code>
               <span className="text-muted-foreground shrink-0">
@@ -159,9 +161,24 @@ function PayeeBankTexts({ payeeId }: { payeeId: string }) {
               </span>
             </li>
           ))}
-          {hidden > 0 && (
-            <li className="text-muted-foreground px-3 py-2 text-xs">
-              {t("spending:payees.moreTexts", { count: hidden })}
+          {data.texts.length > SHOWN_TEXTS && (
+            <li>
+              <button
+                type="button"
+                aria-expanded={showsAll}
+                className="text-muted-foreground hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring flex w-full items-center gap-1 rounded-b-md px-3 py-2 text-start text-xs focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+                onClick={() => setShowsAll(!showsAll)}
+              >
+                {showsAll
+                  ? t("spending:payees.showFewerTexts")
+                  : t("spending:payees.showMoreTexts", {
+                      count: data.texts.length - SHOWN_TEXTS,
+                    })}
+                <Icons.ChevronDown
+                  aria-hidden="true"
+                  className={cn("size-3 transition-transform", showsAll && "rotate-180")}
+                />
+              </button>
             </li>
           )}
         </ul>
