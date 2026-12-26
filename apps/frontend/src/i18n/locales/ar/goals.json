@@ -516,7 +516,7 @@
       "median_fi_age": "العمر الوسيط للاستقلال المالي",
       "median_fi_at_age": "الاستقلال المالي الوسيط @{{age}}",
       "median_path": "الوسيط",
-      "percentile_at_age": "المئين {{percentile}} · العمر {{age}}",
+      "percentile_at_age": "المئين {{percentile}} · نهاية سن {{age}}",
       "retire": "التقاعد",
       "retirement_age": "سن التقاعد"
     },

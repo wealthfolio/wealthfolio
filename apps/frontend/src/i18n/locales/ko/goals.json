@@ -900,7 +900,7 @@
       "retire": "은퇴",
       "goal": "목표",
       "market_paths_count_other": "시장 경로 {{count}}개",
-      "percentile_at_age": "{{percentile}} 백분위 · {{age}}세"
+      "percentile_at_age": "{{percentile}} 백분위 · {{age}}세 말"
     },
     "moves": {
       "eyebrow": "계획에 가장 큰 영향을 주는 요인은?",
