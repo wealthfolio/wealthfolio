@@ -11,6 +11,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,7 @@ struct Circuit {
     half_open_successes: u32,
     /// Time of the last failure (for recovery timeout).
     last_failure: Option<Instant>,
+    backoff_delay: Option<Duration>,
 }
 
 impl Circuit {
@@ -69,6 +71,7 @@ impl Circuit {
             failure_count: 0,
             half_open_successes: 0,
             last_failure: None,
+            backoff_delay: None,
         }
     }
 }
@@ -145,9 +148,9 @@ impl CircuitBreaker {
     pub fn is_allowed(&self, provider: &ProviderId) -> bool {
         let mut circuits = self.lock_circuits();
 
-        let circuit = circuits
-            .entry(provider.to_string())
-            .or_insert_with(Circuit::new);
+        let Some(circuit) = circuits.get_mut(provider.as_ref()) else {
+            return true;
+        };
 
         match circuit.state {
             CircuitState::Closed => true,
@@ -158,7 +161,11 @@ impl CircuitBreaker {
             CircuitState::Open => {
                 // Check if recovery timeout has elapsed
                 if let Some(last_failure) = circuit.last_failure {
-                    if last_failure.elapsed() >= self.config.recovery_timeout {
+                    if last_failure.elapsed()
+                        >= circuit
+                            .backoff_delay
+                            .unwrap_or(self.config.recovery_timeout)
+                    {
                         info!(
                             "Circuit breaker: transitioning '{}' from Open to HalfOpen",
                             provider
@@ -173,6 +180,36 @@ impl CircuitBreaker {
         }
     }
 
+    /// Open a scoped circuit immediately, with bounded exponential recovery delay.
+    /// Concurrent failures while already cooling down cannot extend that window.
+    pub(crate) fn record_backoff(&self, scope: &ProviderId) {
+        let mut circuits = self.lock_circuits();
+        // Inactive scoped entries need not survive indefinitely.
+        circuits.retain(|_, c| {
+            c.backoff_delay.is_none()
+                || c.last_failure
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(3600))
+        });
+        let circuit = circuits
+            .entry(scope.to_string())
+            .or_insert_with(Circuit::new);
+        if circuit.state == CircuitState::Open
+            && circuit
+                .backoff_delay
+                .is_some_and(|delay| circuit.last_failure.is_some_and(|t| t.elapsed() < delay))
+        {
+            return;
+        }
+        circuit.failure_count = circuit.failure_count.saturating_add(1);
+        let factor = 1u32 << circuit.failure_count.saturating_sub(1).min(4);
+        let delay = self.config.recovery_timeout.saturating_mul(factor);
+        let jitter = delay.mul_f64((RandomState::new().hash_one(scope) % 21) as f64 / 100.0);
+        circuit.backoff_delay = Some(delay.saturating_add(jitter).min(Duration::from_secs(900)));
+        circuit.state = CircuitState::Open;
+        circuit.last_failure = Some(Instant::now());
+        circuit.half_open_successes = 0;
+    }
+
     /// Record a successful request for a provider.
     ///
     /// In Closed state: resets failure count.
@@ -180,9 +217,13 @@ impl CircuitBreaker {
     pub fn record_success(&self, provider: &ProviderId) {
         let mut circuits = self.lock_circuits();
 
-        let circuit = circuits
-            .entry(provider.to_string())
-            .or_insert_with(Circuit::new);
+        let Some(circuit) = circuits.get_mut(provider.as_ref()) else {
+            return;
+        };
+        if circuit.state != CircuitState::Open && circuit.backoff_delay.is_some() {
+            circuits.remove(provider.as_ref());
+            return;
+        }
 
         match circuit.state {
             CircuitState::Closed => {
@@ -209,6 +250,7 @@ impl CircuitBreaker {
                     circuit.failure_count = 0;
                     circuit.half_open_successes = 0;
                     circuit.last_failure = None;
+                    circuit.backoff_delay = None;
                 }
             }
             CircuitState::Open => {
@@ -232,7 +274,7 @@ impl CircuitBreaker {
             .entry(provider.to_string())
             .or_insert_with(Circuit::new);
 
-        circuit.failure_count += 1;
+        circuit.failure_count = circuit.failure_count.saturating_add(1);
         circuit.last_failure = Some(Instant::now());
 
         match circuit.state {
@@ -302,6 +344,7 @@ impl CircuitBreaker {
             circuit.failure_count = 0;
             circuit.half_open_successes = 0;
             circuit.last_failure = None;
+            circuit.backoff_delay = None;
         }
     }
 
@@ -351,6 +394,41 @@ pub struct CircuitMetrics {
 mod tests {
     use super::*;
     use std::borrow::Cow;
+
+    #[test]
+    fn scoped_backoff_grows_is_bounded_and_resets() {
+        let cb = CircuitBreaker::new();
+        let scope = Cow::Borrowed("PROVIDER:quote:listing");
+        cb.record_backoff(&scope);
+        let delay = cb.lock_circuits()[scope.as_ref()].backoff_delay.unwrap();
+        assert!((Duration::from_secs(60)..=Duration::from_secs(72)).contains(&delay));
+        assert!(!cb.is_allowed(&scope));
+        cb.record_backoff(&scope);
+        assert_eq!(cb.failure_count(&scope), 1); // in-flight failure does not extend the cooldown
+        for attempt in 2u32..=6 {
+            {
+                let mut circuits = cb.lock_circuits();
+                let circuit = circuits.get_mut(scope.as_ref()).unwrap();
+                circuit.last_failure = Some(Instant::now() - circuit.backoff_delay.unwrap());
+            }
+            assert!(cb.is_allowed(&scope));
+            cb.record_backoff(&scope);
+            let delay = cb.lock_circuits()[scope.as_ref()].backoff_delay.unwrap();
+            let expected = Duration::from_secs((60u64 * (1u64 << (attempt - 1).min(4))).min(900));
+            assert!(
+                delay >= expected && delay <= expected.mul_f64(1.2).min(Duration::from_secs(900))
+            );
+        }
+        {
+            let mut circuits = cb.lock_circuits();
+            circuits.get_mut(scope.as_ref()).unwrap().last_failure =
+                Some(Instant::now() - Duration::from_secs(900));
+        }
+        assert!(cb.is_allowed(&scope));
+        cb.record_success(&scope);
+        assert_eq!(cb.failure_count(&scope), 0);
+        assert!(cb.is_allowed(&scope));
+    }
 
     #[test]
     fn test_circuit_starts_closed() {
