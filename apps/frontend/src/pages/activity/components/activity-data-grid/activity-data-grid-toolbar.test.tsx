@@ -218,6 +218,32 @@ describe("edit grid columns", () => {
     },
   );
 
+  it("keeps the selected cells when the Columns button is pressed", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    // jsdom has no elementsFromPoint, which the grid needs to handle a press outside it.
+    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [] });
+    data[0] = { ...data[0], quantity: "5", comment: "note" };
+    try {
+      render(<Harness />);
+      const grid = screen.getByRole("grid");
+      fireEvent.click(screen.getByRole("button", { name: "Focus symbol" }));
+      await waitFor(() => expect(screen.getByTestId("focused")).toHaveTextContent("assetSymbol"));
+      fireEvent.keyDown(grid, { key: "Tab" });
+      fireEvent.keyDown(grid, { key: "ArrowRight", shiftKey: true });
+
+      fireEvent.mouseDown(screen.getByRole("button", { name: "Columns" }));
+      fireEvent.keyDown(grid, { key: "c", ctrlKey: true });
+      await waitFor(() => expect(writeText).toHaveBeenLastCalledWith("5\tnote"));
+
+      // Any other press outside the grid lets go of the cells.
+      fireEvent.mouseDown(document.body);
+      await waitFor(() => expect(screen.getByTestId("focused")).toHaveTextContent("none"));
+    } finally {
+      Reflect.deleteProperty(document, "elementsFromPoint");
+    }
+  });
+
   it("keeps a pasted value in a cell that was also cut", async () => {
     let clipboard = "";
     Object.defineProperty(navigator, "clipboard", {
