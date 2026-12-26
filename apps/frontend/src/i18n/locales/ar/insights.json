@@ -158,13 +158,15 @@
       "items": "العناصر",
       "over_period": "خلال {{period}}",
       "trend_period": "الاتجاه · {{period}}",
-      "view_details": "عرض التفاصيل"
+      "view_details": "عرض التفاصيل",
+      "transactions": "المعاملات ({{count}})"
     },
     "chart": {
       "assets_label": "الأصول:",
       "liabilities_label": "الالتزامات:",
       "net_worth": "صافي الثروة",
-      "net_worth_label": "صافي الثروة:"
+      "net_worth_label": "صافي الثروة:",
+      "select_day_hint": "انقر لعرض تفاصيل هذا اليوم"
     },
     "days_ago": "منذ {{count}} يوم",
     "days_ago_few": "منذ {{count}} أيام",
@@ -220,6 +222,15 @@
       "other_accounts_other": "{{count}} حساب أصغر",
       "unattributed": "أخرى",
       "node_aria": "{{name}} — {{amount}}"
+    },
+    "back_to_period_end": "العودة إلى نهاية الفترة",
+    "investments_as_of_today": "الحيازات كما هي اليوم. التفاصيل مقيّمة بتاريخ {{date}}.",
+    "row_preview": {
+      "largest_transactions": "أكبر المعاملات في هذه الفترة",
+      "largest_items": "أكبر البنود",
+      "empty": "لا شيء في هذه الفترة",
+      "view_all": "عرض الكل ({{count}})",
+      "load_error": "تعذّر تحميل المعاملات."
     }
   }
 }

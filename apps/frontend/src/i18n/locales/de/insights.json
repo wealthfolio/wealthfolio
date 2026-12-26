@@ -92,7 +92,8 @@
       "net_worth": "Nettovermögen",
       "net_worth_label": "Nettovermögen:",
       "assets_label": "Vermögenswerte:",
-      "liabilities_label": "Verbindlichkeiten:"
+      "liabilities_label": "Verbindlichkeiten:",
+      "select_day_hint": "Klicken für die Aufschlüsselung dieses Tages"
     },
     "breakdown_table": {
       "change_over": "Veränderung über {{period}}",
@@ -109,7 +110,8 @@
       "over_period": "über {{period}}",
       "trend_period": "Trend · {{period}}",
       "items": "Positionen",
-      "view_details": "Details anzeigen"
+      "view_details": "Details anzeigen",
+      "transactions": "Transaktionen ({{count}})"
     },
     "trend": {
       "not_enough_history": "Nicht genügend Verlauf"
@@ -148,6 +150,15 @@
       "other_accounts_other": "{{count}} kleinere Konten",
       "unattributed": "Sonstiges",
       "node_aria": "{{name}} — {{amount}}"
+    },
+    "back_to_period_end": "Zurück zum Periodenende",
+    "investments_as_of_today": "Bestände von heute. Die Aufschlüsselung ist zum {{date}} bewertet.",
+    "row_preview": {
+      "largest_transactions": "Größte Transaktionen im Zeitraum",
+      "largest_items": "Größte Posten",
+      "empty": "Nichts in diesem Zeitraum",
+      "view_all": "Alle anzeigen ({{count}})",
+      "load_error": "Transaktionen konnten nicht geladen werden."
     }
   },
   "highlights": {
