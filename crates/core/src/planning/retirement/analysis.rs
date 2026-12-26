@@ -174,8 +174,8 @@ pub fn run_monte_carlo_with_mode_and_seed(
                     );
 
                     // The same test as the main projection, so both call the same plan short.
-                    let spending_gap = (total_expenses - income).max(0.0);
-                    if is_material_shortfall(spending_gap - outcome.spending_funded) {
+                    let unpaid = unpaid_spending(total_expenses, income, outcome.spending_funded);
+                    if is_material_shortfall(unpaid) {
                         spending_funded_every_year = false;
                     }
 
@@ -827,8 +827,8 @@ pub fn run_sorr(
                     age,
                 );
                 // The same test as the main projection, so both call the same plan short.
-                let spending_gap = (total_expenses - income).max(0.0);
-                if is_material_shortfall(spending_gap - outcome.spending_funded) {
+                let unpaid = unpaid_spending(total_expenses, income, outcome.spending_funded);
+                if is_material_shortfall(unpaid) {
                     spending_shortfall_age.get_or_insert(age);
                     if outcome.remaining_buckets.total() <= 0.0 {
                         failure_age.get_or_insert(age);
@@ -1757,6 +1757,27 @@ mod tests {
         }]))
         .unwrap();
 
+        // Plans whose exact need falls on a whole cent, where rounding decides.
+        let pension = |monthly: f64| -> Vec<RetirementIncomeStream> {
+            serde_json::from_value(serde_json::json!([{
+                "id": "pension",
+                "label": "Pension",
+                "streamType": "db",
+                "startAge": 65,
+                "adjustForInflation": false,
+                "monthlyAmount": monthly
+            }]))
+            .unwrap()
+        };
+        let mut on_a_dollar = two_year_plan();
+        on_a_dollar.expenses.items[0].monthly_amount = 1_015.52;
+        on_a_dollar.investment.retirement_annual_return = 0.03;
+        let mut on_a_cent = two_year_plan();
+        on_a_cent.income_streams = pension(804.16);
+        on_a_cent.investment.retirement_annual_return = 0.025;
+        let mut part_pension = two_year_plan();
+        part_pension.income_streams = pension(684.61);
+
         assert_eq!(
             compute_required_capital(&flat, 65).map(|required| (required * 100.0).round()),
             Some(2_400_000.0)
@@ -1769,11 +1790,16 @@ mod tests {
             ("taxed", taxed),
             ("shrinking", shrinking),
             ("nearly covered", nearly_covered),
+            ("on a dollar", on_a_dollar),
+            ("on a cent", on_a_cent),
+            ("part pension", part_pension),
         ] {
             let required = compute_required_capital(&plan, 65).unwrap();
             let cent_below = (required * 100.0).floor() / 100.0;
-            for cents in [-100.0_f64, -1.0, 0.0, 1.0, 2.0, 100.0] {
-                let balance = ((cent_below + cents / 100.0) * 100.0).round() / 100.0;
+            let around = [-100.0_f64, -1.0, 0.0, 1.0, 2.0, 100.0]
+                .map(|cents| ((cent_below + cents / 100.0) * 100.0).round() / 100.0);
+            // Whole cents either side, and the required amount itself.
+            for balance in around.into_iter().chain([required]) {
                 if balance <= 0.0 {
                     continue;
                 }
@@ -1823,6 +1849,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Needing nothing is reaching it: income that pays for everything is financial
+    /// independence, not a plan still on its way.
+    #[test]
+    fn a_plan_income_pays_for_has_reached_fi() {
+        use super::super::dto::compute_retirement_overview;
+
+        let mut p = two_year_plan();
+        p.income_streams = serde_json::from_value(serde_json::json!([{
+            "id": "pension",
+            "label": "Pension",
+            "streamType": "db",
+            "startAge": 65,
+            "adjustForInflation": false,
+            "monthlyAmount": 1000.0
+        }]))
+        .unwrap();
+
+        let overview = compute_retirement_overview(&p, 0.0, "fire", AS_OF);
+        assert_eq!(overview.retirement_start_age, Some(65));
+        assert_eq!(overview.progress, 1.0);
+        assert!(overview.fi_reached);
+        assert_eq!(overview.status, "achieved");
     }
 
     #[test]
