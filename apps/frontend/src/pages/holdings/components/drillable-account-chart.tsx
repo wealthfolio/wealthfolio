@@ -29,6 +29,8 @@ import { Link } from "react-router-dom";
 interface DrillableAccountChartProps {
   isLoading?: boolean;
   isUnavailable?: boolean;
+  /** Shown instead of the chart when its values can't be shown, such as under a type filter. */
+  unavailableMessage?: string;
   accountIds?: string[];
   accountValuations?: AccountValueSource[];
   onAccountClick?: (accountId: string, accountName: string) => void;
@@ -42,6 +44,7 @@ interface DrillableAccountChartProps {
 export function DrillableAccountChart({
   isLoading: isLoadingProp,
   isUnavailable,
+  unavailableMessage,
   accountIds,
   accountValuations,
   onAccountClick,
@@ -220,7 +223,7 @@ export function DrillableAccountChart({
         )}
       </CardHeader>
       <CardContent className="px-5 pt-0 pb-5">
-        {!isUnavailable && data.length > 0 ? (
+        {!unavailableMessage && !isUnavailable && data.length > 0 ? (
           <DonutChart
             data={data}
             activeIndex={activeIndex}
@@ -232,7 +235,8 @@ export function DrillableAccountChart({
           <Empty>
             <EmptyHeader>
               <EmptyDescription className="flex items-center justify-center">
-                {t(isUnavailable ? "performance:not_available" : "holdings:no_account_data")}
+                {unavailableMessage ??
+                  t(isUnavailable ? "performance:not_available" : "holdings:no_account_data")}
                 {isUnavailable && (
                   <TooltipProvider>
                     <Tooltip>

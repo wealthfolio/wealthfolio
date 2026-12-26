@@ -46,6 +46,8 @@ interface PortfolioExplorerProps {
   /** In-scope account ids — drives per-account valuations for the Accounts/Groups lenses. */
   accountIds?: string[];
   accountValuations?: AccountValueSource[];
+  /** Shown in place of the Accounts lens rows when their values can't be shown. */
+  accountsUnavailableMessage?: string;
   currency: string;
   isLoading?: boolean;
   onOpenAllocation: (allocation: TaxonomyAllocation, categoryId?: string) => void;
@@ -60,6 +62,8 @@ interface Lens {
   count?: number;
   /** Taxonomy backing the lens; when present, leaf rows open the detail sheet. */
   allocation?: TaxonomyAllocation;
+  /** Shown instead of the lens's values when they can't be shown. */
+  unavailableMessage?: string;
 }
 
 function sumOfCategories(allocation: TaxonomyAllocation | undefined): number {
@@ -178,6 +182,7 @@ export function PortfolioExplorer({
   accounts,
   accountIds,
   accountValuations,
+  accountsUnavailableMessage,
   currency,
   isLoading,
   onOpenAllocation,
@@ -213,13 +218,16 @@ export function PortfolioExplorer({
         allocations?.assetClasses,
         t,
       ),
-      accountsLens(
-        t("insights:insights.explorer.lens_accounts"),
-        t("insights:insights.explorer.unit_accounts"),
-        accountTreeWeights(accountValues, scopedAccounts, (account) =>
-          accountGroupOf(account, accountGrouping, institutionNames),
+      {
+        ...accountsLens(
+          t("insights:insights.explorer.lens_accounts"),
+          t("insights:insights.explorer.unit_accounts"),
+          accountTreeWeights(accountValues, scopedAccounts, (account) =>
+            accountGroupOf(account, accountGrouping, institutionNames),
+          ),
         ),
-      ),
+        unavailableMessage: accountsUnavailableMessage,
+      },
       taxonomyLens(
         "sectors",
         t("insights:insights.explorer.lens_sectors"),
@@ -270,7 +278,16 @@ export function PortfolioExplorer({
       }
     }
     return list;
-  }, [allocations, holdings, scopedAccounts, accountValues, accountGrouping, institutionNames, t]);
+  }, [
+    allocations,
+    holdings,
+    scopedAccounts,
+    accountValues,
+    accountGrouping,
+    institutionNames,
+    accountsUnavailableMessage,
+    t,
+  ]);
 
   const active = lenses.find((l) => l.key === activeKey) ?? lenses[0];
 
@@ -408,66 +425,75 @@ export function PortfolioExplorer({
         </div>
 
         {/* Full-width breakdown */}
-        <div className="p-6">
-          <div className="mb-3.5 flex items-baseline justify-between gap-3.5">
+        {active.unavailableMessage ? (
+          <div className="p-6">
             <span className="text-sm font-bold">{active.label}</span>
-            <div className="flex items-baseline gap-2">
-              {!isLoadingRows && (
-                <span className="text-muted-foreground text-xs tabular-nums">
-                  <PrivacyAmount value={total} currency={currency} /> ·{" "}
-                  {active.count ?? active.nodes.length} {active.unit}
-                </span>
-              )}
-              {active.key === "accounts" && (
-                <ViewMenu label={t("dashboard:accounts_view.group_by")}>
-                  <ViewMenuOptions
-                    title={t("dashboard:accounts_view.group_by")}
-                    value={accountGrouping}
-                    onChange={(grouping) => {
-                      setAccountGrouping(grouping);
-                      setExpanded(new Set());
-                    }}
-                    options={[
-                      { value: "group", label: t("settings:accounts_form_group_label") },
-                      { value: "institution", label: t("account:institution") },
-                    ]}
-                  />
-                </ViewMenu>
-              )}
-            </div>
+            <p className="text-muted-foreground py-8 text-center text-sm">
+              {active.unavailableMessage}
+            </p>
           </div>
-          {isLoadingRows ? (
-            <div className="space-y-4">
-              <Skeleton className="h-8 w-full" />
-              <Skeleton className="h-40 w-full" />
-            </div>
-          ) : (
-            <>
-              <SegmentedBar nodes={barWeights} />
-              <div className="mt-4 mb-1 flex items-baseline justify-between">
-                <span className="text-muted-foreground text-2xs font-semibold tracking-wider uppercase">
-                  {collapsible && !showAll
-                    ? t("insights:insights.explorer.top_units", {
-                        count: COLLAPSED_TOP_N,
-                      })
-                    : active.label}
-                </span>
-                {collapsible && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAll((v) => !v)}
-                    className="text-muted-foreground hover:text-foreground text-xs font-semibold"
-                  >
-                    {showAll
-                      ? t("insights:insights.explorer.show_less")
-                      : t("insights:insights.explorer.show_all")}
-                  </button>
+        ) : (
+          <div className="p-6">
+            <div className="mb-3.5 flex items-baseline justify-between gap-3.5">
+              <span className="text-sm font-bold">{active.label}</span>
+              <div className="flex items-baseline gap-2">
+                {!isLoadingRows && (
+                  <span className="text-muted-foreground text-xs tabular-nums">
+                    <PrivacyAmount value={total} currency={currency} /> ·{" "}
+                    {active.count ?? active.nodes.length} {active.unit}
+                  </span>
+                )}
+                {active.key === "accounts" && (
+                  <ViewMenu label={t("dashboard:accounts_view.group_by")}>
+                    <ViewMenuOptions
+                      title={t("dashboard:accounts_view.group_by")}
+                      value={accountGrouping}
+                      onChange={(grouping) => {
+                        setAccountGrouping(grouping);
+                        setExpanded(new Set());
+                      }}
+                      options={[
+                        { value: "group", label: t("settings:accounts_form_group_label") },
+                        { value: "institution", label: t("account:institution") },
+                      ]}
+                    />
+                  </ViewMenu>
                 )}
               </div>
-              <div>{listWeights.flatMap((node) => renderNode(node))}</div>
-            </>
-          )}
-        </div>
+            </div>
+            {isLoadingRows ? (
+              <div className="space-y-4">
+                <Skeleton className="h-8 w-full" />
+                <Skeleton className="h-40 w-full" />
+              </div>
+            ) : (
+              <>
+                <SegmentedBar nodes={barWeights} />
+                <div className="mt-4 mb-1 flex items-baseline justify-between">
+                  <span className="text-muted-foreground text-2xs font-semibold tracking-wider uppercase">
+                    {collapsible && !showAll
+                      ? t("insights:insights.explorer.top_units", {
+                          count: COLLAPSED_TOP_N,
+                        })
+                      : active.label}
+                  </span>
+                  {collapsible && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAll((v) => !v)}
+                      className="text-muted-foreground hover:text-foreground text-xs font-semibold"
+                    >
+                      {showAll
+                        ? t("insights:insights.explorer.show_less")
+                        : t("insights:insights.explorer.show_all")}
+                    </button>
+                  )}
+                </div>
+                <div>{listWeights.flatMap((node) => renderNode(node))}</div>
+              </>
+            )}
+          </div>
+        )}
       </Card>
     </div>
   );

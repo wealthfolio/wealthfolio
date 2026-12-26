@@ -34,11 +34,12 @@ use crate::{
 };
 
 use super::dto::{
-    AccountIdQuery, AllocationFilterBody, AllocationHoldingsQuery, AssetHoldingsFilterBody,
-    AssetHoldingsQuery, AssetLotsQuery, CheckHoldingsImportRequest, CheckHoldingsImportResult,
-    CurrentValuationBody, DeleteSnapshotQuery, FilterBody, HistoryFilterBody, HistoryQuery,
-    HoldingItemQuery, HoldingsSnapshotInput, ImportHoldingsCsvRequest, ImportHoldingsCsvResult,
-    SaveManualHoldingsRequest, SnapshotDateQuery, SnapshotInfo, SnapshotsQuery, SymbolCheckResult,
+    AccountIdQuery, AllocationFilterBody, AllocationHoldingsQuery, AllocationsBody,
+    AssetHoldingsFilterBody, AssetHoldingsQuery, AssetLotsQuery, CheckHoldingsImportRequest,
+    CheckHoldingsImportResult, CurrentValuationBody, DeleteSnapshotQuery, FilterBody,
+    HistoryFilterBody, HistoryQuery, HoldingItemQuery, HoldingsSnapshotInput,
+    ImportHoldingsCsvRequest, ImportHoldingsCsvResult, SaveManualHoldingsRequest,
+    SnapshotDateQuery, SnapshotInfo, SnapshotsQuery, SymbolCheckResult,
 };
 use super::mappers::{parse_date, parse_date_optional};
 
@@ -213,7 +214,7 @@ pub async fn get_allocations_for_account(
     let allocations = if account_ids.len() == 1 {
         state
             .allocation_service
-            .get_portfolio_allocations(&account_ids[0], &base)
+            .get_portfolio_allocations(&account_ids[0], &base, None)
             .await?
     } else {
         PortfolioAllocations::default()
@@ -235,7 +236,13 @@ pub async fn get_holdings_by_allocation_for_account(
     let result = if account_ids.len() == 1 {
         state
             .allocation_service
-            .get_holdings_by_allocation(&account_ids[0], &base, &q.taxonomy_id, &q.category_id)
+            .get_holdings_by_allocation(
+                &account_ids[0],
+                &base,
+                &q.taxonomy_id,
+                &q.category_id,
+                None,
+            )
             .await?
     } else {
         state
@@ -246,6 +253,7 @@ pub async fn get_holdings_by_allocation_for_account(
                 &q.taxonomy_id,
                 &q.category_id,
                 "empty",
+                None,
             )
             .await?
     };
@@ -479,7 +487,7 @@ pub async fn get_current_valuation(
 
 pub async fn get_portfolio_allocations(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
-    Json(body): Json<FilterBody>,
+    Json(body): Json<AllocationsBody>,
 ) -> ApiResult<Json<PortfolioAllocations>> {
     let base = state
         .base_currency
@@ -491,12 +499,17 @@ pub async fn get_portfolio_allocations(
     let allocations = if account_ids.len() == 1 {
         state
             .allocation_service
-            .get_portfolio_allocations(&account_ids[0], &base)
+            .get_portfolio_allocations(&account_ids[0], &base, body.holding_types.as_ref())
             .await?
     } else {
         state
             .allocation_service
-            .get_portfolio_allocations_for_accounts(account_ids, &base, &resolved.scope_id)
+            .get_portfolio_allocations_for_accounts(
+                account_ids,
+                &base,
+                &resolved.scope_id,
+                body.holding_types.as_ref(),
+            )
             .await?
     };
     Ok(Json(allocations))
@@ -521,6 +534,7 @@ pub async fn get_holdings_by_allocation(
                 &base,
                 &body.taxonomy_id,
                 &body.category_id,
+                body.holding_types.as_ref(),
             )
             .await?
     } else {
@@ -532,6 +546,7 @@ pub async fn get_holdings_by_allocation(
                 &body.taxonomy_id,
                 &body.category_id,
                 &resolved.scope_id,
+                body.holding_types.as_ref(),
             )
             .await?
     };
