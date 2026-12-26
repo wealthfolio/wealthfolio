@@ -914,7 +914,7 @@
       "market_paths_count_one": "{{count}} trajectoire de marché",
       "market_paths_count_other": "{{count}} trajectoires de marché",
       "market_paths_count_many": "{{count}} trajectoires de marché",
-      "percentile_at_age": "Percentile {{percentile}} · {{age}} ans"
+      "percentile_at_age": "Percentile {{percentile}} · fin des {{age}} ans"
     },
     "moves": {
       "eyebrow": "Qu'est-ce qui change le plus le plan ?",

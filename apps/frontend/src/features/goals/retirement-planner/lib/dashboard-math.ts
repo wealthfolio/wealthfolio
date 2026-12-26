@@ -132,10 +132,14 @@ export function projectedAnnualIncomeNominalAtAge(
   }, 0);
 }
 
-/** Income in one projected year, estimating what would be paid if retirement is delayed. */
+/**
+ * Income in one projected year, estimating what would be paid if retirement is delayed.
+ * `retirementAge` is when work really stops: a fund is paid into until then or its start age.
+ */
 export function coverageIncomeNominalAtPoint(
   plan: RetirementPlan,
   point: { age: number; phase: string; annualIncome: number },
+  retirementAge: number,
 ) {
   if (point.phase === "fire") return point.annualIncome;
   // Until retirement the projection only records what drawdown funds really paid.
@@ -144,11 +148,7 @@ export function coverageIncomeNominalAtPoint(
   );
   return (
     point.annualIncome +
-    projectedAnnualIncomeNominalAtAge(
-      { ...plan, incomeStreams },
-      point.age,
-      plan.personal.targetRetirementAge,
-    )
+    projectedAnnualIncomeNominalAtAge({ ...plan, incomeStreams }, point.age, retirementAge)
   );
 }
 

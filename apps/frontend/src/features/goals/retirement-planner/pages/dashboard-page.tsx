@@ -404,6 +404,8 @@ export default function DashboardPage({
   const coverageProjectionData: CoverageProjectionPoint[] = useMemo(() => {
     if (!retirementOverview?.trajectory?.length) return [];
     const coverageStartAge = plan.personal.targetRetirementAge;
+    // A plan that never gets to retire keeps paying into its funds until they start.
+    const workStopsAge = retirementOverview.retirementStartAge ?? plan.personal.planningHorizonAge;
     return retirementOverview.trajectory
       .filter((pt) => pt.age >= coverageStartAge && pt.age <= plan.personal.planningHorizonAge)
       .map((pt) => {
@@ -411,7 +413,10 @@ export default function DashboardPage({
           0,
           pt.plannedExpenses ?? projectedAnnualExpenseNominalAtAge(plan, pt.age),
         );
-        const retirementIncomeAvailable = Math.max(0, coverageIncomeNominalAtPoint(plan, pt));
+        const retirementIncomeAvailable = Math.max(
+          0,
+          coverageIncomeNominalAtPoint(plan, pt, workStopsAge),
+        );
         const portfolioWithdrawalAvailable =
           pt.phase === "fire" ? Math.max(0, pt.netWithdrawalFromPortfolio) : 0;
         const retirementIncome = Math.min(plannedSpending, retirementIncomeAvailable);

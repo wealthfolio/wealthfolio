@@ -107,6 +107,8 @@ it("marks the lower outcome as bad only when paths run short, not when they end 
   const { unmount } = render(page(client, overview(100_000, 0)));
   const lasting = await screen.findByText("Lower outcome", {}, { timeout: 3_000 });
   expect(lasting.nextElementSibling).not.toHaveClass("text-destructive");
+  // The three figures are what is left after the last year, not what it opens with.
+  expect(screen.getAllByText(/· end of age \d+$/)).toHaveLength(3);
   unmount();
 
   adapters.runRetirementMonteCarlo.mockResolvedValue({

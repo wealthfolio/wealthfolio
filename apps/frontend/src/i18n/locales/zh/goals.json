@@ -900,7 +900,7 @@
       "retire": "退休",
       "goal": "目标",
       "market_paths_count_other": "{{count}} 条市场路径",
-      "percentile_at_age": "第{{percentile}}百分位 · {{age}}岁"
+      "percentile_at_age": "第{{percentile}}百分位 · {{age}}岁末"
     },
     "moves": {
       "eyebrow": "什么对计划影响最大？",

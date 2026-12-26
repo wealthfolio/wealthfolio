@@ -903,7 +903,7 @@
       "goal": "goal",
       "market_paths_count_one": "{{count}} market path",
       "market_paths_count_other": "{{count}} market paths",
-      "percentile_at_age": "Percentile {{percentile}} · age {{age}}"
+      "percentile_at_age": "Percentile {{percentile}} · end of age {{age}}"
     },
     "moves": {
       "eyebrow": "What changes the plan most?",

@@ -236,9 +236,24 @@ describe("retirement dashboard math", () => {
       monthlyAmount: 1_000,
     });
     const lastPayout = { age: 74, phase: "accumulation", annualIncome: 4_000 };
-    expect(coverageIncomeNominalAtPoint(plan, lastPayout)).toBe(16_000);
-    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, annualIncome: 0 })).toBe(12_000);
-    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, phase: "fire" })).toBe(4_000);
+    expect(coverageIncomeNominalAtPoint(plan, lastPayout, 65)).toBe(16_000);
+    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, annualIncome: 0 }, 65)).toBe(12_000);
+    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, phase: "fire" }, 65)).toBe(4_000);
+  });
+
+  it("keeps paying into a fund until a delayed retirement or its start age", () => {
+    const plan = planWithFund({
+      payoutMode: "annuity",
+      startAge: 67,
+      currentValue: 0,
+      monthlyContribution: 1_000,
+      payoutRate: 0.05,
+    });
+    plan.personal = { ...plan.personal, currentAge: 64, targetRetirementAge: 65 };
+    const waiting = { age: 67, phase: "accumulation", annualIncome: 0 };
+    // Retiring at 68, not at 65 as hoped: three years of saving before the fund pays.
+    expect(coverageIncomeNominalAtPoint(plan, waiting, 68)).toBeCloseTo(1_800, 6);
+    expect(coverageIncomeNominalAtPoint(plan, waiting, 65)).toBeCloseTo(600, 6);
   });
 
   it.each(["annuity", "drawdown"] as const)(

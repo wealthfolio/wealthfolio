@@ -900,7 +900,7 @@
       "retire": "退職",
       "goal": "目標",
       "market_paths_count_other": "{{count}}本の市場パス",
-      "percentile_at_age": "第{{percentile}}パーセンタイル · {{age}}歳"
+      "percentile_at_age": "第{{percentile}}パーセンタイル · {{age}}歳の終わり"
     },
     "moves": {
       "eyebrow": "プランを最も変えるものは?",

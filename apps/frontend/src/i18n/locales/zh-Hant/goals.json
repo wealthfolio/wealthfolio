@@ -903,7 +903,7 @@
       "goal": "目標",
       "market_paths_count_other": "{{count}} 條市場路徑",
       "market_paths_count_one": "{{count}} 條市場路徑",
-      "percentile_at_age": "第{{percentile}}百分位 · {{age}}歲"
+      "percentile_at_age": "第{{percentile}}百分位 · {{age}}歲末"
     },
     "moves": {
       "eyebrow": "什麼對計畫影響最大？",
