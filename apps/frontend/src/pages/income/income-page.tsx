@@ -218,8 +218,8 @@ export default function IncomePage() {
       : null;
 
   // Shown instead of a change when the earlier period has nothing to compare
-  // with: no income, only income without an exchange rate, or an average that
-  // rounds to zero.
+  // with: no income (for Year to Date's growth, none by this day last year),
+  // only income without an exchange rate, or an average that rounds to zero.
   const noComparisonLabel =
     selectedPeriod === "LAST_YEAR"
       ? t("income:no_comparison_year_before")

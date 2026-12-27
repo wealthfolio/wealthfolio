@@ -421,8 +421,8 @@ fn income_without_an_exchange_rate_is_left_out_of_converted_totals() {
         currencies(&["GBP", "INR", "JPY"])
     );
 
-    // Each period's year-over-year growth compares against the year before,
-    // so it also names the currencies left out of that year, and no earlier.
+    // Each period is compared with the year before, so it also names the
+    // currencies left out anywhere in that year, and no earlier.
     let ytd = summary(&summaries, "YTD");
     assert_eq!(ytd.total_income, dec!(2500));
     assert_eq!(ytd.unconverted_currencies, currencies(&["INR", "JPY"]));
@@ -672,4 +672,179 @@ fn asset_income_keeps_a_dividend_subtotal() {
     let cash = all.by_asset.get("CASH:USD").expect("cash paid interest");
     assert_eq!(cash.income, dec!(2500));
     assert_eq!(cash.dividend_income, Decimal::ZERO);
+}
+
+/// Summaries at `now` in `timezone` for USD income received at each instant.
+fn summaries_at(now: &str, timezone: &str, payments: &[(&str, Decimal)]) -> Vec<IncomeSummary> {
+    let instant = |value: &str| value.parse::<DateTime<Utc>>().expect("an RFC 3339 instant");
+    let _clock = clock::freeze(instant(now));
+    let fx_service = FxService::new(Arc::new(InMemoryFxRepository::new(Vec::new())));
+    fx_service.initialize().unwrap();
+
+    IncomeService::new_with_timezone(
+        Arc::new(fx_service),
+        Arc::new(MockActivityRepository {
+            income: Mutex::new(
+                payments
+                    .iter()
+                    .map(|(received, amount)| IncomeData {
+                        activity_date: instant(received),
+                        ..income("2024-01-01", "DIVIDEND", "SAP", "USD", *amount, "acc")
+                    })
+                    .collect(),
+            ),
+            first_activity_date: Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap(),
+        }),
+        Arc::new(RwLock::new("USD".to_string())),
+        Arc::new(RwLock::new(timezone.to_string())),
+    )
+    .get_income_summary(None)
+    .unwrap()
+}
+
+fn ytd_growth(now: &str, timezone: &str, payments: &[(&str, Decimal)]) -> Option<Decimal> {
+    summary(&summaries_at(now, timezone, payments), "YTD").yoy_growth
+}
+
+#[test]
+fn steady_income_shows_no_year_to_date_growth_at_any_time_of_year() {
+    // 50 a month in 2024, then 100 a month.
+    let monthly = |year: i32, months: u32, amount: Decimal| {
+        (1..=months).map(move |month| (format!("{year}-{month:02}-10T00:00:00Z"), amount))
+    };
+    for (now, months) in [
+        ("2026-01-15T12:00:00Z", 1),
+        ("2026-06-15T12:00:00Z", 6),
+        ("2026-12-31T12:00:00Z", 12),
+    ] {
+        let payments: Vec<_> = monthly(2024, 12, dec!(50))
+            .chain(monthly(2025, 12, dec!(100)))
+            .chain(monthly(2026, months, dec!(100)))
+            .collect();
+        let payments: Vec<_> = payments
+            .iter()
+            .map(|(received, amount)| (received.as_str(), *amount))
+            .collect();
+        let summaries = summaries_at(now, "", &payments);
+
+        assert_eq!(
+            summary(&summaries, "YTD").yoy_growth,
+            Some(dec!(0)),
+            "{now}"
+        );
+        // Last Year still covers its whole year: 1,200 against 600.
+        let last_year = summary(&summaries, "LAST_YEAR");
+        assert_eq!(last_year.total_income, dec!(1200));
+        assert_eq!(last_year.monthly_average, dec!(100));
+        assert_eq!(last_year.yoy_growth, Some(dec!(1)));
+    }
+}
+
+#[test]
+fn year_to_date_growth_counts_last_year_through_the_same_day() {
+    // 300 this year against 100 in March last year, plus 100 more if that
+    // was received by 15 June.
+    for (received, growth) in [
+        ("2025-06-14T00:00:00Z", dec!(0.5)),
+        ("2025-06-15T00:00:00Z", dec!(0.5)),
+        ("2025-06-16T00:00:00Z", dec!(2)),
+        ("2025-07-01T00:00:00Z", dec!(2)),
+    ] {
+        let payments = [
+            ("2025-03-20T00:00:00Z", dec!(100)),
+            (received, dec!(100)),
+            ("2026-03-20T00:00:00Z", dec!(300)),
+        ];
+        assert_eq!(
+            ytd_growth("2026-06-15T12:00:00Z", "", &payments),
+            Some(growth),
+            "{received}"
+        );
+    }
+}
+
+#[test]
+fn year_to_date_growth_handles_29_february() {
+    // On 29 February 2028, last year counts through 28 February.
+    let from_leap_year = [
+        ("2027-02-28T00:00:00Z", dec!(100)),
+        ("2027-03-01T00:00:00Z", dec!(100)),
+        ("2028-02-29T00:00:00Z", dec!(200)),
+    ];
+    assert_eq!(
+        ytd_growth("2028-02-29T12:00:00Z", "", &from_leap_year),
+        Some(dec!(1))
+    );
+
+    // In 2029, income from 29 February 2028 counts from 1 March.
+    let after_leap_year = [
+        ("2028-02-28T00:00:00Z", dec!(100)),
+        ("2028-02-29T00:00:00Z", dec!(100)),
+        ("2029-02-28T00:00:00Z", dec!(200)),
+    ];
+    assert_eq!(
+        ytd_growth("2029-02-28T12:00:00Z", "", &after_leap_year),
+        Some(dec!(1))
+    );
+    assert_eq!(
+        ytd_growth("2029-03-01T12:00:00Z", "", &after_leap_year),
+        Some(dec!(0))
+    );
+}
+
+#[test]
+fn year_to_date_growth_is_left_out_until_last_years_first_income() {
+    // A yearly dividend paid on 20 November, and a one-off this March.
+    let payments = [
+        ("2025-11-20T00:00:00Z", dec!(1000)),
+        ("2026-03-20T00:00:00Z", dec!(100)),
+    ];
+    assert_eq!(ytd_growth("2026-06-15T12:00:00Z", "", &payments), None);
+    assert_eq!(
+        ytd_growth("2026-11-20T12:00:00Z", "", &payments),
+        Some(dec!(-0.9))
+    );
+}
+
+#[test]
+fn year_to_date_growth_uses_the_users_day() {
+    // 05:00 on 16 June 2026 in Tokyo is still 15 June in UTC.
+    let mid_year = [
+        // 16 and 17 June 2025 in Tokyo.
+        ("2025-06-15T20:00:00Z", dec!(100)),
+        ("2025-06-16T20:00:00Z", dec!(100)),
+        ("2026-03-20T00:00:00Z", dec!(200)),
+    ];
+    assert_eq!(
+        ytd_growth("2026-06-15T20:00:00Z", "Asia/Tokyo", &mid_year),
+        Some(dec!(1))
+    );
+
+    // 08:30 on 1 January 2026 in Tokyo is still 2025 in UTC.
+    let new_year = [
+        // 1 and 2 January 2025 in Tokyo.
+        ("2024-12-31T23:30:00Z", dec!(100)),
+        ("2025-01-01T23:30:00Z", dec!(100)),
+        ("2025-12-31T23:30:00Z", dec!(200)),
+    ];
+    assert_eq!(
+        ytd_growth("2025-12-31T23:30:00Z", "Asia/Tokyo", &new_year),
+        Some(dec!(1))
+    );
+}
+
+#[test]
+fn year_to_date_growth_leaves_out_income_dated_after_today() {
+    // 100 in March of both years, and December's income already entered in
+    // June: 300 against last year's 100.
+    let payments = [
+        ("2025-03-20T00:00:00Z", dec!(100)),
+        ("2025-12-20T00:00:00Z", dec!(100)),
+        ("2026-03-20T00:00:00Z", dec!(100)),
+        ("2026-12-20T00:00:00Z", dec!(300)),
+    ];
+    let summaries = summaries_at("2026-06-15T12:00:00Z", "", &payments);
+    let ytd = summary(&summaries, "YTD");
+    assert_eq!(ytd.total_income, dec!(400));
+    assert_eq!(ytd.yoy_growth, Some(dec!(0)));
 }

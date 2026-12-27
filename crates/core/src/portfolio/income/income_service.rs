@@ -153,6 +153,12 @@ impl IncomeServiceTrait for IncomeService {
         let mut last_year_summary = IncomeSummary::new("LAST_YEAR", base_currency.clone());
         let mut two_years_ago_summary = IncomeSummary::new("TWO_YEARS_AGO", base_currency.clone());
 
+        // Year to Date growth compares the same part of both years: income
+        // through today against last year's through the same month and day.
+        let today_in_year = (current_month, current_date.day());
+        let mut ytd_income_to_date = Decimal::ZERO;
+        let mut last_year_income_to_date = Decimal::ZERO;
+
         for activity in activities {
             // Income counts toward the month and year of the day it was
             // received in the user's timezone, the date the activity list
@@ -199,10 +205,18 @@ impl IncomeServiceTrait for IncomeService {
             };
             add(&mut total_summary);
 
+            let income_to_date = if (date.month(), date.day()) <= today_in_year {
+                converted_amount.unwrap_or_default()
+            } else {
+                Decimal::ZERO
+            };
+
             if date.year() == current_year {
                 add(&mut ytd_summary);
+                ytd_income_to_date += income_to_date;
             } else if date.year() == last_year {
                 add(&mut last_year_summary);
+                last_year_income_to_date += income_to_date;
             } else if date.year() == two_years_ago {
                 add(&mut two_years_ago_summary);
             }
@@ -214,10 +228,8 @@ impl IncomeServiceTrait for IncomeService {
         two_years_ago_summary.calculate_monthly_average(Some(months_two_years_ago));
 
         // Calculate Year-over-Year Growth using the static helper method
-        let ytd_yoy_growth = IncomeService::calculate_yoy_growth(
-            ytd_summary.total_income,
-            last_year_summary.total_income,
-        );
+        let ytd_yoy_growth =
+            IncomeService::calculate_yoy_growth(ytd_income_to_date, last_year_income_to_date);
         let last_year_yoy_growth = IncomeService::calculate_yoy_growth(
             last_year_summary.total_income,
             two_years_ago_summary.total_income,
@@ -230,7 +242,9 @@ impl IncomeServiceTrait for IncomeService {
         two_years_ago_summary.yoy_growth = None;
 
         // YoY growth and the page's previous-period comparison read the
-        // previous period's totals, so its left-out currencies apply too.
+        // previous period's income, so its left-out currencies apply too. The
+        // page compares with the whole of last year's monthly average, so
+        // Year to Date names all of last year's.
         ytd_summary
             .unconverted_currencies
             .extend(last_year_summary.unconverted_currencies.iter().cloned());
