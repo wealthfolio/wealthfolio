@@ -165,5 +165,9 @@
     "mwr_hover_hint": " 將游標移到數值上可查看累積 MWR。"
   },
   "more_count_other": "+{{count}} 項",
-  "more_count_one": "+{{count}} 項"
+  "more_count_one": "+{{count}} 項",
+  "liability_overview": {
+    "owed": "欠款金額",
+    "change_in_period": "本期間"
+  }
 }

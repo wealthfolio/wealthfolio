@@ -234,6 +234,22 @@ function notifyNavigationUpdate() {
   navigationUpdateListeners.forEach((listener) => listener());
 }
 
+// False until the first add-on load finishes (success or failure). Until then
+// an unmatched add-on path may still gain its route, so it is not yet a 404.
+let initialAddonLoadSettled = false;
+
+export function isInitialAddonLoadSettled() {
+  return initialAddonLoadSettled;
+}
+
+export function markInitialAddonLoadSettled() {
+  if (initialAddonLoadSettled) {
+    return;
+  }
+  initialAddonLoadSettled = true;
+  notifyNavigationUpdate();
+}
+
 export function scopedKey(addonId: string, id: string) {
   return `${addonId}:${id}`;
 }

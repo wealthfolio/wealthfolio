@@ -1,5 +1,5 @@
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
-import { isExpiredOptionAsset } from "./asset-utils";
+import { isExpiredOptionAsset, optionExpiryInstant } from "./asset-utils";
 import { createActivity, getAssetHoldings, getAssetLots, searchActivities } from "@/adapters";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
 import { AssetLogoDialog } from "@/components/asset-logo/asset-logo-dialog";
@@ -7,7 +7,7 @@ import { EditableTickerAvatar } from "@/components/asset-logo/editable-ticker-av
 import { useHapticFeedback } from "@/hooks";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useAlternativeAssetHolding, useAlternativeHoldings } from "@/hooks/use-alternative-assets";
-import { useHoldings } from "@/hooks/use-holdings";
+import { useEveryAccountHoldings } from "@/hooks/use-holdings";
 import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { useQuoteHistory } from "@/hooks/use-quote-history";
@@ -28,6 +28,7 @@ import ActivityTable from "@/pages/activity/components/activity-table/activity-t
 import ActivityTableMobile from "@/pages/activity/components/activity-table/activity-table-mobile";
 import { MobileActivityForm } from "@/pages/activity/components/mobile-forms/mobile-activity-form";
 import { useActivityActionDialogs } from "@/pages/activity/hooks/use-activity-action-dialogs";
+import { useActivityListDisplay } from "@/pages/activity/hooks/use-activity-list-display";
 import { isConversionActivity } from "@/pages/activity/utils/conversion-counterpart";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -306,6 +307,7 @@ export const AssetProfilePage = () => {
   >("general");
   const { triggerHaptic } = useHapticFeedback();
   const isMobile = useIsMobileViewport();
+  const [activityListDisplay] = useActivityListDisplay();
   const {
     selectedActivity,
     formOpen: activityFormOpen,
@@ -337,7 +339,7 @@ export const AssetProfilePage = () => {
     isError: isAssetProfileError,
   } = useAssetProfile(assetId);
 
-  const holdingsQuery = useHoldings({ type: "all" }, { includeClosed: true });
+  const holdingsQuery = useEveryAccountHoldings({ includeClosed: true });
   const {
     holdings: allHoldings,
     isLoading: isHoldingLoading,
@@ -536,18 +538,27 @@ export const AssetProfilePage = () => {
   const confirmExpiryMutation = useMutation({
     mutationFn: async () => {
       const accountHoldings = await getAssetHoldings(assetId);
-      const nonZeroHoldings = accountHoldings.filter((h) => h.quantity > 0);
-      if (nonZeroHoldings.length === 0) throw new Error(t("asset:profile.no_open_positions"));
+      // A holdings account takes its positions from snapshots, which an
+      // activity does not change.
+      const openHoldings = accountHoldings.filter(
+        (h) =>
+          h.quantity !== 0 &&
+          accounts.find((account) => account.id === h.accountId)?.trackingMode !== "HOLDINGS",
+      );
+      if (openHoldings.length === 0) throw new Error(t("asset:profile.no_open_positions"));
 
-      for (const h of nonZeroHoldings) {
+      for (const h of openHoldings) {
         await createActivity({
           idempotencyKey: generateId("option-expiry"),
           accountId: h.accountId,
           activityType: "ADJUSTMENT",
           subtype: "OPTION_EXPIRY",
-          activityDate: optionSpec?.expiration ?? new Date().toISOString().split("T")[0],
+          activityDate: optionExpiryInstant(
+            optionSpec?.expiration ?? new Date().toISOString().split("T")[0],
+            settings?.timezone,
+          ),
           asset: { id: assetId },
-          quantity: String(h.quantity),
+          quantity: String(Math.abs(h.quantity)),
           unitPrice: "0",
           fee: "0",
           currency: h.localCurrency,
@@ -987,6 +998,7 @@ export const AssetProfilePage = () => {
       <ActivityTableMobile
         activities={assetActivities}
         isCompactView={true}
+        display={activityListDisplay}
         handleEdit={handleActivityEdit}
         handleDelete={handleActivityDelete}
         onDuplicate={handleActivityDuplicate}

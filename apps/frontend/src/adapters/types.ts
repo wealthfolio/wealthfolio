@@ -23,6 +23,108 @@ export type EventCallback<T> = (event: { event: string; payload: T; id: number }
  */
 export type UnlistenFn = () => Promise<void>;
 
+// Native navigation: what the iOS app's UIKit tab bar, list sheets and pull to refresh
+// are told. Colours are
+// #rrggbbaa, icons base64 PNGs at 3x. The Swift side decodes the same shapes, in
+// apps/tauri/plugins/native-navigation/ios/Sources/CommandArguments.swift.
+
+export interface NativeTab {
+  id: string;
+  /** Read by VoiceOver: the bar shows icons only. */
+  title: string;
+  /** Drawn black, for the bar to tint; null for a placeholder. */
+  icon: string | null;
+  /** Opens something over the page, so a tap doesn't leave it selected. */
+  isAction: boolean;
+}
+
+export interface NativeTabBarConfig {
+  tabs: NativeTab[];
+  selectedId: string | null;
+  rtl: boolean;
+  dark: boolean;
+  /** The colour of the icons. */
+  tint: string;
+}
+
+export interface NativeTabBarHandlers {
+  onSelected: (id: string) => void;
+  /** The bar's height in CSS pixels changed, for example on rotation. */
+  onHeightChanged: (height: number) => void;
+}
+
+export interface NativePull {
+  /** Where the touch went down, in the viewport. */
+  x: number;
+  y: number;
+  /**
+   * The top of the space that the pull opens, in the viewport: below what stays in place
+   * above it, such as a header.
+   */
+  top: number;
+  dark: boolean;
+  /** Read by VoiceOver when the refresh starts. */
+  label: string;
+}
+
+export interface NativeSheetRow {
+  id: string;
+  title: string;
+  subtitle?: string;
+  /** The row's icon among the content's `icons`. */
+  iconKey?: string;
+  /** The icon keeps its own colours, in a circle; others are tinted with the text. */
+  isAvatar: boolean;
+  /** A dot on the icon. */
+  badge?: "warning" | "error";
+  /** The current destination. */
+  isActive: boolean;
+  isDisabled: boolean;
+  /** Replaces the title and subtitle for VoiceOver. */
+  accessibilityLabel?: string;
+}
+
+export interface NativeSheetContent {
+  sections: { title?: string; rows: NativeSheetRow[] }[];
+  /** Icons by key, so that rows with the same icon share one image. */
+  icons: Record<string, string>;
+}
+
+export interface NativeSheetConfig {
+  /** Names the sheet in later calls. */
+  sheetId: string;
+  title: string;
+  closeLabel: string;
+  content: NativeSheetContent;
+  /** Adds a search field; `emptyText` shows when no row is left. */
+  search?: { placeholder: string; emptyText: string };
+  /** A chevron at the end of each row, for rows that open a page. */
+  showsChevrons: boolean;
+  rtl: boolean;
+  dark: boolean;
+  /** The app's text size, as a multiple of the default. */
+  textScale: number;
+  /** The style of the app's font, which the sheet shows in the system's own fonts. */
+  fontStyle: "sans" | "serif" | "mono";
+  colors: {
+    text: string;
+    mutedText: string;
+    background: string;
+    activeText: string;
+    separator: string;
+    warning: string;
+    error: string;
+  };
+}
+
+export interface NativeSheetHandlers {
+  /** A row was tapped; the sheet closes itself. */
+  onRowSelected: (id: string) => void;
+  onSearchChanged: (text: string) => void;
+  /** The sheet is gone, however it was closed. */
+  onDismissed: () => void;
+}
+
 /**
  * Logger interface with standard logging methods
  */

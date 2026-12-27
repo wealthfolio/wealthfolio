@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DirectionProvider } from "@wealthfolio/ui/components/ui/direction";
 import { FormattingProvider } from "@wealthfolio/ui";
@@ -16,7 +16,7 @@ vi.mock("@/hooks/use-balance-privacy", () => ({
 
 function renderConfigurator(
   plan: RetirementPlan,
-  onSavePlan: (plan: RetirementPlan) => void,
+  onSavePlan: (plan: RetirementPlan) => Promise<unknown> | void,
   locale = "en-US",
   direction: "ltr" | "rtl" = "ltr",
 ) {
@@ -34,6 +34,33 @@ function renderConfigurator(
       </FormattingProvider>
     </DirectionProvider>,
   );
+}
+
+/** Opens the editor on one stream, a fund paying from 65 unless told otherwise. */
+function renderFund(
+  stream: Partial<RetirementPlan["incomeStreams"][number]>,
+  onSavePlan: (plan: RetirementPlan) => void = vi.fn(),
+) {
+  renderConfigurator(
+    {
+      ...structuredClone(DEFAULT_RETIREMENT_PLAN),
+      incomeStreams: [
+        {
+          id: "fund",
+          label: "RRSP",
+          streamType: "dc",
+          startAge: 65,
+          adjustForInflation: false,
+          currentValue: 120_000,
+          payoutRate: 0.05,
+          ...stream,
+        },
+      ],
+    },
+    onSavePlan,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Income" }));
+  fireEvent.click(screen.getByText("RRSP").closest("button")!);
 }
 
 function saveIncomeSection() {
@@ -61,6 +88,41 @@ it.each([undefined, {}])("adds distinct income streams without crypto APIs (%j)"
   expect(streams[0].id).toBeTruthy();
   expect(streams[1].id).toBeTruthy();
   expect(streams[1].id).not.toBe(streams[0].id);
+});
+
+it("keeps the editor and its changes open until the save succeeds", async () => {
+  const onSavePlan = vi
+    .fn<(plan: RetirementPlan) => Promise<unknown>>()
+    .mockRejectedValueOnce(new Error("rejected"))
+    .mockResolvedValueOnce(undefined);
+  renderConfigurator(structuredClone(DEFAULT_RETIREMENT_PLAN), onSavePlan);
+  fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Income" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add pension fund" }));
+
+  saveIncomeSection();
+  await waitFor(() => expect(onSavePlan).toHaveBeenCalledTimes(1));
+  expect(screen.getByDisplayValue("Pension fund")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeEnabled();
+
+  saveIncomeSection();
+  expect(await screen.findByRole("button", { name: "Edit Retirement Income" })).toBeVisible();
+  expect(onSavePlan.mock.calls[1][0].incomeStreams).toHaveLength(1);
+});
+
+it("takes no further edits or saves while one is being saved", async () => {
+  let finish = () => {};
+  const onSavePlan = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+  renderConfigurator(structuredClone(DEFAULT_RETIREMENT_PLAN), onSavePlan);
+  fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Income" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add pension fund" }));
+  saveIncomeSection();
+
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeDisabled());
+  expect(screen.getByDisplayValue("Pension fund")).toBeDisabled();
+  expect(onSavePlan).toHaveBeenCalledTimes(1);
+
+  finish();
+  expect(await screen.findByRole("button", { name: "Edit Retirement Income" })).toBeEnabled();
 });
 
 describe("SidebarConfigurator pension fund returns", () => {
@@ -101,6 +163,77 @@ describe("SidebarConfigurator pension fund returns", () => {
     const savedPlan = onSavePlan.mock.calls[0][0];
     expect(savedPlan.incomeStreams[0].streamType).toBe("dc");
     expect(savedPlan.incomeStreams[0].accumulationReturn).toBeUndefined();
+  });
+
+  it("drops the income amount only when income really becomes a fund", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund(
+      { streamType: "db", monthlyAmount: 1_000, currentValue: undefined, startAge: 30 },
+      onSavePlan,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Income" }));
+    expect(
+      screen.getByLabelText("Monthly income after tax", { selector: "input[type=text]" }),
+    ).toHaveValue("1,000");
+    fireEvent.click(screen.getByRole("button", { name: "Fund" }));
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({ streamType: "dc" });
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0].monthlyAmount).toBeUndefined();
+  });
+
+  it.each([
+    {
+      name: "a fund still growing",
+      stream: {},
+      shown: ["balance", "contribution", "return before", "rate"],
+    },
+    {
+      name: "a fund already paying",
+      stream: { startAge: 30 },
+      shown: ["balance", "rate", "payout"],
+    },
+    {
+      name: "an annuity with an entered payout",
+      stream: { startAge: 30, monthlyAmount: 900 },
+      shown: ["payout"],
+    },
+    {
+      name: "a drawdown with an entered payout",
+      stream: { startAge: 30, monthlyAmount: 900, payoutMode: "drawdown" as const },
+      shown: ["balance", "payout"],
+    },
+    {
+      name: "a future fund with an unused payout",
+      stream: { monthlyAmount: 900 },
+      shown: ["balance", "contribution", "return before", "rate"],
+    },
+  ])("shows only the fields that count for $name", ({ stream, shown }) => {
+    renderFund(stream);
+
+    const labels = {
+      balance: "Current fund balance",
+      contribution: "Monthly fund contribution",
+      "return before": "Fund return before payout",
+      rate: "Payout rate",
+      payout: "Monthly payout after tax",
+    };
+    const visible = Object.entries(labels)
+      .filter(([, label]) => screen.queryByText(label))
+      .map(([key]) => key);
+    expect(visible).toEqual(shown);
+  });
+
+  it("returns a fund's return to the plan default", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund({ accumulationReturn: 0.07 }, onSavePlan);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset Fund return before payout" }));
+    expect(screen.queryByRole("button", { name: /^Reset/ })).not.toBeInTheDocument();
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0].accumulationReturn).toBeUndefined();
   });
 
   it("keeps a negative inherited payout return available in the control", () => {

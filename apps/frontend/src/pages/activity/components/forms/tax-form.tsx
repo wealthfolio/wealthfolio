@@ -7,7 +7,8 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { FormProvider, useForm, type Resolver } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
+import { ActivityFormProvider } from "./fields/activity-form-provider";
 import { z } from "zod";
 import type { TFunction } from "i18next";
 import { useActivityCurrency } from "../../hooks/use-activity-currency";
@@ -139,7 +140,7 @@ export function TaxForm({
   });
 
   return (
-    <FormProvider {...form}>
+    <ActivityFormProvider {...form}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <FormSection title={t("activity:form.section_account")}>
           <AccountSelect name="accountId" accounts={accounts} />
@@ -192,6 +193,6 @@ export function TaxForm({
           </Button>
         </div>
       </form>
-    </FormProvider>
+    </ActivityFormProvider>
   );
 }

@@ -2574,7 +2574,7 @@ impl AssetServiceTrait for AssetService {
                         .unwrap_or(InstrumentType::Equity)
                 })
         });
-        let requested_quote_mode = match quote_mode.as_deref() {
+        let requested_quote_mode = match quote_mode.map(|mode| mode.to_uppercase()).as_deref() {
             Some("MANUAL") => Some(QuoteMode::Manual),
             Some("MARKET") => Some(QuoteMode::Market),
             _ => None,
@@ -2772,18 +2772,10 @@ impl AssetServiceTrait for AssetService {
         Ok(asset)
     }
 
-    /// Updates the quote mode for an asset (MARKET, MANUAL)
-    async fn update_quote_mode(&self, asset_id: &str, quote_mode: &str) -> Result<Asset> {
-        let asset = self.update_quote_mode_silent(asset_id, quote_mode).await?;
-        self.event_sink
-            .emit(DomainEvent::assets_updated(vec![asset.id.clone()]));
-        Ok(asset)
-    }
-
-    /// Updates quote mode without emitting domain events.
+    /// Updates the quote mode for an asset (MARKET, MANUAL).
     /// Switching to Manual means providers will no longer sync this asset,
     /// so clear any stale error state to keep the health panel clean.
-    async fn update_quote_mode_silent(&self, asset_id: &str, quote_mode: &str) -> Result<Asset> {
+    async fn update_quote_mode(&self, asset_id: &str, quote_mode: &str) -> Result<Asset> {
         let asset = self
             .asset_repository
             .update_quote_mode(asset_id, quote_mode)
@@ -2795,6 +2787,8 @@ impl AssetServiceTrait for AssetService {
             }
         }
 
+        self.event_sink
+            .emit(DomainEvent::assets_updated(vec![asset.id.clone()]));
         Ok(asset)
     }
 

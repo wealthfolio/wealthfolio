@@ -793,7 +793,7 @@ Allows upsert without duplicates
 │ Date Range Constants:                                        │
 │   DEFAULT_HISTORY_DAYS = 1825      # 5 years (fallback)     │
 │   QUOTE_HISTORY_BUFFER_DAYS = 45   # Buffer before activity │
-│   BACKFILL_SAFETY_MARGIN_DAYS = 7  # Extra margin for check │
+│   BACKFILL_TOLERANCE_DAYS = 7      # Allowed shortfall      │
 │   MIN_SYNC_LOOKBACK_DAYS = 5       # Min lookback for gaps  │
 │   QUOTE_LOOKBACK_DAYS = 14         # Gap-fill lookback      │
 │   MIN_HISTORICAL_TRADING_DAYS = 20 # Min days before first  │
@@ -819,17 +819,18 @@ The sync system uses a buffer approach to ensure adequate quote coverage:
 Timeline:
 ─────────────────────────────────────────────────────────────►
 
-    │◄─── QUOTE_HISTORY_BUFFER_DAYS (45) ───►│
-    │◄─ BACKFILL_SAFETY_MARGIN (7) ─►│       │
-    │                                 │       │
-    ▼                                 ▼       ▼
-────┬─────────────────────────────────┬───────┬────────────────►
-    │                                 │       │         Today
-Required                          First    Activity
-Start                            Activity   Dates
-(for backfill check)              Date
+    │◄───── QUOTE_HISTORY_BUFFER_DAYS (45) ─────►│
+    │◄─ BACKFILL_TOLERANCE (7) ─►│               │
+    │                            │               │
+    ▼                            ▼               ▼
+────┬────────────────────────────┬───────────────┬────────────►
+    │                            │               │         Today
+Fetch                         Latest          First
+Start                         accepted        Activity
+                              first quote     Date
 
-Total required coverage: first_activity - 52 days (45 + 7)
+Fetch start: first_activity - 45 days
+Backfill needed if the first quote is after: first_activity - 38 days (45 - 7)
 ```
 
 **Why these values:**
@@ -837,7 +838,7 @@ Total required coverage: first_activity - 52 days (45 + 7)
 | Constant                       | Value | Rationale                                                                                                    |
 | ------------------------------ | ----- | ------------------------------------------------------------------------------------------------------------ |
 | `QUOTE_HISTORY_BUFFER_DAYS`    | 45    | Accounts for ~8-9 weekend days + holidays per month. Ensures ~20 trading days of data before first activity. |
-| `BACKFILL_SAFETY_MARGIN_DAYS`  | 7     | Extra cushion for backfill detection. Prevents edge cases where quotes barely cover the needed range.        |
+| `BACKFILL_TOLERANCE_DAYS`      | 7     | How far short of the buffer the first quote may fall (weekend, holiday) before a backfill is needed.         |
 | `MIN_SYNC_LOOKBACK_DAYS`       | 5     | When syncing active positions, look back at least 5 days to handle weekends/holidays.                        |
 | `QUOTE_LOOKBACK_DAYS`          | 14    | Gap-filling operations look back 14 days to find last known quote.                                           |
 | `CLOSED_POSITION_GRACE_PERIOD` | 30    | Continue syncing for 30 days after position closes (for late dividends, etc.).                               |
@@ -896,11 +897,11 @@ Has activities but no quotes?
          │
          ▼
 Needs backfill?
-(first_activity - buffer - margin < earliest_quote)
+(earliest_quote > first_activity - buffer + tolerance)
          │
          ├─ Yes ──► NEEDS_BACKFILL (priority: 70)
          │          Fetch from: first_activity - buffer
-         │          Fetch to: earliest_quote
+         │          Fetch to: earliest_quote - 1 day
          │
          No
          │
@@ -931,13 +932,13 @@ Closed within grace period?
 
 Each category calculates its fetch range differently:
 
-| Category         | Start Date                 | End Date         |
-| ---------------- | -------------------------- | ---------------- |
-| `New`            | `first_activity - 45 days` | today            |
-| `NeedsBackfill`  | `first_activity - 45 days` | `earliest_quote` |
-| `Active`         | `last_quote + 1 day`       | today            |
-| `RecentlyClosed` | `last_quote + 1 day`       | today            |
-| `Closed`         | (no fetch)                 | (no fetch)       |
+| Category         | Start Date                 | End Date                 |
+| ---------------- | -------------------------- | ------------------------ |
+| `New`            | `first_activity - 45 days` | today                    |
+| `NeedsBackfill`  | `first_activity - 45 days` | `earliest_quote - 1 day` |
+| `Active`         | `last_quote + 1 day`       | today                    |
+| `RecentlyClosed` | `last_quote + 1 day`       | today                    |
+| `Closed`         | (no fetch)                 | (no fetch)               |
 
 ### State Refresh Process
 
@@ -969,11 +970,11 @@ This ensures:
 Backfill is triggered when there aren't enough historical quotes:
 
 ```
-Required start = first_activity - BUFFER - MARGIN
-               = first_activity - 45 - 7
-               = first_activity - 52 days
+Latest accepted start = first_activity - BUFFER + TOLERANCE
+                      = first_activity - 45 + 7
+                      = first_activity - 38 days
 
-If required_start < earliest_quote_date:
+If earliest_quote_date > latest_accepted_start:
   → Needs backfill (missing historical data)
 
 If earliest_quote_date is NULL:
@@ -987,11 +988,11 @@ Asset: TSLA
 first_activity_date: 2025-11-07
 earliest_quote_date: 2026-01-05  ← Only recent quotes!
 
-Required start: 2025-11-07 - 52 = 2025-09-16
+Latest accepted start: 2025-11-07 - 38 = 2025-09-30
 
-2025-09-16 < 2026-01-05? YES → NeedsBackfill
+2026-01-05 > 2025-09-30? YES → NeedsBackfill
 
-System will fetch quotes from 2025-09-16 to 2026-01-05
+System will fetch quotes from 2025-09-23 (2025-11-07 - 45) to 2026-01-04
 ```
 
 ---

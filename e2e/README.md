@@ -117,7 +117,8 @@ server key to `secret.key` in that directory and points `WF_SECRET_KEY_FILE` at
 it; a key you set yourself is kept. The profile registry and profile databases
 stay in that directory too. **Run this every time** before starting the server —
 changing only the database filename would reuse the previous installation's
-profiles.
+profiles. The script also deletes `db/app-testing-*` directories from runs more
+than three days old that no server has open; copy one elsewhere to keep it.
 
 #### Step 2 — Start the web app
 

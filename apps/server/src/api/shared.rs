@@ -40,12 +40,30 @@ pub fn parse_date_optional(
     date_str.map(|s| parse_date(&s, field_name)).transpose()
 }
 
+/// The purpose whose accounts a valuation read covers. Liability accounts such as
+/// credit cards are left out unless the caller asks for them.
+pub fn valuation_purpose(include_liabilities: bool) -> AccountPurpose {
+    if include_liabilities {
+        AccountPurpose::NetWorth
+    } else {
+        AccountPurpose::Holdings
+    }
+}
+
 pub fn holdings_account_ids(state: &AppState, account_ids: &[String]) -> ApiResult<Vec<String>> {
+    account_ids_for_purpose(state, account_ids, AccountPurpose::Holdings)
+}
+
+pub fn account_ids_for_purpose(
+    state: &AppState,
+    account_ids: &[String],
+    purpose: AccountPurpose,
+) -> ApiResult<Vec<String>> {
     Ok(state
         .account_service
         .get_accounts_by_ids(account_ids)?
         .into_iter()
-        .filter(|account| account_supports_portfolio_scope(account, AccountPurpose::Holdings))
+        .filter(|account| account_supports_portfolio_scope(account, purpose))
         .map(|account| account.id)
         .collect())
 }
@@ -289,7 +307,7 @@ pub fn spawn_portfolio_update(state: Arc<AppState>) {
     });
 }
 
-/// The app's periodic market sync plus portfolio update (6h, after a 2min
+/// The app's periodic market sync plus portfolio update (hourly, after a 2min
 /// delay). The handle joins the profile's workers so the loop stops with its
 /// profile.
 pub fn spawn_periodic_update(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
@@ -298,6 +316,6 @@ pub fn spawn_periodic_update(state: Arc<AppState>) -> tokio::task::JoinHandle<()
         state.portfolio_coordinator.clone(),
         observer,
         std::time::Duration::from_secs(120),
-        std::time::Duration::from_secs(6 * 3600),
+        std::time::Duration::from_secs(3600),
     ))
 }

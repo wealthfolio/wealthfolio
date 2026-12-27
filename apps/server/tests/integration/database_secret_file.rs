@@ -106,7 +106,7 @@ fn encrypt_with_pending_migrations_retains_and_reports_plaintext_backup_at_relat
          DELETE FROM __diesel_schema_migrations
          WHERE version IN ('20260814000001', '20261129000002');
          INSERT INTO app_settings(setting_key, setting_value) VALUES ('cli_test', 'before upgrade');",
-        include_str!("../../../crates/storage-sqlite/migrations/2026-11-29-000002_entity_images/down.sql")
+        include_str!("../../../../crates/storage-sqlite/migrations/2026-11-29-000002_entity_images/down.sql")
     )).unwrap();
     let output = cli(dir.path(), "encrypt")
         .env("WF_DB_PATH", "app.db")

@@ -19,7 +19,7 @@ import {
 import { Card } from "@wealthfolio/ui/components/ui/card";
 
 import { TickerAvatar } from "@/components/ticker-avatar";
-import { SelectionCheckbox } from "@/features/spending/components/selection-checkbox";
+import { SelectionCheckbox } from "@/components/selection-checkbox";
 import { useAccounts } from "@/hooks/use-accounts";
 import {
   observeCurrentScrollOffset,

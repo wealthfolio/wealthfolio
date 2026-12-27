@@ -1,6 +1,10 @@
 import { localizeAllocation } from "@/lib/taxonomy-labels";
 import type { TFunction } from "i18next";
+import { ViewMenu, ViewMenuOptions } from "@/components/view-menu";
 import { useAccountsSimplePerformance } from "@/hooks/use-accounts-simple-performance";
+import { useInstitutionNames } from "@/hooks/use-institutions";
+import { usePersistentState } from "@/hooks/use-persistent-state";
+import { accountGroupOf } from "@/lib/account-grouping";
 import type {
   Account,
   AccountValueSource,
@@ -188,6 +192,13 @@ export function PortfolioExplorer({
     () => (accountIds ? accounts.filter((a) => accountIds.includes(a.id)) : accounts),
     [accounts, accountIds],
   );
+  const [accountGrouping, setAccountGrouping] = usePersistentState<"group" | "institution">(
+    "insights-accounts-group-by",
+    "group",
+  );
+  const { names: institutionNames, isLoading: isLoadingInstitutions } = useInstitutionNames(
+    accountGrouping === "institution",
+  );
   const { data: performance = [] } = useAccountsSimplePerformance(scopedAccounts, {
     enabled: accountValuations === undefined,
   });
@@ -205,7 +216,9 @@ export function PortfolioExplorer({
       accountsLens(
         t("insights:insights.explorer.lens_accounts"),
         t("insights:insights.explorer.unit_accounts"),
-        accountTreeWeights(accountValues, scopedAccounts),
+        accountTreeWeights(accountValues, scopedAccounts, (account) =>
+          accountGroupOf(account, accountGrouping, institutionNames),
+        ),
       ),
       taxonomyLens(
         "sectors",
@@ -257,7 +270,7 @@ export function PortfolioExplorer({
       }
     }
     return list;
-  }, [allocations, holdings, scopedAccounts, accountValues, t]);
+  }, [allocations, holdings, scopedAccounts, accountValues, accountGrouping, institutionNames, t]);
 
   const active = lenses.find((l) => l.key === activeKey) ?? lenses[0];
 
@@ -286,6 +299,8 @@ export function PortfolioExplorer({
     );
   }
 
+  // Only the accounts need the institutions' names.
+  const isLoadingRows = active.key === "accounts" && isLoadingInstitutions;
   const total = sumValue(active.nodes);
   const collapsible = active.nodes.length > COLLAPSED_TOP_N + 1;
   const otherLabel = t("insights:insights.explorer.other_units", {
@@ -396,33 +411,62 @@ export function PortfolioExplorer({
         <div className="p-6">
           <div className="mb-3.5 flex items-baseline justify-between gap-3.5">
             <span className="text-sm font-bold">{active.label}</span>
-            <span className="text-muted-foreground text-xs tabular-nums">
-              <PrivacyAmount value={total} currency={currency} /> ·{" "}
-              {active.count ?? active.nodes.length} {active.unit}
-            </span>
+            <div className="flex items-baseline gap-2">
+              {!isLoadingRows && (
+                <span className="text-muted-foreground text-xs tabular-nums">
+                  <PrivacyAmount value={total} currency={currency} /> ·{" "}
+                  {active.count ?? active.nodes.length} {active.unit}
+                </span>
+              )}
+              {active.key === "accounts" && (
+                <ViewMenu label={t("dashboard:accounts_view.group_by")}>
+                  <ViewMenuOptions
+                    title={t("dashboard:accounts_view.group_by")}
+                    value={accountGrouping}
+                    onChange={(grouping) => {
+                      setAccountGrouping(grouping);
+                      setExpanded(new Set());
+                    }}
+                    options={[
+                      { value: "group", label: t("settings:accounts_form_group_label") },
+                      { value: "institution", label: t("account:institution") },
+                    ]}
+                  />
+                </ViewMenu>
+              )}
+            </div>
           </div>
-          <SegmentedBar nodes={barWeights} />
-          <div className="mt-4 mb-1 flex items-baseline justify-between">
-            <span className="text-muted-foreground text-2xs font-semibold tracking-wider uppercase">
-              {collapsible && !showAll
-                ? t("insights:insights.explorer.top_units", {
-                    count: COLLAPSED_TOP_N,
-                  })
-                : active.label}
-            </span>
-            {collapsible && (
-              <button
-                type="button"
-                onClick={() => setShowAll((v) => !v)}
-                className="text-muted-foreground hover:text-foreground text-xs font-semibold"
-              >
-                {showAll
-                  ? t("insights:insights.explorer.show_less")
-                  : t("insights:insights.explorer.show_all")}
-              </button>
-            )}
-          </div>
-          <div>{listWeights.flatMap((node) => renderNode(node))}</div>
+          {isLoadingRows ? (
+            <div className="space-y-4">
+              <Skeleton className="h-8 w-full" />
+              <Skeleton className="h-40 w-full" />
+            </div>
+          ) : (
+            <>
+              <SegmentedBar nodes={barWeights} />
+              <div className="mt-4 mb-1 flex items-baseline justify-between">
+                <span className="text-muted-foreground text-2xs font-semibold tracking-wider uppercase">
+                  {collapsible && !showAll
+                    ? t("insights:insights.explorer.top_units", {
+                        count: COLLAPSED_TOP_N,
+                      })
+                    : active.label}
+                </span>
+                {collapsible && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAll((v) => !v)}
+                    className="text-muted-foreground hover:text-foreground text-xs font-semibold"
+                  >
+                    {showAll
+                      ? t("insights:insights.explorer.show_less")
+                      : t("insights:insights.explorer.show_all")}
+                  </button>
+                )}
+              </div>
+              <div>{listWeights.flatMap((node) => renderNode(node))}</div>
+            </>
+          )}
         </div>
       </Card>
     </div>

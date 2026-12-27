@@ -167,5 +167,9 @@
   },
   "more_count_one": "+{{count}} de plus",
   "more_count_other": "+{{count}} de plus",
-  "more_count_many": "+{{count}} de plus"
+  "more_count_many": "+{{count}} de plus",
+  "liability_overview": {
+    "owed": "Montant dû",
+    "change_in_period": "sur cette période"
+  }
 }

@@ -1941,7 +1941,8 @@ Listen to real-time events for responsive addon behavior.
 
 #### `onUpdateStart(callback: EventCallback): Promise<UnlistenFn>`
 
-Fires when portfolio update starts.
+Fires when portfolio update starts. The hourly background update does not fire
+it, only `onUpdateComplete` and `onUpdateError`.
 
 ```typescript
 const unlistenStart = await ctx.api.events.portfolio.onUpdateStart((event) => {
@@ -1984,7 +1985,8 @@ const unlistenError = await ctx.api.events.portfolio.onUpdateError((event) => {
 
 #### `onSyncStart(callback: EventCallback): Promise<UnlistenFn>`
 
-Fires when market data sync starts.
+Fires when market data sync starts. The hourly background sync does not fire it,
+only `onSyncComplete`.
 
 ```typescript
 const unlistenSyncStart = await ctx.api.events.market.onSyncStart(() => {

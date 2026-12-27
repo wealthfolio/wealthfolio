@@ -1,0 +1,88 @@
+id: LIFE-INC-06
+title: A linked transfer whose other leg posts later, then is voided
+intent: >
+  The receiving leg posts while the card leg is pending (rules R2.6, #3042).
+  The wallet's stored flow depends on the card leg's status, so a change of
+  that status alone must rewrite the wallet's rows: posting it, voiding it and
+  making it pending again each have to match a fresh rebuild.
+markers: [S]
+policy:
+  base_currency: USD
+  timezone: UTC
+  as_of: 2025-06-19
+accounts:
+  - id: reserve
+    currency: USD
+    account_type: CASH
+  - id: wallet
+    currency: USD
+    account_type: CASH
+  - id: card
+    currency: USD
+    account_type: CREDIT_CARD
+activities:
+  - id: dep
+    account: reserve
+    type: DEPOSIT
+    date: 2025-06-01T08:00:00Z
+    amount: 5000
+  # So the transfer is not the wallet's first day, whose row carries no flow.
+  - id: dep-wallet
+    account: wallet
+    type: DEPOSIT
+    date: 2025-06-02T08:00:00Z
+    amount: 100
+  - id: out
+    account: card
+    type: TRANSFER_OUT
+    date: 2025-06-09T08:00:00Z
+    amount: 75
+    status: PENDING
+    source_group_id: a
+    metadata: { flow: { is_external: false } }
+  - id: in
+    account: wallet
+    type: TRANSFER_IN
+    date: 2025-06-09T08:01:00Z
+    amount: 75
+    source_group_id: a
+    metadata: { flow: { is_external: false } }
+lifecycle:
+  - label: card_leg_posts
+    update_activities:
+      - id: out
+        account: card
+        type: TRANSFER_OUT
+        date: 2025-06-09T08:00:00Z
+        amount: 75
+        status: POSTED
+        source_group_id: a
+        metadata: { flow: { is_external: false } }
+    recalc: { snapshots: SINCE_DATE, valuations: SINCE_DATE, since: 2025-06-09 }
+  - label: card_leg_voided
+    update_activities:
+      - id: out
+        account: card
+        type: TRANSFER_OUT
+        date: 2025-06-09T08:00:00Z
+        amount: 75
+        status: VOID
+        source_group_id: a
+        metadata: { flow: { is_external: false } }
+    recalc: { snapshots: SINCE_DATE, valuations: SINCE_DATE, since: 2025-06-09 }
+  - label: card_leg_pending_again
+    update_activities:
+      - id: out
+        account: card
+        type: TRANSFER_OUT
+        date: 2025-06-09T08:00:00Z
+        amount: 75
+        status: PENDING
+        source_group_id: a
+        metadata: { flow: { is_external: false } }
+    recalc: { snapshots: SINCE_DATE, valuations: SINCE_DATE, since: 2025-06-09 }
+expected_notes: >
+  The wallet holds 100, then 175 from 06-09 throughout. Its flow that day is 75 in
+  (CASH_AMOUNT) while the card leg is pending and once it posts, and
+  UNKNOWN_BOUNDARY_TRANSFER while it is voided. The card owes 75 only while
+  its leg is posted.

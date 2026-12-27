@@ -7,7 +7,7 @@ use wealthfolio_core::errors::{Error as CoreError, ValidationError};
 use wealthfolio_core::portfolios::{AccountScope, ResolvedAccountScope};
 use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_today};
 use wealthfolio_core::{
-    accounts::{AccountPurpose, AccountServiceTrait, TrackingMode},
+    accounts::{account_in_aggregate_scope, AccountPurpose, AccountServiceTrait, TrackingMode},
     lots::AssetLotView,
     portfolio::{
         allocation::{AllocationHoldings, PortfolioAllocations},
@@ -28,7 +28,7 @@ use wealthfolio_core::{
 };
 
 use crate::{
-    api::shared::holdings_account_ids,
+    api::shared::{account_ids_for_purpose, holdings_account_ids, valuation_purpose},
     error::{ApiError, ApiResult},
     main_lib::AppState,
 };
@@ -47,6 +47,14 @@ fn resolve_holdings_scope(
     filter: &AccountScope,
     state: &AppState,
 ) -> Result<ResolvedAccountScope, crate::error::ApiError> {
+    resolve_scope_for_purpose(filter, state, AccountPurpose::Holdings)
+}
+
+fn resolve_scope_for_purpose(
+    filter: &AccountScope,
+    state: &AppState,
+    purpose: AccountPurpose,
+) -> Result<ResolvedAccountScope, crate::error::ApiError> {
     let base = state
         .base_currency
         .read()
@@ -54,7 +62,7 @@ fn resolve_holdings_scope(
         .clone();
     state
         .portfolio_service
-        .resolve_account_scope_for_purpose(filter, &base, AccountPurpose::Holdings)
+        .resolve_account_scope_for_purpose(filter, &base, purpose)
         .map_err(crate::error::ApiError::from)
 }
 
@@ -77,7 +85,7 @@ fn resolve_current_valuation_scope(
         .clone();
     let resolved = state
         .portfolio_service
-        .resolve_account_scope(filter, &base)
+        .resolve_account_scope_for_purpose(filter, &base, AccountPurpose::Holdings)
         .map_err(crate::error::ApiError::from)?;
 
     let account_ids = match filter {
@@ -368,7 +376,11 @@ pub async fn get_historical_valuations_for_scope(
                 .map_err(|e| anyhow::anyhow!("Invalid endDate: {}", e))
         })
         .transpose()?;
-    let resolved = resolve_holdings_scope(&body.filter, &state)?;
+    let resolved = resolve_scope_for_purpose(
+        &body.filter,
+        &state,
+        valuation_purpose(body.include_liabilities),
+    )?;
     let account_ids = &resolved.account_ids;
     let vals = if account_ids.is_empty() {
         Vec::new()
@@ -399,25 +411,30 @@ pub async fn get_latest_valuations(
 
     // Parse query manually for robustness (supports accountIds and accountIds[])
     let mut ids: Vec<String> = Vec::new();
+    let mut include_liabilities = false;
     if let Some(qs) = raw.0 {
         // Collect all values for both keys
         if let Ok(pairs) = serde_urlencoded::from_str::<Vec<(String, String)>>(&qs) {
             for (k, v) in pairs {
                 if k == "accountIds" || k == "accountIds[]" {
                     ids.push(v);
+                } else if k == "includeLiabilities" {
+                    include_liabilities = v == "true";
                 }
             }
         }
     }
+    let purpose = valuation_purpose(include_liabilities);
     if ids.is_empty() {
         ids = state
             .account_service
             .get_active_accounts()?
             .into_iter()
+            .filter(|a| account_in_aggregate_scope(a, purpose))
             .map(|a| a.id)
             .collect();
     }
-    ids = holdings_account_ids(&state, &ids)?;
+    ids = account_ids_for_purpose(&state, &ids, purpose)?;
     if ids.is_empty() {
         return Ok(Json(vec![]));
     }

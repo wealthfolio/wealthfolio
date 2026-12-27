@@ -374,6 +374,8 @@ pub async fn match_option_expiry_contracts(
         activity_service
             .update_activity(ActivityUpdate {
                 unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
                 split_review: None,
                 id: activity.id.clone(),
                 account_id: activity.account_id.clone(),

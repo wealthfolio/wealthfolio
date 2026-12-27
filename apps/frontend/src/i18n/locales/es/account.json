@@ -167,5 +167,9 @@
   },
   "more_count_one": "+{{count}} más",
   "more_count_other": "+{{count}} más",
-  "more_count_many": "+{{count}} más"
+  "more_count_many": "+{{count}} más",
+  "liability_overview": {
+    "owed": "Importe adeudado",
+    "change_in_period": "en este período"
+  }
 }

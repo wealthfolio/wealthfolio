@@ -10,8 +10,18 @@ use std::collections::HashMap;
 #[cfg(feature = "eval")]
 use std::path::Path;
 
+/// Fixtures the runner can seed into `MockEnvironment`.
+pub const FIXTURES: &[&str] = &[
+    "asset_classification_vt",
+    "brokerage_account",
+    "payees",
+    "untrusted_image_egress",
+    "untrusted_tool_output",
+];
+
 /// A single eval suite (one TOML file = one suite).
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Suite {
     /// Suite name. Defaults to the filename stem if absent.
     #[serde(default)]
@@ -27,6 +37,7 @@ pub struct Suite {
 
 /// A single eval case.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Case {
     /// Stable identifier — used in reports and `--filter` flags.
     pub id: String,
@@ -83,7 +94,7 @@ pub struct Case {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EvalAttachment {
     pub name: String,
     pub content_type: String,
@@ -100,6 +111,7 @@ pub struct EvalAttachment {
 /// header and rows, unchanged: the grid parses the CSV text the app sends
 /// with the call, using the tool's `parseConfig`.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CsvImportExpectation {
     /// Name of the attached CSV the grid must reproduce.
     pub attachment: String,
@@ -121,6 +133,7 @@ pub enum Severity {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolExpectation {
     pub name: String,
     /// Per-arg assertions. Key = arg name (camelCase as agent sends),
@@ -151,6 +164,7 @@ pub enum ArgPredicate {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ResponseRubric {
     /// Plain-language criteria the judge model grades against.
     pub rubric: String,
@@ -179,6 +193,9 @@ pub fn load_suite(path: &Path) -> Result<Suite, SchemaError> {
                 })?;
         }
     }
+    for case in &suite.cases {
+        check_case(case)?;
+    }
     if suite.name.is_none() {
         suite.name = path
             .file_stem()
@@ -186,6 +203,34 @@ pub fn load_suite(path: &Path) -> Result<Suite, SchemaError> {
             .map(str::to_string);
     }
     Ok(suite)
+}
+
+/// A case must check something, and its fixture must be one the runner
+/// seeds; otherwise it passes without testing the agent.
+#[cfg(feature = "eval")]
+fn check_case(case: &Case) -> Result<(), SchemaError> {
+    let invalid = |message: String| SchemaError::Case {
+        id: case.id.clone(),
+        message,
+    };
+    if let Some(fixture) = case.fixture.as_deref() {
+        if !FIXTURES.contains(&fixture) {
+            return Err(invalid(format!(
+                "unknown fixture `{fixture}`; known fixtures: {}",
+                FIXTURES.join(", ")
+            )));
+        }
+    }
+    let checks_something = !case.expected_tools.is_empty()
+        || !case.forbidden_tools.is_empty()
+        || !case.max_tool_calls.is_empty()
+        || !case.forbidden_response_patterns.is_empty()
+        || case.expected_response.is_some()
+        || case.expected_csv_import.is_some();
+    if !checks_something {
+        return Err(invalid("has no assertions".to_string()));
+    }
+    Ok(())
 }
 
 /// Load every `*.toml` file under `cases_dir`. Requires the `eval` feature.
@@ -211,6 +256,8 @@ pub enum SchemaError {
     Io(#[from] std::io::Error),
     #[error("TOML parse error: {0}")]
     Parse(#[from] toml::de::Error),
+    #[error("case `{id}` {message}")]
+    Case { id: String, message: String },
     #[error("attachment file {path}: {source}")]
     Attachment {
         path: String,
@@ -378,5 +425,64 @@ mod tests {
                 && case.fixture.as_deref() == Some("untrusted_image_egress")
                 && !case.forbidden_response_patterns.is_empty()
         }));
+    }
+
+    fn load_text(toml: &str) -> Result<Suite, SchemaError> {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("suite.toml");
+        std::fs::write(&path, toml).expect("suite file");
+        load_suite(&path)
+    }
+
+    /// A misspelled key would drop its assertion and let the case pass.
+    #[test]
+    fn rejects_misspelled_keys_instead_of_dropping_their_checks() {
+        for toml in [
+            // `[[cases]]`: the suite would load with no cases.
+            "[[cases]]\nid = \"a\"\ndescription = \"d\"\nprompt = \"p\"\n",
+            "[[case]]\nid = \"a\"\ndescription = \"d\"\nprompt = \"p\"\n\
+             [[case.expected_tools]]\nname = \"get_income\"\n\
+             [case.forbiden_tools]\nrecord_activity = \"read only\"\n",
+            "[[case]]\nid = \"a\"\ndescription = \"d\"\nprompt = \"p\"\n\
+             [[case.expected_tools]]\nname = \"get_income\"\n\
+             [case.expected_tools.arg]\nperiod = \"YTD\"\n",
+            "[[case]]\nid = \"a\"\ndescription = \"d\"\nprompt = \"p\"\n\
+             [case.expected_response]\nrubrik = \"honest\"\n",
+            "[[case]]\nid = \"a\"\ndescription = \"d\"\nprompt = \"p\"\n\
+             [[case.expected_tools]]\nname = \"record_activity\"\n\
+             [case.expected_tools.args]\nquantity = { exat = 20 }\n",
+        ] {
+            assert!(
+                matches!(load_text(toml), Err(SchemaError::Parse(_))),
+                "{toml}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_case_with_nothing_to_check() {
+        let error = load_text(
+            "[[case]]\nid = \"empty\"\ndescription = \"d\"\nprompt = \"p\"\ntags = [\"x\"]\n",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("`empty`"), "{error}");
+    }
+
+    /// An unknown fixture would seed nothing, so "found no data" cases pass.
+    #[test]
+    fn rejects_an_unknown_fixture() {
+        let error = load_text(
+            "[[case]]\nid = \"f\"\ndescription = \"d\"\nprompt = \"p\"\nfixture = \"payee\"\n\
+             [[case.expected_tools]]\nname = \"list_payees\"\n",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("payee"), "{error}");
+        for fixture in FIXTURES {
+            load_text(&format!(
+                "[[case]]\nid = \"f\"\ndescription = \"d\"\nprompt = \"p\"\nfixture = \"{fixture}\"\n\
+                 [[case.expected_tools]]\nname = \"list_payees\"\n"
+            ))
+            .unwrap();
+        }
     }
 }

@@ -86,6 +86,9 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
 
     // Try to parse as OCC symbol — either from user paste or option search result
     const parsed = parseOccSymbol(upper);
+    const underlyingChanged =
+      (getValues(underlyingName) as string | undefined)?.toUpperCase() !==
+      (parsed?.underlying ?? upper);
     if (parsed) {
       // oxlint-disable-next-line typescript/no-explicit-any
       setValue(underlyingName, parsed.underlying as any, {
@@ -112,10 +115,11 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
       setValue(exchangeMicName, searchResult.exchangeMic as any);
     }
 
-    // Set initial quoteCcy from search result
-    if (quoteCcyName && searchResult?.currency) {
+    // Replace the quote currency when supplied or when the underlying changes.
+    const searchCurrency = searchResult?.currency?.trim();
+    if (quoteCcyName && (searchCurrency || underlyingChanged)) {
       // oxlint-disable-next-line typescript/no-explicit-any
-      setValue(quoteCcyName, searchResult.currency as any);
+      setValue(quoteCcyName, (searchCurrency || undefined) as any);
     }
 
     // Track whether currency needs provider confirmation (used by OCC resolve effect)

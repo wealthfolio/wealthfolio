@@ -22,7 +22,8 @@ use super::traits::BudgetRepositoryTrait;
 use crate::activity_allocations::{group_assignments, group_splits, SplitsByActivity};
 use crate::activity_assignments::ActivityTaxonomyAssignmentRepositoryTrait;
 use crate::activity_classification::{
-    activity_abs_amount, classify_activity_for_aggregation, decimal_to_f64, neutral_transfer_groups,
+    activity_abs_amount, classify_activity_for_aggregation, decimal_to_f64,
+    neutral_transfer_groups, posted_only,
 };
 use crate::activity_splits::ActivitySplitRepositoryTrait;
 use crate::category_exclusions::{split_spending_allocations, ExclusionIndex};
@@ -1131,6 +1132,7 @@ impl BudgetService {
         let activities = self
             .activity_repo
             .get_activities_by_account_ids_in_date_range(&account_ids, start, end)
+            .map(posted_only)
             .map_err(|e| anyhow!(e.to_string()))?;
         // A transfer between two spending accounts is internal even when its
         // other leg falls outside the window, so read every leg of the linked
@@ -1145,6 +1147,7 @@ impl BudgetService {
         let transfer_legs = self
             .activity_repo
             .get_activities_by_source_group_ids(&transfer_group_ids)
+            .map(posted_only)
             .map_err(|e| anyhow!(e.to_string()))?;
         let spending_legs: Vec<&Activity> = transfer_legs
             .iter()

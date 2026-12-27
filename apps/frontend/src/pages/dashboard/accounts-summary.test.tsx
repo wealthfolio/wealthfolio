@@ -14,8 +14,9 @@ import type {
 } from "@/lib/types";
 import { AccountType } from "@/lib/types";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountsSummary } from "./accounts-summary";
@@ -34,6 +35,46 @@ vi.mock("@/hooks/use-current-account-valuations", () => ({
   useCurrentAccountValuations: vi.fn(),
 }));
 
+const mockInstitutionNames = vi.hoisted(() => new Map<string, string>());
+const mockBrokerLogos = vi.hoisted(() => new Map<string, string>());
+vi.mock("@/hooks/use-institutions", () => ({
+  useInstitutionNames: () => ({ names: mockInstitutionNames, isLoading: false }),
+  useBrokerLogos: ({ enabled }: { enabled: boolean }) => (enabled ? mockBrokerLogos : new Map()),
+}));
+
+vi.mock("@/hooks/use-name-comparator", () => ({
+  useNameComparator: () => (a: string, b: string) => a.localeCompare(b),
+}));
+
+// The dialog has its own test.
+vi.mock("./account-order-dialog", () => ({
+  AccountOrderDialog: ({
+    accounts,
+    onSave,
+  }: {
+    accounts: Account[];
+    onSave: (ids: string[]) => Promise<void>;
+  }) => (
+    <button onClick={() => void onSave(accounts.map(({ id }) => id).reverse())}>
+      {`reorder:${accounts.map(({ name }) => name).join(",")}`}
+    </button>
+  ),
+  OrderDialog: ({
+    items,
+    onSave,
+  }: {
+    items: { id: string; name: string; icon: React.ReactNode }[];
+    onSave: (ids: string[]) => Promise<void>;
+  }) => (
+    <button onClick={() => void onSave(items.map(({ id }) => id).reverse())}>
+      {`reorder-groups:${items.map(({ name }) => name).join(",")}`}
+      {items.map(({ id, icon }) => (
+        <span key={id}>{icon}</span>
+      ))}
+    </button>
+  ),
+}));
+
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: vi.fn(),
 }));
@@ -45,6 +86,16 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 vi.mock("@wealthfolio/ui", () => ({
+  usePersistentState: (key: string, initial: unknown) => {
+    const [value, setValue] = useState(() => JSON.parse(localStorage.getItem(key) ?? "null"));
+    return [
+      value ?? initial,
+      (next: unknown) => {
+        localStorage.setItem(key, JSON.stringify(next));
+        setValue(next);
+      },
+    ];
+  },
   PrivacyAmount: ({ value, currency }: { value: number; currency: string }) => (
     <span>{`value:${currency}:${value}`}</span>
   ),
@@ -73,10 +124,26 @@ vi.mock("@wealthfolio/ui/components/ui/icons", () => ({
   Icons: {
     ChevronDown: () => <span>chevron-down</span>,
     ChevronRight: () => <span>chevron-right</span>,
-    ListCollapse: () => <span>list-collapse</span>,
-    Group: () => <span>group</span>,
+    ListFilter: () => <span>list-filter</span>,
+    WalletCards: () => <span>group-icon</span>,
+    Banknote: () => <span>dollar</span>,
+    CreditCard: () => <span>credit-card</span>,
+    Bitcoin: () => <span>bitcoin</span>,
+    Wallet: () => <span>wallet</span>,
     AlertTriangle: () => <span>alert-triangle</span>,
   },
+}));
+
+vi.mock("@wealthfolio/ui/components/ui/popover", () => ({
+  Popover: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  PopoverTrigger: () => null,
+  PopoverContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+vi.mock("@/components/institution-logo", () => ({
+  InstitutionLogo: ({ institution }: { institution: { id: string; logoUrl?: string } }) => (
+    <span>{`logo:${institution.id}${institution.logoUrl ? `:${institution.logoUrl}` : ""}`}</span>
+  ),
 }));
 
 vi.mock("@wealthfolio/ui/components/ui/separator", () => ({
@@ -98,6 +165,7 @@ const mockUseAccounts = vi.mocked(useAccounts);
 const mockUseCurrentAccountValuations = vi.mocked(useCurrentAccountValuations);
 const mockUseSettingsContext = vi.mocked(useSettingsContext);
 const mockUseQuery = vi.mocked(useQuery);
+const mockUpdateSettings = vi.fn().mockResolvedValue(undefined);
 
 const mockSettings: Settings = {
   theme: "light",
@@ -263,7 +331,11 @@ function renderAccountsSummary({
   performanceByAccountId = {},
   performanceByScopeKey = {},
   isPerformanceLoading = false,
+  accountOrder,
+  accountGroupOrder,
 }: {
+  accountOrder?: string[];
+  accountGroupOrder?: string[];
   accountIds?: string[];
   accounts: Account[];
   valuations: AccountValuation[];
@@ -273,14 +345,12 @@ function renderAccountsSummary({
   isPerformanceLoading?: boolean;
 }) {
   mockUseSettingsContext.mockReturnValue({
-    settings: mockSettings,
+    settings: { ...mockSettings, accountOrder, accountGroupOrder },
     isLoading: false,
     isError: false,
     updateBaseCurrency: vi.fn(),
-    updateSettings: vi.fn(),
+    updateSettings: mockUpdateSettings,
     refetch: vi.fn(),
-    accountsGrouped: true,
-    setAccountsGrouped: vi.fn(),
   } as unknown as ReturnType<typeof useSettingsContext>);
 
   mockUseAccounts.mockReturnValue({
@@ -384,6 +454,220 @@ function getLastPerformanceQueryPlaceholderData(): unknown {
 describe("AccountsSummary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    mockInstitutionNames.clear();
+    mockBrokerLogos.clear();
+  });
+
+  describe("view menu", () => {
+    const rowNames = () =>
+      screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+    const option = (name: string) => screen.getByRole("button", { name });
+    const sortOption = (title: string, name: string) =>
+      within(screen.getByRole("group", { name: title })).getByRole("button", { name });
+    const view = (props: Partial<Parameters<typeof renderAccountsSummary>[0]> = {}) =>
+      renderAccountsSummary({
+        accounts: [
+          createAccount({ id: "ira", name: "IRA", group: "Retirement", platformId: "bank-a" }),
+          createAccount({ id: "cash", name: "Cash", platformId: "bank-a" }),
+          createAccount({ id: "roth", name: "Roth", group: "Retirement", platformId: "bank-b" }),
+          createAccount({ id: "wallet", name: "Wallet" }),
+        ],
+        valuations: [
+          createValuation({ accountId: "ira", totalValue: 100 }),
+          createValuation({ accountId: "cash", totalValue: 300 }),
+          createValuation({ accountId: "roth", totalValue: 50 }),
+          createValuation({ accountId: "wallet", totalValue: 400 }),
+        ],
+        ...props,
+      });
+
+    it("groups by institution, keeps accounts without one on their own, and remembers it", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Alpha Bank").set("bank-b", "Beta Bank");
+      const { unmount } = view();
+      expect(rowNames()).toEqual(["Retirement", "Wallet", "Cash"]);
+      expect(option("Account group")).toHaveAttribute("aria-pressed", "true");
+
+      await user.click(option("Institution"));
+      expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+      expect(screen.getByText("logo:bank-a")).toBeInTheDocument();
+      expect(getLastPerformanceScopes()).toEqual([
+        { accountIds: ["ira", "cash"] },
+        { accountIds: ["roth"] },
+        { accountIds: ["wallet"] },
+      ]);
+
+      unmount();
+      view();
+      expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+    });
+
+    it("gives accounts and institution groups their broker's logo", async () => {
+      vi.stubGlobal(
+        "Image",
+        class {
+          onload?: () => void;
+          set src(_value: string) {
+            queueMicrotask(() => this.onload?.());
+          }
+        },
+      );
+      try {
+        const user = userEvent.setup();
+        mockBrokerLogos.set("bank-a", "https://logos.test/a.png");
+        const { container } = view();
+        const logos = () =>
+          [...container.querySelectorAll("img")].map((image) => image.getAttribute("src"));
+        // Cash; the group has its own icon, and Wallet has no institution.
+        await waitFor(() => expect(logos()).toEqual(["https://logos.test/a.png"]));
+
+        await user.click(option("Institution"));
+        expect(screen.getByText("logo:bank-a:https://logos.test/a.png")).toBeInTheDocument();
+        expect(screen.getByText("logo:bank-b")).toBeInTheDocument();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("opens a group from the keyboard", async () => {
+      const user = userEvent.setup();
+      view();
+      const group = screen.getByRole("button", { name: "Retirement" });
+      expect(group).toHaveAttribute("aria-expanded", "false");
+      group.focus();
+      await user.keyboard("{Enter}");
+      expect(group).toHaveAttribute("aria-expanded", "true");
+      expect(rowNames()).toEqual(["Retirement", "IRA", "Roth", "Wallet", "Cash"]);
+    });
+
+    it("lists every account when nothing groups them", async () => {
+      const user = userEvent.setup();
+      view();
+      await user.click(option("None"));
+      expect(rowNames()).toEqual(["Wallet", "Cash", "IRA", "Roth"]);
+    });
+
+    it("sorts groups and accounts each by their own choice, groups first", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Zeta Bank").set("bank-b", "Beta Bank");
+      view();
+      expect(rowNames()).toEqual(["Retirement", "Wallet", "Cash"]);
+      await user.click(option("None"));
+      await user.click(sortOption("Sort by", "Name"));
+      expect(rowNames()).toEqual(["Cash", "IRA", "Roth", "Wallet"]);
+
+      await user.click(option("Account group"));
+      expect(rowNames()).toEqual(["Retirement", "Cash", "Wallet"]);
+      // Groups keep their own sort, by value until the user picks another.
+      await user.click(option("Institution"));
+      expect(rowNames()).toEqual(["Zeta Bank", "Beta Bank", "Wallet"]);
+      await user.click(sortOption("Sort by", "Name"));
+      expect(rowNames()).toEqual(["Beta Bank", "Zeta Bank", "Wallet"]);
+      await user.click(option("None"));
+      expect(rowNames()).toEqual(["Cash", "IRA", "Roth", "Wallet"]);
+    });
+
+    it("puts groups in the user's order, apart from the accounts' order", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Alpha Bank").set("bank-b", "Beta Bank");
+      view({
+        accountOrder: ["roth", "ira", "cash", "wallet"],
+        accountGroupOrder: ["inst:bank-b", "grp:Retirement", "inst:bank-a"],
+      });
+      await user.click(option("None"));
+      await user.click(sortOption("Sort by", "Custom"));
+      await user.click(option("Institution"));
+      // Groups still by value until the user picks their own order for them.
+      expect(rowNames()).toEqual(["Alpha Bank", "Beta Bank", "Wallet"]);
+      await user.click(sortOption("Sort by", "Custom"));
+      await user.click(screen.getByText("Alpha Bank"));
+      expect(rowNames()).toEqual(["Beta Bank", "Alpha Bank", "IRA", "Cash", "Wallet"]);
+
+      await user.click(option("Account group"));
+      await user.click(screen.getByText("Retirement"));
+      expect(rowNames()).toEqual(["Retirement", "Roth", "IRA", "Cash", "Wallet"]);
+    });
+
+    it("offers the groups' sort with two or more groups and the accounts' sort otherwise", async () => {
+      const user = userEvent.setup();
+      view();
+      // One account group: the accounts' sort is what changes the list.
+      expect(option("Reorder accounts…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+
+      await user.click(option("Institution"));
+      expect(option("Reorder groups…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder accounts…" })).toBeNull();
+      await user.click(sortOption("Sort by", "Name"));
+
+      await user.click(option("None"));
+      expect(option("Reorder accounts…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+      expect(sortOption("Sort by", "Total Value")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("offers the accounts' sort when the grouping leaves every account on its own", async () => {
+      const user = userEvent.setup();
+      view({
+        accounts: [
+          createAccount({ id: "ira", name: "IRA" }),
+          createAccount({ id: "cash", name: "Cash" }),
+        ],
+      });
+      await user.click(option("Institution"));
+      expect(rowNames()).toEqual(["Cash", "IRA"]);
+      expect(option("Reorder accounts…")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reorder groups…" })).toBeNull();
+    });
+
+    it("saves the order of the visible groups, keeps the others in place, and shows it", async () => {
+      const user = userEvent.setup();
+      mockInstitutionNames.set("bank-a", "Alpha Bank").set("bank-b", "Beta Bank");
+      view({
+        accountIds: ["cash", "roth"],
+        accountGroupOrder: ["grp:Retirement", "inst:bank-b", "inst:gone"],
+      });
+      await user.click(option("Institution"));
+      await user.click(option("Reorder groups…"));
+      // Saved ones first.
+      const dialog = screen.getByText(/^reorder-groups:/);
+      expect(dialog).toHaveTextContent("reorder-groups:Beta Bank,Alpha Bank");
+      expect(within(dialog).getByText("logo:bank-a")).toBeInTheDocument();
+
+      await user.click(dialog);
+      expect(mockUpdateSettings).toHaveBeenCalledWith({
+        accountGroupOrder: ["grp:Retirement", "inst:bank-a", "inst:gone", "inst:bank-b"],
+      });
+      expect(sortOption("Sort by", "Custom")).toHaveAttribute("aria-pressed", "true");
+      await user.click(option("None"));
+      expect(sortOption("Sort by", "Total Value")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("hides the logos and icons when switched off, and remembers it", async () => {
+      const user = userEvent.setup();
+      const { unmount } = view();
+      expect(screen.getAllByText("group-icon")).not.toHaveLength(0);
+      await user.click(screen.getByRole("switch", { name: "Show logos and icons" }));
+      expect(screen.queryByText("group-icon")).toBeNull();
+      expect(screen.getByText("Retirement")).toBeInTheDocument();
+      unmount();
+      view();
+      expect(screen.queryByText("group-icon")).toBeNull();
+    });
+
+    it("saves a new order for every visible account, keeps hidden ones in place, and shows it", async () => {
+      const user = userEvent.setup();
+      view({ accountIds: ["cash"], accountOrder: ["hidden", "roth"] });
+      await user.click(option("None"));
+      await user.click(option("Reorder accounts…"));
+      await user.click(screen.getByText(/^reorder:/));
+      expect(screen.getByText("reorder:Roth,Wallet,Cash,IRA")).toBeInTheDocument();
+      expect(mockUpdateSettings).toHaveBeenCalledWith({
+        accountOrder: ["hidden", "ira", "cash", "wallet", "roth"],
+      });
+      expect(sortOption("Sort by", "Custom")).toHaveAttribute("aria-pressed", "true");
+    });
   });
 
   it("keeps a group total unavailable while retaining complete local balances", async () => {
@@ -528,6 +812,28 @@ describe("AccountsSummary", () => {
     await user.click(screen.getByText("Brokerage"));
     expect(screen.queryByText("Hidden Account")).not.toBeInTheDocument();
     expect(screen.getByText("Visible Account")).toBeInTheDocument();
+  });
+
+  it("lists an account left out of Investments only where the user picked it", async () => {
+    const accounts = [
+      createAccount({ id: "broker", name: "Broker", group: undefined }),
+      createAccount({
+        id: "emergency",
+        name: "Emergency fund",
+        group: undefined,
+        meta: '{"includeIn":{"investments":false}}',
+      }),
+    ];
+    const valuations = accounts.map(({ id }) => createValuation({ accountId: id }));
+
+    const { unmount } = renderAccountsSummary({ accounts, valuations });
+    expect(await screen.findByText("Broker")).toBeInTheDocument();
+    expect(screen.queryByText("Emergency fund")).not.toBeInTheDocument();
+    unmount();
+
+    // A portfolio counts what it holds, so its list shows the account too.
+    renderAccountsSummary({ accounts, valuations, accountIds: ["broker", "emergency"] });
+    expect(await screen.findByText("Emergency fund")).toBeInTheDocument();
   });
 
   it("keeps a group visible when all but one member is hidden", () => {

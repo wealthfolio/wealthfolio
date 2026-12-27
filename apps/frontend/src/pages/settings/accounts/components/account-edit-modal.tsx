@@ -36,12 +36,12 @@ export function AccountEditModal({ account, open, onClose }: AccountEditModalPro
     <Dialog open={open} onOpenChange={onClose} useIsMobile={useIsMobileViewport}>
       <DialogContent
         data-testid="account-modal"
-        className="overflow-y-auto p-0 [--overlay-max-height:90vh] sm:max-w-230"
+        className="overflow-y-auto p-0 [--overlay-max-height:90vh] sm:max-w-140"
       >
         <AccountForm
           defaultValues={defaultValues}
           isSynced={!!account?.providerAccountId}
-          onSuccess={onClose}
+          onSuccess={() => onClose?.()}
         />
       </DialogContent>
     </Dialog>

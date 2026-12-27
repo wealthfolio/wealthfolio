@@ -68,6 +68,8 @@ pub struct HoldingDto {
     pub total_return_base: Option<f64>,
     /// Base-currency total return, including FX effects.
     pub total_return_pct: Option<f64>,
+    /// What the return percentages divide by: open cost plus the cost of what
+    /// was sold, each long or short side counted without its sign.
     pub return_basis_base: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub day_change_base: Option<f64>,
@@ -121,16 +123,21 @@ fn base_percentage(amount: Option<Decimal>, basis: Option<Decimal>) -> Option<f6
 }
 
 /// Drops cash and caps the rest at `MAX_HOLDINGS`. Returns the uncapped count
-/// only when the cap removed holdings.
-fn limit_holdings(holdings: Vec<Holding>) -> (Vec<Holding>, Option<usize>) {
+/// only when the cap removed holdings, and the base market value of every
+/// non-cash holding, including those past the cap.
+fn limit_holdings(holdings: Vec<Holding>) -> (Vec<Holding>, Option<usize>, Option<f64>) {
     let mut kept: Vec<Holding> = holdings
         .into_iter()
         .filter(|h| h.holding_type != wealthfolio_core::holdings::HoldingType::Cash)
         .collect();
+    let total_value: Option<f64> = kept
+        .iter()
+        .map(|h| h.market_value.base.and_then(|value| value.to_f64()))
+        .sum();
     let original_count = kept.len();
     kept.truncate(MAX_HOLDINGS);
     let truncated = (original_count > kept.len()).then_some(original_count);
-    (kept, truncated)
+    (kept, truncated, total_value)
 }
 
 fn holding_to_dto(h: Holding, account: String) -> HoldingDto {
@@ -153,7 +160,16 @@ fn holding_to_dto(h: Holding, account: String) -> HoldingDto {
     };
 
     let cost_basis_base = h.cost_basis.as_ref().and_then(|value| value.base);
-    let return_basis_base = h.return_basis.as_ref().and_then(|value| value.base);
+    let gross_cost_base = h
+        .gross_cost_basis
+        .as_ref()
+        .or(h.cost_basis.as_ref())
+        .and_then(|value| value.base);
+    let return_basis_base = h
+        .gross_return_basis
+        .as_ref()
+        .or(h.return_basis.as_ref())
+        .and_then(|value| value.base);
     let unrealized_gain_base = h.unrealized_gain.as_ref().and_then(|value| value.base);
     let total_gain_base = h.total_gain.as_ref().and_then(|value| value.base);
     let total_return_base = h.total_return.as_ref().and_then(|value| value.base);
@@ -171,7 +187,7 @@ fn holding_to_dto(h: Holding, account: String) -> HoldingDto {
         market_value_base: h.market_value.base.and_then(|value| value.to_f64()),
         cost_basis_base: cost_basis_base.and_then(|value| value.to_f64()),
         unrealized_gain_base: unrealized_gain_base.and_then(|value| value.to_f64()),
-        unrealized_gain_pct: base_percentage(unrealized_gain_base, cost_basis_base),
+        unrealized_gain_pct: base_percentage(unrealized_gain_base, gross_cost_base),
         realized_gain_base: h
             .realized_gain
             .as_ref()
@@ -280,7 +296,7 @@ impl AgentTool for GetHoldings {
         let account_names: HashMap<String, String> =
             accounts.into_iter().map(|a| (a.id, a.name)).collect();
 
-        let (holdings, original_count) = limit_holdings(holdings);
+        let (holdings, original_count, total_value) = limit_holdings(holdings);
 
         let holdings_dto: Vec<HoldingDto> = holdings
             .into_iter()
@@ -292,8 +308,6 @@ impl AgentTool for GetHoldings {
                 holding_to_dto(h, account)
             })
             .collect();
-
-        let total_value: Option<f64> = holdings_dto.iter().map(|h| h.market_value_base).sum();
 
         let output = GetHoldingsOutput {
             holdings: holdings_dto,
@@ -374,6 +388,8 @@ mod tests {
             total_return: None,
             total_return_pct: None,
             return_basis: None,
+            gross_cost_basis: None,
+            gross_return_basis: None,
             day_change: None,
             day_change_pct: None,
             prev_close_value: None,
@@ -406,19 +422,21 @@ mod tests {
         let mut holdings = securities(3);
         holdings.push(cash());
 
-        let (kept, original_count) = limit_holdings(holdings);
+        let (kept, original_count, total_value) = limit_holdings(holdings);
 
         assert_eq!(kept.len(), 3);
         assert!(kept.iter().all(|h| h.holding_type != HoldingType::Cash));
         assert_eq!(original_count, None);
+        assert_eq!(total_value, Some(300.0));
     }
 
     #[test]
     fn limit_holdings_reports_count_when_cap_cuts() {
-        let (kept, original_count) = limit_holdings(securities(MAX_HOLDINGS + 1));
+        let (kept, original_count, total_value) = limit_holdings(securities(MAX_HOLDINGS + 1));
 
         assert_eq!(kept.len(), MAX_HOLDINGS);
         assert_eq!(original_count, Some(MAX_HOLDINGS + 1));
+        assert_eq!(total_value, Some(100.0 * (MAX_HOLDINGS + 1) as f64));
     }
 
     #[test]
@@ -426,7 +444,7 @@ mod tests {
         let mut holdings = securities(MAX_HOLDINGS + 1);
         holdings.insert(0, cash());
 
-        let (kept, original_count) = limit_holdings(holdings);
+        let (kept, original_count, _) = limit_holdings(holdings);
 
         assert_eq!(kept.len(), MAX_HOLDINGS);
         assert_eq!(original_count, Some(MAX_HOLDINGS + 1));

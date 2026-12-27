@@ -135,6 +135,8 @@
     "previewNoMatches": "Matches no transactions yet",
     "previewOtherPayee_one": "{{count}} of them shows another payee.",
     "previewOtherPayee_other": "{{count}} of them show another payee.",
+    "previewUncategorized_one": "Saving also categorizes {{count}} uncategorized transaction. Others keep their category.",
+    "previewUncategorized_other": "Saving also categorizes {{count}} uncategorized transactions. Others keep their category.",
     "matchPayeeHint": "Matches every transaction with this payee, or with a payee merged into it.",
     "activityType": "Activity type",
     "selectActivityType": "Select activity type",
@@ -142,6 +144,7 @@
     "selectCategory": "Select category",
     "priorityLabel": "Priority",
     "priorityHint": "Higher priority rules are checked first (0-100).",
+    "priorityUsedBefore": "Priority {{priority}}, so it is used before \"{{rule}}\".",
     "priorityInvalid": "Priority must be a whole number of 0 or more",
     "updateRule": "Update rule",
     "createRule": "Create rule",
@@ -182,7 +185,7 @@
     "selectedCount_one": "{{count}} selected",
     "selectedCount_other": "{{count}} selected",
     "categorize": "Categorize",
-    "categorizeHint": "Select transactions from one non-neutral cash-flow bucket to categorize",
+    "categorizeHint": "To categorize, select only spending, only income or only saving",
     "tagEvent": "Tag event",
     "deselect": "Deselect transaction",
     "select": "Select transaction",
@@ -205,7 +208,8 @@
     "linkTransfer": "Link transfer...",
     "deleteConfirmMany_one": "Are you sure you want to delete {{count}} transaction?",
     "deleteConfirmMany_other": "Are you sure you want to delete {{count}} transactions?",
-    "convertToTransfer": "Make it a transfer..."
+    "convertToTransfer": "Make it a transfer...",
+    "approve": "Approve"
   },
   "cashFlow": {
     "income": "Income",
@@ -242,12 +246,12 @@
     "today": "Today",
     "yesterday": "Yesterday",
     "recentActivity": "Recent activity",
-    "viewAll": "View all →",
+    "viewAll": "View all",
     "noRecentActivity": "No recent activity.",
     "noPayee": "No payee",
     "uncategorized": "Uncategorized",
-    "reviewCount_one": "{{count}} to review →",
-    "reviewCount_other": "{{count}} to review →"
+    "reviewCount_one": "{{count}} to review",
+    "reviewCount_other": "{{count}} to review"
   },
   "filters": {
     "statusNeedsReview": "Needs review",
@@ -874,7 +878,7 @@
     "byCategory": "By category",
     "previousBudgetMonth": "Previous budget month",
     "nextBudgetMonth": "Next budget month",
-    "manage": "Manage →"
+    "manage": "Manage"
   },
   "cashForm": {
     "none": "None",
@@ -938,6 +942,17 @@
       "link": "Link",
       "hint": "Pick the other account to link both sides, or leave it as is.",
       "savesFirst": "Picking an account saves this change first, then links both sides."
+    },
+    "review": {
+      "title": "Needs review",
+      "saveClears": "Check that the details are correct. Saving marks it as reviewed.",
+      "draft": "Check that the details are correct. Approve it from the list to post it."
+    },
+    "direction": {
+      "paidFrom": "Money paid from {{account}}",
+      "receivedIn": "Money received in {{account}}",
+      "cardOwesMore": "Adds to what you owe on {{account}}",
+      "cardOwesLess": "Lowers what you owe on {{account}}"
     }
   },
   "txTab": {
@@ -971,12 +986,17 @@
     "deselectAllVisible": "Deselect all visible transactions",
     "selectAllVisible": "Select all visible transactions",
     "nameNotes": "Name / Notes",
+    "bankDescription": "Bank description",
     "time": "Time",
     "net": "Net",
     "dayCount_one": "{{count}} transaction",
     "dayCount_other": "{{count}} transactions",
     "selectDay": "Select all transactions on {{date}}",
-    "deselectDay": "Deselect all transactions on {{date}}"
+    "deselectDay": "Deselect all transactions on {{date}}",
+    "approvedCount_one": "Approved {{count}} transaction.",
+    "approvedCount_other": "Approved {{count}} transactions.",
+    "approveFailedCount_one": "Couldn't approve {{count}} transaction.",
+    "approveFailedCount_other": "Couldn't approve {{count}} transactions."
   },
   "tabContent": {
     "comparePriorPeriod": "Compare to prior period",
@@ -1014,7 +1034,7 @@
     "whereItWentView": "Where it went view",
     "listView": "List",
     "mapView": "Map",
-    "viewAll": "View all →",
+    "viewAll": "View all",
     "digDeeper": "Dig deeper",
     "worthALook": "Worth a look",
     "signalCount_one": "{{count}} signal",
@@ -1219,8 +1239,9 @@
     "suggestedRule_other": "The bank texts of {{count}} transactions don't repeat, so new ones like them won't get this payee. Match texts containing “{{pattern}}”?",
     "suggestedRuleRepeating": "A rule also finds new transactions whose bank text changes, such as one with a new reference number. Match texts containing “{{pattern}}”?",
     "suggestedRuleDismiss": "Not now",
-    "moreTexts_one": "{{count}} more text",
-    "moreTexts_other": "{{count}} more texts",
+    "showMoreTexts_one": "Show {{count}} more text",
+    "showMoreTexts_other": "Show {{count}} more texts",
+    "showFewerTexts": "Show fewer",
     "matchingDescription": "Transactions whose text matches get this payee. A payee you chose yourself is never replaced.",
     "addMatchingRule": "Add rule",
     "unused": "No transactions yet.",
@@ -1236,6 +1257,11 @@
   "followUp": {
     "category": "Change more for {{name}}?",
     "createRule": "Create a rule",
+    "updateRule": "Update the rule",
+    "makeException": "Make an exception",
+    "ruleSets": "The rule \"{{rule}}\" sets {{category}}.",
+    "ruleUsedBefore": "The rule \"{{winner}}\" is used before \"{{rule}}\".",
+    "textRule": "Always use {{category}} for \"{{text}}\"?",
     "applyToOthers_one": "Apply to {{count}} other",
     "applyToOthers_other": "Apply to {{count}} others",
     "payee_one": "{{count}} similar transaction has no payee.",
@@ -1422,5 +1448,11 @@
     "howOften": "How often",
     "from": "Starting from {{date}}, the day of this transaction.",
     "save": "Track as recurring"
+  },
+  "accountsCard": {
+    "creditCards": "Credit cards",
+    "bankAccounts": "Bank accounts",
+    "bankAccount": "Bank account",
+    "inCredit": "In credit"
   }
 }

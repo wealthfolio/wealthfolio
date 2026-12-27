@@ -458,7 +458,7 @@ mod tests {
     use crate::db::{DbAccess, DbEncryptionKey};
     use rusqlite::OptionalExtension;
     use std::sync::Arc;
-    use wealthfolio_spending::settings::{SETTING_KEY_ACCOUNT_IDS, SETTING_KEY_ENABLED};
+    use wealthfolio_spending::settings::{SETTING_KEY_ENABLED, SETTING_KEY_EXCLUDED_CATEGORY_IDS};
 
     fn seeded(dir: &Path, encrypted: bool) -> DbAccess {
         let access = DbAccess::new(
@@ -975,7 +975,7 @@ mod tests {
             let source = seeded(dir.path(), false);
             let settings = [
                 (SETTING_KEY_ENABLED, "true"),
-                (SETTING_KEY_ACCOUNT_IDS, r#"["spending-account"]"#),
+                (SETTING_KEY_EXCLUDED_CATEGORY_IDS, r#"["cat_housing"]"#),
             ];
             {
                 let conn = source.connect_rusqlite().unwrap();

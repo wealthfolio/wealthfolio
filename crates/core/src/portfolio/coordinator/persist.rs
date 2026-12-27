@@ -191,6 +191,40 @@ fn stamp() -> String {
         .to_string()
 }
 
+fn position_row(
+    account_id: &str,
+    asset: &AssetId,
+    p: &engine::model::Position,
+    now: DateTime<Utc>,
+) -> Position {
+    Position {
+        id: format!("{}-{}", account_id, asset),
+        account_id: account_id.to_string(),
+        asset_id: asset.as_str().to_string(),
+        quantity: p.quantity,
+        average_cost: p.average_cost,
+        total_cost_basis: p.total_cost_basis,
+        currency: p.currency.as_str().to_string(),
+        inception_date: p.inception,
+        lots: Default::default(),
+        created_at: p.inception,
+        last_updated: now,
+        is_alternative: p.alternative,
+        contract_multiplier: p.contract_multiplier,
+        cost_basis_account: p.cost_basis_account,
+        cost_basis_base: p.cost_basis_base,
+    }
+}
+
+/// Calculated snapshots in the row shape, each frame's positions included.
+///
+/// A position the account closed stays in its state at quantity zero, and so
+/// in every later frame. Only the account's latest snapshot needs those rows
+/// (the holdings read lists closed positions from it); every other reader
+/// skips a zero quantity, and a refold replays from facts rather than from
+/// stored snapshots. So every frame but the last of the batch drops its
+/// closed positions, and the caller keeps the stored rows to the same rule
+/// across batches ([`drop_closed_positions`], [`restore_closed_positions`]).
 pub fn snapshot_rows(
     frames: &[&Keyframe],
     account_id: &str,
@@ -198,33 +232,21 @@ pub fn snapshot_rows(
     base_currency: &str,
 ) -> Vec<AccountStateSnapshot> {
     let now = crate::utils::clock::now();
+    let last = frames.len().saturating_sub(1);
     frames
         .iter()
-        .map(|frame| {
+        .enumerate()
+        .map(|(index, frame)| {
             let state = &frame.state;
+            let keep_closed = index == last;
             let positions: HashMap<String, Position> = state
                 .positions
                 .iter()
+                .filter(|(_, p)| keep_closed || !p.quantity.is_zero())
                 .map(|(asset, p)| {
                     (
                         asset.as_str().to_string(),
-                        Position {
-                            id: format!("{}-{}", account_id, asset),
-                            account_id: account_id.to_string(),
-                            asset_id: asset.as_str().to_string(),
-                            quantity: p.quantity,
-                            average_cost: p.average_cost,
-                            total_cost_basis: p.total_cost_basis,
-                            currency: p.currency.as_str().to_string(),
-                            inception_date: p.inception,
-                            lots: Default::default(),
-                            created_at: p.inception,
-                            last_updated: now,
-                            is_alternative: p.alternative,
-                            contract_multiplier: p.contract_multiplier,
-                            cost_basis_account: p.cost_basis_account,
-                            cost_basis_base: p.cost_basis_base,
-                        },
+                        position_row(account_id, asset, p, now),
                     )
                 })
                 .collect();
@@ -250,6 +272,33 @@ pub fn snapshot_rows(
             }
         })
         .collect()
+}
+
+/// Drops the closed (quantity-zero) positions of a calculated snapshot that
+/// is no longer the account's latest. Whether any was dropped.
+pub fn drop_closed_positions(snapshot: &mut AccountStateSnapshot) -> bool {
+    let before = snapshot.positions.len();
+    snapshot.positions.retain(|_, p| !p.quantity.is_zero());
+    snapshot.positions.len() != before
+}
+
+/// Adds back to the account's latest calculated snapshot the closed
+/// positions of `state`, the account's state on that snapshot's day, that
+/// it lacks: the snapshot was written when a later one was the latest.
+/// Whether any was added.
+pub fn restore_closed_positions(snapshot: &mut AccountStateSnapshot, state: &AccountState) -> bool {
+    let now = crate::utils::clock::now();
+    let mut restored = false;
+    for (asset, p) in &state.positions {
+        if p.quantity.is_zero() && !snapshot.positions.contains_key(asset.as_str()) {
+            snapshot.positions.insert(
+                asset.as_str().to_string(),
+                position_row(&snapshot.account_id, asset, p, now),
+            );
+            restored = true;
+        }
+    }
+    restored
 }
 
 /// The cost basis method an account's lots were computed with (engine rules
@@ -435,4 +484,109 @@ pub fn valuation_rows(
             calculated_at: now,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use rust_decimal_macros::dec;
+
+    use super::*;
+
+    fn position(asset: &str, quantity: Decimal) -> engine::model::Position {
+        engine::model::Position {
+            asset: AssetId::new(asset),
+            currency: Currency::parse("USD").unwrap(),
+            quantity,
+            average_cost: Decimal::ZERO,
+            total_cost_basis: Decimal::ZERO,
+            lots: Vec::new(),
+            alternative: false,
+            contract_multiplier: Decimal::ONE,
+            inception: "2025-01-02T00:00:00Z".parse().unwrap(),
+            cost_basis_account: None,
+            cost_basis_base: None,
+            last_closed_lot: None,
+        }
+    }
+
+    fn state(positions: &[(&str, Decimal)]) -> AccountState {
+        let mut state = AccountState::empty(AccountId::new("acc"), Currency::parse("USD").unwrap());
+        for (asset, quantity) in positions {
+            state
+                .positions
+                .insert(AssetId::new(*asset), position(asset, *quantity));
+        }
+        state
+    }
+
+    fn frame(day: u32, positions: &[(&str, Decimal)]) -> Keyframe {
+        Keyframe {
+            date: NaiveDate::from_ymd_opt(2025, 1, day).unwrap(),
+            state: state(positions),
+        }
+    }
+
+    fn assets(snapshot: &AccountStateSnapshot) -> BTreeSet<&str> {
+        snapshot.positions.keys().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn only_the_last_frame_keeps_closed_positions() {
+        let frames = [
+            frame(2, &[("open", dec!(1)), ("closed", Decimal::ZERO)]),
+            frame(3, &[("open", dec!(2)), ("closed", Decimal::ZERO)]),
+            frame(4, &[("open", Decimal::ZERO), ("closed", Decimal::ZERO)]),
+        ];
+        let frames: Vec<&Keyframe> = frames.iter().collect();
+        let usd = Currency::parse("USD").unwrap();
+        let rows = snapshot_rows(&frames, "acc", &usd, "USD");
+        assert_eq!(assets(&rows[0]), BTreeSet::from(["open"]));
+        assert_eq!(assets(&rows[1]), BTreeSet::from(["open"]));
+        assert_eq!(assets(&rows[2]), BTreeSet::from(["open", "closed"]));
+        assert_eq!(rows[1].positions["open"].quantity, dec!(2));
+    }
+
+    #[test]
+    fn a_short_position_is_not_closed() {
+        let frames = [frame(2, &[("short", dec!(-3))]), frame(3, &[])];
+        let frames: Vec<&Keyframe> = frames.iter().collect();
+        let usd = Currency::parse("USD").unwrap();
+        let rows = snapshot_rows(&frames, "acc", &usd, "USD");
+        assert_eq!(assets(&rows[0]), BTreeSet::from(["short"]));
+    }
+
+    #[test]
+    fn a_snapshot_that_is_no_longer_the_latest_drops_its_closed_positions() {
+        let frames = [frame(2, &[("open", dec!(1)), ("closed", Decimal::ZERO)])];
+        let frames: Vec<&Keyframe> = frames.iter().collect();
+        let usd = Currency::parse("USD").unwrap();
+        let mut snapshot = snapshot_rows(&frames, "acc", &usd, "USD").remove(0);
+        assert!(drop_closed_positions(&mut snapshot));
+        assert_eq!(assets(&snapshot), BTreeSet::from(["open"]));
+        assert!(
+            !drop_closed_positions(&mut snapshot),
+            "nothing left to drop"
+        );
+    }
+
+    #[test]
+    fn the_latest_snapshot_gets_back_the_closed_positions_of_its_state() {
+        let day = [frame(2, &[("open", dec!(1)), ("closed", Decimal::ZERO)])];
+        let frames: Vec<&Keyframe> = day.iter().collect();
+        let usd = Currency::parse("USD").unwrap();
+        let full = snapshot_rows(&frames, "acc", &usd, "USD").remove(0);
+        let mut stripped = full.clone();
+        drop_closed_positions(&mut stripped);
+
+        assert!(restore_closed_positions(&mut stripped, &day[0].state));
+        assert_eq!(assets(&stripped), assets(&full));
+        let (restored, original) = (&stripped.positions["closed"], &full.positions["closed"]);
+        assert_eq!(restored.id, original.id);
+        assert_eq!(restored.quantity, Decimal::ZERO);
+        assert_eq!(restored.inception_date, original.inception_date);
+        assert!(
+            !restore_closed_positions(&mut stripped, &day[0].state),
+            "nothing left to restore"
+        );
+    }
 }

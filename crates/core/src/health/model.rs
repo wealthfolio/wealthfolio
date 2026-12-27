@@ -664,6 +664,12 @@ pub struct HealthDiagnostic {
     pub severity: Severity,
     /// Stable machine code for the root cause (e.g., "MISSING_MARKET_QUOTE").
     pub code: String,
+    /// Stable frontend copy key; `issue:<code>` reuses the issue's translated copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_key: Option<String>,
+    /// Interpolation values for the translated diagnostic copy.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub params: HashMap<String, Value>,
     /// Short human-friendly title for this root cause.
     pub title: String,
     /// Longer explanation of why this happened and its impact.
@@ -702,6 +708,8 @@ impl HealthDiagnostic {
             level: DiagnosticLevel::Source,
             severity: Severity::Info,
             code: code.into(),
+            message_key: None,
+            params: HashMap::new(),
             title: title.into(),
             explanation: explanation.into(),
             impact: None,
@@ -725,6 +733,16 @@ impl HealthDiagnostic {
 
     pub fn severity(mut self, severity: Severity) -> Self {
         self.severity = severity;
+        self
+    }
+
+    pub fn message_key(mut self, key: impl Into<String>) -> Self {
+        self.message_key = Some(key.into());
+        self
+    }
+
+    pub fn param(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.params.insert(key.into(), value.into());
         self
     }
 
@@ -1084,6 +1102,10 @@ impl HealthIssueBuilder {
             .level(default_level_for_category(category, &grouping_key))
             .severity(self.severity);
 
+            if let Some(code) = self.code.as_ref() {
+                diagnostic = diagnostic.message_key(format!("issue:{code}"));
+                diagnostic.params = self.params.clone();
+            }
             if let Some(impact) = fallback_impact.clone() {
                 diagnostic = diagnostic.impact(impact);
             }
@@ -1559,6 +1581,62 @@ mod tests {
         for list in ["entities", "evidence", "actions"] {
             assert_eq!(json[list], serde_json::json!([]), "{list}");
         }
+        assert!(json.get("messageKey").is_none());
+        assert!(json.get("params").is_none());
+        let legacy: HealthDiagnostic = serde_json::from_value(json).unwrap();
+        assert!(legacy.message_key.is_none());
+        assert!(legacy.params.is_empty());
+    }
+
+    #[test]
+    fn diagnostic_message_key_and_params_are_wire_only() {
+        let diagnostic = HealthDiagnostic::new("CODE", "Backend title", "Backend explanation")
+            .message_key("localized")
+            .param("days", 90);
+        let json = serde_json::to_value(&diagnostic).unwrap();
+        assert_eq!(json["messageKey"], "localized");
+        assert_eq!(json["params"], serde_json::json!({ "days": 90 }));
+        assert_eq!(json["title"], "Backend title");
+        assert_eq!(json["explanation"], "Backend explanation");
+        assert_eq!(
+            serde_json::from_value::<HealthDiagnostic>(json).unwrap(),
+            diagnostic
+        );
+
+        let fallback = |code: Option<&str>| {
+            let mut builder = HealthIssue::builder()
+                .id("timezone_invalid:old")
+                .severity(Severity::Warning)
+                .category(HealthCategory::SettingsConfiguration)
+                .title("Backend title")
+                .message("Backend explanation")
+                .param("timezone", "UTC")
+                .data_hash("source-hash");
+            if let Some(code) = code {
+                builder = builder.code(code);
+            }
+            builder.build()
+        };
+        let issue = fallback(Some("account_timezone_invalid"));
+        let diagnostic = &issue.diagnostics.as_ref().unwrap()[0];
+        assert_eq!(diagnostic.code, "TIMEZONE_INVALID");
+        assert_eq!(
+            diagnostic.message_key.as_deref(),
+            Some("issue:account_timezone_invalid")
+        );
+        assert_eq!(diagnostic.params["timezone"], "UTC");
+        assert_eq!(diagnostic.title, issue.title);
+        assert_eq!(diagnostic.explanation, issue.message);
+
+        let without_code = fallback(None);
+        assert!(without_code.diagnostics.as_ref().unwrap()[0]
+            .message_key
+            .is_none());
+        assert!(without_code.diagnostics.as_ref().unwrap()[0]
+            .params
+            .is_empty());
+        assert_eq!(issue.id, without_code.id);
+        assert_eq!(issue.data_hash, without_code.data_hash);
     }
 
     #[test]
@@ -1612,6 +1690,8 @@ mod tests {
         .domain(DiagnosticDomain::MarketData)
         .entity(HealthEntityRef::new("asset", "asset-1").route("/new-route/asset-1"))
         .evidence(Evidence::new("Holding", "Apple Inc."))
+        .message_key("new_copy")
+        .param("days", 90)
         .navigate(
             true,
             NavigateAction {

@@ -141,11 +141,12 @@ fn has_usable_activity_mappings(map: &Option<HashMap<String, Vec<String>>>) -> b
     })
 }
 
+/// Whether the model mapped the file's contents itself. Its account mappings
+/// don't count: they say whose rows they are, not how to read them.
 fn has_usable_llm_mappings(args: &ImportCsvArgs) -> bool {
     !clean_field_mappings(args.field_mappings.clone()).is_empty()
         || has_usable_activity_mappings(&args.activity_mappings)
         || has_usable_string_map(&args.symbol_mappings)
-        || has_usable_string_map(&args.account_mappings)
 }
 
 use wealthfolio_core::accounts::{account_types, Account};
@@ -1156,7 +1157,9 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 the app then parses/validates the whole file and shows the user an inline review grid in the chat. \
                 You do NOT need to parse or validate the data yourself. \
                 When the result names an `importer`, a built-in importer recognized the broker's export and reads \
-                every column itself: the mapping holds only the account, and there is nothing to map. \
+                every column itself: the mapping holds only the account, and there are no columns to map. \
+                When a file names several accounts, map the ones you are sure of in `accountMappings`: the app asks \
+                the user about any account it can't match. \
                 \n\nA large CSV appears in the message as a preview: its first and last lines plus each \
                 column's distinct values. That is enough to build the mapping. Attached CSV files stay available \
                 for the rest of the app session, so to change the mapping or the account, call this tool again \
@@ -1211,7 +1214,7 @@ impl<E: AiEnvironment + 'static> Tool for ImportCsvTool<E> {
                 },
                 "accountMappings": {
                     "type": ["object", "null"],
-                    "description": "Maps CSV account values to app account IDs. Pass null if using accountId or no mapping needed.",
+                    "description": "Maps CSV account values to app account IDs. Use it when the file names several accounts, even with accountId set; pass null when it names one or none.",
                     "additionalProperties": { "type": "string" }
                 },
                 "delimiter": {
@@ -1444,12 +1447,17 @@ impl<E: AiEnvironment + 'static> ImportCsvTool<E> {
         // mapping from those, else from auto-detect.
         let applied_mapping = if let Some(mut saved) = mapping {
             saved.field_mappings = with_own_export_texts(saved.field_mappings, &headers);
+            saved.account_mappings.extend(clean_account_mappings(
+                args.account_mappings.clone(),
+                &accounts,
+            ));
             if !used_saved_profile {
                 // Core's default, after the header search. The import screen
                 // takes the description from the first text column in file
                 // order, so the review grid detects it the same way: a file
                 // imported from chat and from the screen gets the same keys.
                 saved.field_mappings.remove(FIELD_DESCRIPTION);
+                saved.account_id = account_id.clone().unwrap_or_default();
             }
             saved
         } else {
@@ -1958,6 +1966,64 @@ mod tests {
             result.applied_mapping.field_mappings.get(FIELD_DESCRIPTION),
             Some(&column("description"))
         );
+    }
+
+    /// Saying which app account each of the file's accounts is adds to the
+    /// saved mapping: its columns and types still read the file.
+    #[tokio::test]
+    async fn test_account_mappings_add_to_the_saved_mapping() {
+        let column = |name: &str| FieldMappingValue::Single(name.to_string());
+        let mut env = MockEnvironment::new();
+        env.account_service = Arc::new(MockAccountService {
+            accounts: ["cash-1", "cash-2", "cash-3"]
+                .map(|id| account_with_type(id, id, "USD", account_types::CASH))
+                .to_vec(),
+        });
+        env.activity_service = Arc::new(crate::env::test_env::MockActivityService {
+            saved_import_mapping: Some(ImportMappingData {
+                account_id: "cash-1".to_string(),
+                field_mappings: [
+                    (FIELD_DATE, "Fecha"),
+                    (FIELD_AMOUNT, "Importe"),
+                    (FIELD_ACTIVITY_TYPE, "Clase"),
+                    (FIELD_ACCOUNT, "Cuenta"),
+                ]
+                .into_iter()
+                .map(|(field, header)| (field.to_string(), column(header)))
+                .collect(),
+                activity_mappings: [("DEPOSIT".to_string(), vec!["Abono".to_string()])]
+                    .into_iter()
+                    .collect(),
+                account_mappings: [("A1", "cash-1"), ("A2", "cash-1")]
+                    .into_iter()
+                    .map(|(name, id)| (name.to_string(), id.to_string()))
+                    .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let csv = "Fecha,Importe,Clase,Cuenta\n\
+                   2026-01-15,10,Abono,A1\n2026-01-15,20,Abono,A2\n2026-01-15,30,Abono,A3";
+        let tool = ImportCsvTool::new(Arc::new(env), "USD".to_string(), vec![csv_attachment(csv)]);
+        let args = serde_json::from_value(serde_json::json!({
+            "attachmentName": ATTACHMENT_NAME,
+            "accountId": "cash-1",
+            "accountMappings": { "A2": "cash-2", "A3": "cash-3" },
+        }))
+        .unwrap();
+
+        let result = tool.call(&mut ToolContext::new(), args).await.unwrap();
+        assert!(result.used_saved_profile);
+        let mapping = &result.applied_mapping;
+        assert_eq!(
+            mapping.field_mappings.get(FIELD_ACTIVITY_TYPE),
+            Some(&column("Clase"))
+        );
+        assert!(mapping.activity_mappings["DEPOSIT"].contains(&"Abono".to_string()));
+        // The saved account stays, and what the model says now wins.
+        for (name, id) in [("A1", "cash-1"), ("A2", "cash-2"), ("A3", "cash-3")] {
+            assert_eq!(mapping.account_mappings.get(name).unwrap(), id, "{name}");
+        }
     }
 
     #[tokio::test]

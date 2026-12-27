@@ -31,6 +31,7 @@ pub async fn search_activities(
     date_to: Option<String>,           // Optional end date filter (YYYY-MM-DD, inclusive)
     instrument_type_filter: Option<Vec<String>>, // Optional instrument_type filter
     activity_id_filter: Option<Vec<String>>, // Optional exact activity-id filter
+    asset_id_filter: Option<Vec<String>>, // Optional exact asset-id filter
     include_cash_balances: Option<bool>, // Cash balance after each row, for one cash account
     state: ProfileAccess,
 ) -> Result<ActivitySearchResponse, String> {
@@ -65,6 +66,7 @@ pub async fn search_activities(
         date_to_utc_exclusive,
         instrument_type_filter,
         activity_id_filter,
+        asset_id_filter,
     )?;
     if include_cash_balances.unwrap_or(false) {
         activity_service.attach_cash_balances(&mut response).await?;

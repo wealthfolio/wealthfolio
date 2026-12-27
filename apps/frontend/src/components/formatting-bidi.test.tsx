@@ -87,4 +87,26 @@ describe("formatted values in a right-to-left page", () => {
 
     expect(stripBidiControls(text("amount") ?? "")).toBe("-$1,234.56");
   });
+
+  it("keep a shortened percentage and its full figure isolated", () => {
+    const { container } = renderIn("rtl", <GainPercent value={2.33e13} />);
+    expect(container.querySelector("[aria-hidden]")).toHaveTextContent(`${FSI}+2.33E15%${PDI}`);
+    expect(container.querySelector("[title]")).toHaveAttribute(
+      "title",
+      `${FSI}+2,330,000,000,000,000.00%${PDI}`,
+    );
+  });
+
+  it("lay a figure with an Arabic unit out right to left", () => {
+    render(
+      <DirectionProvider direction="rtl">
+        <FormattingProvider locale="ar-AE" timezone="UTC">
+          <GainPercent value={4_826_808} />
+        </FormattingProvider>
+      </DirectionProvider>,
+    );
+    // The isolate takes its direction from the first strong character.
+    const shown = screen.getByText(/482\.68/).textContent ?? "";
+    expect(shown.startsWith(`${FSI}\u200f`)).toBe(true);
+  });
 });

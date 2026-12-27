@@ -1,5 +1,6 @@
 import { logger } from "@/adapters";
 import { loadInstalledAddons, unloadAllAddons } from "@/addons/addons-core";
+import { markInitialAddonLoadSettled } from "@/addons/addons-runtime-context";
 
 export const isAddonDevModeEnabled =
   import.meta.env.DEV &&
@@ -50,6 +51,8 @@ export async function loadAllAddons(): Promise<void> {
     await loadInstalledAddons();
   } catch (error) {
     logger.error(`❌ Failed to load addons: ${String(error)}`);
+  } finally {
+    markInitialAddonLoadSettled();
   }
 }
 

@@ -621,6 +621,14 @@ impl ProviderRegistry {
         providers
     }
 
+    /// The providers a history request for `context` tries, in order.
+    pub fn historical_provider_ids(&self, context: &QuoteContext) -> Vec<&'static str> {
+        self.ordered_providers(context, true)
+            .into_iter()
+            .map(|provider| provider.id())
+            .collect()
+    }
+
     /// Get profile-capable providers ordered by preference for the given context.
     fn ordered_profile_providers(
         &self,
@@ -2497,10 +2505,12 @@ mod tests {
                     DividendEvent {
                         amount: 0.3,
                         date: 2,
+                        currency: None,
                     },
                     DividendEvent {
                         amount: 0.2,
                         date: 1,
+                        currency: None,
                     },
                 ])
             }

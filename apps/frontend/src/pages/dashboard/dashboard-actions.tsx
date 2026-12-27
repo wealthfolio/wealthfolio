@@ -14,14 +14,24 @@ import {
   useUpdatePortfolioMutation,
 } from "@/hooks/use-calculate-portfolio";
 import { useRefreshHealthStatus } from "@/hooks/use-health";
+import type { IncludeInTab } from "@/lib/account-meta";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
+import { IncludedAccountsDialog } from "./included-accounts-dialog";
+
+type DashboardView = "investments" | "net-worth" | "spending";
+
+const INCLUDE_IN_TABS: Record<DashboardView, IncludeInTab> = {
+  investments: "investments",
+  "net-worth": "netWorth",
+  spending: "spending",
+};
 
 interface DashboardActionsProps {
-  view?: "investments" | "net-worth" | "spending";
+  view?: DashboardView;
   spendingEnabled?: boolean;
   onAddAsset?: () => void;
   onAddLiability?: () => void;
@@ -41,6 +51,7 @@ export function DashboardActions({
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [showIncludedAccounts, setShowIncludedAccounts] = useState(false);
 
   // Portfolio update mutations
   const updatePortfolioMutation = useUpdatePortfolioMutation();
@@ -174,6 +185,11 @@ export function DashboardActions({
               ]
             : []),
           {
+            icon: Icons.ListChecks,
+            label: t("dashboard:actions.included_accounts"),
+            onClick: () => setShowIncludedAccounts(true),
+          },
+          {
             icon: Icons.ShieldCheck,
             label: t("dashboard:actions.data_health"),
             // A fresh check, as before; the page shows it once it lands.
@@ -204,20 +220,28 @@ export function DashboardActions({
   ]);
 
   return (
-    <ActionPalette
-      open={open}
-      onOpenChange={setOpen}
-      groups={groups}
-      trigger={
-        <Button
-          variant="secondary"
-          size="icon-xs"
-          className="rounded-full"
-          aria-label={t("common:layout.more_options")}
-        >
-          <Icons.DotsThreeVertical className="size-5" weight="fill" />
-        </Button>
-      }
-    />
+    <>
+      <ActionPalette
+        open={open}
+        onOpenChange={setOpen}
+        groups={groups}
+        trigger={
+          <Button
+            variant="secondary"
+            size="icon-xs"
+            className="rounded-full"
+            aria-label={t("common:layout.more_options")}
+          >
+            <Icons.DotsThreeVertical className="size-5" weight="fill" />
+          </Button>
+        }
+      />
+      {showIncludedAccounts && (
+        <IncludedAccountsDialog
+          tab={INCLUDE_IN_TABS[view]}
+          onClose={() => setShowIncludedAccounts(false)}
+        />
+      )}
+    </>
   );
 }

@@ -28,10 +28,32 @@
   "error_loading_accounts": "加载账户出错",
   "no_accounts_found": "未找到账户。",
   "add_first_account": "添加您的第一个账户",
-  "list_view": "列表视图",
-  "group_view": "分组视图",
-  "switch_to_list_view": "切换到列表视图",
-  "switch_to_group_view": "切换到分组视图",
+  "accounts_view": {
+    "label": "账户分组和排序",
+    "group_by": "分组方式",
+    "no_grouping": "无",
+    "custom_order": "自定义",
+    "show_icons": "显示 Logo 和图标",
+    "reorder": "调整账户顺序…",
+    "reorder_title": "调整账户顺序",
+    "reorder_description": "拖动账户到所需位置，或使用箭头。",
+    "reorder_groups": "调整分组顺序…",
+    "reorder_groups_title": "调整分组顺序",
+    "reorder_groups_description": "拖动分组到所需位置，或使用箭头。"
+  },
+  "included_accounts": {
+    "title_investments": "计入投资的账户",
+    "title_net_worth": "计入净资产的账户",
+    "title_spending": "计入支出的账户",
+    "description_investments": "用于所有账户的合计。投资组合不受影响。",
+    "description_net_worth": "选择哪些账户计入净资产。",
+    "description_spending": "选择哪些账户计入支出。",
+    "turn_all_on": "全部打开",
+    "turn_all_off": "全部关闭",
+    "summary": "已计入 {{included}}/{{total}}",
+    "empty": "还没有可计入的账户。",
+    "no_group": "其他账户"
+  },
   "saving_goals": "储蓄目标",
   "could_not_load_goals": "无法加载储蓄目标数据。",
   "please_try_again_later": "请稍后重试。",
@@ -49,6 +71,7 @@
     "sync_devices": "同步设备",
     "update_prices": "更新价格",
     "rebuild_full_history": "刷新全部历史",
+    "included_accounts": "计入的账户…",
     "data_health": "数据健康"
   },
   "update": {
@@ -64,6 +87,7 @@
     "more_goals_one": "还有 {{count}} 个目标",
     "more_goals_other": "还有 {{count}} 个目标",
     "time_no_deadline": "无截止日期",
+    "of_target": "目标 {{amount}}",
     "time_due": "到期"
   },
   "tabs": {

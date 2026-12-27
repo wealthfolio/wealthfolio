@@ -60,6 +60,7 @@ export function DataGrid<TData>({
   const { t } = useTranslation();
   const rows = table.getRowModel().rows;
   const readOnly = tableMeta?.readOnly ?? false;
+  const columnOrder = table.getState().columnOrder;
   const columnVisibility = table.getState().columnVisibility;
   const columnPinning = table.getState().columnPinning;
 
@@ -191,6 +192,7 @@ export function DataGrid<TData>({
                 virtualItem={virtualItem}
                 measureElement={measureElement}
                 rowHeight={rowHeight}
+                columnOrder={columnOrder}
                 columnVisibility={columnVisibility}
                 columnPinning={columnPinning}
                 focusedCell={focusedCell}

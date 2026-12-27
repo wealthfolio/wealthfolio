@@ -14,6 +14,7 @@ import { EventDialogProvider } from "@/features/spending/components/event-dialog
 import { SuggestedPayeeRulesProvider } from "@/features/spending/components/suggested-payee-rules";
 import { WealthfolioConnectProvider } from "@/features/wealthfolio-connect";
 import { useAndroidSystemBars } from "@/hooks/use-android-system-bars";
+import { useChartPressHold } from "@/hooks/use-chart-press-hold";
 import { AppDirectionProvider } from "@/i18n/direction";
 import { SettingsProvider } from "@/lib/settings-provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -26,6 +27,7 @@ import { AppRoutes } from "./routes";
 
 function App() {
   useAndroidSystemBars();
+  useChartPressHold();
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -62,7 +64,13 @@ function App() {
       <WealthfolioConnectProvider>
         <PrivacyProvider>
           <TooltipProvider>
-            <Toaster mobileOffset={{ top: "68px" }} closeButton expand={false} />
+            <Toaster
+              // Above the iOS app's native tab bar, which would cover them.
+              offset={{ bottom: "calc(24px + var(--native-tab-bar-height, 0px))" }}
+              mobileOffset={{ top: "68px" }}
+              closeButton
+              expand={false}
+            />
             <AddonRuntimeLoader />
             <AddonExternalUrlConfirmDialog />
             <AddonRedirectListener />

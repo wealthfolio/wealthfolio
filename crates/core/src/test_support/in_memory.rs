@@ -386,6 +386,7 @@ impl ActivityRepositoryTrait for InMemoryActivityRepository {
         _date_to: Option<NaiveDate>,
         _instrument_type_filter: Option<Vec<String>>,
         _activity_id_filter: Option<Vec<String>>,
+        _asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         not_needed!("ActivityRepositoryTrait::search_activities")
     }
@@ -1525,7 +1526,7 @@ impl QuoteServiceTrait for InMemoryQuoteService {
     }
 
     async fn sync(&self, _mode: SyncMode, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {
-        not_needed!("QuoteServiceTrait::sync")
+        Ok(SyncResult::default())
     }
 
     async fn resync(&self, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {

@@ -1,5 +1,7 @@
 import { useCallback, useRef, type MouseEvent, type PointerEvent } from "react";
 
+import { isChartHeld } from "@/hooks/use-chart-press-hold";
+
 /** Width of the band along the leading edge where a back swipe can start. */
 const EDGE_WIDTH = 20;
 /** Horizontal travel before the drag counts as a back swipe. */
@@ -15,7 +17,7 @@ const COMMIT_VELOCITY = 0.35;
  * far it went: the user changed their mind. Slower drift is a finger lifting.
  */
 const CANCEL_VELOCITY = 0.1;
-/** Elements that drag sideways themselves (charts, sliders), as for the section pager. */
+/** Elements that drag sideways themselves (sliders, scrolling rows), as for the section pager. */
 const OWN_DRAG_SELECTOR = "[data-no-swipe-drag]";
 /** Window the release speed is measured over. */
 const VELOCITY_WINDOW_MS = 100;
@@ -112,6 +114,10 @@ export function useEdgeSwipeBack({
     (event: PointerEvent<HTMLElement>) => {
       const current = gesture.current;
       if (current?.pointerId !== event.pointerId) return;
+      if (isChartHeld()) {
+        gesture.current = null;
+        return;
+      }
       const dx = (event.clientX - current.startX) * sign;
       const dy = event.clientY - current.startY;
 

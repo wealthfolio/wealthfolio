@@ -104,6 +104,7 @@
       "net_worth": "净资产"
     },
     "category_sheet": {
+      "borrowing_note": "此账户的现金低于零。如果不是借入的资金，可能缺少一笔存入记录。",
       "over_period": "在 {{period}} 内",
       "trend_period": "趋势 · {{period}}",
       "items": "项目",
@@ -140,6 +141,7 @@
       "hide": "隐藏流向",
       "debts_label": "负债",
       "other_holdings_other": "{{count}} 项较小持仓",
+      "other_accounts_other": "{{count}} 个较小账户",
       "unattributed": "其他",
       "node_aria": "{{name}} — {{amount}}"
     }

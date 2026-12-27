@@ -45,10 +45,29 @@ import {
   clearAddonRegistrations,
   createAddonHostAPI,
   getDynamicRoutes,
+  isInitialAddonLoadSettled,
+  markInitialAddonLoadSettled,
   registerAddonNavItem,
   registerAddonRoute,
   setInstalledAddonIds,
+  subscribeToNavigationUpdates,
 } from "./addons-runtime-context";
+
+describe("initial add-on load", () => {
+  it("settles once and notifies navigation listeners once", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeToNavigationUpdates(listener);
+
+    expect(isInitialAddonLoadSettled()).toBe(false);
+    markInitialAddonLoadSettled();
+    // Second call (e.g. reloadAllAddons) must be a no-op: no extra notify.
+    markInitialAddonLoadSettled();
+
+    expect(isInitialAddonLoadSettled()).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+});
 
 describe("addons runtime route policy", () => {
   afterEach(() => {

@@ -28,7 +28,7 @@ const KEY: &str = "--------------------------------";
 fn worker(directory: &Path, mode: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args(["--exact", "storage_worker", "--nocapture"])
+        .args(["--exact", "storage_paths::storage_worker", "--nocapture"])
         .current_dir(directory)
         .env_clear()
         .keep_systemroot()

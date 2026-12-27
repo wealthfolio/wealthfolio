@@ -72,6 +72,7 @@ vi.mock("./recent-activity-card", () => ({
     return null;
   },
 }));
+vi.mock("./spending-accounts", () => ({ SpendingAccounts: () => null }));
 vi.mock("./spending-delta-line", () => ({ SpendingDeltaLine: () => null }));
 vi.mock("./spending-period-toggle", () => ({ SpendingPeriodSelector: () => null }));
 vi.mock("recharts", async (importOriginal) => ({

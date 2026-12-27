@@ -115,7 +115,7 @@ export function ReviewEditorSheet({
             <SheetDescription>{description}</SheetDescription>
           </div>
         </SheetHeader>
-        <div className="min-h-0 flex-auto scroll-pt-(--sheet-header-height) scroll-pb-12 overflow-y-auto pt-(--sheet-header-height)">
+        <div className="isolate min-h-0 flex-auto scroll-pt-(--sheet-header-height) scroll-pb-12 overflow-y-auto pt-(--sheet-header-height)">
           <div className="space-y-4 p-4">{children}</div>
         </div>
         <SheetFooter className="shrink-0 border-t px-6 py-4 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">

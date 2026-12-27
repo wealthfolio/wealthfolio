@@ -112,6 +112,7 @@
     "moveColumnUp": "{{column}} 위로 이동",
     "moveColumnDown": "{{column}} 아래로 이동",
     "resetColumnOrder": "열 순서 초기화",
+    "pinnedColumns": "고정됨",
     "sortAsc": "오름차순",
     "sortDesc": "내림차순",
     "hide": "숨기기"

@@ -1,4 +1,138 @@
 {
+  "diagnostics": {
+    "invalid_symbol_or_provider": {
+      "title": "代码或提供商有问题",
+      "explanation": "这些资产从未返回过价格，通常意味着无法识别代码，或所配置的数据提供商无法为其定价。请在市场数据设置中检查代码和提供商。"
+    },
+    "quote_sync_failed": {
+      "title": "价格同步失败",
+      "explanation": "这些资产同步价格失败。可能是提供商的临时问题，也可能需要更正代码或提供商。"
+    },
+    "preferred_provider_turned_off": {
+      "title": "{{provider}} 已关闭",
+      "explanation": "价格同步失败。首选提供商 {{provider}} 目前已关闭。请在市场数据设置的“添加提供商”中开启它，然后重试。"
+    },
+    "price_missing_manual_valuation": {
+      "title": "缺少手动估值",
+      "explanation": "这些手动或自定义持仓尚未输入手动估值。添加价格之前，无法确定其市场价值。"
+    },
+    "price_missing_market_quote": {
+      "title": "没有市场价格",
+      "explanation": "这些持仓没有市场价格记录。在价格可用前，持仓按成本计价；期权合约、没有成本的持仓，以及成本没有汇率的持仓会被排除。代码可能无法识别，或数据提供商没有数据。"
+    },
+    "stale_market_quote_outdated": {
+      "title": "价格已过期",
+      "explanation": "这些价格已是几天前的，更新之前，受影响持仓的投资组合价值可能不准确。"
+    },
+    "stale_market_quote_warning": {
+      "title": "需要更新价格",
+      "explanation": "这些价格近期没有更新；同步之前，受影响持仓的投资组合价值可能与实际不符。"
+    },
+    "stale_manual_valuation": {
+      "title": "估值未更新",
+      "explanation": "这些值是手动输入的，且已超过 {{days}} 天未更新；净资产可能无法反映其当前价值。"
+    },
+    "fx_missing_rate": {
+      "title": "缺少汇率",
+      "explanation": "这些货币对没有汇率记录，因此无法将这些货币的持仓换算为您的基础货币。"
+    },
+    "stale_fx_rate_outdated": {
+      "title": "汇率已过期",
+      "explanation": "这些汇率已过期，受影响持仓的货币换算可能不准确。"
+    },
+    "stale_fx_rate_warning": {
+      "title": "需要更新汇率",
+      "explanation": "这些汇率近期没有更新；更新之前，受影响持仓的换算可能与实际不符。"
+    },
+    "missing_asset_class": {
+      "title": "缺少资产类别",
+      "explanation": "这些持仓尚未分配资产类别，因此配置图表和分析不完整。"
+    },
+    "missing_sector": {
+      "title": "缺少行业",
+      "explanation": "这些持仓尚未分配行业，因此配置图表和分析不完整。"
+    },
+    "missing_country": {
+      "title": "缺少国家",
+      "explanation": "这些持仓尚未分配国家，因此配置图表和分析不完整。"
+    },
+    "missing_classification": {
+      "title": "缺少分类",
+      "explanation": "这些持仓尚未分配分类，因此配置图表和分析不完整。"
+    },
+    "legacy_classification_migration": {
+      "title": "旧版分类数据",
+      "explanation": "这些资产仍使用旧的行业/国家字段。请迁移到分类体系，以保持配置报告的一致性。"
+    },
+    "invalid_transfer_group": {
+      "title": "转账需要检查",
+      "explanation": "此转账缺少另一端。若资金在您的账户之间移动，请配对这两笔交易；若资金进入或离开投资组合，请将其标记为外部转账。"
+    },
+    "option_expiry_without_contract": {
+      "title": "待关联的到期记录",
+      "explanation": "每行显示到期记录将移至的合约及其结束的单位数。请打开没有合约的行，自行选择合约。"
+    },
+    "invalid_activity_date": {
+      "title": "为何跳过这些活动",
+      "explanation": "在这些源活动得到更正之前，账户现有的投资组合历史保持不变。"
+    },
+    "invalid_holdings_date_malformed": {
+      "title": "为何跳过此持仓记录",
+      "explanation": "此源持仓记录保存的日期格式错误，因此无法纳入持仓和估值计算。"
+    },
+    "invalid_holdings_date_unsupported": {
+      "title": "为何跳过此持仓记录",
+      "explanation": "此源持仓记录超出投资组合历史支持的范围，因此被排除在持仓和估值计算之外。"
+    },
+    "cash_account_went_negative": {
+      "title": "余额降至零以下",
+      "explanation": "这可能是正常的银行透支。如不是，请添加缺少的存入或转账，日期为当天或之前。"
+    },
+    "cash_went_negative": {
+      "title": "现金降至零以下",
+      "explanation": "买入或取款使用的现金超过了账户持有的现金，因此该账户的收益可能不正确。请添加为其付款的存入或转入，日期为当天或之前。"
+    },
+    "holdings_went_negative": {
+      "title": "持仓降至零以下",
+      "explanation": "卖出或转出没有对应的买入，因此账户持有负头寸。请添加缺少的买入或转入，日期为当天或之前。"
+    },
+    "cash_and_holdings_went_negative": {
+      "title": "现金和持仓降至零以下",
+      "explanation": "当天的活动使用了账户没有的现金和股票。请添加缺少的存入、买入或转账，日期为当天或之前。"
+    },
+    "transfer_date_needs_review": {
+      "title": "转账需要检查",
+      "explanation": "请检查此日期的转账。若资金在您的账户之间移动，请配对两笔交易；若资金进入或离开投资组合，请将其标记为外部转账。"
+    },
+    "valuation_missing_market_quote": {
+      "title": "没有可用价格",
+      "explanation": "受影响日期及之前没有可用价格，0 价格不计入。代码可能有误，或价格太小，提供商无法报告。在这些日期，此持仓会尽可能按成本计价；如果是期权、没有成本或成本没有汇率，则会被排除。请检查代码，并在资产页面重新获取价格。如果仍无效，请切换为手动定价并添加价格。"
+    },
+    "valuation_missing_manual_valuation": {
+      "title": "没有可用价格",
+      "explanation": "受影响日期及之前没有可用价格，0 价格不计入。在这些日期，此持仓会尽可能按成本计价；如果是期权、没有成本或成本没有汇率，则会被排除。请为首个受影响日期或更早日期添加大于 0 的价格。"
+    },
+    "valuation_missing_fx_rate": {
+      "title": "没有汇率",
+      "explanation": "缺少汇率，因此无法将此持仓换算为您的基础货币。"
+    },
+    "unavailable_valuation": {
+      "title": "缺少账户价值",
+      "explanation": "无法在受影响日期估值此账户。Wealthfolio 会隐藏该期间的收益，而不是显示可能误导的数字。"
+    },
+    "incomplete_valuation": {
+      "title": "持仓价值需要检查",
+      "explanation": "在受影响日期，至少有一项持仓无法估值。请添加缺少的价格或价值，以恢复完整收益。"
+    },
+    "incomplete_basis_activity": {
+      "title": "缺少买入价格",
+      "explanation": "此交易没有价格，因此 Wealthfolio 无法计算您支付的金额或盈亏。请添加支付的价格。如果股票是免费的，请记录为转入。"
+    },
+    "incomplete_basis_snapshot": {
+      "title": "缺少成本基础",
+      "explanation": "此持仓没有成本基础，因此 Wealthfolio 无法计算盈亏。请在持仓记录中添加支付的金额。"
+    }
+  },
   "issues": {
     "price_manual_valuation_missing": {
       "title_one": "{{symbol}} 缺少手动估值",
@@ -33,7 +167,7 @@
     "fx_stale_error": {
       "title_one": "汇率已过期",
       "title_other": "{{count}} 种货币的汇率已过期",
-      "message": "部分汇率已超过 3 天未更新。货币换算可能不准确。"
+      "message": "部分汇率近期未更新。货币换算可能不准确。"
     },
     "fx_stale_warning": {
       "title_one": "需要更新汇率",
@@ -79,6 +213,11 @@
       "title_one": "现金账户曾出现负余额",
       "title_other": "{{count}} 个现金账户曾出现负余额",
       "message": "一个或多个现金账户在其历史记录中显示负余额。这可能是正常的银行透支，也可能是缺少一笔存款记录。"
+    },
+    "data_missing_activity_currency": {
+      "title_one": "交易没有货币",
+      "title_other": "{{count}} 笔交易没有货币",
+      "message": "部分交易保存时没有货币，因此无法换算为您的基础货币，也无法计算账户价值。请打开每笔交易并设置货币，通常为账户本身的货币。"
     },
     "data_missing_lot_disposal_for_sell": {
       "title_one": "卖出交易缺少成本基础匹配",

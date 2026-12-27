@@ -135,6 +135,8 @@
     "previewNoMatches": "暂未匹配任何交易",
     "previewOtherPayee_one": "其中 {{count}} 笔显示为其他收款方。",
     "previewOtherPayee_other": "其中 {{count}} 笔显示为其他收款方。",
+    "previewUncategorized_one": "保存后还会归类 {{count}} 笔未归类的交易。其他交易保留原有类别。",
+    "previewUncategorized_other": "保存后还会归类 {{count}} 笔未归类的交易。其他交易保留原有类别。",
     "matchPayeeHint": "匹配此收款方或合并到它的收款方的所有交易。",
     "activityType": "活动类型",
     "selectActivityType": "选择活动类型",
@@ -142,6 +144,7 @@
     "selectCategory": "选择类别",
     "priorityLabel": "优先级",
     "priorityHint": "优先级较高的规则会被优先检查（0-100）。",
+    "priorityUsedBefore": "优先级为 {{priority}}，因此先于“{{rule}}”使用。",
     "priorityInvalid": "优先级必须是大于或等于 0 的整数",
     "updateRule": "更新规则",
     "createRule": "创建规则",
@@ -182,7 +185,7 @@
     "selectedCount_one": "已选择 {{count}} 项",
     "selectedCount_other": "已选择 {{count}} 项",
     "categorize": "归类",
-    "categorizeHint": "从同一个非中性现金流分组中选择交易进行归类",
+    "categorizeHint": "如需归类，请只选择支出、只选择收入或只选择储蓄",
     "tagEvent": "标记事件",
     "deselect": "取消选择交易",
     "select": "选择交易",
@@ -204,7 +207,8 @@
     "unlinkTransfer": "取消关联转账",
     "linkTransfer": "关联转账……",
     "deleteConfirmMany_other": "确定要删除 {{count}} 笔交易吗？",
-    "convertToTransfer": "转为转账..."
+    "convertToTransfer": "转为转账...",
+    "approve": "批准"
   },
   "cashFlow": {
     "income": "收入",
@@ -241,12 +245,12 @@
     "today": "今天",
     "yesterday": "昨天",
     "recentActivity": "近期活动",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "noRecentActivity": "没有近期活动。",
     "noPayee": "无收款方",
     "uncategorized": "未归类",
-    "reviewCount_one": "{{count}} 项待审核 →",
-    "reviewCount_other": "{{count}} 项待审核 →"
+    "reviewCount_one": "{{count}} 项待审核",
+    "reviewCount_other": "{{count}} 项待审核"
   },
   "filters": {
     "statusNeedsReview": "需要审核",
@@ -867,7 +871,7 @@
     "byCategory": "按类别",
     "previousBudgetMonth": "上一预算月份",
     "nextBudgetMonth": "下一预算月份",
-    "manage": "管理 →"
+    "manage": "管理"
   },
   "cashForm": {
     "none": "无",
@@ -931,6 +935,17 @@
       "link": "关联",
       "hint": "选择另一个账户以关联两边，或保持不变。",
       "savesFirst": "选择账户会先保存此更改，然后关联两边。"
+    },
+    "review": {
+      "title": "需审核",
+      "saveClears": "请确认信息是否正确。保存后将标记为已审核。",
+      "draft": "请确认信息是否正确。在列表中批准后即可入账。"
+    },
+    "direction": {
+      "paidFrom": "从 {{account}} 支付",
+      "receivedIn": "存入 {{account}}",
+      "cardOwesMore": "增加 {{account}} 的欠款",
+      "cardOwesLess": "减少 {{account}} 的欠款"
     }
   },
   "txTab": {
@@ -964,12 +979,17 @@
     "deselectAllVisible": "取消选择所有可见交易",
     "selectAllVisible": "选择所有可见交易",
     "nameNotes": "名称 / 备注",
+    "bankDescription": "银行描述",
     "time": "时间",
     "net": "净额",
     "dayCount_one": "{{count}} 笔交易",
     "dayCount_other": "{{count}} 笔交易",
     "selectDay": "选择 {{date}} 的所有交易",
-    "deselectDay": "取消选择 {{date}} 的所有交易"
+    "deselectDay": "取消选择 {{date}} 的所有交易",
+    "approvedCount_one": "已批准 {{count}} 笔交易。",
+    "approvedCount_other": "已批准 {{count}} 笔交易。",
+    "approveFailedCount_one": "{{count}} 笔交易批准失败。",
+    "approveFailedCount_other": "{{count}} 笔交易批准失败。"
   },
   "tabContent": {
     "comparePriorPeriod": "与上一期间比较",
@@ -1007,7 +1027,7 @@
     "whereItWentView": "支出去向视图",
     "listView": "列表",
     "mapView": "地图",
-    "viewAll": "查看全部 →",
+    "viewAll": "查看全部",
     "digDeeper": "深入了解",
     "worthALook": "值得一看",
     "signalCount_one": "{{count}} 个信号",
@@ -1208,8 +1228,9 @@
     "suggestedRule_other": "{{count}} 笔交易的银行文本每次都不同，因此类似的新交易不会设置为此收款方。要匹配包含“{{pattern}}”的文本吗？",
     "suggestedRuleRepeating": "规则也能找到银行文本有变化的新交易，例如带有新参考号的交易。要匹配包含“{{pattern}}”的文本吗？",
     "suggestedRuleDismiss": "暂不",
-    "moreTexts_one": "另外 {{count}} 条文本",
-    "moreTexts_other": "另外 {{count}} 条文本",
+    "showMoreTexts_one": "再显示 {{count}} 条文本",
+    "showMoreTexts_other": "再显示 {{count}} 条文本",
+    "showFewerTexts": "收起",
     "matchingDescription": "文本匹配的交易会设置为此收款方。您自己选择的收款方绝不会被替换。",
     "addMatchingRule": "添加规则",
     "unused": "暂无交易。",
@@ -1225,6 +1246,11 @@
   "followUp": {
     "category": "对 {{name}} 应用更多更改？",
     "createRule": "创建规则",
+    "updateRule": "更新规则",
+    "makeException": "创建例外",
+    "ruleSets": "规则“{{rule}}”会设为“{{category}}”。",
+    "ruleUsedBefore": "规则“{{winner}}”先于“{{rule}}”使用。",
+    "textRule": "始终将“{{text}}”归为“{{category}}”？",
     "applyToOthers_one": "应用到其他 {{count}} 笔",
     "applyToOthers_other": "应用到其他 {{count}} 笔",
     "payee_one": "有 {{count}} 笔类似交易没有收款方。",
@@ -1411,5 +1437,11 @@
     "howOften": "频率",
     "from": "从这笔交易的日期 {{date}} 开始。",
     "save": "作为定期付款跟踪"
+  },
+  "accountsCard": {
+    "creditCards": "信用卡",
+    "bankAccounts": "银行账户",
+    "bankAccount": "银行账户",
+    "inCredit": "溢缴款"
   }
 }

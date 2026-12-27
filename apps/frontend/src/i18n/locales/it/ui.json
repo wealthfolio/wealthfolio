@@ -114,6 +114,7 @@
     "moveColumnUp": "Sposta {{column}} in alto",
     "moveColumnDown": "Sposta {{column}} in basso",
     "resetColumnOrder": "Reimposta ordine colonne",
+    "pinnedColumns": "Fissate",
     "sortAsc": "Asc",
     "sortDesc": "Desc",
     "hide": "Nascondi"

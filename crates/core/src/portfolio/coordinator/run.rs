@@ -663,8 +663,8 @@ fn run_window(
         let surfaces = resolved.window_surfaces(quotes);
         if let Some((bundle, seed, active)) = &fold {
             rows.extend(refold_rows(
-                resolved, &surfaces, window, bundle, seed, active,
-            ));
+                resolved, sources, &surfaces, window, bundle, seed, active,
+            )?);
         }
         if !revalue.is_empty() {
             rows.extend(revalue_rows(
@@ -683,14 +683,15 @@ fn run_window(
 
 fn refold_rows(
     resolved: &Resolved,
+    sources: &FactSources,
     surfaces: &engine::ResolvedSurfaces,
     window: DateRange,
     bundle: &ProjectionBundle,
     seed: &BTreeMap<AccountId, AccountState>,
     active: &[Writer],
-) -> Vec<WindowRows> {
+) -> Result<Vec<WindowRows>> {
     if active.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let series = engine::value_window(
         &engine::ValueInputs {
@@ -727,16 +728,27 @@ fn refold_rows(
             .get(&id)
             .map(|frames| frames.iter().filter(|f| f.date >= first_day).collect())
             .unwrap_or_default();
+        let mut snapshots = persist::snapshot_rows(
+            &frames,
+            &writer.account,
+            &account.currency,
+            resolved.facts.policy().base_currency.as_str(),
+        );
+        if account.tracking != TrackingMode::Holdings {
+            if let Some(previous) = latest_kept(
+                sources,
+                writer,
+                &snapshots,
+                bundle.final_state.accounts.get(&id),
+            )? {
+                snapshots.insert(0, previous);
+            }
+        }
         rows.push(WindowRows {
             account_id: writer.account.clone(),
             start: writer.clear_from,
             end: row_end(resolved, window),
-            snapshots: Some(persist::snapshot_rows(
-                &frames,
-                &writer.account,
-                &account.currency,
-                resolved.facts.policy().base_currency.as_str(),
-            )),
+            snapshots: Some(snapshots),
             valuations: series
                 .get(&id)
                 .map(|s| persist::valuation_rows(s, &writer.account, base))
@@ -746,7 +758,37 @@ fn refold_rows(
                 .collect(),
         });
     }
-    rows
+    Ok(rows)
+}
+
+/// The stored calculated snapshot before the rows a writer replaces, when it
+/// must be rewritten so that only the account's latest snapshot carries its
+/// closed positions (see [`persist::snapshot_rows`]): without its closed
+/// positions once the written rows follow it, with them again once nothing
+/// follows it (the rows after it were removed). `None` leaves it as stored.
+fn latest_kept(
+    sources: &FactSources,
+    writer: &Writer,
+    written: &[crate::portfolio::snapshot::AccountStateSnapshot],
+    state: Option<&AccountState>,
+) -> Result<Option<crate::portfolio::snapshot::AccountStateSnapshot>> {
+    let Some(before) = writer.clear_from.pred_opt() else {
+        return Ok(None);
+    };
+    let Some(mut previous) = sources
+        .snapshots
+        .get_latest_calculated_snapshot_on_or_before(&writer.account, before)?
+    else {
+        return Ok(None);
+    };
+    let changed = if written.is_empty() {
+        // The window folds no event of the account after `previous`, so the
+        // state it ends on is the state of that day.
+        state.is_some_and(|state| persist::restore_closed_positions(&mut previous, state))
+    } else {
+        persist::drop_closed_positions(&mut previous)
+    };
+    Ok(changed.then_some(previous))
 }
 
 fn revalue_rows(

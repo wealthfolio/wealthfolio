@@ -190,7 +190,10 @@ test("an activity opens from the list, edits in its sheet and saves", async ({ p
   const list = page.locator("main");
   // The day's total and the row both show the amount.
   await expect(list.getByText("$500.00").locator("visible=true").first()).toBeVisible();
-  await list.getByRole("button", { name: "Open", exact: true }).locator("visible=true").click();
+  await list
+    .getByRole("button", { name: "Open", exact: true })
+    .locator("visible=true")
+    .press("Enter");
   const actions = page.getByRole("dialog", { name: "Actions", exact: true });
   await actions.getByRole("button", { name: "Edit", exact: true }).click();
 

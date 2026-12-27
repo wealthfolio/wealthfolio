@@ -7,8 +7,6 @@ use crate::portfolio::fire::GlidepathSettings;
 /// have fund details but no explicit monthly payout.
 pub const DEFAULT_DC_PAYOUT_ESTIMATE_RATE: f64 = 0.035;
 
-pub(crate) const FUNDING_TOLERANCE: f64 = 0.999;
-
 fn default_pre_retirement_annual_return() -> f64 {
     0.0577
 }
@@ -73,6 +71,11 @@ pub fn normalize_retirement_plan_ages(plan: &mut RetirementPlan, as_of: chrono::
         .and_then(|birth_year_month| age_from_birth_year_month(birth_year_month, as_of))
     {
         plan.personal.current_age = age;
+        // Once a birthday passes the target age, the plan starts retirement from today.
+        if plan.personal.target_retirement_age < age {
+            plan.personal.target_retirement_age = age;
+        }
+        plan.personal.planning_horizon_age = plan.personal.planning_horizon_age.max(age + 1);
     }
 }
 
@@ -253,6 +256,18 @@ mod tests {
 
         let actual = serde_json::to_value(&plan).expect("plan should serialize");
         assert_eq!(actual, expected);
+
+        // A target age that is due or past means retiring now, not another working year.
+        for target in [40, 37] {
+            plan.personal.target_retirement_age = target;
+            normalize_retirement_plan_ages(&mut plan, AS_OF);
+            assert_eq!(plan.personal.target_retirement_age, 40);
+            assert_eq!(plan.personal.planning_horizon_age, 90);
+        }
+
+        plan.personal.planning_horizon_age = 40;
+        normalize_retirement_plan_ages(&mut plan, AS_OF);
+        assert_eq!(plan.personal.planning_horizon_age, 41);
     }
 }
 

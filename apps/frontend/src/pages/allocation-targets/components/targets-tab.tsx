@@ -1074,7 +1074,7 @@ function TargetEditor({
                     { value: "allow_sells", label: t("allocation:editor.reductionsOn") },
                   ]}
                   rounded="lg"
-                  className="bg-muted/30 [&_button:has(>div)]:text-primary-foreground [&_button:not(:has(>div))]:text-muted-foreground [&_button>div]:bg-primary w-full border [&_button]:flex-1 [&_button]:py-2 [&_button]:text-xs"
+                  className="bg-muted/30 [&_button]:text-muted-foreground [&_button[aria-pressed=true]]:text-primary-foreground [&>[data-slot=segmented-thumb]]:bg-primary w-full border [&_button]:flex-1 [&_button]:py-2 [&_button]:text-xs"
                 />
                 <p className="text-muted-foreground text-2xs mt-2 leading-relaxed">
                   {allowSells
@@ -1098,7 +1098,7 @@ function TargetEditor({
                     { value: "whole", label: t("allocation:editor.wholeShares") },
                   ]}
                   rounded="lg"
-                  className="bg-muted/30 [&_button:has(>div)]:text-primary-foreground [&_button:not(:has(>div))]:text-muted-foreground [&_button>div]:bg-primary w-full border [&_button]:flex-1 [&_button]:py-2 [&_button]:text-xs"
+                  className="bg-muted/30 [&_button]:text-muted-foreground [&_button[aria-pressed=true]]:text-primary-foreground [&>[data-slot=segmented-thumb]]:bg-primary w-full border [&_button]:flex-1 [&_button]:py-2 [&_button]:text-xs"
                 />
                 <p className="text-muted-foreground text-2xs mt-2 leading-relaxed">
                   {wholeSharesOnly

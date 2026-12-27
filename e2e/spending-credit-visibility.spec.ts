@@ -94,7 +94,7 @@ for (const direction of ["ltr", "rtl"]) {
       await page.goto(`${BASE_URL}/activities?tab=spending&dir=${direction}`);
       await expect(page.getByText(note, { exact: true })).toBeVisible();
       if (direction === "rtl") {
-        await page.getByRole("button", { name: "Row actions", exact: true }).click();
+        await page.getByRole("button", { name: "Row actions", exact: true }).press("Enter");
         await page.getByRole("button", { name: "Edit", exact: true }).click();
       } else {
         await page.getByText(note, { exact: true }).click();
@@ -111,7 +111,7 @@ for (const direction of ["ltr", "rtl"]) {
       const saved = await search();
       expect(saved.items[0]).toMatchObject({ subtype: null, cashFlowBucket: "neutral" });
 
-      await page.getByRole("button", { name: "Row actions", exact: true }).click();
+      await page.getByRole("button", { name: "Row actions", exact: true }).press("Enter");
       await page
         .getByRole(direction === "rtl" ? "button" : "menuitem", { name: "Delete", exact: true })
         .click();

@@ -41,7 +41,7 @@ def classify(paths):
         ):
             required.update(rust=True, ios=True)
         elif path.startswith(("apps/tauri/", "apps/server/", "crates/", ".cargo/")) or path in (
-            "Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", "rustfmt.toml", ".rustfmt.toml",
+            "Cargo.toml", "Cargo.lock", ".config/hakari.toml", "rust-toolchain", "rust-toolchain.toml", "rustfmt.toml", ".rustfmt.toml",
         ):
             required["rust"] = True
             # Server-only code is not linked into either mobile app.

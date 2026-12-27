@@ -11,13 +11,7 @@ interface StatusIndicatorProps {
 /** What review means, for a row whose source gave no reasons. */
 export function useReviewExplanation(): string[] {
   const { t } = useTranslation();
-  return useMemo(
-    () => [
-      t("activity:datagrid.status_tooltip_line1"),
-      t("activity:datagrid.status_tooltip_line2"),
-    ],
-    [t],
-  );
+  return useMemo(() => [t("activity:datagrid.status_tooltip")], [t]);
 }
 
 /**

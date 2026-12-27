@@ -1,5 +1,6 @@
 import { CATEGORY_CSS_COLORS } from "@/components/financial/styles";
 import {
+  isWholeAccountCash,
   THEME_COLOR,
   type BreakdownEntry,
   type ParsedNetWorth,
@@ -15,7 +16,7 @@ export interface FlowLeafNode {
   color: string;
   /** Number of holdings folded into a bucket node (undefined for a plain leaf). */
   bucketedCount?: number;
-  /** Opens the same drawer as clicking the parent category. */
+  /** What the node opens: one investment account, or else its parent category. */
   selected: SelectedCategory;
 }
 
@@ -89,6 +90,8 @@ export interface FlowLabels {
   debts: string;
   /** Pluralized label for a bucket node, e.g. "5 smaller holdings". */
   otherHoldings: (count: number) => string;
+  /** The same for a category itemized by account, e.g. "5 smaller accounts". */
+  otherAccounts: (count: number) => string;
   /** Label for a remainder not itemized in the category's children. */
   unattributed: string;
 }
@@ -153,6 +156,7 @@ export function buildNetWorthFlowGraph(
     const selected = categorySelection(category);
 
     let rawChildren = category.children ?? [];
+    let isInvestmentByAccount = false;
     if (
       category.category === "investments" &&
       investmentAccounts &&
@@ -167,6 +171,7 @@ export function buildNetWorthFlowGraph(
       // sum to the total directly beneath them in the breakdown table.
       if (candidateTotal - category.value <= EPSILON) {
         rawChildren = investmentAccounts;
+        isInvestmentByAccount = true;
       }
     }
     const children = rawChildren.filter((child) => child.value > EPSILON);
@@ -191,7 +196,10 @@ export function buildNetWorthFlowGraph(
             name: child.name,
             value: child.value,
             color,
-            selected,
+            selected:
+              isInvestmentByAccount && child.assetId
+                ? { ...selected, name: child.name, value: child.value, accountId: child.assetId }
+                : selected,
           }),
         );
       }
@@ -202,7 +210,12 @@ export function buildNetWorthFlowGraph(
           push({
             kind: "bucket",
             id: `${category.category}:bucket`,
-            name: labels.otherHoldings(bucketed.length),
+            name:
+              isInvestmentByAccount ||
+              (category.category === "cash" &&
+                bucketed.every((child) => isWholeAccountCash(child.assetId)))
+                ? labels.otherAccounts(bucketed.length)
+                : labels.otherHoldings(bucketed.length),
             value: bucketValue,
             color,
             bucketedCount: bucketed.length,

@@ -402,6 +402,41 @@ describe("locale formatting", () => {
     expect(us.formatPercent(0, { signDisplay: "exceptZero" })).toBe("0.00%");
   });
 
+  it("shortens percentages from 100,000% and writes every digit on request", () => {
+    const us = createFormatter("en-US");
+    const signed = { signDisplay: "exceptZero" } as const;
+
+    expect(us.formatPercent(51.1492, signed)).toBe("+5,114.92%");
+    expect(us.formatPercent(999.99)).toBe("99,999.00%");
+    expect(us.formatPercent(1000)).toBe("100K%");
+    expect(us.formatPercent(2196, signed)).toBe("+219.6K%");
+    expect(us.formatPercent(-4_826_808.2, signed)).toBe("-482.68M%");
+    expect(us.formatPercent(9e12)).toBe("900T%");
+    expect(us.formatPercent(1e13)).toBe("1E15%");
+    expect(us.formatPercent(2.33e13, signed)).toBe("+2.33E15%");
+    // Axis ticks ask for no decimals; a rounded 3M% would name the wrong gridline.
+    expect(us.formatPercent(25_000, { digits: 0 })).toBe("2.5M%");
+
+    expect(us.formatPercent(2196, { ...signed, full: true })).toBe("+219,600.00%");
+    expect(us.formatPercent(2.33e13, { full: true })).toBe("2,330,000,000,000,000.00%");
+    expect(us.formatPercent(0.125, { full: true })).toBe("12.50%");
+  });
+
+  it("shortens percentages with each language's own units", () => {
+    const plain = (locale: string, value: number) =>
+      createFormatter(locale)
+        .formatPercent(value, { signDisplay: "exceptZero" })
+        .replace(/[\u00a0\u202f]/g, " ")
+        .replace(/[\u200e\u200f\u061c]/g, "");
+
+    // German has no short form for thousands.
+    expect(plain("de-DE", 2196)).toBe("+219.600 %");
+    expect(plain("de-DE", 4_826_808)).toBe("+482,68 Mio. %");
+    expect(plain("de-DE", 2.33e13)).toBe("+2,33E15 %");
+    expect(plain("ja-JP", 4_826_808)).toBe("+4.83億%");
+    expect(plain("ar", 4_826_808)).toMatch(/^\+482\.68 مليون[%٪]$/);
+  });
+
   it("uses each currency's standard minor units for amounts", () => {
     const ja = createFormatter("ja-JP");
     const ko = createFormatter("ko-KR");

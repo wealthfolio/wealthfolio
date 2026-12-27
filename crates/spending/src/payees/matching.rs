@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{normalize_payee_name, PayeeDirectory, PayeeHistory, PayeeHistoryLink};
+use super::{normalize_payee_name, PayeeDirectory, PayeeHistory, PayeeHistoryLink, SuggestedPayee};
 
 /// A bank text that finds a payee, with how many of its transactions carry
 /// it.
@@ -189,6 +189,20 @@ fn suggested_pattern(name: &str, texts: &[&str], others: &[&str]) -> Option<Stri
     best.map(|(_, _, pattern)| pattern)
 }
 
+/// The words of a bank text that name its merchant, spelled as the text spells
+/// them, for a "contains" rule. None when they are too short to tell it from
+/// others, or do not stand together in the text.
+pub fn merchant_pattern(text: &str, merchant: &SuggestedPayee) -> Option<String> {
+    // `DISNEY+` is found by its letters.
+    let phrase = merchant.words.to_uppercase();
+    let phrase = phrase.trim_matches(|c: char| !c.is_alphanumeric());
+    let chars = phrase.chars().filter(|c| c.is_alphanumeric()).count();
+    if chars < MIN_PATTERN_CHARS {
+        return None;
+    }
+    spelled_as(text, phrase)
+}
+
 /// The part of `text` that compares as `phrase`, from its first letter or
 /// digit to its last: `JOE'S` for `JOES`.
 fn spelled_as(text: &str, phrase: &str) -> Option<String> {
@@ -219,7 +233,45 @@ mod tests {
     use chrono::{TimeZone, Utc};
 
     use super::*;
-    use crate::payees::{Payee, PayeeMerge};
+    use crate::payees::{suggested_payee, Payee, PayeeMerge};
+
+    #[test]
+    fn a_merchant_pattern_is_the_merchants_words_as_the_text_spells_them() {
+        for (text, pattern) in [
+            (
+                "POS PURCHASE CORNER COFFEE #12 TORONTO ON",
+                Some("CORNER COFFEE"),
+            ),
+            (
+                "VISA DEBIT 4021 Corner  Coffee 12/11",
+                Some("Corner  Coffee"),
+            ),
+            (
+                "SQ *CORNER COFFEE TORONTO ON",
+                Some("CORNER COFFEE TORONTO"),
+            ),
+            ("PAYPAL *SPOTIFY 4029357733", Some("SPOTIFY")),
+            ("DOMINO S 9996", Some("DOMINO S")),
+            ("DOMINO'S 9996", Some("DOMINO'S")),
+            ("DISNEY+ 8885", Some("DISNEY")),
+            // A brand by the words the text has, not by its name.
+            ("WM SUPERCENTER #1234 AUSTIN TX", Some("WM SUPERCENTER")),
+            (
+                "COMPRA TARJ. 4021XXXXXXXX1234 MERCADONA VALENCIA",
+                Some("MERCADONA VALENCIA"),
+            ),
+            (
+                "CARTE 12/11/26 BOULANGERIE PAUL CB*4021",
+                Some("BOULANGERIE PAUL CB"),
+            ),
+            ("PAYPAL INST XFER", None),
+            ("CHEQUE 104", None),
+            ("BP 1234", None),
+        ] {
+            let found = suggested_payee(text).and_then(|payee| merchant_pattern(text, &payee));
+            assert_eq!(found.as_deref(), pattern, "{text:?}");
+        }
+    }
 
     fn directory(ids: &[&str], merges: &[(&str, &str)]) -> PayeeDirectory {
         let payee = |id: &str| Payee {

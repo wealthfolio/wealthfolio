@@ -238,6 +238,26 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Install cargo-hakari
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hakari@0.9.39
+
+      - name: Check workspace-hack
+        # Desktop and server builds share dependency features through this crate.
+        # It must not reach the mobile apps, where it would add server crates.
+        run: |
+          cargo hakari generate --diff
+          cargo hakari manage-deps --dry-run
+          for target in aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android; do
+            cargo tree --locked -p wealthfolio-app --target "$target" --prefix none > mobile-deps.txt
+            if grep '^workspace-hack ' mobile-deps.txt; then
+              echo "workspace-hack reaches $target" >&2
+              exit 1
+            fi
+          done
+          rm mobile-deps.txt
+
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 

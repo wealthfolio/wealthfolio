@@ -54,6 +54,7 @@ impl OptionExpiryCheck {
                 "Each row shows the contract the expiry moves to and the units it ends. Open a row without one to choose the contract yourself.",
             )
                 .domain(DiagnosticDomain::Ledger)
+                .message_key("option_expiry_without_contract")
                 .severity(Severity::Error);
         diagnostic = if matched.is_empty() {
             diagnostic.navigate(true, NavigateAction::to_activity(&expiries[0].activity_id))
@@ -193,6 +194,12 @@ mod tests {
         let issue = &issues[0];
         assert_eq!(issue.severity, Severity::Error);
         assert_eq!(issue.affected_count, 2);
+        assert_eq!(
+            issue.diagnostics.as_ref().unwrap()[0]
+                .message_key
+                .as_deref(),
+            Some("option_expiry_without_contract")
+        );
         let fix = fix_of(issue).unwrap();
         assert_eq!(fix.id, "match_option_expiry_contracts");
         assert_eq!(

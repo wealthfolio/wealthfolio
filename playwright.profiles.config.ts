@@ -1,11 +1,13 @@
 import { defineConfig, devices } from "@playwright/test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { randomBytes } from "node:crypto";
 
 // A whole disposable installation: no developer databases, profiles, or .env.
 const installation = mkdtempSync(join(tmpdir(), "wealthfolio-profile-e2e-"));
+// Playwright loads this file in every worker, and each load makes a directory.
+process.on("exit", () => rmSync(installation, { recursive: true, force: true }));
 const baseURL = "http://127.0.0.1:18388";
 export default defineConfig({
   testDir: "./e2e/profiles",

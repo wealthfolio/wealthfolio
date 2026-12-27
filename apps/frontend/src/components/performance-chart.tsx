@@ -8,7 +8,7 @@ import {
 import { ReturnData } from "@/lib/types";
 import { useChartScrubHaptic } from "@/hooks/use-chart-scrub-haptic";
 import { cn } from "@/lib/utils";
-import { useDateFormatting, useNumberFormatting } from "@wealthfolio/ui";
+import { stripBidiControls, useDateFormatting, useNumberFormatting } from "@wealthfolio/ui";
 import { ChartConfig, ChartContainer, ChartTooltip } from "@wealthfolio/ui/components/ui/chart";
 import { useId, useMemo, useRef } from "react";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
@@ -27,6 +27,13 @@ import {
 // new chart's first render it does so with default axis settings, measuring one
 // tick label per data point in the DOM (~1 s for 1,300 points in Chromium).
 const noVerticalGridPoints = () => [];
+
+/** Room right of the plot for the end label: at least this, or the label's own width. */
+const END_LABEL_MIN_MARGIN = 64;
+const END_LABEL_CHAR_WIDTH = 8;
+/** Recharts' y-axis width; a longer label widens it instead of being cut or wrapped. */
+const Y_AXIS_MIN_WIDTH = 60;
+const Y_AXIS_CHAR_WIDTH = 6.6;
 
 /** Rows the tooltip lists before it folds the rest into "+N". */
 const TOOLTIP_MAX_ROWS = 6;
@@ -235,6 +242,23 @@ export function PerformanceChart({
   const formatSigned = (value: number) =>
     numberFormatting.formatPercent(value, { signDisplay: "exceptZero" });
 
+  const formatTick = (value: number) =>
+    // Recharts breaks a label at its spaces, putting the sign of "10 Mio. %" on a second line.
+    numberFormatting.formatPercent(value, { digits: yAxis.digits }).replace(/\s/g, "\u00a0");
+  const yAxisWidth = Math.max(
+    Y_AXIS_MIN_WIDTH,
+    ...yAxis.ticks.map(
+      (tick) => 14 + stripBidiControls(formatTick(tick)).length * Y_AXIS_CHAR_WIDTH,
+    ),
+  );
+  const endValue = data[0]?.returns.at(-1)?.value;
+  const endLabelMargin = Math.max(
+    END_LABEL_MIN_MARGIN,
+    endValue == null
+      ? 0
+      : 12 + stripBidiControls(formatSigned(Number(endValue))).length * END_LABEL_CHAR_WIDTH,
+  );
+
   const chartConfig = data.reduce((config, series, index) => {
     config[series.id] = {
       label: series.name,
@@ -299,6 +323,12 @@ export function PerformanceChart({
         compact
           ? () => {
               usesTouchRef.current = true;
+            }
+          : undefined
+      }
+      onTouchMove={
+        compact
+          ? () => {
               fingerDownRef.current = true;
             }
           : undefined
@@ -306,18 +336,14 @@ export function PerformanceChart({
       onTouchEnd={compact ? endScrub : undefined}
       onTouchCancel={compact ? endScrub : undefined}
     >
-      <ChartContainer
-        config={chartConfig}
-        className="h-full w-full"
-        data-no-swipe-drag={compact || undefined}
-      >
+      <ChartContainer config={chartConfig} className="h-full w-full">
         <ResponsiveContainer width="100%" height="100%" aspect={undefined}>
           <ComposedChart
             data={formattedData}
             margin={
               compact
                 ? { top: 14, right: 4, left: 4, bottom: 4 }
-                : { top: 8, right: showEndLabel ? 64 : 16, left: 8, bottom: 4 }
+                : { top: 8, right: showEndLabel ? endLabelMargin : 16, left: 8, bottom: 4 }
             }
             onMouseMove={compact ? handleMouseMove : undefined}
             onMouseLeave={compact ? endScrub : undefined}
@@ -354,9 +380,8 @@ export function PerformanceChart({
             {/* Phones label the gridlines inside the chart, so the lines get the full width
                 and a narrow axis can't clip a minus sign. */}
             <YAxis
-              tickFormatter={(value: number) =>
-                numberFormatting.formatPercent(value, { digits: yAxis.digits })
-              }
+              tickFormatter={formatTick}
+              width={compact ? undefined : yAxisWidth}
               tickLine={false}
               axisLine={false}
               ticks={yAxis.ticks}
@@ -411,9 +436,10 @@ export function PerformanceChart({
             {data.slice(1).map((series, offset) => (
               <Line
                 key={series.id}
-                type="monotone"
+                type="linear"
                 dataKey={series.id}
                 stroke={seriesColor(series, offset + 1)}
+                strokeLinejoin="round"
                 strokeOpacity={0.75}
                 strokeWidth={1.5}
                 dot={false}
@@ -427,10 +453,11 @@ export function PerformanceChart({
             {data[0] && (
               <Area
                 key={data[0].id}
-                type="monotone"
+                type="linear"
                 dataKey={data[0].id}
                 stroke={activeColor}
                 strokeWidth={2.25}
+                strokeLinejoin="round"
                 fill={`url(#${fillId})`}
                 fillOpacity={1}
                 dot={false}

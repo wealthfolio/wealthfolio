@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { FormattingProvider, useNumberFormatting } from "@wealthfolio/ui";
@@ -125,4 +125,61 @@ it("keeps the existing lever value when its draft is empty", () => {
   fireEvent.blur(input);
   expect(onChange).not.toHaveBeenCalled();
   expect(input).toHaveValue("5.8");
+});
+
+describe("GoalLeverRow optional values", () => {
+  function renderPayout({ onReset }: { onReset?: () => void } = {}) {
+    const onChange = vi.fn();
+    render(
+      <GoalLeverRow
+        label="Monthly payout"
+        kind="money"
+        value={500}
+        onChange={onChange}
+        onReset={onReset}
+        canReset={Boolean(onReset)}
+        min={0}
+        max={10_000}
+        step={50}
+        format={String}
+      />,
+    );
+    return { onChange, input: screen.getByRole("textbox") };
+  }
+
+  it("leaves an untouched amount alone and commits an edited one", async () => {
+    const user = userEvent.setup();
+    const { onChange, input } = renderPayout();
+    await user.click(input);
+    await user.tab();
+    expect(onChange).not.toHaveBeenCalled();
+
+    await user.clear(input);
+    await user.type(input, "0");
+    await user.tab();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it("resets a cleared amount, or stores zero when it is required", async () => {
+    const user = userEvent.setup();
+    const onReset = vi.fn();
+    const optional = renderPayout({ onReset });
+    await user.clear(optional.input);
+    await user.tab();
+    expect(onReset).toHaveBeenCalledOnce();
+    expect(optional.onChange).not.toHaveBeenCalled();
+    cleanup();
+
+    const required = renderPayout();
+    await user.clear(required.input);
+    await user.tab();
+    expect(required.onChange).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it("offers a reset button named after its field", () => {
+    const onReset = vi.fn();
+    renderPayout({ onReset });
+    fireEvent.click(screen.getByRole("button", { name: "Reset Monthly payout" }));
+    expect(onReset).toHaveBeenCalledOnce();
+  });
 });
