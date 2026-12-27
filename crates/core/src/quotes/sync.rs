@@ -1195,16 +1195,19 @@ where
 
                 error!("Failed to fetch quotes for {}: {:?}", asset.id, error);
 
-                // Update sync state with failure
-                if let Err(state_err) = self
-                    .sync_state_store
-                    .update_after_failure(&asset.id, &sync_failure_message)
-                    .await
-                {
-                    warn!(
-                        "Failed to update sync state for {}: {:?}",
-                        asset.id, state_err
-                    );
+                // A cooldown still fails this run, but a skipped request must
+                // not consume the asset's persistent retry budget.
+                if !matches!(error, Error::MarketData(MarketDataError::CircuitOpen(_))) {
+                    if let Err(state_err) = self
+                        .sync_state_store
+                        .update_after_failure(&asset.id, &sync_failure_message)
+                        .await
+                    {
+                        warn!(
+                            "Failed to update sync state for {}: {:?}",
+                            asset.id, state_err
+                        );
+                    }
                 }
 
                 AssetSyncResult {
