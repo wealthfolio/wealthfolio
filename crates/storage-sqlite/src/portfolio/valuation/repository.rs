@@ -267,41 +267,20 @@ impl ValuationRepositoryTrait for ValuationRepository {
 
         let mut conn = get_connection(&self.pool)?;
 
-        let placeholders: String = input_account_ids
-            .iter()
-            .map(|_| "?")
-            .collect::<Vec<&str>>()
-            .join(", ");
-
-        // Ensure all fields from DailyAccountValuationDB are selected, in the correct order.
+        // Seek to the end of each account's (account_id, valuation_date) index
+        // range instead of ranking its entire history to return a single row.
+        // IDs normally encode account and day. Break same-day ties consistently
+        // even if a database contains distinct IDs for that pair.
+        let placeholders = vec!["(?)"; input_account_ids.len()].join(", ");
         let sql = format!(
-            "WITH RankedValuations AS ( \
-                SELECT \
-                    id, account_id, valuation_date, account_currency, base_currency, \
-                    fx_rate_to_base, cash_balance, investment_market_value, \
-                    total_value, cost_basis, net_contribution, cash_balance_base, \
-                    investment_market_value_base, total_value_base, cost_basis_base, \
-                    net_contribution_base, external_inflow_base, external_outflow_base, \
-                    external_flow_source_base, performance_eligible_value_base, value_status_base, \
-                    basis_status_base, calculated_at, external_inflow, external_outflow, \
-                    external_flow_source, value_status, basis_status, performance_net_contribution, performance_cost_basis, \
-                    ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY valuation_date DESC) as rn \
-                FROM {} \
-                WHERE account_id IN ({}) \
-            ) \
-            SELECT \
-                id, account_id, valuation_date, account_currency, base_currency, \
-                fx_rate_to_base, cash_balance, investment_market_value, \
-                total_value, cost_basis, net_contribution, cash_balance_base, \
-                investment_market_value_base, total_value_base, cost_basis_base, \
-                net_contribution_base, external_inflow_base, external_outflow_base, \
-                external_flow_source_base, performance_eligible_value_base, value_status_base, \
-                basis_status_base, calculated_at, external_inflow, external_outflow, \
-                external_flow_source, value_status, basis_status, performance_net_contribution, performance_cost_basis \
-            FROM RankedValuations \
-            WHERE rn = 1",
-            "daily_account_valuation", // Use direct table name string
-            placeholders
+            "WITH requested(account_id) AS (VALUES {placeholders})
+             SELECT valuation.* FROM daily_account_valuation AS valuation
+             WHERE valuation.id IN (
+                 SELECT (SELECT latest.id FROM daily_account_valuation AS latest
+                         WHERE latest.account_id = requested.account_id
+                         ORDER BY latest.valuation_date DESC, latest.id DESC LIMIT 1)
+                 FROM requested
+             )"
         );
 
         let mut query_builder = sql_query(sql).into_boxed::<Sqlite>();
@@ -467,6 +446,54 @@ mod tests {
             basis_status: BasisStatus::Complete,
             calculated_at: Utc::now(),
         }
+    }
+
+    #[tokio::test]
+    async fn latest_valuations_pick_each_last_day_once_in_request_order() {
+        let dir = TestDir::new();
+        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
+        run_migrations(&db_path).unwrap();
+        let pool = create_pool(&db_path).unwrap();
+        let writer = spawn_writer((*pool).clone()).unwrap();
+        sql_query(
+            "INSERT INTO accounts (id, name, currency) VALUES
+             ('a', 'A', 'USD'), ('b', 'B', 'USD'), ('empty', 'Empty', 'USD')",
+        )
+        .execute(&mut get_connection(&pool).unwrap())
+        .unwrap();
+        let repository = ValuationRepository::new(pool, writer);
+        let mut older = valuation("a", 1, 0, 400);
+        older.id = "z-older".into();
+        let mut latest = valuation("a", 5, -10, 240);
+        latest.id = "independent-id".into();
+        latest.value_status = ValuationStatus::Unavailable;
+        let other = valuation("b", 2, 20, 90);
+        let expected_a = DailyAccountValuation::from(DailyAccountValuationDB::from(latest.clone()));
+        let expected_b = DailyAccountValuation::from(DailyAccountValuationDB::from(other.clone()));
+        repository
+            .replace_valuations_for_account("a", None, &[latest, older, valuation("a", 5, 0, 100)])
+            .await
+            .unwrap();
+        repository
+            .replace_valuations_for_account("b", None, &[other])
+            .await
+            .unwrap();
+
+        let ids = ["b", "missing", "a", "empty", "b"].map(String::from);
+        assert_eq!(
+            repository.get_latest_valuations(&ids).unwrap(),
+            [expected_b.clone(), expected_a.clone()]
+        );
+        let reversed = ["a", "b"].map(String::from);
+        assert_eq!(
+            repository.get_latest_valuations(&reversed).unwrap(),
+            [expected_a.clone(), expected_b]
+        );
+        assert_eq!(
+            repository.get_latest_valuations(&reversed[..1]).unwrap(),
+            [expected_a]
+        );
+        assert!(repository.get_latest_valuations(&[]).unwrap().is_empty());
     }
 
     #[tokio::test]
