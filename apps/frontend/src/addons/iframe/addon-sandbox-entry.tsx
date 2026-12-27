@@ -6,6 +6,7 @@ import { generateId } from "@/lib/id";
 import * as ReactDOMClient from "react-dom/client";
 import { QueryClient } from "@tanstack/react-query";
 import { DirectionProvider, FormattingProvider } from "@wealthfolio/ui";
+import { setBalanceHidden } from "@wealthfolio/ui/hooks/use-balance-privacy";
 import { createHostDependencyModuleUrl, isHostDependencySpecifier } from "./host-dependencies";
 import {
   clearAddonStyles,
@@ -77,6 +78,7 @@ interface SandboxMessage {
   payload?: unknown;
   theme?: AddonThemeSnapshot;
   localization?: AddonLocalizationSnapshot;
+  balanceHidden?: boolean;
 }
 
 type RouteRenderer = (context: RouteRenderContext) => Promise<void> | void;
@@ -162,6 +164,10 @@ function reportHostCallError(action: string, error: unknown) {
 
 function reportLoadPhase(phase: string) {
   post("loadPhase", { phase });
+}
+
+function updateSandboxPrivacy(balanceHidden?: boolean) {
+  if (typeof balanceHidden === "boolean") setBalanceHidden(balanceHidden);
 }
 
 function updateSandboxLocalization(localization?: AddonLocalizationSnapshot) {
@@ -804,6 +810,11 @@ window.addEventListener("message", (event: MessageEvent<SandboxMessage>) => {
     return;
   }
 
+  if (message.type === "privacyUpdate") {
+    updateSandboxPrivacy(message.balanceHidden);
+    return;
+  }
+
   void (async () => {
     try {
       if (message.type === "disable") {
@@ -818,6 +829,7 @@ window.addEventListener("message", (event: MessageEvent<SandboxMessage>) => {
       } else if (message.type === "loadAddon" && typeof message.code === "string") {
         applyHostTheme(message.theme);
         updateSandboxLocalization(message.localization);
+        updateSandboxPrivacy(message.balanceHidden);
         await loadAddon(message.code, message.files, message.assets);
         post("loaded");
       } else if (message.type === "renderRoute" && message.routeId && message.location) {

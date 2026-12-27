@@ -12,6 +12,10 @@ import {
 import { loadAddonAsset, logger } from "@/adapters";
 import { generateId, generateSecureUuid } from "@/lib/id";
 import { BackendError } from "@/lib/backend-error";
+import {
+  readBalanceHidden,
+  subscribeToBalanceHidden,
+} from "@wealthfolio/ui/hooks/use-balance-privacy";
 import { toast } from "sonner";
 import { collectAddonThemeSnapshot, type AddonThemeSnapshot } from "./addon-sandbox-theme";
 import {
@@ -486,6 +490,7 @@ export class AddonIframeManager {
   private themeObserver?: MutationObserver;
   private themeUpdateFrame?: number;
   private localizationUnsubscribe?: () => void;
+  private privacyUnsubscribe?: () => void;
 
   async startAddon(input: StartAddonInput): Promise<AddonRuntimeHandle> {
     if (input.isCurrent?.() === false) {
@@ -499,6 +504,7 @@ export class AddonIframeManager {
     this.ensureListener();
     this.ensureThemeObserver();
     this.ensureLocalizationListener();
+    this.ensurePrivacyListener();
 
     const initialTheme = collectAddonThemeSnapshot();
     const initialLocalization = collectAddonLocalizationSnapshot();
@@ -761,6 +767,7 @@ export class AddonIframeManager {
     this.stopLayoutListenerIfIdle();
     this.stopThemeObserverIfIdle();
     this.stopLocalizationListenerIfIdle();
+    this.stopPrivacyListenerIfIdle();
   }
 
   private waitForDisable(runtime: Runtime) {
@@ -942,6 +949,7 @@ export class AddonIframeManager {
           runtime.loadPhase = "host sent addon code";
           this.post(runtime, "loadAddon", {
             assets: Array.from(runtime.assets.values()),
+            balanceHidden: readBalanceHidden(),
             code: runtime.code,
             files: runtime.files,
             localization: collectAddonLocalizationSnapshot(),
@@ -1320,6 +1328,22 @@ export class AddonIframeManager {
     }
     this.localizationUnsubscribe?.();
     this.localizationUnsubscribe = undefined;
+  }
+
+  private ensurePrivacyListener() {
+    this.privacyUnsubscribe ??= subscribeToBalanceHidden((balanceHidden) => {
+      for (const runtime of this.runtimes.values()) {
+        this.post(runtime, "privacyUpdate", { balanceHidden });
+      }
+    });
+  }
+
+  private stopPrivacyListenerIfIdle() {
+    if (this.runtimes.size > 0) {
+      return;
+    }
+    this.privacyUnsubscribe?.();
+    this.privacyUnsubscribe = undefined;
   }
 
   private renderActiveRoute(runtime: Runtime) {

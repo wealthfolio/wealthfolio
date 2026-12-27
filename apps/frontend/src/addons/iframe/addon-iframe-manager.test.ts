@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
+import { useBalancePrivacy } from "@wealthfolio/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/adapters", () => ({
@@ -632,6 +634,49 @@ describe("AddonIframeManager", () => {
     );
 
     document.documentElement.removeAttribute("data-gain-colors");
+    await manager.stopAllAddons();
+    await cancelled;
+  });
+
+  it("passes the hidden balances setting into the sandbox and broadcasts changes", async () => {
+    vi.stubGlobal("fetch", successfulRuntimeFetch());
+    localStorage.setItem("privacy-settings", "true");
+    const { result: privacy } = renderHook(() => useBalancePrivacy());
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon(input);
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+
+    const iframe = getSandboxFrame();
+    const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {});
+    dispatchFromSandbox(iframe, "ready", { runtimeProtocolVersion: 1 });
+    await vi.waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ balanceHidden: true, type: "loadAddon" }),
+        "*",
+      ),
+    );
+
+    act(() => privacy.current.toggleBalanceVisibility());
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ balanceHidden: false, type: "privacyUpdate" }),
+      "*",
+    );
+
+    // Another browser tab changed it.
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "privacy-settings", newValue: "true" }),
+    );
+    expect(postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ balanceHidden: true, type: "privacyUpdate" }),
+      "*",
+    );
+
+    // The setting only travels inwards: an add-on cannot change the app's.
+    dispatchFromSandbox(iframe, "privacyUpdate", { balanceHidden: true });
+    expect(localStorage.getItem("privacy-settings")).toBe("false");
+
+    localStorage.removeItem("privacy-settings");
     await manager.stopAllAddons();
     await cancelled;
   });
