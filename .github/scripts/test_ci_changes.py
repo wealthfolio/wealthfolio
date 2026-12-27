@@ -218,7 +218,8 @@ class BuildStatusTests(unittest.TestCase):
         for result_key in [
             "FORMATTING_RESULT",
             "ANDROID_RESULT",
-            "IOS_RESULT",
+            "IOS_DEVICE_RESULT",
+            "IOS_SIMULATOR_RESULT",
             "FRONTEND_GUARDS_RESULT",
             "FRONTEND_RESULT",
             "ADDON_SANDBOX_RESULT",
@@ -232,14 +233,26 @@ class BuildStatusTests(unittest.TestCase):
         return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode
 
     def test_unrequested_mobile_jobs_may_skip(self):
-        self.assertEqual(self.run_gate(), 0)
+        self.assertEqual(self.run_gate(IOS_REQUIRED="false", IOS_DEVICE_RESULT="skipped",
+                                       IOS_SIMULATOR_RESULT="skipped"), 0)
 
     def test_required_mobile_jobs_must_succeed(self):
-        for platform in ["ANDROID", "IOS"]:
+        for result in ["failure", "cancelled", "skipped"]:
+            with self.subTest(platform="ANDROID", result=result):
+                self.assertNotEqual(self.run_gate(ANDROID_REQUIRED="true", ANDROID_RESULT=result), 0)
+        self.assertEqual(self.run_gate(ANDROID_REQUIRED="true", ANDROID_RESULT="success"), 0)
+        self.assertEqual(self.run_gate(IOS_REQUIRED="true", IOS_DEVICE_RESULT="success",
+                                       IOS_SIMULATOR_RESULT="success"), 0)
+
+    def test_required_ios_jobs_must_succeed_independently(self):
+        passing = {
+            "IOS_DEVICE_RESULT": "success",
+            "IOS_SIMULATOR_RESULT": "success",
+        }
+        for job in passing:
             for result in ["failure", "cancelled", "skipped"]:
-                with self.subTest(platform=platform, result=result):
-                    self.assertNotEqual(self.run_gate(**{platform + "_REQUIRED": "true", platform + "_RESULT": result}), 0)
-            self.assertEqual(self.run_gate(**{platform + "_REQUIRED": "true", platform + "_RESULT": "success"}), 0)
+                with self.subTest(job=job, result=result):
+                    self.assertNotEqual(self.run_gate(IOS_REQUIRED="true", **{**passing, job: result}), 0)
 
     def test_required_frontend_jobs_must_succeed(self):
         passing = {
