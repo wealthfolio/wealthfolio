@@ -31,6 +31,16 @@ function percentFromBasis(amount: number | null, basis: number | null): number |
   return amount === 0 ? 0 : null;
 }
 
+/** Average cost per unit on the same scale as the quote (quantity * price * multiplier = value). */
+export function getAveragePrice(
+  holding: Pick<Holding, "costBasis" | "quantity" | "contractMultiplier">,
+): number | null {
+  const costBasis = holding.costBasis?.local;
+  const multiplier = holding.contractMultiplier ?? 1;
+  const costUnits = multiplier > 0 ? holding.quantity * multiplier : holding.quantity;
+  return costBasis == null || costUnits === 0 ? null : costBasis / costUnits;
+}
+
 /** Returns the FX-inclusive performance percentage for a base-currency amount. */
 export function getBaseHoldingPerformancePercent(
   holding: HoldingPerformanceValues,

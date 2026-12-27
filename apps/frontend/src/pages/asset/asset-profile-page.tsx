@@ -17,6 +17,7 @@ import {
   accountSupportsActivityType,
   getActivityRestrictionLevel,
 } from "@/lib/activity-restrictions";
+import { getAveragePrice } from "@/lib/holding-performance";
 import { generateId } from "@/lib/id";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -756,19 +757,13 @@ export const AssetProfilePage = () => {
       ) ?? baseCurrency;
     const quantity = Number(holding?.quantity ?? 0);
 
-    const contractMultiplier = Number(holding?.contractMultiplier ?? 1);
-    // What the asset is configured with, independent of any holding. The line
-    // above falls back to 1, which would misreport a closed option as 1x.
+    // What the asset is configured with, independent of any holding. A holding's
+    // own multiplier falls back to 1, which would misreport a closed option as 1x.
     const configuredContractMultiplier = resolveContractMultiplier(
       asset?.metadata,
       asset?.instrumentType,
     );
-    const costUnits =
-      optionSpec && contractMultiplier > 0 ? quantity * contractMultiplier : quantity;
-    const averageCostPrice =
-      holding?.costBasis?.local != null && costUnits !== 0
-        ? Number(holding.costBasis.local) / costUnits
-        : null;
+    const averageCostPrice = holding ? getAveragePrice(holding) : null;
 
     const quoteData = quote
       ? {

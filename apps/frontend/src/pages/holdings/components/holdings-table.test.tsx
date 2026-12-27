@@ -64,6 +64,7 @@ vi.mock("@wealthfolio/ui/components/ui/data-table", () => ({
         <div data-testid="symbol-name-hidden">
           {String(defaultColumnVisibility?.symbolName === false)}
         </div>
+        <div data-testid="average-price">{getNumericValue("avgPrice")}</div>
         <div data-testid="closed-cost-basis">{getNumericValue("closedCostBasis")}</div>
         <div data-testid="sale-proceeds">{getNumericValue("saleProceeds")}</div>
         <div data-testid="closing-cash-flow-label">
@@ -150,6 +151,32 @@ describe("HoldingsTable columns", () => {
       expect(screen.getByTestId("income-cell")).toHaveTextContent(baseDisplay);
     },
   );
+
+  it.each([
+    { name: "a bond priced in percent of par", quantity: 10_000, multiplier: 0.01, cost: 9_900 },
+    { name: "a future", quantity: 2, multiplier: 50, cost: 9_900 },
+    { name: "a share", quantity: 100, multiplier: 1, cost: 9_900 },
+  ])("shows the average price of $name on the quote's scale", ({ quantity, multiplier, cost }) => {
+    const holding: Holding = {
+      id: "position",
+      accountId: "account-1",
+      holdingType: HoldingType.SECURITY,
+      instrument: { id: "asset-1", symbol: "TEST", currency: "USD", quoteMode: QuoteMode.MANUAL },
+      isClosed: false,
+      quantity,
+      contractMultiplier: multiplier,
+      localCurrency: "USD",
+      baseCurrency: "USD",
+      marketValue: { local: 9_850, base: 9_850 },
+      costBasis: { local: cost, base: cost },
+      weight: 1,
+      asOfDate: "2026-12-08",
+    };
+
+    render(<HoldingsTable holdings={[holding]} isLoading={false} visibilityFilters={["open"]} />);
+
+    expect(screen.getByTestId("average-price")).toHaveTextContent(/^99$/);
+  });
 
   it("uses realized-performance columns for closed positions", () => {
     render(<HoldingsTable holdings={[]} isLoading={false} visibilityFilters={["closed"]} />);

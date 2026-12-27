@@ -3,10 +3,26 @@ import { HoldingType } from "./constants";
 import type { Holding } from "./types";
 
 import {
+  getAveragePrice,
   getBaseHoldingPerformancePercent,
   presentHoldingPerformance,
   getBaseHoldingPerformancePercentForMode,
 } from "./holding-performance";
+
+describe("getAveragePrice", () => {
+  const costBasis = { local: 9_900, base: 9_900 };
+
+  it.each([
+    [{ costBasis, quantity: 10_000, contractMultiplier: 0.01 }, 99],
+    [{ costBasis, quantity: 1, contractMultiplier: 100 }, 99],
+    [{ costBasis, quantity: 100 }, 99],
+    [{ costBasis, quantity: 100, contractMultiplier: 0 }, 99],
+    [{ costBasis, quantity: 0, contractMultiplier: 0.01 }, null],
+    [{ costBasis: null, quantity: 100 }, null],
+  ])("divides the cost by quantity and multiplier: %o", (holding, expected) => {
+    expect(getAveragePrice(holding)).toBe(expected);
+  });
+});
 
 describe("getBaseHoldingPerformancePercent", () => {
   it("derives FX-inclusive percentages independently from local performance", () => {
