@@ -2070,6 +2070,23 @@ mod tests {
     }
 
     #[test]
+    fn test_backfill_circuit_open_is_not_provider_exhaustion() {
+        let error = wealthfolio_market_data::errors::MarketDataError::CircuitOpen {
+            provider: "TEST".into(),
+        };
+        let error = crate::quotes::client::MarketDataClientError::MarketData(error).into();
+        assert!(matches!(
+            error,
+            Error::MarketData(MarketDataError::CircuitOpen(_))
+        ));
+        assert!(!should_treat_fetch_error_as_non_fatal(
+            &SyncCategory::NeedsBackfill,
+            &error,
+            false
+        ));
+    }
+
+    #[test]
     fn test_backfill_provider_exhausted_error_is_non_fatal() {
         let err = Error::MarketData(MarketDataError::ProviderExhausted(
             "All providers failed".to_string(),

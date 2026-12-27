@@ -131,6 +131,11 @@ impl CustomScraperProvider {
             }
         };
 
+        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(MarketDataError::RateLimited {
+                provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
+            });
+        }
         if !response.status().is_success() {
             return Err(MarketDataError::ProviderError {
                 provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
@@ -247,10 +252,7 @@ impl CustomScraperProvider {
                 },
             )
         });
-        Err(MarketDataError::ProviderError {
-            provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
-            message: format!("[{}] {}", pid, extract_inner_message(&e)),
-        })
+        Err(source_error(&pid, e))
     }
 
     /// Load and execute a source config, returning one or more quotes.
@@ -545,6 +547,7 @@ impl MarketDataProvider for CustomScraperProvider {
             .await
         {
             Ok(quote) => Ok(quote),
+            Err(error @ MarketDataError::RateLimited { .. }) => Err(error),
             Err(historical_err) => {
                 let Some((pid, e)) = last_err else {
                     return Err(historical_err);
@@ -553,10 +556,7 @@ impl MarketDataProvider for CustomScraperProvider {
                     "CustomScraper: latest source failed and historical fallback also failed: {}",
                     historical_err
                 );
-                Err(MarketDataError::ProviderError {
-                    provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
-                    message: format!("[{}] {}", pid, extract_inner_message(&e)),
-                })
+                Err(source_error(&pid, e))
             }
         }
     }
@@ -612,10 +612,7 @@ impl MarketDataProvider for CustomScraperProvider {
                 }
             }
             if let Some((pid, e)) = last_err {
-                return Err(MarketDataError::ProviderError {
-                    provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
-                    message: format!("[{}] {}", pid, extract_inner_message(&e)),
-                });
+                return Err(source_error(&pid, e));
             }
         }
 
@@ -650,10 +647,7 @@ impl MarketDataProvider for CustomScraperProvider {
                 },
             )
         });
-        Err(MarketDataError::ProviderError {
-            provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
-            message: format!("[{}] {}", pid, extract_inner_message(&e)),
-        })
+        Err(source_error(&pid, e))
     }
 }
 
@@ -752,11 +746,16 @@ fn to_decimal(v: f64) -> Decimal {
         .unwrap_or_default()
 }
 
-/// Extract the inner message from a MarketDataError, avoiding redundant "Provider error: X -" wrapping.
-fn extract_inner_message(e: &MarketDataError) -> String {
-    match e {
-        MarketDataError::ProviderError { message, .. } => message.clone(),
+/// Keep throttling typed so the registry can cool down the assigned source.
+fn source_error(id: &str, error: MarketDataError) -> MarketDataError {
+    let message = match error {
+        MarketDataError::RateLimited { .. } => return error,
+        MarketDataError::ProviderError { message, .. } => message,
         other => other.to_string(),
+    };
+    MarketDataError::ProviderError {
+        provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
+        message: format!("[{id}] {message}"),
     }
 }
 
@@ -1665,6 +1664,74 @@ mod tests {
         assert!(error
             .to_string()
             .contains("'deleted-fund' is disabled, deleted, or has no 'latest' source"));
+    }
+
+    #[tokio::test]
+    async fn custom_429_survives_quote_wrappers_and_respects_default_price() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/quote", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    assert!(socket.read_buf(&mut request).await.unwrap() > 0);
+                }
+                socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            }
+        });
+        let context = equity_context(Some("fund"));
+        let instrument = ProviderInstrument::EquitySymbol {
+            symbol: Arc::from("FUND"),
+        };
+        let make_provider = |config| {
+            let repo = Arc::new(MockCustomProviderRepository {
+                providers: vec![config],
+            });
+            let mut provider = CustomScraperProvider::new(repo, Arc::new(MockSecretStore));
+            provider.client = wealthfolio_http::client_builder()
+                .no_proxy()
+                .build()
+                .unwrap();
+            provider
+        };
+        for kind in ["latest", "historical"] {
+            let mut config = provider_with_scope("fund", false, &url);
+            config.sources.retain(|s| s.kind == kind);
+            let provider = make_provider(config);
+            let latest = provider
+                .get_latest_quote(&context, instrument.clone())
+                .await
+                .unwrap_err();
+            let history = provider
+                .get_historical_quotes(&context, instrument.clone(), Utc::now(), Utc::now())
+                .await
+                .unwrap_err();
+            for error in [latest, history] {
+                assert!(
+                    matches!(error, MarketDataError::RateLimited { .. }),
+                    "{kind}: {error:?}"
+                );
+            }
+        }
+
+        // A failed latest request can still use the historical source and
+        // its configured default price, even if both endpoints return 429.
+        let mut config = provider_with_scope("fund", false, &url);
+        config
+            .sources
+            .iter_mut()
+            .find(|source| source.kind == "historical")
+            .unwrap()
+            .default_price = Some(42.0);
+        let quote = make_provider(config)
+            .get_latest_quote(&context, instrument)
+            .await
+            .unwrap();
+        assert_eq!(quote.close, Decimal::from(42));
+        server.abort();
     }
 
     #[tokio::test]
