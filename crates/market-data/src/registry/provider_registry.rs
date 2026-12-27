@@ -203,6 +203,10 @@ impl ProviderRegistry {
         error: &MarketDataError,
     ) {
         let scope = match error {
+            // Some providers report an empty successful response as a typed error.
+            MarketDataError::NoDataForRange => {
+                return self.quote_success(provider, context, historical)
+            }
             MarketDataError::Timeout { .. } => Self::quote_scope(provider, context, historical),
             MarketDataError::RateLimited { .. } => Self::quote_provider_scope(provider, context),
             _ => return,
@@ -1276,6 +1280,7 @@ impl ProviderRegistry {
                 }
                 Err(MarketDataError::NotSupported { .. }) => continue,
                 Err(MarketDataError::NoDataForRange) => {
+                    self.quote_success(&provider_id, context, true);
                     diagnostics.record_error(
                         provider_id,
                         "No data returned for requested range".to_string(),
@@ -1998,6 +2003,58 @@ mod tests {
                 Some(SkipReason::CircuitBreakerOpen)
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn typed_no_data_restarts_quote_backoff_on_every_read_path() {
+        // SearchProvider returns NoDataForRange for both quote operations.
+        let provider = Arc::new(SearchProvider::new("YAHOO", 1, false, &[]));
+        let mut registry = ProviderRegistry::new(vec![provider], Arc::new(MockResolver));
+        registry.circuit_breaker =
+            CircuitBreaker::with_config(crate::registry::circuit_breaker::CircuitBreakerConfig {
+                recovery_timeout: Duration::ZERO,
+                ..Default::default()
+            });
+        let id = Cow::Borrowed("YAHOO");
+        registry
+            .rate_limiter
+            .configure(&id, RateLimitConfig::default());
+        let context = equity_context(None, None);
+        let scope = ProviderRegistry::quote_provider_scope(&id, &context);
+        let now = Utc::now();
+
+        // Each new 429 also sets up the next recovery probe.
+        let next_failure_count = |error| {
+            assert!(matches!(error, MarketDataError::NoDataForRange));
+            registry.circuit_breaker.record_backoff(&scope);
+            registry.circuit_breaker.failure_count(&scope)
+        };
+        registry.circuit_breaker.record_backoff(&scope);
+        let counts = [
+            next_failure_count(
+                registry
+                    .fetch_quotes_with_diagnostics(&context, now, now)
+                    .await
+                    .0
+                    .unwrap_err(),
+            ),
+            next_failure_count(registry.fetch_quotes(&context, now, now).await.unwrap_err()),
+            next_failure_count(
+                registry
+                    .fetch_quotes_for_reset(&context, now, now)
+                    .await
+                    .unwrap_err(),
+            ),
+            next_failure_count(registry.fetch_latest_quote(&context).await.unwrap_err()),
+            next_failure_count(
+                registry
+                    .fetch_latest_quote_with_diagnostics(&context)
+                    .await
+                    .0
+                    .unwrap_err(),
+            ),
+        ];
+        assert_eq!(counts, [1; 5]);
     }
 
     #[tokio::test]
