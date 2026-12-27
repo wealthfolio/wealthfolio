@@ -123,7 +123,8 @@ pub(super) fn simulate_path_years(
     mut draw: impl FnMut(f64, f64) -> (f64, f64),
     mut record: impl FnMut(MarketPathYear),
 ) -> SimulatedPath {
-    let current_age = plan.personal.current_age;
+    // The first row's age: the age turned this calendar year.
+    let current_age = plan.calendar().first_age;
     let target_fire_age = plan.personal.target_retirement_age;
     let planning_horizon_age = plan.personal.planning_horizon_age;
     let horizon_years = (planning_horizon_age as i32 - current_age as i32).max(1) as u32;
@@ -194,6 +195,10 @@ pub(super) fn simulate_path_years(
             timeline.retired_at().is_some(),
         );
         let (annual_return, annual_inflation) = draw(eff_mean, eff_std);
+        // A year that covers part of one earns, and sees prices rise, for that part.
+        let year_fraction = timeline.year_fraction();
+        let row_return = return_for_fraction(annual_return, year_fraction);
+        let row_inflation = return_for_fraction(annual_inflation, year_fraction);
 
         // Nothing spends a fund's income in a saving year, but a fund paying
         // since 65 still has to be smaller, and its payout indexed, when
@@ -202,6 +207,7 @@ pub(super) fn simulate_path_years(
             YearDraw {
                 annual_return,
                 cumulative_inflation: Some(cumulative_inflation),
+                taken_whole: false,
             },
             Some(payouts),
         );
@@ -220,19 +226,19 @@ pub(super) fn simulate_path_years(
         unpaid_today += unpaid;
         // A year's spending stands at that year's prices. What is left after it is the
         // next year's opening money, so it stands at prices after this year's rise.
-        close_today = timeline.total().max(0.0) / (cumulative_inflation * (1.0 + annual_inflation));
+        close_today = timeline.total().max(0.0) / (cumulative_inflation * (1.0 + row_inflation));
         record(MarketPathYear {
             age,
             retired: timeline.retired_at().is_some(),
-            annual_return,
-            annual_inflation,
+            annual_return: row_return,
+            annual_inflation: row_inflation,
             opening_today: openings[i as usize] / cumulative_inflation,
             planned_spending_today: row.planned_spending / cumulative_inflation,
             unpaid_today: unpaid,
             close_today,
         });
 
-        cumulative_inflation *= 1.0 + annual_inflation;
+        cumulative_inflation *= 1.0 + row_inflation;
     }
 
     SimulatedPath {
@@ -357,7 +363,8 @@ pub fn run_monte_carlo_with_mode_and_seed(
     seed: Option<u64>,
 ) -> MonteCarloResult {
     let n_sims = n_sims.max(1);
-    let current_age = plan.personal.current_age;
+    // The first row's age: the age turned this calendar year.
+    let current_age = plan.calendar().first_age;
     let horizon_years =
         (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
     let base_seed = seed.unwrap_or(MARKET_PATH_SEED);
@@ -833,7 +840,7 @@ fn apply_retire_earlier_stress(plan: &mut RetirementPlan) {
         .personal
         .target_retirement_age
         .saturating_sub(2)
-        .max(plan.personal.current_age);
+        .max(plan.calendar().first_age);
 }
 
 fn apply_save_less_stress(plan: &mut RetirementPlan) {
@@ -851,9 +858,10 @@ pub fn run_sorr(
         return vec![]; // SORR disabled when not funded
     }
 
+    let calendar = plan.calendar();
     let resolved_payouts = resolve_plan_dc_payouts(
         &plan.income_streams,
-        plan.personal.current_age,
+        calendar,
         retirement_start_age,
         plan_accumulation_return(plan),
     );
@@ -913,7 +921,7 @@ pub(crate) fn crash_scenarios(plan: &RetirementPlan, opening: &Timeline) -> Vec<
     let retirement_start_age = opening.age();
     let resolved_payouts = resolve_plan_dc_payouts(
         &plan.income_streams,
-        plan.personal.current_age,
+        plan.calendar(),
         retirement_start_age,
         plan_accumulation_return(plan),
     );
@@ -969,17 +977,20 @@ pub(crate) fn crash_scenarios(plan: &RetirementPlan, opening: &Timeline) -> Vec<
                 timeline.open_due_funds();
                 // Use the scenario's return but blend with glide path for the base-return component.
                 // For non-base scenarios the shock return overrides the actual return for that year.
-                let annual_return = if (scenario_return - r).abs() < 1e-9 {
-                    // "normal" year: use glide-path-adjusted mean
-                    plan_blended_return(plan, timeline.years_from_now(), true, retirement_start_age)
-                } else {
-                    // shock or recovery year: keep scenario return as-is
+                let taken_whole = (scenario_return - r).abs() >= 1e-9;
+                let annual_return = if taken_whole {
+                    // shock or recovery year: the scenario's event, whole, even in a
+                    // year that covers only part of one
                     scenario_return
+                } else {
+                    // "normal" year: use glide-path-adjusted mean
+                    plan_blended_return(plan, timeline.year_index(), true, retirement_start_age)
                 };
                 let row = timeline.step(
                     YearDraw {
                         annual_return,
                         cumulative_inflation: None,
+                        taken_whole,
                     },
                     Some(&resolved_payouts),
                 );
@@ -1199,8 +1210,10 @@ fn decision_cell_from_plan(
 }
 
 fn inflation_factor_to_age(plan: &RetirementPlan, age: u32) -> f64 {
-    let years = (age as i32 - plan.personal.current_age as i32).max(0) as u32;
-    bounded_inflation_factor(plan.investment.inflation_rate, years)
+    bounded_inflation_factor(
+        plan.investment.inflation_rate,
+        plan.calendar().years_until(age),
+    )
 }
 
 fn apply_return_delta(plan: &mut RetirementPlan, delta: f64) {
@@ -1257,7 +1270,7 @@ fn spending_axis(base: f64) -> Vec<f64> {
 
 fn retirement_age_axis(plan: &RetirementPlan) -> Vec<f64> {
     let target = plan.personal.target_retirement_age as i32;
-    let min_age = plan.personal.current_age as i32;
+    let min_age = plan.calendar().first_age as i32;
     let max_age = plan.personal.planning_horizon_age as i32;
     let mut values = Vec::with_capacity(5);
     for offset in [-3_i32, -1, 0, 2, 4] {
@@ -1382,6 +1395,7 @@ mod tests {
                 planning_horizon_age: 90,
                 current_annual_salary: None,
                 salary_growth_rate: None,
+                calendar: None,
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
@@ -2390,5 +2404,386 @@ mod tests {
             scenarios.is_empty(),
             "SORR should be empty for zero portfolio",
         );
+    }
+
+    // ─── Calendar rows ──────────────────────────────────────────────────────
+
+    /// 1 January, mid-year and four days before the year ends.
+    fn calendar_dates() -> [chrono::NaiveDate; 3] {
+        [
+            chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 27).unwrap(),
+        ]
+    }
+
+    /// Born September 1981: 44 until September 2026, and 45 is the age turned in 2026.
+    fn calendar_plan(as_of: chrono::NaiveDate) -> RetirementPlan {
+        let mut plan = base_plan();
+        plan.personal.birth_year_month = Some("1981-09".into());
+        normalize_retirement_plan_ages(&mut plan, as_of);
+        plan
+    }
+
+    /// Born September 1971, so 55 this year, the target age: retirement starts in the
+    /// part year that is left, with a pension and a fund already paying.
+    fn retiring_this_year_plan(as_of: chrono::NaiveDate) -> RetirementPlan {
+        let mut plan = base_plan();
+        plan.personal.birth_year_month = Some("1971-09".into());
+        plan.personal.target_retirement_age = 55;
+        plan.income_streams = vec![
+            RetirementIncomeStream {
+                id: "db".into(),
+                label: "Pension".into(),
+                stream_type: StreamKind::DefinedBenefit,
+                start_age: 55,
+                end_age: None,
+                applies_while_saving: None,
+                adjust_for_inflation: true,
+                annual_growth_rate: None,
+                monthly_amount: Some(800.0),
+                linked_account_id: None,
+                current_value: None,
+                monthly_contribution: None,
+                accumulation_return: None,
+                payout_rate: None,
+                payout_mode: None,
+                post_payout_return: None,
+            },
+            RetirementIncomeStream {
+                id: "dc".into(),
+                label: "Fund".into(),
+                stream_type: StreamKind::DefinedContribution,
+                start_age: 55,
+                end_age: None,
+                applies_while_saving: None,
+                adjust_for_inflation: false,
+                annual_growth_rate: None,
+                monthly_amount: None,
+                linked_account_id: None,
+                current_value: Some(150_000.0),
+                monthly_contribution: None,
+                accumulation_return: None,
+                payout_rate: Some(0.05),
+                payout_mode: Some(PayoutMode::Drawdown),
+                post_payout_return: Some(0.03),
+            },
+        ];
+        normalize_retirement_plan_ages(&mut plan, as_of);
+        plan
+    }
+
+    #[test]
+    fn rows_are_calendar_years_and_the_first_is_what_is_left_of_this_one() {
+        for as_of in calendar_dates() {
+            let plan = calendar_plan(as_of);
+            let fraction = rest_of_year_fraction(as_of);
+            let start = 250_000.0;
+            let projection = project_retirement_with_mode(
+                &plan,
+                start,
+                RetirementTimingMode::Traditional,
+                as_of,
+            );
+            let first = &projection.year_by_year[0];
+            let second = &projection.year_by_year[1];
+
+            assert_eq!((first.year, first.age), (2026, 45), "{as_of}");
+            assert_eq!((second.year, second.age), (2027, 46), "{as_of}");
+            assert!((first.year_fraction - fraction).abs() < 1e-12, "{as_of}");
+            assert_eq!(second.year_fraction, 1.0, "{as_of}");
+
+            // The first row pays in and grows only for the part of the year it covers.
+            assert!((first.annual_contribution - 2_000.0 * 12.0 * fraction).abs() < 1e-6);
+            let expected_end = start * 1.07_f64.powf(fraction)
+                + end_of_year_value_of_monthly_contributions(2_000.0, 0.07, fraction);
+            assert!(
+                (first.portfolio_end_value - expected_end).abs() < 1e-6,
+                "{as_of}: {} vs {expected_end}",
+                first.portfolio_end_value
+            );
+            assert!((second.portfolio_value - first.portfolio_end_value).abs() < 1e-9);
+            assert!((second.annual_contribution - 24_000.0).abs() < 1e-9);
+        }
+
+        // Four days left: almost nothing is paid in or earned this year.
+        let late = chrono::NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+        let projection = project_retirement_with_mode(
+            &calendar_plan(late),
+            250_000.0,
+            RetirementTimingMode::Traditional,
+            late,
+        );
+        assert!(projection.year_by_year[0].annual_contribution < 24_000.0 * 5.0 / 365.0 + 1e-6);
+        assert!(projection.year_by_year[0].portfolio_end_value < 250_000.0 * 1.001 + 400.0);
+    }
+
+    #[test]
+    fn on_new_years_day_the_rows_are_whole_years_from_today() {
+        let as_of = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let mut dated = base_plan();
+        dated.personal.birth_year_month = Some("1981-01".into());
+        normalize_retirement_plan_ages(&mut dated, as_of);
+        let mut undated = base_plan();
+        undated.personal.current_age = 45;
+
+        assert_eq!(dated.calendar(), PlanCalendar::whole_years(45));
+        let a = project_retirement(&dated, 250_000.0, as_of);
+        let b = project_retirement(&undated, 250_000.0, as_of);
+        assert_eq!(a.year_by_year.len(), b.year_by_year.len());
+        for (x, y) in a.year_by_year.iter().zip(&b.year_by_year) {
+            assert_eq!(x.portfolio_value, y.portfolio_value);
+            assert_eq!(x.portfolio_end_value, y.portfolio_end_value);
+        }
+    }
+
+    /// The required amount, the projection, the stress path and the Monte Carlo
+    /// ledger must call the same balance funded when retirement starts in the part
+    /// year, at the amount itself, just under it and just over it.
+    #[test]
+    fn a_retirement_starting_in_the_part_year_is_judged_alike_everywhere() {
+        for as_of in calendar_dates() {
+            let plan = retiring_this_year_plan(as_of);
+            assert_eq!(plan.calendar().first_age, 55);
+            let required = try_compute_required_capital(&plan, 55).expect("reachable");
+
+            for (label, balance, funded) in [
+                ("exact", required, true),
+                ("just over", required * (1.0 + 1e-6), true),
+                ("just under", required * (1.0 - 1e-6), false),
+            ] {
+                let fire =
+                    project_retirement_with_mode(&plan, balance, RetirementTimingMode::Fire, as_of);
+                assert_eq!(
+                    fire.retirement_start_age == Some(55),
+                    funded,
+                    "{as_of} {label}: FIRE start"
+                );
+
+                let traditional = project_retirement_with_mode(
+                    &plan,
+                    balance,
+                    RetirementTimingMode::Traditional,
+                    as_of,
+                );
+                let (_, shortfall_age) = unfunded_ages(&traditional.year_by_year);
+                assert_eq!(
+                    shortfall_age.is_none(),
+                    funded,
+                    "{as_of} {label}: projection shortfall at {shortfall_age:?}"
+                );
+
+                let sorr = run_sorr(&plan, balance, 55);
+                assert_eq!(
+                    sorr[0].survived, funded,
+                    "{as_of} {label}: stress base case"
+                );
+            }
+
+            // The first row spends only the part of the year it covers, and income is
+            // paid for that part too.
+            let projection = project_retirement_with_mode(
+                &plan,
+                required,
+                RetirementTimingMode::Traditional,
+                as_of,
+            );
+            let first = &projection.year_by_year[0];
+            let fraction = rest_of_year_fraction(as_of);
+            assert_eq!(first.phase, "fire");
+            assert!((first.planned_expenses.unwrap() - 36_000.0 * fraction).abs() < 1e-6);
+            let pension = 800.0 * 12.0 * fraction;
+            let fund = 150_000.0 * 0.05 * fraction;
+            assert!(
+                (first.annual_income - (pension + fund)).abs() < 1e-6,
+                "{as_of}: {}",
+                first.annual_income
+            );
+        }
+    }
+
+    #[test]
+    fn monte_carlo_without_volatility_saves_like_the_projection() {
+        for as_of in calendar_dates() {
+            let mut plan = calendar_plan(as_of);
+            plan.investment.annual_volatility = 0.0;
+            let projection = project_retirement_with_mode(
+                &plan,
+                250_000.0,
+                RetirementTimingMode::Traditional,
+                as_of,
+            );
+            let mc = run_monte_carlo_with_mode_and_seed(
+                &plan,
+                250_000.0,
+                5,
+                RetirementTimingMode::Traditional,
+                Some(7),
+            );
+
+            assert_eq!(mc.age_axis.first(), Some(&45));
+            // Saving years and the first retirement year's opening balance; inflation is
+            // still drawn at random, so later spending differs by design.
+            for (idx, snap) in projection
+                .year_by_year
+                .iter()
+                .take_while(|snap| snap.age <= plan.personal.target_retirement_age)
+                .enumerate()
+            {
+                let simulated = mc.percentiles.p50[idx];
+                assert!(
+                    (simulated - snap.portfolio_value).abs() <= snap.portfolio_value * 1e-12,
+                    "{as_of} age {}: {simulated} vs {}",
+                    snap.age,
+                    snap.portfolio_value
+                );
+            }
+        }
+    }
+
+    /// The "still needed" line and the projection step through the part year the same
+    /// way: holding the line's first figure reaches the required amount at the target.
+    #[test]
+    fn the_needed_line_and_the_projection_agree_across_the_part_year() {
+        for as_of in calendar_dates() {
+            let plan = calendar_plan(as_of);
+            let required = try_compute_required_capital(&plan, 55).expect("reachable");
+            let overview = compute_retirement_overview_with_mode(
+                &plan,
+                100_000.0,
+                RetirementTimingMode::Traditional,
+                as_of,
+            );
+            let needed_now = overview.trajectory[0]
+                .required_capital
+                .expect("line starts today");
+            let projection = project_retirement_with_mode(
+                &plan,
+                needed_now,
+                RetirementTimingMode::Traditional,
+                as_of,
+            );
+            let at_target = projection
+                .year_by_year
+                .iter()
+                .find(|snap| snap.age == 55)
+                .expect("target row")
+                .portfolio_value;
+            assert!(
+                (at_target - required).abs() <= required * 1e-9,
+                "{as_of}: {at_target} vs {required}"
+            );
+            assert_eq!(
+                overview.trajectory[0].year_fraction,
+                rest_of_year_fraction(as_of)
+            );
+        }
+    }
+
+    /// A fund's balance when it starts paying is the one the yearly rows reach, part
+    /// year included, so its payout is a share of the balance shown.
+    #[test]
+    fn a_fund_reaches_the_same_balance_row_by_row_and_in_one_go() {
+        for as_of in calendar_dates() {
+            let mut plan = base_plan();
+            plan.personal.birth_year_month = Some("1981-09".into());
+            plan.income_streams = vec![RetirementIncomeStream {
+                id: "dc".into(),
+                label: "Fund".into(),
+                stream_type: StreamKind::DefinedContribution,
+                start_age: 50,
+                end_age: None,
+                applies_while_saving: None,
+                adjust_for_inflation: false,
+                annual_growth_rate: None,
+                monthly_amount: None,
+                linked_account_id: None,
+                current_value: Some(80_000.0),
+                monthly_contribution: Some(400.0),
+                accumulation_return: Some(0.05),
+                payout_rate: None,
+                payout_mode: None,
+                post_payout_return: None,
+            }];
+            normalize_retirement_plan_ages(&mut plan, as_of);
+            let projection = project_retirement_with_mode(
+                &plan,
+                100_000.0,
+                RetirementTimingMode::Traditional,
+                as_of,
+            );
+            let at_49 = projection
+                .year_by_year
+                .iter()
+                .find(|snap| snap.age == 49)
+                .expect("row")
+                .pension_assets;
+            let stepped =
+                at_49 * 1.05 + end_of_year_value_of_monthly_contributions(400.0, 0.05, 1.0);
+            let in_one_go =
+                projected_dc_balance_at_start(&plan.income_streams[0], plan.calendar(), 55, 0.0);
+            assert!(
+                (stepped - in_one_go).abs() <= in_one_go * 1e-12,
+                "{as_of}: {stepped} vs {in_one_go}"
+            );
+        }
+    }
+
+    /// `dashboard-math.test.ts` checks the planner preview against these same numbers.
+    #[test]
+    fn the_planner_preview_shares_these_fund_payouts() {
+        // Born November 1981, so 2026's row is at 45; paid into until 60.
+        let monthly_payout = |as_of: chrono::NaiveDate, start_age: u32| {
+            let mut plan = base_plan();
+            plan.personal.birth_year_month = Some("1981-11".into());
+            plan.personal.target_retirement_age = 60;
+            plan.income_streams = vec![RetirementIncomeStream {
+                id: "dc".into(),
+                label: "Fund".into(),
+                stream_type: StreamKind::DefinedContribution,
+                start_age,
+                end_age: None,
+                applies_while_saving: None,
+                adjust_for_inflation: false,
+                annual_growth_rate: None,
+                monthly_amount: None,
+                linked_account_id: None,
+                current_value: Some(120_000.0),
+                monthly_contribution: Some(500.0),
+                accumulation_return: Some(0.05),
+                payout_rate: Some(0.04),
+                payout_mode: None,
+                post_payout_return: None,
+            }];
+            normalize_retirement_plan_ages(&mut plan, as_of);
+            let payouts = resolve_plan_dc_payouts(
+                &plan.income_streams,
+                plan.calendar(),
+                plan.personal.target_retirement_age,
+                0.0,
+            );
+            (payouts["dc"], plan.calendar())
+        };
+        let close = |actual: f64, expected: f64| (actual - expected).abs() < 1e-9 * expected;
+
+        let paid_from_65 = [
+            (2026, 1, 1, 1624.636994394796, 20.0),
+            (2026, 7, 1, 1573.321085431537, 19.0 + 184.0 / 365.0),
+            (2026, 12, 27, 1523.779107811082, 19.0 + 5.0 / 365.0),
+        ];
+        for (y, m, d, expected, years_to_65) in paid_from_65 {
+            let as_of = chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+            let (payout, calendar) = monthly_payout(as_of, 65);
+            assert!(close(payout, expected), "{as_of}: {payout}");
+            assert!((calendar.years_until(65) - years_to_65).abs() < 1e-12);
+        }
+
+        // A fund that starts in this year's row, or earlier, is already paying out of
+        // today's balance; one that starts next year still has this part year to grow.
+        let mid_year = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
+        assert!(close(monthly_payout(mid_year, 44).0, 400.0));
+        assert!(close(monthly_payout(mid_year, 45).0, 400.0));
+        let (next_year, _) = monthly_payout(mid_year, 46);
+        assert!(close(next_year, 420.146848170726), "{next_year}");
     }
 }

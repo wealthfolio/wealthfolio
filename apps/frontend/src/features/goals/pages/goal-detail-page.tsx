@@ -43,6 +43,7 @@ import {
   normalizeRetirementPlan,
   createDefaultRetirementPlan,
   inferBirthYearMonthFromAge,
+  planCalendar,
 } from "@/features/goals/retirement-planner/lib/plan-adapter";
 import { buildGoalMilestones } from "@/features/goals/retirement-planner/lib/goal-milestones";
 import { usePortfolioData } from "@/features/goals/retirement-planner/hooks/use-portfolio";
@@ -405,6 +406,7 @@ export default function GoalDetailPage() {
                 retirementOverviewError={retirementOverviewQuery.error}
                 retirementOverviewIsFetching={retirementOverviewQuery.isFetching}
                 onRetryOverview={() => void retirementOverviewQuery.refetch()}
+                today={today}
               />
             </>
           ) : (
@@ -455,6 +457,7 @@ function RetirementDetail({
   retirementOverviewError,
   retirementOverviewIsFetching,
   onRetryOverview,
+  today,
 }: {
   onTabChange: (tab: string) => void;
   plan: RetirementPlan;
@@ -469,6 +472,7 @@ function RetirementDetail({
   retirementOverviewError?: Error | null;
   retirementOverviewIsFetching?: boolean;
   onRetryOverview?: () => void;
+  today: Date;
 }) {
   const navigate = useNavigate();
   const { goals } = useGoals();
@@ -476,11 +480,12 @@ function RetirementDetail({
     () =>
       buildGoalMilestones(goals, {
         birthYearMonth:
-          plan.personal.birthYearMonth ?? inferBirthYearMonthFromAge(plan.personal.currentAge),
-        startAge: plan.personal.currentAge,
+          plan.personal.birthYearMonth ??
+          inferBirthYearMonthFromAge(plan.personal.currentAge, today),
+        startAge: planCalendar(plan.personal, today).firstAge,
         endAge: plan.personal.planningHorizonAge,
       }),
-    [goals, plan.personal],
+    [goals, plan.personal, today],
   );
   return (
     <>
@@ -501,6 +506,7 @@ function RetirementDetail({
           dcLinkedAccountIds={dcLinkedAccountIds}
           goalMilestones={goalMilestones}
           onOpenGoal={(id) => navigate(`/goals/${id}`)}
+          today={today}
         />
       </TabsContent>
 

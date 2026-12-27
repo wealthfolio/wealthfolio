@@ -1,7 +1,8 @@
 import i18next, { type TFunction } from "i18next";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "./constants";
 import { activeExpenseItems, isOneTime, overBeforeRetirementLabel } from "./expense-items";
-import type { RetirementStreamPayment } from "@/lib/types";
+import { rowYearFraction, yearsUntilRow, type PlanCalendar } from "./plan-adapter";
+import type { RetirementStreamPayment, RetirementTrajectoryPoint } from "@/lib/types";
 import type { RetirementIncomeStream, RetirementPlan } from "../types";
 
 export type PlannerMode = "fire" | "traditional";
@@ -56,44 +57,69 @@ export function payoutPhaseReturn(
   return stream.postPayoutReturn ?? planRetirementReturn(plan);
 }
 
-export function projectedAnnualExpenseNominalAtAge(plan: RetirementPlan, age: number) {
-  const yearsFromNow = Math.max(0, age - plan.personal.currentAge);
+export function projectedAnnualExpenseNominalAtAge(
+  plan: RetirementPlan,
+  age: number,
+  calendar: PlanCalendar,
+) {
+  const yearsFromNow = yearsUntilRow(calendar, age);
   return activeExpenseItems(plan.expenses, age).reduce((sum, item) => {
     const rate = item.inflationRate ?? plan.investment.inflationRate;
     return sum + item.monthlyAmount * 12 * Math.pow(1 + rate, yearsFromNow);
   }, 0);
 }
 
+/** Mirror of the engine's `return_for_fraction`. */
+function returnForFraction(annualReturn: number, yearFraction: number) {
+  if (yearFraction >= 1 || !Number.isFinite(annualReturn)) return annualReturn;
+  return Math.pow(Math.max(0, 1 + annualReturn), yearFraction) - 1;
+}
+
+/** Mirror of the engine's `end_of_year_value_of_monthly_contributions`. */
+function endOfYearValueOfMonthlyContributions(
+  monthlyAmount: number,
+  annualReturn: number,
+  yearFraction: number,
+) {
+  if (monthlyAmount <= 0 || !Number.isFinite(monthlyAmount)) return 0;
+  const monthlyGrowth = Math.pow(Math.max(0.01, 1 + annualReturn), 1 / 12);
+  const monthlyReturn = monthlyGrowth - 1;
+  const valueOfWholeMonths = (wholeMonths: number) =>
+    Math.abs(monthlyReturn) <= 1e-9
+      ? monthlyAmount * wholeMonths
+      : (monthlyAmount * (Math.pow(monthlyGrowth, wholeMonths) - 1)) / monthlyReturn;
+  if (yearFraction >= 1) return valueOfWholeMonths(12);
+  // What is left of a month after the last whole one is paid at the end of the row.
+  const months = 12 * Math.max(0, yearFraction);
+  const wholeMonths = Math.floor(months);
+  const partMonth = months - wholeMonths;
+  return (
+    valueOfWholeMonths(wholeMonths) * Math.pow(monthlyGrowth, partMonth) + monthlyAmount * partMonth
+  );
+}
+
+/** Mirror of the engine's `resolve_plan_dc_payouts`, row by row like the projection. */
 function projectedDcMonthlyPayout(
   stream: RetirementIncomeStream,
-  currentAge: number,
+  calendar: PlanCalendar,
   retirementAge: number,
   defaultAccumulationReturn: number,
 ) {
   const payoutRate = Math.max(0, stream.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE);
-  if (stream.startAge <= currentAge) {
+  if (stream.startAge <= calendar.firstAge) {
     const fallback = (Math.max(0, stream.currentValue ?? 0) * payoutRate) / 12;
     return Math.max(0, stream.monthlyAmount ?? fallback);
   }
-  const totalYears = Math.max(0, stream.startAge - currentAge);
-  const contribYears = Math.max(0, Math.min(stream.startAge, retirementAge) - currentAge);
-  const growthOnlyYears = totalYears - contribYears;
-  const r = stream.accumulationReturn ?? defaultAccumulationReturn;
-  const initial = stream.currentValue ?? 0;
+  const r = Math.max(-0.99, stream.accumulationReturn ?? defaultAccumulationReturn);
   const monthly = stream.monthlyContribution ?? 0;
-  const fvLump = initial * Math.pow(1 + r, totalYears);
-  const monthlyGrowth = Math.pow(Math.max(0.01, 1 + r), 1 / 12);
-  const monthlyReturn = monthlyGrowth - 1;
-  const annualContributionEndValue =
-    Math.abs(monthlyReturn) <= 1e-9
-      ? monthly * 12
-      : (monthly * (Math.pow(monthlyGrowth, 12) - 1)) / monthlyReturn;
-  const fvAnnuityAtStop =
-    Math.abs(r) > 1e-9
-      ? (annualContributionEndValue * (Math.pow(1 + r, contribYears) - 1)) / r
-      : monthly * 12 * contribYears;
-  const fvAnnuity = fvAnnuityAtStop * Math.pow(1 + r, growthOnlyYears);
-  return ((fvLump + fvAnnuity) * payoutRate) / 12;
+  let balance = stream.currentValue ?? 0;
+  for (let age = calendar.firstAge; age < stream.startAge; age += 1) {
+    const yearFraction = rowYearFraction(calendar, age);
+    const contributions =
+      age < retirementAge ? endOfYearValueOfMonthlyContributions(monthly, r, yearFraction) : 0;
+    balance = balance * (1 + returnForFraction(r, yearFraction)) + contributions;
+  }
+  return (balance * payoutRate) / 12;
 }
 
 /** What the streams paying in a projected year pay between them, as core lists them. */
@@ -101,11 +127,67 @@ export function streamIncomeAtPoint(point: { incomeByStream?: RetirementStreamPa
   return (point.incomeByStream ?? []).reduce((sum, payment) => sum + payment.amount, 0);
 }
 
-export function incomeStreamMonthlyAmount(plan: RetirementPlan, stream: RetirementIncomeStream) {
+/**
+ * A projected row's flow as a full year's rate. The first row covers only what is left
+ * of the current year, so its contributions, income and spending are that part.
+ */
+export function annualizeRowFlow(value: number, row: { yearFraction?: number }): number;
+export function annualizeRowFlow(
+  value: number | undefined,
+  row: { yearFraction?: number },
+): number | undefined;
+export function annualizeRowFlow(value: number | undefined, row: { yearFraction?: number }) {
+  if (value === undefined) return undefined;
+  const fraction = row.yearFraction ?? 1;
+  return fraction > 0 && fraction < 1 ? value / fraction : value;
+}
+
+/**
+ * A projected row with its flows as a full year's rates, for what shows a year's
+ * amounts. Only the first row can cover less than a year. A row with a one-time amount
+ * dated in it is left as settled: that amount is paid whole, so it cannot be scaled up
+ * with the rest.
+ */
+export function rowAsFullYear(
+  plan: RetirementPlan,
+  row: RetirementTrajectoryPoint,
+): RetirementTrajectoryPoint {
+  const fraction = row.yearFraction ?? 1;
+  if (!(fraction > 0 && fraction < 1)) return row;
+  const oneTimeDated =
+    activeExpenseItems(plan.expenses, row.age).some(isOneTime) ||
+    plan.incomeStreams.some(
+      (stream) =>
+        stream.startAge === row.age &&
+        isOneTime({ startAge: stream.startAge, endAge: incomeEndAge(stream) }),
+    );
+  if (oneTimeDated) return row;
+  return {
+    ...row,
+    annualExpenses: annualizeRowFlow(row.annualExpenses, row),
+    annualIncome: annualizeRowFlow(row.annualIncome, row),
+    netWithdrawalFromPortfolio: annualizeRowFlow(row.netWithdrawalFromPortfolio, row),
+    plannedExpenses: annualizeRowFlow(row.plannedExpenses, row),
+    fundedExpenses: annualizeRowFlow(row.fundedExpenses, row),
+    grossWithdrawal: annualizeRowFlow(row.grossWithdrawal, row),
+    annualTaxes: annualizeRowFlow(row.annualTaxes, row),
+    annualShortfall: annualizeRowFlow(row.annualShortfall, row),
+    incomeByStream: row.incomeByStream?.map((payment) => ({
+      ...payment,
+      amount: annualizeRowFlow(payment.amount, row),
+    })),
+  };
+}
+
+export function incomeStreamMonthlyAmount(
+  plan: RetirementPlan,
+  stream: RetirementIncomeStream,
+  calendar: PlanCalendar,
+) {
   if (stream.streamType === "dc") {
     return projectedDcMonthlyPayout(
       stream,
-      plan.personal.currentAge,
+      calendar,
       plan.personal.targetRetirementAge,
       planAccumulationReturn(plan),
     );
@@ -193,17 +275,22 @@ export function coverageChartStartAge(
  * one-time bill, the receipts that paid it and what was drawn for the rest. A bill a
  * waiting year left unpaid stays unpaid in its budget.
  */
-export function coverageChartYear(plan: RetirementPlan, point: CoverageChartSource) {
+export function coverageChartYear(
+  plan: RetirementPlan,
+  point: CoverageChartSource,
+  calendar: PlanCalendar,
+) {
   const drawn = Math.max(0, point.netWithdrawalFromPortfolio);
   let planned: number;
   let incomeAvailable: number;
   let unpaid: number | undefined;
   if (point.phase === "fire") {
-    planned = point.plannedExpenses ?? projectedAnnualExpenseNominalAtAge(plan, point.age);
+    planned =
+      point.plannedExpenses ?? projectedAnnualExpenseNominalAtAge(plan, point.age, calendar);
     incomeAvailable = point.annualIncome;
     unpaid = point.annualShortfall;
   } else if (point.age >= plan.personal.targetRetirementAge) {
-    planned = projectedAnnualExpenseNominalAtAge(plan, point.age);
+    planned = projectedAnnualExpenseNominalAtAge(plan, point.age, calendar);
     // Income that retiring would bring did not pay a bill this year left unpaid.
     incomeAvailable = Math.min(
       streamIncomeAtPoint(point),

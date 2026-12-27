@@ -9,13 +9,12 @@ use std::collections::HashMap;
 
 use super::dto::unpaid_spending;
 use super::engine::{
-    annual_expenses_at_year, annual_expenses_at_year_stochastic, drawdown_income_at_age,
-    drawdown_ledger_entering_retirement, end_of_year_value_of_monthly_contributions,
-    one_time_income_at_age, open_due_drawdown_funds, plan_accumulation_return,
-    plan_income_at_age_with_drawdown, plan_retirement_return, saving_year_bills,
-    saving_year_receipts, DrawdownLedger,
+    compound, drawdown_income_at_age, drawdown_ledger_entering_retirement,
+    end_of_year_value_of_monthly_contributions, one_time_income_at_age, open_due_drawdown_funds,
+    plan_accumulation_return, plan_income_at_age_with_drawdown, plan_retirement_return,
+    return_for_fraction, row_expenses, saving_year_bills, saving_year_receipts, DrawdownLedger,
 };
-use super::model::{RetirementPlan, TaxBucketBalances};
+use super::model::{PlanCalendar, RetirementPlan, TaxBucketBalances};
 use super::withdrawal::{
     add_contribution, apply_growth, apply_planned_spending_withdrawal, initial_withdrawal_buckets,
 };
@@ -23,10 +22,25 @@ use super::withdrawal::{
 /// What a year is given from outside.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct YearDraw {
+    /// A whole year's return. A row that covers part of a year earns that part of it.
     pub annual_return: f64,
+    /// An event, such as a crash: a year that covers only part of one still takes the
+    /// return whole.
+    pub taken_whole: bool,
     /// Inflation compounded from today to the start of this year, on a sampled path.
     /// `None` uses the plan's own rates.
     pub cumulative_inflation: Option<f64>,
+}
+
+impl YearDraw {
+    /// What a year covering `year_fraction` of one earns.
+    fn row_return(&self, year_fraction: f64) -> f64 {
+        if self.taken_whole {
+            self.annual_return
+        } else {
+            return_for_fraction(self.annual_return, year_fraction)
+        }
+    }
 }
 
 /// What one year did to the money.
@@ -61,11 +75,15 @@ pub(crate) struct YearRow {
 /// Between two years it is an opening: the balances a year starts with, before funds
 /// due that year are handed over and before any return, deposit or bill. A copy of an
 /// opening is another future from the same point.
+///
+/// Each year is a calendar year at the age turned in it. The first can be what is left
+/// of the current one: it then earns, saves, spends and is paid only that part of a
+/// year. A one-time amount is paid whole in the year it is dated.
 #[derive(Clone)]
 pub(crate) struct Timeline<'a> {
     plan: &'a RetirementPlan,
+    calendar: PlanCalendar,
     age: u32,
-    years_from_now: u32,
     retired_at: Option<u32>,
     buckets: TaxBucketBalances,
     funds: DrawdownLedger,
@@ -79,8 +97,7 @@ impl<'a> Timeline<'a> {
     pub(crate) fn from_today(plan: &'a RetirementPlan, portfolio: f64) -> Self {
         Self::starting(
             plan,
-            plan.personal.current_age,
-            0,
+            plan.calendar().first_age,
             None,
             portfolio,
             DrawdownLedger::default(),
@@ -95,38 +112,29 @@ impl<'a> Timeline<'a> {
         capital: f64,
         payouts: &HashMap<String, f64>,
     ) -> Self {
-        let current_age = plan.personal.current_age;
         let funds = drawdown_ledger_entering_retirement(
             &plan.income_streams,
             payouts,
-            current_age,
+            plan.calendar(),
             retirement_age,
             plan_accumulation_return(plan),
             plan.investment.inflation_rate,
             plan_retirement_return(plan),
         );
-        Self::starting(
-            plan,
-            retirement_age,
-            (retirement_age as i32 - current_age as i32).max(0) as u32,
-            Some(retirement_age),
-            capital,
-            funds,
-        )
+        Self::starting(plan, retirement_age, Some(retirement_age), capital, funds)
     }
 
     fn starting(
         plan: &'a RetirementPlan,
         age: u32,
-        years_from_now: u32,
         retired_at: Option<u32>,
         portfolio: f64,
         funds: DrawdownLedger,
     ) -> Self {
         Self {
             plan,
+            calendar: plan.calendar(),
             age,
-            years_from_now,
             retired_at,
             buckets: initial_withdrawal_buckets(&plan.tax, portfolio),
             funds,
@@ -144,8 +152,20 @@ impl<'a> Timeline<'a> {
         self.age
     }
 
-    pub(crate) fn years_from_now(&self) -> u32 {
-        self.years_from_now
+    /// Years from today to the start of the year about to be settled.
+    pub(crate) fn years_from_now(&self) -> f64 {
+        self.calendar.years_until(self.age)
+    }
+
+    /// How many years have been settled since today's: the year's place in the plan.
+    pub(crate) fn year_index(&self) -> u32 {
+        self.age.saturating_sub(self.calendar.first_age)
+    }
+
+    /// The share of a year the one about to be settled covers: 1, or less for what is
+    /// left of the current year.
+    pub(crate) fn year_fraction(&self) -> f64 {
+        self.calendar.year_fraction(self.age)
     }
 
     pub(crate) fn retired_at(&self) -> Option<u32> {
@@ -196,7 +216,7 @@ impl<'a> Timeline<'a> {
             &mut self.funds,
             &self.plan.income_streams,
             self.age,
-            self.plan.personal.current_age,
+            self.calendar,
             // Contributions stop at the earlier of the fund's start and retirement.
             self.retired_at.unwrap_or(self.age),
             self.accumulation_return,
@@ -225,9 +245,8 @@ impl<'a> Timeline<'a> {
             self.saving_year(draw, payouts)
         };
         // Wrapping, as the loops this replaced never counted past their last age:
-        // after the highest possible age there is no next year to read these for.
+        // after the highest possible age there is no next year to read this for.
         self.age = self.age.wrapping_add(1);
-        self.years_from_now = self.years_from_now.wrapping_add(1);
         row
     }
 
@@ -242,18 +261,23 @@ impl<'a> Timeline<'a> {
                 payouts,
                 &mut self.funds,
                 self.age,
-                self.years_from_now,
+                self.calendar,
                 plan.investment.inflation_rate,
                 draw.cumulative_inflation,
                 self.post_payout_return,
             ),
             None => 0.0,
         };
+        let year_fraction = self.year_fraction();
+        let years_from_now = self.years_from_now();
         let monthly_contribution = plan.investment.monthly_contribution
-            * (1.0 + self.contribution_growth).powi(self.years_from_now as i32);
-        let contribution_end_value =
-            end_of_year_value_of_monthly_contributions(monthly_contribution, draw.annual_return);
-        let grown_buckets = apply_growth(self.buckets, draw.annual_return);
+            * compound(self.contribution_growth, years_from_now);
+        let contribution_end_value = end_of_year_value_of_monthly_contributions(
+            monthly_contribution,
+            draw.annual_return,
+            year_fraction,
+        );
+        let grown_buckets = apply_growth(self.buckets, draw.row_return(year_fraction));
         self.buckets = add_contribution(grown_buckets, contribution_end_value, &plan.tax);
 
         // A confirmed one-time amount is paid at its own age, here as in retirement.
@@ -264,19 +288,19 @@ impl<'a> Timeline<'a> {
         let bills = saving_year_bills(
             &plan.expenses,
             self.age,
-            self.years_from_now,
+            years_from_now,
             inflation,
             draw.cumulative_inflation,
         );
         let receipts = saving_year_receipts(
             &plan.income_streams,
             self.age,
-            self.years_from_now,
+            years_from_now,
             inflation,
             draw.cumulative_inflation,
         );
         let mut row = YearRow {
-            deposits: monthly_contribution * 12.0,
+            deposits: monthly_contribution * 12.0 * year_fraction,
             planned_spending: 0.0,
             income,
             receipts: 0.0,
@@ -314,24 +338,22 @@ impl<'a> Timeline<'a> {
     fn retirement_year(&mut self, draw: YearDraw, payouts: &HashMap<String, f64>) -> YearRow {
         let plan = self.plan;
         let inflation = plan.investment.inflation_rate;
-        let (planned_spending, _) = match draw.cumulative_inflation {
-            Some(cumulative) => annual_expenses_at_year_stochastic(
-                &plan.expenses,
-                self.age,
-                self.years_from_now,
-                inflation,
-                cumulative,
-            ),
-            None => {
-                annual_expenses_at_year(&plan.expenses, self.age, self.years_from_now, inflation)
-            }
-        };
+        let year_fraction = self.year_fraction();
+        let years_from_now = self.years_from_now();
+        let planned_spending = row_expenses(
+            &plan.expenses,
+            self.age,
+            years_from_now,
+            inflation,
+            draw.cumulative_inflation,
+            year_fraction,
+        );
         let income = plan_income_at_age_with_drawdown(
             &plan.income_streams,
             payouts,
             &mut self.funds,
             self.age,
-            self.years_from_now,
+            self.calendar,
             inflation,
             draw.cumulative_inflation,
             self.post_payout_return,
@@ -340,11 +362,11 @@ impl<'a> Timeline<'a> {
             &plan.income_streams,
             payouts,
             self.age,
-            self.years_from_now,
+            years_from_now,
             inflation,
             draw.cumulative_inflation,
         );
-        let grown_buckets = apply_growth(self.buckets, draw.annual_return);
+        let grown_buckets = apply_growth(self.buckets, draw.row_return(year_fraction));
         let outcome = apply_planned_spending_withdrawal(
             &grown_buckets,
             planned_spending,
@@ -380,6 +402,7 @@ mod tests {
     const STEADY: YearDraw = YearDraw {
         annual_return: 0.0,
         cumulative_inflation: None,
+        taken_whole: false,
     };
 
     /// 12,000 a year of spending from `retirement_age`, and nothing else: no growth,
@@ -394,6 +417,7 @@ mod tests {
                 planning_horizon_age: last_age,
                 current_annual_salary: None,
                 salary_growth_rate: None,
+                calendar: None,
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
@@ -469,7 +493,7 @@ mod tests {
             (row.planned_spending, row.income, row.unpaid),
             (0.0, 0.0, 0.0)
         );
-        assert_eq!((timeline.age(), timeline.years_from_now()), (41, 1));
+        assert_eq!((timeline.age(), timeline.years_from_now()), (41, 1.0));
         assert_eq!(timeline.total(), 11_200.0);
 
         // The next year's deposits are 2% larger: 1,224. At 10% the balance grows to
@@ -479,6 +503,7 @@ mod tests {
             YearDraw {
                 annual_return: 0.10,
                 cumulative_inflation: None,
+                taken_whole: false,
             },
             None,
         );
@@ -527,6 +552,7 @@ mod tests {
             YearDraw {
                 annual_return: 0.05,
                 cumulative_inflation: None,
+                taken_whole: false,
             },
             Some(&payouts),
         );
@@ -595,6 +621,7 @@ mod tests {
             YearDraw {
                 annual_return: 0.0,
                 cumulative_inflation: Some(1.5),
+                taken_whole: false,
             },
             Some(&payouts),
         );
@@ -620,6 +647,7 @@ mod tests {
             YearDraw {
                 annual_return: 0.0,
                 cumulative_inflation: Some(2.0),
+                taken_whole: false,
             },
             Some(&payouts),
         );
@@ -632,6 +660,7 @@ mod tests {
             YearDraw {
                 annual_return: 0.0,
                 cumulative_inflation: Some(2.5),
+                taken_whole: false,
             },
             Some(&payouts),
         );
@@ -826,7 +855,7 @@ mod tests {
     fn payouts_at(p: &RetirementPlan, retirement_age: u32) -> HashMap<String, f64> {
         resolve_plan_dc_payouts(
             &p.income_streams,
-            p.personal.current_age,
+            p.calendar(),
             retirement_age,
             plan_accumulation_return(p),
         )
@@ -891,7 +920,7 @@ mod tests {
         // A trial of retiring at 70 arrives with the fund drawn down the same way.
         let trial_payouts = payouts_at(&p, 70);
         let mut trial = Timeline::from_hypothetical_capital(&p, 70, 0.0, &trial_payouts);
-        assert_eq!((trial.age(), trial.years_from_now()), (70, 10));
+        assert_eq!((trial.age(), trial.years_from_now()), (70, 10.0));
         trial.open_due_funds();
         assert_eq!(trial.funds().balance("fund"), 40_000.0);
         for _ in 70..=80 {

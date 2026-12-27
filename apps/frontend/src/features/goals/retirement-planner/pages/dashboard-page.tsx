@@ -41,6 +41,7 @@ import {
   incomeEndAge,
   coverageChartStartAge,
   coverageChartYear,
+  rowAsFullYear,
   incomeStreamMonthlyAmount,
   isIncomeActiveAtAge,
   modeLabel,
@@ -58,6 +59,7 @@ import {
   isOneTime,
 } from "../lib/expense-items";
 import type { GoalMilestone } from "../lib/goal-milestones";
+import { planCalendar, yearsUntilRow } from "../lib/plan-adapter";
 import type { RetirementPlan } from "../types";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { usePrivateAmountFormatting } from "../hooks/use-private-amount-formatting";
@@ -83,6 +85,8 @@ interface Props {
   dcLinkedAccountIds?: string[];
   goalMilestones?: GoalMilestone[];
   onOpenGoal?: (goalId: string) => void;
+  /** Today in the user's timezone, which places the plan's rows in the calendar. */
+  today?: Date;
 }
 
 type CoverageView = "at-retirement" | "over-time";
@@ -205,6 +209,7 @@ export default function DashboardPage({
   dcLinkedAccountIds,
   goalMilestones = [],
   onOpenGoal,
+  today,
 }: Props) {
   const formatting = usePrivateAmountFormatting();
   const numberFormatting = useNumberFormatting();
@@ -227,12 +232,14 @@ export default function DashboardPage({
     chartValueMode === "real"
       ? t("goals:dashboard.value_mode.todays_value")
       : t("goals:dashboard.value_mode.nominal");
+  const calendar = useMemo(
+    () => planCalendar(plan.personal, today ?? new Date()),
+    [plan.personal, today],
+  );
   const toTodayValueAtAge = useCallback(
-    (value: number, age: number) => {
-      const yearsFromNow = Math.max(0, age - plan.personal.currentAge);
-      return value / boundedInflationFactor(plan.investment.inflationRate, yearsFromNow);
-    },
-    [plan.investment.inflationRate, plan.personal.currentAge],
+    (value: number, age: number) =>
+      value / boundedInflationFactor(plan.investment.inflationRate, yearsUntilRow(calendar, age)),
+    [plan.investment.inflationRate, calendar],
   );
   const scaleForModeAtAge = useCallback(
     (value: number, age: number) => {
@@ -246,7 +253,7 @@ export default function DashboardPage({
   const targetReconciliation = retirementOverview?.targetReconciliation;
   const fallbackInflationFactorToGoal = boundedInflationFactor(
     plan.investment.inflationRate,
-    Math.max(0, plan.personal.targetRetirementAge - plan.personal.currentAge),
+    yearsUntilRow(calendar, plan.personal.targetRetirementAge),
   );
   const inflationFactorToGoal =
     targetReconciliation?.inflationFactorToTarget ?? fallbackInflationFactorToGoal;
@@ -277,9 +284,15 @@ export default function DashboardPage({
   const fireAgeForBudget = retirementStartAge ?? plan.personal.targetRetirementAge;
   // The year the coverage card shows: a retirement year picked on the card or the chart,
   // else the first. A picked year is shown as core settled it.
+  // The coverage card and chart show a year's rates, and the first row can cover only
+  // what is left of this year.
+  const coverageTrajectory = useMemo(
+    () => (retirementOverview?.trajectory ?? []).map((pt) => rowAsFullYear(plan, pt)),
+    [plan, retirementOverview?.trajectory],
+  );
   const retirementYears = useMemo(
-    () => (retirementOverview?.trajectory ?? []).filter((pt) => pt.phase === "fire"),
-    [retirementOverview?.trajectory],
+    () => coverageTrajectory.filter((pt) => pt.phase === "fire"),
+    [coverageTrajectory],
   );
   const selectedYear =
     selectedAge === null ? undefined : retirementYears.find((pt) => pt.age === selectedAge);
@@ -304,7 +317,7 @@ export default function DashboardPage({
     (sum, stream) => sum + stream.monthlyAmount,
     0,
   );
-  const coverageSnapshot = retirementOverview?.trajectory?.find((pt) => pt.age === coverageAge);
+  const coverageSnapshot = coverageTrajectory.find((pt) => pt.age === coverageAge);
   // A one-time amount landing in that year is listed on its own row. The card then
   // shows the recurring budget instead of the year's totals, which include it. A year
   // that is not paid in full keeps the engine's figures, so the gap stays visible.
@@ -448,19 +461,20 @@ export default function DashboardPage({
       netChange:
         scaleForModeAtAge(Math.max(0, pt.portfolioEnd), pt.age) -
         scaleForModeAtAge(Math.max(0, pt.portfolioStart), pt.age),
+      yearFraction: pt.yearFraction,
     }));
   }, [retirementOverview?.trajectory, scaleForModeAtAge]);
 
   const coverageProjectionData: CoverageProjectionPoint[] = useMemo(() => {
-    if (!retirementOverview?.trajectory?.length) return [];
+    if (!coverageTrajectory.length) return [];
     const coverageStartAge = coverageChartStartAge(
-      retirementOverview.trajectory,
+      coverageTrajectory,
       plan.personal.targetRetirementAge,
     );
-    return retirementOverview.trajectory
+    return coverageTrajectory
       .filter((pt) => pt.age >= coverageStartAge && pt.age <= plan.personal.planningHorizonAge)
       .map((pt) => {
-        const year = coverageChartYear(plan, pt);
+        const year = coverageChartYear(plan, pt, calendar);
         return {
           label: t("goals:dashboard.age_label", { age: pt.age }),
           age: pt.age,
@@ -471,7 +485,7 @@ export default function DashboardPage({
           taxes: scaleForModeAtAge(year.taxes, pt.age),
         };
       });
-  }, [plan, retirementOverview?.trajectory, scaleForModeAtAge, t]);
+  }, [plan, coverageTrajectory, scaleForModeAtAge, t, calendar]);
 
   const coverageProjectionTicks = useMemo(() => {
     if (coverageProjectionData.length === 0) return [];
@@ -1057,7 +1071,7 @@ export default function DashboardPage({
                   <div>
                     <div className="text-muted-foreground text-2xs mb-0.5 font-semibold tracking-wider uppercase">
                       {t("goals:dashboard.chart.projection_age_range", {
-                        start: plan.personal.currentAge,
+                        start: calendar.firstAge,
                         end: plan.personal.planningHorizonAge,
                       })}
                     </div>
@@ -1487,6 +1501,7 @@ export default function DashboardPage({
                                 projectedAnnualExpenseNominalAtAge(
                                   { ...plan, expenses: { items: [r] } },
                                   coverageAge,
+                                  calendar,
                                 ) / 12,
                                 coverageAge,
                               )
@@ -1496,7 +1511,7 @@ export default function DashboardPage({
                             r.startAge,
                             r.endAge,
                             coverageAge,
-                            countsWhileSaving(r, plan.personal.currentAge),
+                            countsWhileSaving(r, calendar.firstAge),
                             t,
                             fireAgeForBudget,
                           );
@@ -1561,16 +1576,13 @@ export default function DashboardPage({
                                     )?.amount ?? 0) / 12,
                                     coverageAge,
                                   )
-                                : incomeStreamMonthlyAmount(plan, s);
+                                : incomeStreamMonthlyAmount(plan, s, calendar);
                           const status = coverageTimingLabel(
                             isActive,
                             s.startAge,
                             incomeEndAge(s),
                             coverageAge,
-                            countsWhileSaving(
-                              { ...s, endAge: incomeEndAge(s) },
-                              plan.personal.currentAge,
-                            ),
+                            countsWhileSaving({ ...s, endAge: incomeEndAge(s) }, calendar.firstAge),
                             t,
                             fireAgeForBudget,
                           );

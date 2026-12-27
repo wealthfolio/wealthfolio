@@ -17,7 +17,7 @@ use crate::planning::{
 use crate::portfolio::fire::{compute_retirement_overview_with_mode, RetirementOverview};
 use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
 use async_trait::async_trait;
-use chrono::{Months, NaiveDate};
+use chrono::{Datelike, NaiveDate};
 use rust_decimal::prelude::ToPrimitive;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
@@ -283,12 +283,15 @@ fn accounts_with_changed_shares(
         .collect()
 }
 
+/// When the row at `age` starts: today for this year's, 1 January for a later one.
 fn date_for_plan_age(plan: &RetirementPlan, age: u32, as_of: NaiveDate) -> Option<String> {
-    let years = age.checked_sub(plan.personal.current_age)?;
-    let today = as_of;
-    today
-        .checked_add_months(Months::new(years.saturating_mul(12)))
-        .map(|date| date.format("%Y-%m-%d").to_string())
+    let rows = age.checked_sub(plan.calendar().first_age)?;
+    let date = if rows == 0 {
+        as_of
+    } else {
+        NaiveDate::from_ymd_opt(as_of.year().checked_add(i32::try_from(rows).ok()?)?, 1, 1)?
+    };
+    Some(date.format("%Y-%m-%d").to_string())
 }
 
 fn compute_summary_current_value(
@@ -1606,6 +1609,7 @@ mod tests {
                 planning_horizon_age: 90,
                 current_annual_salary: None,
                 salary_growth_rate: None,
+                calendar: None,
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
@@ -2187,6 +2191,26 @@ mod tests {
         assert!((b.taxable).abs() < 0.01);
         assert!((b.tax_deferred - 70_000.0).abs() < 0.01);
         assert!((b.total() - 70_000.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_retirement_date_is_the_start_of_its_calendar_row() {
+        let as_of = NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
+        let mut plan = valid_retirement_plan();
+        plan.personal.birth_year_month = Some("1981-09".into());
+        normalize_retirement_plan_ages(&mut plan, as_of);
+
+        // 45 is the age turned this year, so retiring at 45 is today and at 48 is
+        // the start of 2029.
+        assert_eq!(
+            date_for_plan_age(&plan, 45, as_of).as_deref(),
+            Some("2026-07-01")
+        );
+        assert_eq!(
+            date_for_plan_age(&plan, 48, as_of).as_deref(),
+            Some("2029-01-01")
+        );
+        assert_eq!(date_for_plan_age(&plan, 44, as_of), None);
     }
 
     #[test]

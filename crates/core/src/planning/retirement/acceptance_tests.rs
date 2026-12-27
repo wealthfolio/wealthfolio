@@ -28,6 +28,7 @@ fn flat_plan(current_age: u32, retirement_age: u32, last_age: u32) -> Retirement
             planning_horizon_age: last_age,
             current_annual_salary: None,
             salary_growth_rate: None,
+            calendar: None,
         },
         expenses: ExpenseBudget {
             items: vec![spending(1_000.0, None, None)],
@@ -726,6 +727,7 @@ fn a_path_decides_on_the_prices_it_has_seen() {
         YearDraw {
             annual_return: 0.0,
             cumulative_inflation: Some(1.0),
+            taken_whole: false,
         },
         Some(&payouts),
     );
@@ -746,6 +748,7 @@ fn a_path_decides_on_the_prices_it_has_seen() {
         YearDraw {
             annual_return: 0.0,
             cumulative_inflation: Some(1.2),
+            taken_whole: false,
         },
         Some(&payouts),
     );
@@ -778,6 +781,7 @@ fn prices_carry_on_from_where_a_path_has_taken_them() {
             YearDraw {
                 annual_return: 0.0,
                 cumulative_inflation: Some(1.0),
+                taken_whole: false,
             },
             Some(&payouts),
         );
@@ -2459,4 +2463,151 @@ fn the_typical_short_path_is_one_path() {
             "{mode:?}"
         );
     }
+}
+
+// ─── Calendar years ──────────────────────────────────────────────────────────
+
+fn day(year: i32, month: u32, day: u32) -> chrono::NaiveDate {
+    chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap()
+}
+
+/// Born June 1981, saving 6,500 a month towards retiring at 50 on 7,500 a month.
+fn dated_saver(as_of: chrono::NaiveDate) -> RetirementPlan {
+    let mut plan = flat_plan(45, 50, 90);
+    plan.personal.birth_year_month = Some("1981-06".into());
+    plan.expenses.items = vec![spending(7_500.0, None, None)];
+    plan.investment.pre_retirement_annual_return = 0.052;
+    plan.investment.retirement_annual_return = 0.028;
+    plan.investment.monthly_contribution = 6_500.0;
+    normalize_retirement_plan_ages(&mut plan, as_of);
+    plan
+}
+
+/// What the plan holds as retirement starts, and the calendar year it starts in.
+fn retirement_opening_on(as_of: chrono::NaiveDate) -> (u32, f64) {
+    let projection = project_retirement_with_mode(
+        &dated_saver(as_of),
+        843_000.0,
+        RetirementTimingMode::Traditional,
+        as_of,
+    );
+    let start = year(&projection, 50);
+    (start.year, start.portfolio_value)
+}
+
+/// The same person with the same money is planned alike on the day before a birthday
+/// month and on its first day, and on 31 December and 1 January: a day changes the
+/// plan by a day's saving, never by a year's. Retirement at 50 is 2031 on every date.
+#[test]
+fn a_birthday_or_a_new_year_does_not_move_the_plan_by_a_year() {
+    for as_of in [
+        day(2026, 12, 26),
+        day(2027, 1, 1),
+        day(2027, 5, 31),
+        day(2027, 6, 1),
+        day(2027, 12, 31),
+        day(2028, 1, 1),
+    ] {
+        assert_eq!(retirement_opening_on(as_of).0, 2031, "{as_of}");
+    }
+
+    // A year of this saving is about 80,000. A day is about 200 of saving and as much
+    // again of return on what is held.
+    for (before, after) in [
+        (day(2027, 5, 31), day(2027, 6, 1)),
+        (day(2027, 12, 31), day(2028, 1, 1)),
+    ] {
+        let (_, held_before) = retirement_opening_on(before);
+        let (_, held_after) = retirement_opening_on(after);
+        let moved = (held_before - held_after).abs();
+        assert!(moved < 1_000.0, "{before} to {after}: moved {moved}");
+    }
+}
+
+/// On 27 December five days of the year are left. A repeating amount is paid for those
+/// days. A one-time amount dated this year is paid whole.
+#[test]
+fn a_one_time_amount_is_paid_whole_in_what_is_left_of_the_year() {
+    let as_of = day(2026, 12, 27);
+    let left = 5.0 / 365.0;
+
+    // Already retired: 1,000 a month, a 50,000 bill and a 24,000 receipt this year.
+    let mut retired = flat_plan(65, 65, 70);
+    retired.personal.birth_year_month = Some("1961-06".into());
+    retired.expenses.items = vec![
+        spending(1_000.0, None, None),
+        spending(50_000.0 / 12.0, Some(65), Some(66)),
+    ];
+    retired.income_streams = vec![income("gift", 65, Some(66), 2_000.0)];
+    normalize_retirement_plan_ages(&mut retired, as_of);
+    let projection = project_retirement_with_mode(
+        &retired,
+        100_000.0,
+        RetirementTimingMode::Traditional,
+        as_of,
+    );
+    let row = year(&projection, 65);
+    assert_money(row.year_fraction, left, "share of the year");
+    assert_money(
+        row.planned_expenses.unwrap(),
+        50_000.0 + 12_000.0 * left,
+        "spending",
+    );
+    assert_money(row.annual_income, 24_000.0, "income");
+    // The receipt pays 24,000 of it and the portfolio the rest.
+    assert_money(
+        row.portfolio_end_value,
+        100_000.0 - (50_000.0 + 12_000.0 * left - 24_000.0),
+        "close",
+    );
+    // Next year is whole again.
+    assert_money(
+        year(&projection, 66).planned_expenses.unwrap(),
+        12_000.0,
+        "next year",
+    );
+
+    // Still saving: a confirmed 6,000 bill dated this year is paid whole too.
+    let mut saving = flat_plan(45, 50, 60);
+    saving.personal.birth_year_month = Some("1981-06".into());
+    saving.expenses.items.push(confirmed_bill(6_000.0, 45));
+    normalize_retirement_plan_ages(&mut saving, as_of);
+    let projection =
+        project_retirement_with_mode(&saving, 100_000.0, RetirementTimingMode::Traditional, as_of);
+    let row = year(&projection, 45);
+    assert_money(row.planned_expenses.unwrap(), 6_000.0, "saving-year bill");
+    assert_money(row.portfolio_end_value, 94_000.0, "saving-year close");
+}
+
+/// A crash scenario's return is an event, so a year with five days left takes it
+/// whole. An ordinary return is earned for the five days only.
+#[test]
+fn a_crash_is_taken_whole_in_what_is_left_of_the_year() {
+    let as_of = day(2026, 12, 27);
+    let left = 5.0 / 365.0;
+    let mut plan = flat_plan(65, 65, 70);
+    plan.personal.birth_year_month = Some("1961-06".into());
+    normalize_retirement_plan_ages(&mut plan, as_of);
+    let no_payouts = HashMap::new();
+    let close_after = |taken_whole: bool| {
+        let mut timeline = Timeline::from_today(&plan, 100_000.0);
+        timeline.retire();
+        timeline
+            .step(
+                YearDraw {
+                    annual_return: -0.30,
+                    cumulative_inflation: None,
+                    taken_whole,
+                },
+                Some(&no_payouts),
+            )
+            .close
+    };
+    let spent = 12_000.0 * left;
+    assert_money(close_after(true), 70_000.0 - spent, "crash");
+    assert_money(
+        close_after(false),
+        100_000.0 * 0.70_f64.powf(left) - spent,
+        "ordinary return",
+    );
 }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { RetirementIncomeStream, RetirementPlan } from "../types";
 import {
+  annualizeRowFlow,
   deriveRetirementReadiness,
+  incomeStreamMonthlyAmount,
   netAnnualReturn,
   payoutPhaseReturn,
   planAccumulationReturn,
@@ -9,18 +11,34 @@ import {
   coverageChartYear,
   coverageTimingLabel,
   isIncomeActiveAtAge,
-  incomeStreamMonthlyAmount,
   resolveCoverageAnnualNominalValues,
   resolveFundedProgress,
   resolvePortfolioDrawRate,
+  rowAsFullYear,
   streamIncomeAtPoint,
 } from "./dashboard-math";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "./constants";
-import { DEFAULT_RETIREMENT_PLAN } from "./plan-adapter";
+import {
+  DEFAULT_RETIREMENT_PLAN,
+  normalizePersonalProfile,
+  planCalendar,
+  yearsUntilRow,
+  type PlanCalendar,
+} from "./plan-adapter";
+
+/** Whole years from the plan's current age, as on 1 January. */
+const wholeYears = (plan: RetirementPlan): PlanCalendar => ({
+  firstAge: plan.personal.currentAge,
+  firstYearFraction: 1,
+});
+
+/** One coverage year on whole years from today. */
+const chartYear = (plan: RetirementPlan, point: Parameters<typeof coverageChartYear>[1]) =>
+  coverageChartYear(plan, point, wholeYears(plan));
 
 /** A year of the first stream's payout, as the editor previews it for a draft. */
 const yearlyPayout = (plan: RetirementPlan) =>
-  incomeStreamMonthlyAmount(plan, plan.incomeStreams[0]) * 12;
+  incomeStreamMonthlyAmount(plan, plan.incomeStreams[0], wholeYears(plan)) * 12;
 
 function planWithFund(stream: Partial<RetirementIncomeStream>): RetirementPlan {
   return {
@@ -332,7 +350,7 @@ describe("retirement dashboard math", () => {
     const saving = { phase: "accumulation", annualIncome: 0, netWithdrawalFromPortfolio: 0 };
 
     // A working year before the goal age with nothing confirmed: nothing to show.
-    expect(coverageChartYear(plan, { ...saving, age: 62 })).toEqual({
+    expect(chartYear(plan, { ...saving, age: 62 })).toEqual({
       plannedSpending: 0,
       retirementIncome: 0,
       portfolioWithdrawal: 0,
@@ -341,7 +359,7 @@ describe("retirement dashboard math", () => {
     });
     // One that settled a 10,000 bill: 3,000 from a receipt, 6,000 drawn, 1,000 unpaid.
     expect(
-      coverageChartYear(plan, {
+      chartYear(plan, {
         ...saving,
         age: 62,
         annualIncome: 3_000,
@@ -361,7 +379,7 @@ describe("retirement dashboard math", () => {
     // Waiting to be funded at 66: the year's budget with the bill in it, against the
     // receipt that arrived and what was drawn for the bill. The receipt counts once.
     expect(
-      coverageChartYear(plan, {
+      chartYear(plan, {
         ...saving,
         age: 66,
         annualIncome: 3_000,
@@ -396,7 +414,7 @@ describe("retirement dashboard math", () => {
       ],
     };
     expect(
-      coverageChartYear(withPay, {
+      chartYear(withPay, {
         ...saving,
         age: 66,
         plannedExpenses: 6_000,
@@ -414,7 +432,7 @@ describe("retirement dashboard math", () => {
     // The same year with no income, a cent short of the bill and then paying it: the
     // living costs are short as in any waiting year, plus the cent.
     for (const unpaid of [0.01, 0]) {
-      const year = coverageChartYear(
+      const year = chartYear(
         { ...plan, incomeStreams: [] },
         {
           ...saving,
@@ -431,7 +449,7 @@ describe("retirement dashboard math", () => {
     }
     // Retired: the engine's own year.
     expect(
-      coverageChartYear(plan, {
+      chartYear(plan, {
         age: 66,
         phase: "fire",
         annualIncome: 3_000,
@@ -606,5 +624,122 @@ describe("retirement dashboard math", () => {
       horizonAge: 90,
     });
     expect(readiness).toEqual({ tone: "good", problem: "status-only", body: null });
+  });
+});
+
+describe("calendar-year rows", () => {
+  /** Born November 1981, paid into until 60: 2026's row is at 45. */
+  function fundPlanOn(asOf: Date, startAge: number) {
+    const plan: RetirementPlan = {
+      ...DEFAULT_RETIREMENT_PLAN,
+      personal: normalizePersonalProfile(
+        {
+          birthYearMonth: "1981-11",
+          currentAge: 35,
+          targetRetirementAge: 60,
+          planningHorizonAge: 90,
+        },
+        asOf,
+      ),
+      incomeStreams: [
+        {
+          id: "dc",
+          label: "Fund",
+          streamType: "dc",
+          startAge,
+          adjustForInflation: false,
+          currentValue: 120_000,
+          monthlyContribution: 500,
+          accumulationReturn: 0.05,
+          payoutRate: 0.04,
+        },
+      ],
+    };
+    const calendar = planCalendar(plan.personal, asOf);
+    return {
+      calendar,
+      payout: incomeStreamMonthlyAmount(plan, plan.incomeStreams[0], calendar),
+    };
+  }
+  const close = (actual: number, expected: number) =>
+    expect(Math.abs(actual - expected)).toBeLessThan(1e-9 * expected);
+
+  // The engine's `the_planner_preview_shares_these_fund_payouts` checks the same numbers.
+  it.each([
+    [new Date(2026, 0, 1), 1624.636994394796, 20],
+    [new Date(2026, 6, 1), 1573.321085431537, 19 + 184 / 365],
+    [new Date(2026, 11, 27), 1523.779107811082, 19 + 5 / 365],
+  ])("previews a fund's payout as the engine does on %s", (asOf, expected, yearsTo65) => {
+    const { calendar, payout } = fundPlanOn(asOf, 65);
+    expect(calendar.firstAge).toBe(45);
+    close(payout, expected);
+    expect(yearsUntilRow(calendar, 65)).toBeCloseTo(yearsTo65, 12);
+  });
+
+  it("pays out of today's balance only for a fund that starts in this year's row or earlier", () => {
+    const midYear = new Date(2026, 6, 1);
+    close(fundPlanOn(midYear, 44).payout, 400);
+    close(fundPlanOn(midYear, 45).payout, 400);
+    close(fundPlanOn(midYear, 46).payout, 420.146848170726);
+  });
+
+  it("reads a part-year row's flows as a full year's rate", () => {
+    expect(annualizeRowFlow(1_000, { yearFraction: 0.25 })).toBe(4_000);
+    expect(annualizeRowFlow(1_000, { yearFraction: 1 })).toBe(1_000);
+    expect(annualizeRowFlow(1_000, {})).toBe(1_000);
+    expect(annualizeRowFlow(undefined, { yearFraction: 0.25 })).toBeUndefined();
+  });
+});
+
+describe("a part year shown as a full year's rates", () => {
+  const partYear = {
+    age: 65,
+    year: 2026,
+    yearFraction: 0.25,
+    phase: "fire",
+    portfolioStart: 500_000,
+    portfolioEnd: 491_000,
+    annualContribution: 0,
+    annualIncome: 3_000,
+    annualExpenses: 12_000,
+    netWithdrawalFromPortfolio: 9_000,
+    requiredCapital: null,
+    pensionAssets: 0,
+    plannedExpenses: 12_000,
+    incomeByStream: [{ streamId: "pension", amount: 3_000 }],
+  };
+  const plan: RetirementPlan = {
+    ...DEFAULT_RETIREMENT_PLAN,
+    expenses: { items: [{ id: "living", label: "Living", monthlyAmount: 4_000 }] },
+  };
+
+  it("scales what the row paid and received, and leaves its balances alone", () => {
+    const full = rowAsFullYear(plan, partYear);
+    expect(full.plannedExpenses).toBe(48_000);
+    expect(full.annualIncome).toBe(12_000);
+    expect(full.netWithdrawalFromPortfolio).toBe(36_000);
+    expect(full.incomeByStream).toEqual([{ streamId: "pension", amount: 12_000 }]);
+    expect([full.portfolioStart, full.portfolioEnd]).toEqual([500_000, 491_000]);
+  });
+
+  it("leaves a whole year as it is", () => {
+    const whole = { ...partYear, yearFraction: 1 };
+    expect(rowAsFullYear(plan, whole)).toBe(whole);
+  });
+
+  it("leaves a row with a one-time amount dated in it as settled", () => {
+    // A one-time bill is paid whole, so dividing the row by its share would multiply it.
+    const withBill: RetirementPlan = {
+      ...plan,
+      expenses: {
+        items: [
+          ...plan.expenses.items,
+          { id: "roof", label: "Roof", monthlyAmount: 2_000, startAge: 65, endAge: 66 },
+        ],
+      },
+    };
+    expect(rowAsFullYear(withBill, partYear)).toBe(partYear);
+    // The year after is whole, and scaled like any other would be.
+    expect(rowAsFullYear(withBill, { ...partYear, age: 66 }).plannedExpenses).toBe(48_000);
   });
 });

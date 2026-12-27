@@ -1,6 +1,6 @@
 import type { Goal } from "@/lib/types";
 import { describe, expect, it } from "vitest";
-import { ageAtDate, buildGoalMilestones } from "./goal-milestones";
+import { buildGoalMilestones, rowAgeAtDate } from "./goal-milestones";
 
 function goal(overrides: Partial<Goal>): Goal {
   return {
@@ -20,20 +20,22 @@ function goal(overrides: Partial<Goal>): Goal {
 
 const range = { birthYearMonth: "1992-03", startAge: 34, endAge: 90 };
 
-describe("ageAtDate", () => {
-  it("counts a birthday only once its month arrives", () => {
-    expect(ageAtDate("1992-03", "2029-02-28")).toBe(36);
-    expect(ageAtDate("1992-03", "2029-03-01")).toBe(37);
+describe("rowAgeAtDate", () => {
+  it("places a date in its calendar year's row, before or after the birthday", () => {
+    expect(rowAgeAtDate("1992-03", "2029-02-28")).toBe(37);
+    expect(rowAgeAtDate("1992-03", "2029-03-01")).toBe(37);
+    expect(rowAgeAtDate("1992-03", "2029-12-31")).toBe(37);
+    expect(rowAgeAtDate("1992-03", "2030-01-01")).toBe(38);
   });
 
   it("reads the calendar date without a timezone shift", () => {
-    expect(ageAtDate("1992-01", "2030-01-01")).toBe(38);
+    expect(rowAgeAtDate("1992-01", "2030-01-01")).toBe(38);
   });
 
   it("rejects malformed input", () => {
-    expect(ageAtDate("1992", "2029-01-23")).toBeUndefined();
-    expect(ageAtDate("1992-13", "2029-01-23")).toBeUndefined();
-    expect(ageAtDate("1992-03", "")).toBeUndefined();
+    expect(rowAgeAtDate("1992", "2029-01-23")).toBeUndefined();
+    expect(rowAgeAtDate("1992-13", "2029-01-23")).toBeUndefined();
+    expect(rowAgeAtDate("1992-03", "")).toBeUndefined();
   });
 });
 
@@ -54,8 +56,8 @@ describe("buildGoalMilestones", () => {
     );
 
     expect(milestones.map((m) => [m.id, m.age, m.statusHealth])).toEqual([
-      ["home", 36, "off_track"],
-      ["car", 37, "on_track"],
+      ["home", 37, "off_track"],
+      ["car", 38, "on_track"],
     ]);
   });
 

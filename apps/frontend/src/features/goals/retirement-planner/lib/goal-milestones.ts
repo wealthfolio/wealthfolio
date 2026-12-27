@@ -8,17 +8,20 @@ export interface GoalMilestone {
   targetAmount: number | null;
   targetDate: string;
   statusHealth: GoalHealth;
-  /** The planner's age when the target date arrives. */
+  /** The age of the plan row the target date falls in. */
   age: number;
 }
 
-/** Age on a calendar date, from the plan's birth year and month. */
-export function ageAtDate(birthYearMonth: string, date: string): number | undefined {
+/**
+ * The age of the plan row a calendar date falls in. Rows are calendar years at the
+ * age turned during them, as the engine's `PlanCalendar` counts them.
+ */
+export function rowAgeAtDate(birthYearMonth: string, date: string): number | undefined {
   const [birthYear, birthMonth] = birthYearMonth.split("-").map(Number);
   const [year, month] = date.slice(0, 10).split("-").map(Number);
   if (![birthYear, birthMonth, year, month].every(Number.isInteger)) return undefined;
   if (birthMonth < 1 || birthMonth > 12 || month < 1 || month > 12) return undefined;
-  const age = year - birthYear - (month < birthMonth ? 1 : 0);
+  const age = year - birthYear;
   return age >= 0 ? age : undefined;
 }
 
@@ -38,7 +41,7 @@ export function buildGoalMilestones(
     .filter((goal) => goal.statusLifecycle === "active" && goal.goalType !== "retirement")
     .flatMap((goal) => {
       if (!goal.targetDate) return [];
-      const age = ageAtDate(birthYearMonth, goal.targetDate);
+      const age = rowAgeAtDate(birthYearMonth, goal.targetDate);
       if (age === undefined || age < startAge || age > endAge) return [];
       return [
         {

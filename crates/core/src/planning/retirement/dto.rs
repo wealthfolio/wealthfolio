@@ -25,11 +25,19 @@ pub struct StreamPayment {
     pub amount: f64,
 }
 
+fn whole_year() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YearlySnapshot {
     pub age: u32,
     pub year: u32,
+    /// The share of the calendar year this row covers. Only the first row, the rest of
+    /// the current year, covers less than all of it; its flows are for that part.
+    #[serde(default = "whole_year")]
+    pub year_fraction: f64,
     pub phase: String,
     pub portfolio_value: f64,
     pub portfolio_end_value: f64,
@@ -411,6 +419,9 @@ pub struct RetirementOverview {
 pub struct RetirementTrajectoryPoint {
     pub age: u32,
     pub year: u32,
+    /// As `YearlySnapshot::year_fraction`.
+    #[serde(default = "whole_year")]
+    pub year_fraction: f64,
     pub phase: String,
     pub portfolio_start: f64,
     pub annual_contribution: f64,
@@ -485,11 +496,10 @@ pub struct TargetReconciliation {
 
 /// Plan-aware nominal monthly budget breakdown at the given retirement age.
 fn compute_budget_breakdown(plan: &RetirementPlan, retirement_age: u32) -> BudgetBreakdown {
-    let years_from_now = (retirement_age as i32 - plan.personal.current_age as i32).max(0) as u32;
     let (annual_budget, _) = annual_expenses_at_year(
         &plan.expenses,
         retirement_age,
-        years_from_now,
+        plan.calendar().years_until(retirement_age),
         plan.investment.inflation_rate,
     );
     let total_monthly_budget = annual_budget / 12.0;
@@ -543,7 +553,7 @@ fn compute_target_reconciliation(
     required_capital: Option<f64>,
     portfolio_at_target: f64,
 ) -> TargetReconciliation {
-    let years_to_target = (retirement_age as i32 - plan.personal.current_age as i32).max(0) as u32;
+    let years_to_target = plan.calendar().years_until(retirement_age);
     let inflation_factor =
         bounded_inflation_factor(plan.investment.inflation_rate, years_to_target);
     let today_value = |value: f64| value / inflation_factor;
@@ -642,6 +652,7 @@ fn build_trajectory(
         .map(|(idx, snap)| RetirementTrajectoryPoint {
             age: snap.age,
             year: snap.year,
+            year_fraction: snap.year_fraction,
             phase: snap.phase.clone(),
             portfolio_start: snap.portfolio_value,
             annual_contribution: snap.annual_contribution,
@@ -779,7 +790,7 @@ fn first_funded_age_while_saving(
     current_portfolio: f64,
     per_age_payouts: &[HashMap<String, f64>],
 ) -> Option<u32> {
-    let ages = (plan.personal.planning_horizon_age as i32 - plan.personal.current_age as i32).max(0)
+    let ages = (plan.personal.planning_horizon_age as i32 - plan.calendar().first_age as i32).max(0)
         as usize
         + 1;
     let mut saving = Timeline::from_today(plan, current_portfolio);
@@ -877,7 +888,7 @@ pub fn compute_retirement_overview_with_mode(
 
     // Schedule-based targets
     let net_target_today =
-        required_capital_for(plan, plan.personal.current_age, &mut required_capital_cache);
+        required_capital_for(plan, plan.calendar().first_age, &mut required_capital_cache);
     let required_capital = required_capital_for(
         plan,
         plan.personal.target_retirement_age,
@@ -888,7 +899,7 @@ pub fn compute_retirement_overview_with_mode(
     let per_age_payouts = payouts_by_age(plan);
     // What today would have to hold for the plan to get there with no more saving:
     // funds still receive their deposits and confirmed one-time amounts still land.
-    let coast = if plan.personal.target_retirement_age <= plan.personal.current_age {
+    let coast = if plan.personal.target_retirement_age <= plan.calendar().first_age {
         required_capital_value
     } else {
         let mut coasting = plan.clone();
@@ -953,7 +964,7 @@ pub fn compute_retirement_overview_with_mode(
     };
 
     // More saving only helps while there is a working year left to save in.
-    let has_working_years = plan.personal.target_retirement_age > plan.personal.current_age;
+    let has_working_years = plan.personal.target_retirement_age > plan.calendar().first_age;
     let bill_missed_before_goal =
         saving_shortfall_age.is_some_and(|age| age < plan.personal.target_retirement_age);
     let required_additional = if (shortfall > 0.0 || bill_missed_before_goal) && has_working_years {
@@ -1139,6 +1150,7 @@ mod tests {
                 planning_horizon_age: 90,
                 current_annual_salary: None,
                 salary_growth_rate: None,
+                calendar: None,
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
@@ -1300,6 +1312,7 @@ mod tests {
         let snap = YearlySnapshot {
             age: 65,
             year: 2046,
+            year_fraction: 1.0,
             phase: "fire".to_string(),
             portfolio_value: 1_000_000.0,
             portfolio_end_value: 990_000.0,

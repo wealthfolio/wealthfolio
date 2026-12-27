@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RetirementTrajectoryPoint } from "@/lib/types";
 import type { RetirementPlan } from "../types";
 import { coverageChartYear } from "./dashboard-math";
-import { DEFAULT_RETIREMENT_PLAN } from "./plan-adapter";
+import { DEFAULT_RETIREMENT_PLAN, planCalendar } from "./plan-adapter";
 import {
   comparedYearFigures,
   comparedYearState,
@@ -23,6 +23,7 @@ const year = (
 ): RetirementTrajectoryPoint => ({
   age,
   year: 2_000 + age,
+  yearFraction: 1,
   phase: "fire",
   portfolioStart: 0,
   annualContribution: 0,
@@ -108,7 +109,7 @@ describe("comparing a saved plan with a proposal", () => {
       personal: { ...DEFAULT_RETIREMENT_PLAN.personal, targetRetirementAge: 65 },
     };
     for (const row of rows) {
-      const chart = coverageChartYear(goalAt65, row);
+      const chart = coverageChartYear(goalAt65, row, planCalendar(goalAt65.personal));
       expect(comparedYearFigures(row)).toEqual({
         budget: chart.plannedSpending,
         incomeApplied: chart.retirementIncome,

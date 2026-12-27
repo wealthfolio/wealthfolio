@@ -54,6 +54,7 @@ const plan: RetirementPlan = {
 const year = (age: number, state: "working" | "covered" | "gap"): RetirementTrajectoryPoint => ({
   age,
   year: 2_000 + age,
+  yearFraction: 1,
   phase: state === "working" ? "accumulation" : "fire",
   portfolioStart: 0,
   annualContribution: 0,

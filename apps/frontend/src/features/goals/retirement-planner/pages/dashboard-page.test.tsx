@@ -3,7 +3,7 @@ import { createAmountFormatting, FormattingProvider } from "@wealthfolio/ui";
 import { TooltipProvider } from "@wealthfolio/ui/components/ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RetirementOverview } from "@/lib/types";
-import { DEFAULT_RETIREMENT_PLAN } from "../lib/plan-adapter";
+import { DEFAULT_RETIREMENT_PLAN, restOfYearFraction } from "../lib/plan-adapter";
 import DashboardPage from "./dashboard-page";
 
 vi.mock("../components/sidebar-configurator", () => ({
@@ -16,12 +16,16 @@ vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: privacy.hidden }),
 }));
 
+/** Rows are whole years from today on 1 January, which keeps the arithmetic simple. */
+const NEW_YEARS_DAY = new Date(2026, 0, 1);
+
 function renderOverview(
   lean: number | null,
   fat: number | null,
   overrides: Record<string, unknown> = {},
   plan = DEFAULT_RETIREMENT_PLAN,
   plannerMode: "fire" | "traditional" = "fire",
+  today = NEW_YEARS_DAY,
 ) {
   const overview = {
     analysisMode: "fire",
@@ -54,6 +58,7 @@ function renderOverview(
           plan={plan}
           plannerMode={plannerMode}
           isLoading={false}
+          today={today}
           portfolioData={{ totalValue: 100_000, holdings: [], isLoading: false, error: null }}
           retirementOverview={overview}
         />
@@ -130,6 +135,7 @@ function renderWithGoalMilestones() {
           plan={DEFAULT_RETIREMENT_PLAN}
           plannerMode="fire"
           isLoading={false}
+          today={NEW_YEARS_DAY}
           portfolioData={{ totalValue: 400_000, holdings: [], isLoading: false, error: null }}
           retirementOverview={overview}
           goalMilestones={[
@@ -771,6 +777,66 @@ it("includes one-time income in the funding legend for a short year", () => {
   );
   expect(screen.queryByText("Unfunded 50%")).toBeVisible();
   expect(screen.queryByText("Income 50%")).toBeVisible();
+});
+
+it("shows a retirement that starts this year at a full year's rates", () => {
+  // Retiring now, on 1 July: the first row is only the rest of the year.
+  const midYear = new Date(2026, 6, 1);
+  const f = restOfYearFraction(midYear);
+  const age = DEFAULT_RETIREMENT_PLAN.personal.currentAge;
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: age,
+      trajectory: [
+        {
+          age,
+          year: 2026,
+          yearFraction: f,
+          phase: "fire",
+          portfolioStart: 1_000_000,
+          portfolioEnd: 990_000,
+          annualContribution: 0,
+          annualIncome: 12_000 * f,
+          annualExpenses: 48_000 * f,
+          plannedExpenses: 48_000 * f,
+          netWithdrawalFromPortfolio: 36_000 * f,
+          grossWithdrawal: 36_000 * f,
+          annualTaxes: 0,
+          annualShortfall: 0,
+        },
+      ],
+      budgetBreakdown: {
+        totalMonthlyBudget: 4_000,
+        monthlyPortfolioWithdrawal: 3_000,
+        incomeStreams: [
+          { streamId: "a", label: "Pension", monthlyAmount: 1_000, percentageOfBudget: 0.25 },
+        ],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      personal: { ...DEFAULT_RETIREMENT_PLAN.personal, targetRetirementAge: age },
+      expenses: { items: [{ id: "living", label: "Living", monthlyAmount: 4_000 }] },
+      incomeStreams: [
+        {
+          id: "a",
+          label: "Pension",
+          streamType: "db",
+          startAge: age,
+          adjustForInflation: true,
+          monthlyAmount: 1_000,
+        },
+      ],
+    },
+    "fire",
+    midYear,
+  );
+  const atAge = screen.getByText(new RegExp(`^At age ${age} —`)).textContent;
+  expect(atAge).toContain("$4K/mo");
+  expect(screen.getByText(/Income 25%/)).toBeInTheDocument();
+  expect(screen.queryByText(/Unfunded/)).not.toBeInTheDocument();
 });
 
 it("treats zero counted shares as a valid projection", () => {
