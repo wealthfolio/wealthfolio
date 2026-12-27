@@ -63,6 +63,35 @@ describe("AssetLotsTable", () => {
     vi.useRealTimers();
   });
 
+  it("shows a bond's average and unit cost on the quote's scale", () => {
+    render(
+      <AssetLotsTable
+        lots={[
+          {
+            ...usdLot,
+            quantity: 10_000,
+            originalQuantity: 10_000,
+            remainingQuantity: 10_000,
+            contractMultiplier: 0.01,
+            unitCost: 0.99,
+            valuationUnitCost: 0.99,
+            costBasis: 9_900,
+            costBasisBase: 9_900,
+            valuationCostBasis: 9_900,
+          },
+        ]}
+        currency="USD"
+        marketPrice={98.5}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /expand all/i }));
+
+    expect(screen.getByText(/^avg/)).toHaveTextContent("$99.00");
+    // Desktop and mobile lot row.
+    expect(screen.getAllByText("$99.00")).toHaveLength(2);
+    expect(screen.queryByText(/0\.99/)).not.toBeInTheDocument();
+  });
+
   it.each([
     { marketPrice: 10.1, costBasis: 30.3 },
     { marketPrice: 0.1, costBasis: 0.3 },
