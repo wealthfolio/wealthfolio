@@ -58,6 +58,99 @@ pub struct PersonalProfile {
     pub planning_horizon_age: u32,
     pub current_annual_salary: Option<f64>,
     pub salary_growth_rate: Option<f64>,
+    /// Where the plan's yearly rows fall in the calendar, set by
+    /// `normalize_retirement_plan_ages`. Derived from the date, never stored.
+    #[serde(skip)]
+    pub calendar: Option<PlanCalendar>,
+}
+
+/// How the plan's yearly rows line up with the calendar.
+///
+/// Every row is a calendar year. The first is what is left of the current year, from
+/// today to 31 December, and each row's age is the age turned during that year. Money
+/// grows, is paid in and is spent only for the part of a year a row covers, and a
+/// rate that grows over time grows from today to the start of the row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlanCalendar {
+    /// The age turned this calendar year: the first row's age.
+    pub first_age: u32,
+    /// The share of a year the first row covers, above 0 and at most 1.
+    pub first_year_fraction: f64,
+}
+
+impl PlanCalendar {
+    /// Whole years from today, for a plan that was given no date.
+    pub fn whole_years(first_age: u32) -> Self {
+        Self {
+            first_age,
+            first_year_fraction: 1.0,
+        }
+    }
+
+    /// The rest of `as_of`'s calendar year, counting `as_of` itself.
+    pub fn from_calendar(first_age: u32, as_of: NaiveDate) -> Self {
+        Self {
+            first_age,
+            first_year_fraction: rest_of_year_fraction(as_of),
+        }
+    }
+
+    /// The share of a year the row at `age` covers.
+    pub fn year_fraction(&self, age: u32) -> f64 {
+        if age <= self.first_age {
+            self.first_year_fraction
+        } else {
+            1.0
+        }
+    }
+
+    /// Years from today to the start of the row at `age`.
+    pub fn years_until(&self, age: u32) -> f64 {
+        if age <= self.first_age {
+            0.0
+        } else {
+            self.first_year_fraction + (age - self.first_age - 1) as f64
+        }
+    }
+
+    /// Years from the start of the row at `from` to the start of the row at `to`.
+    pub fn years_between(&self, from: u32, to: u32) -> f64 {
+        (self.years_until(to) - self.years_until(from)).max(0.0)
+    }
+}
+
+/// The share of `as_of`'s calendar year still ahead, counting `as_of` itself: 1 on
+/// 1 January, 1/365 on 31 December.
+pub fn rest_of_year_fraction(as_of: NaiveDate) -> f64 {
+    let (Some(start), Some(next)) = (
+        NaiveDate::from_ymd_opt(as_of.year(), 1, 1),
+        NaiveDate::from_ymd_opt(as_of.year() + 1, 1, 1),
+    ) else {
+        return 1.0;
+    };
+    let days_in_year = (next - start).num_days() as f64;
+    let days_left = (next - as_of).num_days() as f64;
+    (days_left / days_in_year).clamp(f64::MIN_POSITIVE, 1.0)
+}
+
+impl RetirementPlan {
+    /// The plan's calendar rows: as normalised, or whole years from the current age.
+    pub fn calendar(&self) -> PlanCalendar {
+        self.personal
+            .calendar
+            .unwrap_or_else(|| PlanCalendar::whole_years(self.personal.current_age))
+    }
+}
+
+/// The age turned during `as_of`'s calendar year.
+pub fn age_turned_in_year(birth_year_month: &str, as_of: NaiveDate) -> Option<u32> {
+    let (year, month) = birth_year_month.split_once('-')?;
+    let birth_year = year.parse::<i32>().ok()?;
+    let birth_month = month.parse::<u32>().ok()?;
+    if !(1..=12).contains(&birth_month) || birth_year > as_of.year() {
+        return None;
+    }
+    u32::try_from(as_of.year() - birth_year).ok()
 }
 
 pub fn age_from_birth_year_month(birth_year_month: &str, as_of: NaiveDate) -> Option<u32> {
@@ -76,29 +169,96 @@ pub fn age_from_birth_year_month(birth_year_month: &str, as_of: NaiveDate) -> Op
 }
 
 pub fn normalize_retirement_plan_ages(plan: &mut RetirementPlan, as_of: chrono::NaiveDate) {
-    if let Some(age) = plan
-        .personal
-        .birth_year_month
-        .as_deref()
-        .and_then(|birth_year_month| age_from_birth_year_month(birth_year_month, as_of))
-    {
-        plan.personal.current_age = age;
-        // Once a birthday passes the target age, the plan starts retirement from today.
-        if plan.personal.target_retirement_age < age {
-            plan.personal.target_retirement_age = age;
+    let birth_year_month = plan.personal.birth_year_month.clone();
+    let mut first_age = plan.personal.current_age;
+    if let Some(birth_year_month) = birth_year_month.as_deref() {
+        if let Some(age) = age_from_birth_year_month(birth_year_month, as_of) {
+            plan.personal.current_age = age;
+            // The first row is this calendar year, at the age turned in it.
+            first_age = age_turned_in_year(birth_year_month, as_of)
+                .unwrap_or(age)
+                .max(age);
+            // A target age that falls this year or earlier means retiring now, not
+            // another working year.
+            if plan.personal.target_retirement_age < first_age {
+                plan.personal.target_retirement_age = first_age;
+            }
+            plan.personal.planning_horizon_age =
+                plan.personal.planning_horizon_age.max(first_age + 1);
         }
-        plan.personal.planning_horizon_age = plan.personal.planning_horizon_age.max(age + 1);
     }
+    // A plan with no birth month counts its current age as this year's.
+    plan.personal.calendar = Some(PlanCalendar::from_calendar(first_age, as_of));
 }
 
 #[cfg(test)]
 mod tests {
     const AS_OF: chrono::NaiveDate = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
     use super::{
-        age_from_birth_year_month, normalize_retirement_plan_ages, PayoutMode,
-        RetirementIncomeStream, RetirementPlan, StreamKind,
+        age_from_birth_year_month, age_turned_in_year, normalize_retirement_plan_ages,
+        rest_of_year_fraction, PayoutMode, PlanCalendar, RetirementIncomeStream, RetirementPlan,
+        StreamKind,
     };
     use chrono::{Datelike, NaiveDate};
+
+    #[test]
+    fn the_first_row_is_the_rest_of_the_calendar_year() {
+        let day = |m, d| NaiveDate::from_ymd_opt(2026, m, d).unwrap();
+        assert_eq!(rest_of_year_fraction(day(1, 1)), 1.0);
+        assert!((rest_of_year_fraction(day(12, 31)) - 1.0 / 365.0).abs() < 1e-15);
+        assert!((rest_of_year_fraction(day(12, 27)) - 5.0 / 365.0).abs() < 1e-15);
+        let leap_day = NaiveDate::from_ymd_opt(2028, 7, 1).unwrap();
+        assert!((rest_of_year_fraction(leap_day) - 184.0 / 366.0).abs() < 1e-15);
+
+        let calendar = PlanCalendar::from_calendar(45, day(7, 1));
+        let f = rest_of_year_fraction(day(7, 1));
+        assert_eq!(calendar.year_fraction(45), f);
+        assert_eq!(calendar.year_fraction(46), 1.0);
+        assert_eq!(calendar.years_until(45), 0.0);
+        assert!((calendar.years_until(47) - (f + 1.0)).abs() < 1e-15);
+        assert!((calendar.years_between(46, 48) - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_row_is_at_the_age_turned_that_year() {
+        let as_of = NaiveDate::from_ymd_opt(2026, 6, 15).unwrap();
+        let mut plan: RetirementPlan = serde_json::from_str(
+            r#"{
+                "personal": {
+                    "birthYearMonth": "1981-11",
+                    "currentAge": 1,
+                    "targetRetirementAge": 40,
+                    "planningHorizonAge": 90
+                },
+                "expenses": { "items": [] },
+                "incomeStreams": [],
+                "investment": {
+                    "inflationRate": 0.02,
+                    "monthlyContribution": 0.0,
+                    "contributionGrowthRate": 0.0,
+                    "glidePath": null
+                },
+                "tax": null,
+                "currency": "CAD"
+            }"#,
+        )
+        .expect("plan should parse");
+
+        normalize_retirement_plan_ages(&mut plan, as_of);
+
+        // 44 today, 45 in November: the 2026 row is at 45, and a target already
+        // reached means retiring this year.
+        assert_eq!(plan.personal.current_age, 44);
+        assert_eq!(plan.calendar().first_age, 45);
+        assert_eq!(plan.personal.target_retirement_age, 45);
+        assert_eq!(age_turned_in_year("1981-11", as_of), Some(45));
+        // `plan-adapter.test.ts` rejects the same malformed values.
+        assert_eq!(age_turned_in_year("1981-11-01", as_of), None);
+        assert_eq!(age_turned_in_year("1981", as_of), None);
+        assert_eq!(age_turned_in_year("1981-13", as_of), None);
+        // Derived from the date, so it never reaches the saved plan.
+        assert!(!serde_json::to_string(&plan).unwrap().contains("timeline"));
+    }
 
     #[test]
     fn derives_age_from_birth_year_month() {

@@ -476,6 +476,7 @@
     "series_required": "المطلوب",
     "start_portfolio": "المحفظة الابتدائية:",
     "tooltip_header": "العمر {{age}} · {{phase}} · {{valueLabel}}",
+    "part_year": "من اليوم حتى 31 ديسمبر",
     "what_youll_need": "ما ستحتاج إليه:"
   },
   "progress": "التقدم",
@@ -1009,12 +1010,14 @@
     "col_portfolio_withdrawal_yr": "السحب من المحفظة/سنة",
     "col_retirement_income_yr": "دخل التقاعد/سنة",
     "col_year": "السنة",
+    "from_today": "من اليوم",
     "fund": "الصندوق",
     "metric_contrib": "المساهمة",
     "metric_draw": "السحب",
     "metric_income": "الدخل",
     "metric_spend": "الإنفاق",
     "pension_note": "تُعرض أرصدة صندوق التقاعد حتى بدء الصرف. بعد ذلك، يظهر التدفق كدخل تقاعدي.",
+    "part_year_note": "يمتد عام {{year}} من اليوم حتى 31 ديسمبر، لذا لا تغطي مبالغه إلا هذا الجزء من السنة.",
     "phase_acc": "تراكم",
     "table": "جدول",
     "title": "لمحة سنة بسنة"

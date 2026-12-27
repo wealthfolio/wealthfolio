@@ -28,6 +28,7 @@ import type {
 } from "@/lib/types";
 import { usePrivateAmountFormatting } from "../hooks/use-private-amount-formatting";
 import { boundedInflationFactor, type PlannerMode } from "../lib/dashboard-math";
+import { planCalendar, yearsUntilRow } from "../lib/plan-adapter";
 import {
   comparedYearFigures,
   comparedYearState,
@@ -186,7 +187,11 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
       : startAge;
 
   const toTodayValue = (value: number, age: number) =>
-    value / boundedInflationFactor(plan.investment.inflationRate, age - plan.personal.currentAge);
+    value /
+    boundedInflationFactor(
+      plan.investment.inflationRate,
+      yearsUntilRow(planCalendar(plan.personal), age),
+    );
   const money = (value: number) => formatting.formatAmount(value, currency);
   const ageLabel = (age: number | null | undefined, none: string) =>
     age == null ? none : t("goals:dashboard.age_label", { age });
@@ -386,7 +391,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
             }
             onReset={() => setLever({ retirementAge: saved.retirementAge })}
             canReset={current.retirementAge !== saved.retirementAge}
-            min={plan.personal.currentAge}
+            min={planCalendar(plan.personal).firstAge}
             max={plan.personal.planningHorizonAge - 1}
             step={1}
             format={(value) => String(Math.round(value))}

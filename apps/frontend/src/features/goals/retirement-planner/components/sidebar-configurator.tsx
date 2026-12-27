@@ -56,6 +56,7 @@ import {
   ageFromBirthYearMonth,
   inferBirthYearMonthFromAge,
   normalizeDashboardRetirementPlan,
+  planCalendar,
 } from "../lib/plan-adapter";
 import type {
   ExpenseItem,
@@ -452,6 +453,7 @@ export function SidebarConfigurator({
   const { t } = useTranslation();
   const [draft, setDraft] = useState<RetirementPlan>(() => structuredClone(plan));
   const [draftMode, setDraftMode] = useState<PlannerMode>(plannerMode);
+  const calendar = planCalendar(draft.personal, today);
   const [dirty, setDirty] = useState(false);
   const [pendingAgeEdit, setPendingAgeEdit] = useState<PlanEdit | null>(null);
   const [saving, setSaving] = useState(false);
@@ -525,7 +527,7 @@ export function SidebarConfigurator({
           {t("goals:sidebar.count_while_saving")}
         </div>
         <div className="text-muted-foreground text-2xs mt-0.5 leading-tight">
-          {age < draft.personal.currentAge
+          {age < calendar.firstAge
             ? t("goals:sidebar.count_while_saving_past", { age })
             : !on
               ? t("goals:sidebar.count_while_saving_off", { age })
@@ -737,8 +739,13 @@ export function SidebarConfigurator({
   const updateBirthYearMonth = (nextBirthYearMonth: string) => {
     if (!nextBirthYearMonth) return;
     const nextAge = ageFromBirthYearMonth(nextBirthYearMonth, today) ?? draft.personal.currentAge;
+    const { firstAge } = planCalendar(
+      { birthYearMonth: nextBirthYearMonth, currentAge: nextAge },
+      today,
+    );
     update((d) => {
-      const targetRetirementAge = Math.max(nextAge, d.personal.targetRetirementAge);
+      // A target age that falls this year or earlier means retiring now.
+      const targetRetirementAge = Math.max(firstAge, d.personal.targetRetirementAge);
       const planningHorizonAge = Math.max(targetRetirementAge + 1, d.personal.planningHorizonAge);
       return {
         ...d,
@@ -892,7 +899,7 @@ export function SidebarConfigurator({
                   },
                 }));
               }}
-              min={draft.personal.currentAge}
+              min={calendar.firstAge}
               max={110}
               step={1}
               format={(v) => String(Math.round(v))}
@@ -911,7 +918,7 @@ export function SidebarConfigurator({
                   Math.max(Math.round(v), draft.personal.targetRetirementAge + 1),
                 )
               }
-              min={draft.personal.currentAge + 1}
+              min={calendar.firstAge + 1}
               max={110}
               step={1}
               format={(v) => String(Math.round(v))}
@@ -1074,10 +1081,7 @@ export function SidebarConfigurator({
                         })
                       : undefined,
                     endsBeforeRetirement(it, retirementStartsAt)
-                      ? overBeforeRetirementLabel(
-                          countsWhileSaving(it, draft.personal.currentAge),
-                          t,
-                        )
+                      ? overBeforeRetirementLabel(countsWhileSaving(it, calendar.firstAge), t)
                       : undefined,
                   ]
                     .filter(Boolean)
@@ -1104,7 +1108,7 @@ export function SidebarConfigurator({
               const expanded = expandedExpenseId === item.id;
               const once = isOneTime(item);
               const factor = once ? 12 : periodFactor;
-              const toAgeMin = (item.startAge ?? draft.personal.currentAge) + 2;
+              const toAgeMin = (item.startAge ?? calendar.firstAge) + 2;
               const meta = [
                 expenseAgeRangeLabel(item, draft.personal.planningHorizonAge),
                 item.inflationRate !== undefined
@@ -1179,7 +1183,7 @@ export function SidebarConfigurator({
                         // An age already past is moved to this year.
                         const at = Math.max(
                           current?.startAge ?? draft.personal.targetRetirementAge,
-                          draft.personal.currentAge,
+                          calendar.firstAge,
                         );
                         updateExpenseItem(item.id, {
                           // A new one-time amount is counted at its age, retired or not.
@@ -1219,7 +1223,7 @@ export function SidebarConfigurator({
                             })}
                             placeholder={`${draft.personal.targetRetirementAge}`}
                             // Any age ahead: the switch below says whether it is counted.
-                            min={draft.personal.currentAge}
+                            min={calendar.firstAge}
                             max={draft.personal.planningHorizonAge}
                           />
                           {countWhileSavingSwitch(
@@ -1239,13 +1243,13 @@ export function SidebarConfigurator({
                             value={item.startAge}
                             {...ageEdit((v) => patchExpenseItem(item.id, { startAge: v }))}
                             placeholder={t("goals:sidebar.spending.from_age_placeholder")}
-                            min={draft.personal.currentAge}
+                            min={calendar.firstAge}
                             // Spending that repeats covers two years or more. One year is
                             // a one-time amount, which has its own switch and age rule.
                             max={
                               item.endAge === undefined
                                 ? draft.personal.planningHorizonAge
-                                : Math.max(draft.personal.currentAge, item.endAge - 2)
+                                : Math.max(calendar.firstAge, item.endAge - 2)
                             }
                           />
                           <AgeBoundInput
@@ -1367,7 +1371,7 @@ export function SidebarConfigurator({
                           ? overBeforeRetirementLabel(
                               countsWhileSaving(
                                 { ...s, endAge: incomeEndAge(s) },
-                                draft.personal.currentAge,
+                                calendar.firstAge,
                               ),
                               t,
                             )
@@ -1375,7 +1379,9 @@ export function SidebarConfigurator({
                       ]
                         .filter(Boolean)
                         .join(" · ")}
-                      amount={incomeStreamMonthlyAmount(draft, s) * (once ? 12 : periodFactor)}
+                      amount={
+                        incomeStreamMonthlyAmount(draft, s, calendar) * (once ? 12 : periodFactor)
+                      }
                       currency={currency}
                       suffix={once ? "" : periodSuffix}
                     />
@@ -1385,7 +1391,7 @@ export function SidebarConfigurator({
                   <SidebarTotalRow
                     amount={
                       totalledIncomeStreams.reduce(
-                        (sum, s) => sum + incomeStreamMonthlyAmount(draft, s),
+                        (sum, s) => sum + incomeStreamMonthlyAmount(draft, s, calendar),
                         0,
                       ) * periodFactor
                     }
@@ -1411,13 +1417,13 @@ export function SidebarConfigurator({
             {draft.incomeStreams.length > 0 && amountPeriodToggle}
             {draft.incomeStreams.map((s, index) => {
               const expanded = expandedIncomeId === s.id;
-              const amount = incomeStreamMonthlyAmount(draft, s);
+              const amount = incomeStreamMonthlyAmount(draft, s, calendar);
               const untilAge = incomeEndAge(draftWithPendingAge.incomeStreams[index]);
               const once = isOneTime({ startAge: s.startAge, endAge: untilAge });
               const factor = once ? 12 : periodFactor;
               // Once a fund pays out, nothing more goes into it, and an entered payout
               // replaces the estimate. Only a drawdown fund still needs its balance then.
-              const alreadyPaying = s.startAge <= draft.personal.currentAge;
+              const alreadyPaying = s.startAge <= calendar.firstAge;
               const payoutEntered = alreadyPaying && s.monthlyAmount != null;
               const usesBalance = !payoutEntered || s.payoutMode === "drawdown";
               const growthMeta =
@@ -1535,7 +1541,7 @@ export function SidebarConfigurator({
                       {s.streamType !== "dc" &&
                         frequencyToggle(once, (next) => {
                           // An age already past is moved to this year.
-                          const at = Math.max(s.startAge, draft.personal.currentAge);
+                          const at = Math.max(s.startAge, calendar.firstAge);
                           updateStream(s.id, {
                             // A new one-time amount is counted at its age, retired or not.
                             ...(next
@@ -1730,7 +1736,7 @@ export function SidebarConfigurator({
                               once ? { startAge, endAge: startAge + 1 } : { startAge },
                             );
                           }}
-                          min={draft.personal.currentAge}
+                          min={calendar.firstAge}
                           // Income that repeats keeps two paid years, so moving its start
                           // never turns it into a one-time amount or drops its end.
                           max={
@@ -2190,7 +2196,7 @@ export function SidebarConfigurator({
               }
               value={draft.tax?.earlyWithdrawalPenaltyAge ?? 59}
               onChange={(v) => setTax("earlyWithdrawalPenaltyAge", Math.round(v))}
-              min={draft.personal.currentAge}
+              min={calendar.firstAge}
               max={draft.personal.planningHorizonAge}
               step={1}
               format={(v) => String(Math.round(v))}

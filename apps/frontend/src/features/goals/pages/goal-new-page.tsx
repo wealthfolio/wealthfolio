@@ -35,6 +35,7 @@ import {
   createDefaultRetirementPlan,
   inferBirthYearMonthFromAge,
   normalizeRetirementPlan,
+  planCalendar,
 } from "@/features/goals/retirement-planner/lib/plan-adapter";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -157,6 +158,11 @@ export default function GoalNewPage() {
   const retirementCurrentAge = retirementBirthAge ?? DEFAULT_RETIREMENT_CURRENT_AGE;
   const retirementBirthYearMonthForCreate =
     retirementBirthAge == null ? defaultRetirementBirthYearMonth : retirementBirthYearMonth;
+  // A target age that falls this year or earlier means retiring now.
+  const retirementMinTargetAge = planCalendar(
+    { birthYearMonth: retirementBirthYearMonthForCreate, currentAge: retirementCurrentAge },
+    today,
+  ).firstAge;
   const retirementTargetAgeLabel =
     plannerMode === "fire"
       ? t("goals:new.independence_age_label")
@@ -170,7 +176,7 @@ export default function GoalNewPage() {
     const defaultAge =
       mode === "fire" ? DEFAULT_FIRE_INDEPENDENCE_AGE : DEFAULT_TRADITIONAL_RETIREMENT_AGE;
     setPlannerMode(mode);
-    setRetirementTargetAge(Math.max(retirementCurrentAge, defaultAge));
+    setRetirementTargetAge(Math.max(retirementMinTargetAge, defaultAge));
   };
 
   const handleSelectType = (type: GoalType) => {
@@ -215,7 +221,7 @@ export default function GoalNewPage() {
                   ...DEFAULT_RETIREMENT_PLAN.personal,
                   birthYearMonth: retirementBirthYearMonthForCreate,
                   currentAge: retirementCurrentAge,
-                  targetRetirementAge: Math.max(retirementCurrentAge, retirementTargetAge),
+                  targetRetirementAge: Math.max(retirementMinTargetAge, retirementTargetAge),
                   planningHorizonAge: Math.max(
                     DEFAULT_RETIREMENT_PLAN.personal.planningHorizonAge,
                     retirementTargetAge + 1,
@@ -411,10 +417,10 @@ export default function GoalNewPage() {
                           label={retirementTargetAgeLabel}
                           description={retirementTargetAgeDescription}
                           value={retirementTargetAge}
-                          min={retirementCurrentAge}
+                          min={retirementMinTargetAge}
                           max={100}
                           onChange={(next) =>
-                            setRetirementTargetAge(Math.max(retirementCurrentAge, next))
+                            setRetirementTargetAge(Math.max(retirementMinTargetAge, next))
                           }
                         />
                       </div>

@@ -28,6 +28,8 @@ export type RetirementStartReason = "funded" | "target_age_forced";
 export interface YearlySnapshot {
   age: number;
   year: number;
+  /** The share of the calendar year the row covers; under 1 only for the current year. */
+  yearFraction: number;
   phase: "accumulation" | "fire";
   portfolioValue: number;
   portfolioEndValue: number;

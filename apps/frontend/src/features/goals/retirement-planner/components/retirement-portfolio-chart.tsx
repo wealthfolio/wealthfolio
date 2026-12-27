@@ -32,6 +32,8 @@ export interface ChartPoint {
   annualIncome: number;
   annualExpenses: number;
   netChange: number;
+  /** Under 1 for this year's row, which runs from today to 31 December. */
+  yearFraction?: number;
 }
 
 export const PROJECTED_CHART_COLORS = {
@@ -275,6 +277,11 @@ function RetirementChartTooltip({
           valueLabel,
         })}
       </p>
+      {(point.yearFraction ?? 1) < 1 && (
+        <p className="text-muted-foreground -mt-1 text-xs">
+          {t("goals:portfolio_chart.part_year")}
+        </p>
+      )}
       <div className="flex items-center justify-between space-x-4">
         <div className="flex items-center space-x-1.5">
           <span

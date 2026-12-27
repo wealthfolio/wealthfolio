@@ -3172,6 +3172,8 @@ export interface IncomeStreamExhaustion {
 export interface RetirementTrajectoryPoint {
   age: number;
   year: number;
+  /** The share of the calendar year the row covers; under 1 only for the current year. */
+  yearFraction: number;
   phase: string;
   portfolioStart: number;
   annualContribution: number;

@@ -3,9 +3,16 @@ import { isIncomeActiveAtAge } from "./dashboard-math";
 import { isExpenseActiveAtAge } from "./expense-items";
 import {
   DEFAULT_RETIREMENT_PLAN,
+  ageTurnedInYear,
   createDefaultRetirementPlan,
   normalizeDashboardRetirementPlan,
+  normalizePersonalProfile,
   parseSettingsJson,
+  planCalendar,
+  restOfYearFraction,
+  rowYearFraction,
+  yearsBetweenRows,
+  yearsUntilRow,
 } from "./plan-adapter";
 
 describe("retirement plan adapter", () => {
@@ -190,5 +197,44 @@ describe("retirement calendar date", () => {
     expect(createDefaultRetirementPlan("USD", new Date(2025, 11, 31)).personal.birthYearMonth).toBe(
       "1995-12",
     );
+  });
+});
+
+describe("plan calendar", () => {
+  // The engine's `the_first_row_is_the_rest_of_the_calendar_year` checks the same values.
+  it("covers the rest of the calendar year in the first row", () => {
+    expect(restOfYearFraction(new Date(2026, 0, 1))).toBe(1);
+    expect(restOfYearFraction(new Date(2026, 11, 31))).toBeCloseTo(1 / 365, 15);
+    expect(restOfYearFraction(new Date(2026, 11, 27))).toBeCloseTo(5 / 365, 15);
+    expect(restOfYearFraction(new Date(2028, 6, 1))).toBeCloseTo(184 / 366, 15);
+
+    const calendar = { firstAge: 45, firstYearFraction: restOfYearFraction(new Date(2026, 6, 1)) };
+    expect(rowYearFraction(calendar, 45)).toBe(calendar.firstYearFraction);
+    expect(rowYearFraction(calendar, 46)).toBe(1);
+    expect(yearsUntilRow(calendar, 45)).toBe(0);
+    expect(yearsUntilRow(calendar, 47)).toBeCloseTo(calendar.firstYearFraction + 1, 15);
+    expect(yearsBetweenRows(calendar, 46, 48)).toBeCloseTo(2, 12);
+  });
+
+  // The engine's `a_row_is_at_the_age_turned_that_year` checks the same ages.
+  it("puts each row at the age turned that year, and a target already reached this year", () => {
+    const asOf = new Date(2026, 5, 15);
+    const personal = normalizePersonalProfile(
+      { birthYearMonth: "1981-11", currentAge: 1, targetRetirementAge: 40, planningHorizonAge: 90 },
+      asOf,
+    );
+    expect(personal.currentAge).toBe(44);
+    expect(planCalendar(personal, asOf).firstAge).toBe(45);
+    expect(personal.targetRetirementAge).toBe(45);
+  });
+
+  it("ignores a birth month with more than a year and a month, as the engine does", () => {
+    const asOf = new Date(2026, 5, 15);
+    expect(ageTurnedInYear("1981-11", asOf)).toBe(45);
+    expect(ageTurnedInYear("1981-11-01", asOf)).toBeUndefined();
+    expect(ageTurnedInYear("1981", asOf)).toBeUndefined();
+    expect(ageTurnedInYear("1981-13", asOf)).toBeUndefined();
+    // The engine then counts the current age as this year's.
+    expect(planCalendar({ birthYearMonth: "1981-11-01", currentAge: 44 }, asOf).firstAge).toBe(44);
   });
 });

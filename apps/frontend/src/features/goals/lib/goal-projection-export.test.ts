@@ -45,6 +45,7 @@ const point = (
 ): RetirementTrajectoryPoint => ({
   age,
   year: 2026 + age - 40,
+  yearFraction: 1,
   phase: "accumulation",
   portfolioStart: 100000,
   annualContribution: 12000,

@@ -6,6 +6,7 @@ import type {
 import type { RetirementPlan } from "../types";
 import { incomeEndAge } from "./dashboard-math";
 import { countsWhileSaving, expenseItems, isOneTime } from "./expense-items";
+import { planCalendar } from "./plan-adapter";
 
 export type ComparedYearState = "working" | "covered" | "gap";
 
@@ -199,9 +200,12 @@ export function uncountedOneTimeLabels(
   plan: RetirementPlan,
   retirementStartAge: number | null,
   /** Only those dated from this age on. */
-  fromAge = plan.personal.currentAge,
+  fromAge?: number,
 ) {
-  const { currentAge } = plan.personal;
+  // The plan's first year is the age turned this calendar year: nothing dated before
+  // it is ever settled.
+  const currentAge = planCalendar(plan.personal).firstAge;
+  fromAge ??= currentAge;
   const items = [
     ...expenseItems(plan.expenses),
     ...plan.incomeStreams.map((stream) => ({ ...stream, endAge: incomeEndAge(stream) })),
