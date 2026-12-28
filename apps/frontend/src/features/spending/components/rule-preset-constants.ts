@@ -10,4 +10,5 @@ export const PRESET_FLAGS: Record<string, string> = {
   nz: "🇳🇿",
   se: "🇸🇪",
   it: "🇮🇹",
+  gcc: "🌍",
 };

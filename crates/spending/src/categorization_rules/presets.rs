@@ -100,6 +100,7 @@ const PRESET_JSONS: &[(&str, &str)] = &[
     ("nz", include_str!("../../seeds/presets/nz.json")),
     ("se", include_str!("../../seeds/presets/se.json")),
     ("it", include_str!("../../seeds/presets/it.json")),
+    ("gcc", include_str!("../../seeds/presets/gcc.json")),
 ];
 
 /// Parse all bundled presets. Bad JSON (or schema-mismatched files) is logged
@@ -492,9 +493,119 @@ mod tests {
     }
 
     #[test]
+    fn gcc_preset_categorizes_transactions() {
+        for (notes, activity_type, category) in [
+            ("SAUDI ENERGY COMPANY", "WITHDRAWAL", "housing_utilities"),
+            (
+                "الشركة السعودية للكهرباء",
+                "WITHDRAWAL",
+                "housing_utilities",
+            ),
+            ("SAUDI ELECTRICITY C", "WITHDRAWAL", "housing_utilities"),
+            (
+                "SAUDI ENERGY BILL PAYMENT",
+                "WITHDRAWAL",
+                "housing_utilities",
+            ),
+            ("ALNAHDI MEDICAL CO", "WITHDRAWAL", "health_pharmacy"),
+            ("NAHDIONLINE.COM", "WITHDRAWAL", "health_pharmacy"),
+            ("SAUDIA", "WITHDRAWAL", "travel"),
+            ("SAUDIA 065123", "WITHDRAWAL", "travel"),
+            ("MCDONALD'S", "WITHDRAWAL", "food_restaurants"),
+            ("DOMINO'S", "WITHDRAWAL", "food_restaurants"),
+            ("CAREEM*FOOD", "WITHDRAWAL", "food_delivery"),
+            ("UBER *EATS", "WITHDRAWAL", "food_delivery"),
+            ("SAUDI AIRLINES", "WITHDRAWAL", "travel"),
+            ("MY STC", "WITHDRAWAL", "bills_phone"),
+            ("STC PREPAID", "WITHDRAWAL", "bills_phone"),
+            ("STCRECHARGES", "WITHDRAWAL", "bills_phone"),
+            ("KEETA DELIVERY RIYADH", "WITHDRAWAL", "food_delivery"),
+            ("JAHEZ FOOD ORDER", "WITHDRAWAL", "food_delivery"),
+            ("FATOORA THECHEFZ.CO", "WITHDRAWAL", "food_delivery"),
+            ("MRSOOL", "WITHDRAWAL", "food_delivery"),
+            ("TOYOU", "WITHDRAWAL", "food_delivery"),
+            ("CAREEM FOOD", "WITHDRAWAL", "food_delivery"),
+            ("CAREEM", "WITHDRAWAL", "transport_rideshare"),
+            ("UBER TRIP", "WITHDRAWAL", "transport_rideshare"),
+            ("UBER *TRIP", "WITHDRAWAL", "transport_rideshare"),
+            ("UBER EATS", "WITHDRAWAL", "food_delivery"),
+            ("BOLT.EU", "WITHDRAWAL", "transport_rideshare"),
+            ("JEENY", "WITHDRAWAL", "transport_rideshare"),
+            ("AMAZON SA", "WITHDRAWAL", "shopping_online"),
+            ("AMAZON AE", "WITHDRAWAL", "shopping_online"),
+            ("AMAZON NOW", "WITHDRAWAL", "groceries"),
+            ("IHERB", "WITHDRAWAL", "shopping_online"),
+            ("ALIEXPRESS", "WITHDRAWAL", "shopping_online"),
+            ("FLYNAS", "WITHDRAWAL", "travel"),
+            ("FLYADEAL", "WITHDRAWAL", "travel"),
+            ("AMC CINEMAS RIYADH", "WITHDRAWAL", "entertainment_movies"),
+            ("WEBOOK", "WITHDRAWAL", "entertainment_movies"),
+            ("STARBUCKS", "WITHDRAWAL", "food_coffee"),
+            ("DUNKIN", "WITHDRAWAL", "food_coffee"),
+            ("WASHLEE", "WITHDRAWAL", "personal"),
+            ("ANNUAL FEE", "FEE", "fees_bank"),
+            ("INSTANT PAYMENT FEE", "FEE", "fees_bank"),
+            ("VAT ON SERVICE CHARGES", "TAX", "fees_bank"),
+            ("DUBAI METRO", "WITHDRAWAL", "transport_public"),
+            ("كهرماء", "WITHDRAWAL", "housing_utilities"),
+            ("طيران الخليج", "WITHDRAWAL", "travel"),
+            ("TALABAT CARREFOUR", "WITHDRAWAL", "food_delivery"),
+            ("NOON FOOD NOON.COM", "WITHDRAWAL", "food_delivery"),
+            ("ATM WITHDRAWAL FEE", "FEE", "fees_atm"),
+            ("BANK FEE", "TAX", "fees_bank"),
+            ("SALARY", "DEPOSIT", "income_salary"),
+            ("PURCHASE REFUND", "DEPOSIT", "income_refunds"),
+            ("DEPOSIT PROFIT DISTRIBUTION", "INTEREST", "income_interest"),
+        ] {
+            assert_eq!(
+                match_preset_as("gcc", notes, activity_type).as_deref(),
+                Some(category),
+                "{notes} ({activity_type})"
+            );
+        }
+    }
+
+    #[test]
+    fn gcc_preset_avoids_ambiguous_descriptions() {
+        for notes in [
+            "POS PURCHASE SAR 120.00",
+            "AFTERNOON TEA",
+            "US SEC FILING",
+            "DU SOLEIL",
+            "MYSTCLOUD",
+            "LULU EXCHANGE",
+            "البيكربونات",
+            "البيكاب",
+            "متطلبات الدراسة",
+            "Gulf Air Conditioning LLC",
+            "GULF AIR TRADING EST",
+            "OMAN AIR CONDITIONING",
+        ] {
+            assert_eq!(match_preset("gcc", notes), None, "{notes}");
+        }
+        for notes in ["TAX REFUND", "VISA REFUND FEE", "CARREFOUR"] {
+            assert_eq!(match_preset_as("gcc", notes, "DEPOSIT"), None, "{notes}");
+        }
+        for (notes, category) in [
+            ("STARBUCKS RIYADH SAUDIA", "travel"),
+            ("SAUDIA DAIRY AND FOODSTUFF", "travel"),
+            ("طعام جاهز", "food_delivery"),
+            ("AL MAHA TRADING EST", "transport_gas"),
+            ("AMC FOR AC UNITS MAIN BRANCH", "entertainment_movies"),
+        ] {
+            assert_ne!(
+                match_preset("gcc", notes).as_deref(),
+                Some(category),
+                "{notes}"
+            );
+        }
+        assert_eq!(match_preset_as("gcc", "SALARY", "WITHDRAWAL"), None);
+    }
+
+    #[test]
     fn bundled_presets_have_unique_keys_and_valid_regexes() {
         for preset_id in [
-            "us", "ca", "gb", "es", "de", "fr", "nl", "au", "nz", "se", "it",
+            "us", "ca", "gb", "es", "de", "fr", "nl", "au", "nz", "se", "it", "gcc",
         ] {
             let preset = load_preset(preset_id).expect("preset should load");
             assert_eq!(preset.preset_id, preset_id);
