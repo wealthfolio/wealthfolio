@@ -108,6 +108,38 @@ describe("Addon Type Bridge", () => {
       );
     });
 
+    it.each([
+      ["with declared permissions", true],
+      ["without a permission guard", false],
+    ])("accounts.getAll forwards includeArchived %s", async (_name, guarded) => {
+      const active = { id: "active", isArchived: false };
+      const archived = { id: "archived", isArchived: true };
+      const getAccounts = vi.fn((includeArchived?: boolean) =>
+        Promise.resolve(includeArchived ? [active, archived] : [active]),
+      );
+      const guard = createPermissionGuard("test-addon", [
+        {
+          category: "accounts",
+          purpose: "Follow linked accounts",
+          functions: [{ name: "getAll", isDeclared: true, isDetected: false }],
+        },
+      ]);
+      const sdkAPI = createSDKHostAPIBridge(
+        { getAccounts } as unknown as InternalHostAPI,
+        "test-addon",
+        guarded ? guard : undefined,
+      );
+
+      expect(await sdkAPI.accounts.getAll()).toEqual([active]);
+      expect(await sdkAPI.accounts.getAll(false)).toEqual([active]);
+      expect(await sdkAPI.accounts.getAll(true)).toEqual([active, archived]);
+      expect(getAccounts.mock.calls.map(([includeArchived]) => includeArchived)).toEqual([
+        undefined,
+        false,
+        true,
+      ]);
+    });
+
     it("keeps the orders of accounts and groups out of the settings add-ons read and write", async () => {
       const stored = {
         theme: "dark",

@@ -555,6 +555,51 @@ const enable: AddonEnableFunction = (ctx) => {
 
 ---
 
+## Accounts API
+
+Read and create accounts. These methods require the corresponding functions in
+the `accounts` permission.
+
+### Methods
+
+#### `getAll(includeArchived?: boolean): Promise<Account[]>`
+
+Gets the accounts of the open profile. Archived accounts are left out unless
+`includeArchived` is `true`; they then come back with `isArchived: true`. An
+account missing from that full list no longer exists in the open profile.
+
+```typescript
+const accounts = await ctx.api.accounts.getAll(true);
+const linked = accounts.find((account) => account.id === "account-123");
+
+if (!linked) {
+  // The account was deleted.
+} else if (linked.isArchived) {
+  // The account is archived.
+}
+```
+
+`activities.getAll(accountId)` resolves to an empty list for an archived
+account, so an empty list does not mean the account has no activities.
+
+#### `create(account: unknown): Promise<Account>`
+
+Creates an account and returns it. `name`, `accountType`, `currency`,
+`isDefault` and `isActive` are required.
+
+```typescript
+const account = await ctx.api.accounts.create({
+  name: "Savings",
+  accountType: "CASH",
+  currency: "EUR",
+  isDefault: false,
+  isActive: true,
+  trackingMode: "TRANSACTIONS",
+});
+```
+
+---
+
 ## Activities API
 
 Create, update, search, and import activities. These methods require the
