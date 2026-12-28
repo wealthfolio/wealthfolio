@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
+import { test as guardedTest } from "../fixtures";
 
 const SANDBOX_BOOTSTRAP_HASH = "sha256-s/UhdlprnzFxx+iXOtDj2n/Jk+MSRz1g/1lyBtFatVw=";
 const NAVIGATION_SCRIPT = `
@@ -686,77 +687,73 @@ export function enable(context) {
 }
 `;
 
-test("follows the host's hidden balances setting while an addon is open", async ({
-  baseURL,
-  page,
-}) => {
-  const harnessUrl = new URL("/__addon-sandbox-privacy-test__", baseURL).toString();
-  await page.route(harnessUrl, (route) =>
-    route.fulfill({
-      body: HARNESS_HTML,
-      contentType: "text/html",
-    }),
-  );
-  await page.goto(harnessUrl);
-
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-
-  await page.evaluate(async (addonCode) => {
-    const addonId = "sandbox-privacy-test";
-    const channel = "wealthfolio:addon-sandbox:v1";
-    const nonce = crypto.randomUUID();
-    const [script, stylesheet, sandboxHtml] = await Promise.all([
-      fetch("/__generated__/addon-sandbox-runtime.js").then((response) => response.blob()),
-      fetch("/__generated__/addon-sandbox-runtime.css").then((response) => response.blob()),
-      fetch("/addon-sandbox.html").then((response) => response.text()),
-    ]);
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("sandbox", "allow-scripts");
-    iframe.name = new URLSearchParams({
-      addonId,
-      hostBaseUrl: new URL("/", window.location.href).toString(),
-      nonce,
-    }).toString();
-    iframe.srcdoc = sandboxHtml;
-    const post = (type: string, payload: Record<string, unknown> = {}) => {
-      iframe.contentWindow?.postMessage({ addonId, channel, nonce, type, ...payload }, "*");
-    };
-    window.addEventListener("message", (event) => {
-      if (event.source !== iframe.contentWindow) return;
-      if (event.data?.type === "bootstrapReady") {
-        post("loadRuntime", { protocolVersion: 1, script, stylesheet });
-      } else if (event.data?.type === "ready") {
-        post("loadAddon", { balanceHidden: true, code: addonCode });
-      }
-    });
-    window.addEventListener("test:privacy", (event) =>
-      post("privacyUpdate", { balanceHidden: (event as CustomEvent<boolean>).detail }),
+guardedTest(
+  "follows the host's hidden balances setting while an addon is open",
+  async ({ baseURL, page }) => {
+    const harnessUrl = new URL("/__addon-sandbox-privacy-test__", baseURL).toString();
+    await page.route(harnessUrl, (route) =>
+      route.fulfill({
+        body: HARNESS_HTML,
+        contentType: "text/html",
+      }),
     );
-    document.body.appendChild(iframe);
-  }, PRIVACY_ADDON_CODE);
+    await page.goto(harnessUrl);
 
-  const setHostPrivacy = (hidden: boolean) =>
-    page.evaluate(
-      (detail) => window.dispatchEvent(new CustomEvent("test:privacy", { detail })),
-      hidden,
-    );
-  const probe = page.frameLocator("iframe").getByRole("button");
+    await page.evaluate(async (addonCode) => {
+      const addonId = "sandbox-privacy-test";
+      const channel = "wealthfolio:addon-sandbox:v1";
+      const nonce = crypto.randomUUID();
+      const [script, stylesheet, sandboxHtml] = await Promise.all([
+        fetch("/__generated__/addon-sandbox-runtime.js").then((response) => response.blob()),
+        fetch("/__generated__/addon-sandbox-runtime.css").then((response) => response.blob()),
+        fetch("/addon-sandbox.html").then((response) => response.text()),
+      ]);
+      const iframe = document.createElement("iframe");
+      iframe.setAttribute("sandbox", "allow-scripts");
+      iframe.name = new URLSearchParams({
+        addonId,
+        hostBaseUrl: new URL("/", window.location.href).toString(),
+        nonce,
+      }).toString();
+      iframe.srcdoc = sandboxHtml;
+      const post = (type: string, payload: Record<string, unknown> = {}) => {
+        iframe.contentWindow?.postMessage({ addonId, channel, nonce, type, ...payload }, "*");
+      };
+      window.addEventListener("message", (event) => {
+        if (event.source !== iframe.contentWindow) return;
+        if (event.data?.type === "bootstrapReady") {
+          post("loadRuntime", { protocolVersion: 1, script, stylesheet });
+        } else if (event.data?.type === "ready") {
+          post("loadAddon", { balanceHidden: true, code: addonCode });
+        }
+      });
+      window.addEventListener("test:privacy", (event) =>
+        post("privacyUpdate", { balanceHidden: (event as CustomEvent<boolean>).detail }),
+      );
+      document.body.appendChild(iframe);
+    }, PRIVACY_ADDON_CODE);
 
-  await expect(probe).toContainText("hidden", { timeout: 15_000 });
-  await expect(probe).not.toContainText("1,234");
+    const setHostPrivacy = (hidden: boolean) =>
+      page.evaluate(
+        (detail) => window.dispatchEvent(new CustomEvent("test:privacy", { detail })),
+        hidden,
+      );
+    const probe = page.frameLocator("iframe").getByRole("button");
 
-  await setHostPrivacy(false);
-  await expect(probe).toContainText("shown");
-  await expect(probe).toContainText("1,234");
+    await expect(probe).toContainText("hidden", { timeout: 15_000 });
+    await expect(probe).not.toContainText("1,234");
 
-  await setHostPrivacy(true);
-  await expect(probe).toContainText("hidden");
-  await expect(probe).not.toContainText("1,234");
+    await setHostPrivacy(false);
+    await expect(probe).toContainText("shown");
+    await expect(probe).toContainText("1,234");
 
-  // localStorage is blocked here: toggling stays inside the addon and does not throw.
-  await probe.click();
-  await expect(probe).toContainText("1,234");
-  expect(errors).toEqual([]);
-  expect(await page.evaluate(() => localStorage.getItem("privacy-settings"))).toBeNull();
-});
+    await setHostPrivacy(true);
+    await expect(probe).toContainText("hidden");
+    await expect(probe).not.toContainText("1,234");
+
+    // localStorage is blocked here: toggling stays inside the addon and does not throw.
+    await probe.click();
+    await expect(probe).toContainText("1,234");
+    expect(await page.evaluate(() => localStorage.getItem("privacy-settings"))).toBeNull();
+  },
+);

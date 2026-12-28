@@ -681,6 +681,26 @@ describe("AddonIframeManager", () => {
     await cancelled;
   });
 
+  it("keeps a hidden balances change that could not be saved", () => {
+    localStorage.setItem("privacy-settings", "false");
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    const first = renderHook(() => useBalancePrivacy());
+    act(() => first.result.current.toggleBalanceVisibility());
+    first.unmount();
+
+    const second = renderHook(() => useBalancePrivacy());
+    expect(second.result.current.isBalanceHidden).toBe(true);
+
+    setItem.mockRestore();
+    act(() => second.result.current.toggleBalanceVisibility());
+    expect(localStorage.getItem("privacy-settings")).toBe("false");
+    localStorage.setItem("privacy-settings", "true");
+    expect(renderHook(() => useBalancePrivacy()).result.current.isBalanceHidden).toBe(true);
+    localStorage.removeItem("privacy-settings");
+  });
+
   it("allows a longer bootstrap window before applying the execution timeout", async () => {
     vi.useFakeTimers();
     const manager = new AddonIframeManager();
