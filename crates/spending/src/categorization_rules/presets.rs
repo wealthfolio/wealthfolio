@@ -566,6 +566,29 @@ mod tests {
     }
 
     #[test]
+    fn gcc_preset_matches_singular_and_plural_fees() {
+        for (notes, category) in [
+            ("ANNUAL FEE", "fees_bank"),
+            ("CARD ISSUANCE FEE", "fees_bank"),
+            ("CARD RENEWAL FEE", "fees_bank"),
+            ("INSTANT PAYMENT FEE", "fees_bank"),
+            ("TRANSFER FEE", "fees_bank"),
+            ("ABSHER SERVICE FEE", "fees"),
+            ("DUBAI NOW SERVICE FEE", "fees"),
+        ] {
+            for notes in [notes.to_string(), format!("{notes}S")] {
+                for activity_type in ["FEE", "TAX"] {
+                    assert_eq!(
+                        match_preset_as("gcc", &notes, activity_type).as_deref(),
+                        Some(category),
+                        "{notes} ({activity_type})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn gcc_preset_avoids_ambiguous_descriptions() {
         for notes in [
             "POS PURCHASE SAR 120.00",
@@ -587,17 +610,13 @@ mod tests {
             assert_eq!(match_preset_as("gcc", notes, "DEPOSIT"), None, "{notes}");
         }
         for (notes, category) in [
-            ("STARBUCKS RIYADH SAUDIA", "travel"),
-            ("SAUDIA DAIRY AND FOODSTUFF", "travel"),
-            ("طعام جاهز", "food_delivery"),
-            ("AL MAHA TRADING EST", "transport_gas"),
-            ("AMC FOR AC UNITS MAIN BRANCH", "entertainment_movies"),
+            ("STARBUCKS RIYADH SAUDIA", Some("food_coffee")),
+            ("SAUDIA DAIRY AND FOODSTUFF", None),
+            ("طعام جاهز", None),
+            ("AL MAHA TRADING EST", None),
+            ("AMC FOR AC UNITS MAIN BRANCH", None),
         ] {
-            assert_ne!(
-                match_preset("gcc", notes).as_deref(),
-                Some(category),
-                "{notes}"
-            );
+            assert_eq!(match_preset("gcc", notes).as_deref(), category, "{notes}");
         }
         assert_eq!(match_preset_as("gcc", "SALARY", "WITHDRAWAL"), None);
     }

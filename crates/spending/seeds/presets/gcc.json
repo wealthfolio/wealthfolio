@@ -384,7 +384,7 @@
     {
       "key": "gcc.shared.fees.bank",
       "name": "Bank account fees",
-      "pattern": "(?i)\\b(bank|account) (service |maintenance )?(fees?|charges?)\\b|رسوم خدمة الحساب|\\b(?:annual fee|card (?:issuance|renewal) fee|(?:instant payment|transfer) fee|vat on service charges)\\b",
+      "pattern": "(?i)\\b(bank|account) (service |maintenance )?(fees?|charges?)\\b|رسوم خدمة الحساب|\\b(?:annual fees?|card (?:issuance|renewal) fees?|(?:instant payment|transfer) fees?|vat on service charges)\\b",
       "matchType": "regex",
       "categoryKey": "fees_bank",
       "priority": 78
@@ -428,7 +428,7 @@
     {
       "key": "gcc.sa.gov_fees",
       "name": "Saudi government service fees",
-      "pattern": "(?i)\\babsher (government |service )?fee\\b|رسوم خدمة أبشر",
+      "pattern": "(?i)\\babsher (government |service )?fees?\\b|رسوم خدمة أبشر",
       "matchType": "regex",
       "categoryKey": "fees",
       "priority": 91
@@ -436,7 +436,7 @@
     {
       "key": "gcc.ae.gov_fees",
       "name": "UAE government service fees",
-      "pattern": "(?i)\\bdubai now (government |service )?fee\\b|رسوم خدمة دبي الآن",
+      "pattern": "(?i)\\bdubai now (government |service )?fees?\\b|رسوم خدمة دبي الآن",
       "matchType": "regex",
       "categoryKey": "fees",
       "priority": 91
