@@ -182,7 +182,7 @@ export default function SpendingCategoriesPage() {
       // once both landed: if either fails the dialog stays open with its
       // values, and a retry skips whichever half already succeeded.
       const exclusionChanged =
-        selectedCategory.taxonomyId === SPENDING_TAXONOMY &&
+        selectedCategory.taxonomyId !== SAVINGS_TAXONOMY &&
         values.excluded !== undefined &&
         values.excluded !== excludedIds.has(selectedCategory.id);
       try {
@@ -251,7 +251,7 @@ export default function SpendingCategoriesPage() {
     }
   };
 
-  const renderCategoryList = (categoryList: CategoryNode[], isExpenseList = false) => {
+  const renderCategoryList = (categoryList: CategoryNode[], allowExclusion = true) => {
     if (categoryList.length === 0) {
       return (
         <div className="text-muted-foreground py-8 text-center text-sm">
@@ -270,7 +270,7 @@ export default function SpendingCategoriesPage() {
             onEdit={handleEditCategory}
             onDelete={setDeletingCategory}
             onAddSubcategory={handleAddSubcategory}
-            excludedIds={isExpenseList ? excludedIds : undefined}
+            excludedIds={allowExclusion ? excludedIds : undefined}
           />
         ))}
       </div>
@@ -339,13 +339,13 @@ export default function SpendingCategoriesPage() {
               </TabsTrigger>
             </TabsList>
             <TabsContent value="expense" className="mt-6">
-              {renderCategoryList(expenseTree, true)}
+              {renderCategoryList(expenseTree)}
             </TabsContent>
             <TabsContent value="income" className="mt-6">
               {renderCategoryList(incomeTree)}
             </TabsContent>
             <TabsContent value="savings" className="mt-6">
-              {renderCategoryList(savingsTree)}
+              {renderCategoryList(savingsTree, false)}
             </TabsContent>
           </Tabs>
         )}
@@ -368,7 +368,7 @@ export default function SpendingCategoriesPage() {
         isLoading={
           createCategory.isPending || updateCategory.isPending || settingsMutation.isPending
         }
-        showExcludeToggle={!!selectedCategory && selectedCategory.taxonomyId === SPENDING_TAXONOMY}
+        showExcludeToggle={!!selectedCategory && selectedCategory.taxonomyId !== SAVINGS_TAXONOMY}
         initialExcluded={!!selectedCategory && excludedIds.has(selectedCategory.id)}
         parentExcluded={selectedParentExcluded}
         parentOptions={selectedParentOptions}

@@ -64,3 +64,19 @@ it("locks the parent picker for a category with a budget target", () => {
   expect(screen.getByRole("combobox", { name: "Parent category" })).toBeDisabled();
   expect(screen.getByText(/budget targets/i)).toBeInTheDocument();
 });
+
+it("saves an income exclusion from the category switch", async () => {
+  const user = userEvent.setup();
+  const onSubmit = vi.fn();
+  render(
+    <CategoryForm
+      category={{ ...home, taxonomyId: "income_sources" }}
+      showExcludeToggle
+      onSubmit={onSubmit}
+      onCancel={vi.fn()}
+    />,
+  );
+  await user.click(screen.getByRole("switch", { name: "Exclude from income" }));
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  expect(onSubmit.mock.lastCall?.[0]).toMatchObject({ excluded: true });
+});

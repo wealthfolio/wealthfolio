@@ -1,7 +1,7 @@
 //! Category exclusion filtering for spending aggregates.
 //!
 //! `spending.excluded_category_ids` holds raw category ids from settings; an
-//! activity's spend is excluded when its allocation lands on one of those ids
+//! activity's income or spend is excluded when its allocation lands on one of those ids
 //! or any of their descendants. Every aggregation surface (insight, monthly
 //! report, budget, event summaries) must derive included/excluded portions
 //! from `split_spending_allocations` so headline totals, per-category
@@ -32,6 +32,39 @@ impl ExclusionIndex {
             .map(|c| (c.id.as_str(), c.parent_id.as_deref()))
             .collect();
         Self::from_parent_map(raw, &parents)
+    }
+
+    /// Category IDs are global. Only load the income tree when an exclusion
+    /// isn't in the spending tree, to leave expense-only reports unchanged.
+    pub(crate) fn for_report(
+        raw: &[String],
+        spending: &HashMap<String, Category>,
+        service: &dyn wealthfolio_core::taxonomies::TaxonomyServiceTrait,
+    ) -> anyhow::Result<Self> {
+        let mut index = Self::new(raw, spending);
+        if raw.iter().any(|id| !spending.contains_key(id)) {
+            if let Some(income) = service.get_taxonomy("income_sources")? {
+                let income = Self::from_parent_pairs(
+                    raw,
+                    income
+                        .categories
+                        .iter()
+                        .map(|c| (c.id.as_str(), c.parent_id.as_deref())),
+                );
+                index.excluded.extend(income.excluded);
+            }
+        }
+        Ok(index)
+    }
+
+    pub(crate) fn included_income(
+        &self,
+        id: &str,
+        amount: Decimal,
+        assignments: &AssignmentsByActivity,
+        splits: &SplitsByActivity,
+    ) -> Decimal {
+        amount - excluded_spending_native(id, "income_sources", amount, assignments, splits, self)
     }
 
     pub(crate) fn from_parent_pairs<'a>(

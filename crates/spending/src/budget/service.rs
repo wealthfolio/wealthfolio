@@ -289,7 +289,8 @@ impl BudgetService {
             ExclusionIndex::new(&settings.excluded_category_ids, &spending_category_meta);
         let mut top_spending_categories = top_level_categories(&spending_categories);
         top_spending_categories.retain(|c| !exclusions.is_excluded(&c.id));
-        let top_income_categories = top_level_categories(&income_categories);
+        let mut top_income_categories = top_level_categories(&income_categories);
+        top_income_categories.retain(|c| !exclusions.is_excluded(&c.id));
 
         let is_month_view = period_key != DEFAULT_PERIOD_KEY;
         let (actuals_by_month, calculation_quality) = if is_month_view {
@@ -1177,8 +1178,9 @@ impl BudgetService {
         let fx_as_of = local_month_end_date(end_period, timezone)?;
         let fx = self.fx_service.as_ref();
         // Excluded spending categories leave budget actuals (and, via the
-        // filter in `get`, the snapshot rows); income actuals never filter.
+        // filter in `get`, the snapshot rows).
         let exclusions = ExclusionIndex::new(&settings.excluded_category_ids, meta.spending);
+        let income_exclusions = ExclusionIndex::new(&settings.excluded_category_ids, meta.income);
         let no_exclusions = ExclusionIndex::empty();
         let mut calculation_quality = crate::CalculationQuality::default();
         let mut actuals: HashMap<String, MonthActuals> = HashMap::new();
@@ -1228,7 +1230,7 @@ impl BudgetService {
                 meta.income,
                 &assignments_by_activity,
                 &splits_by_activity,
-                &no_exclusions,
+                &income_exclusions,
                 fx,
                 &activity.currency,
                 currency,
