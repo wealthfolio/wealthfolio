@@ -8,24 +8,26 @@ export interface BalancePrivacyHook {
   toggleBalanceVisibility: () => void;
 }
 
-// Stands in for localStorage where it is blocked: the add-on sandbox, which the
-// host tells about the setting.
-let hiddenWithoutStorage = false;
+// The setting while it can't be saved. In the add-on sandbox localStorage is
+// blocked and the host passes the setting in.
+let unsavedHidden: boolean | undefined;
 
 export function readBalanceHidden(): boolean {
+  if (unsavedHidden !== undefined) return unsavedHidden;
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
     return stored ? JSON.parse(stored) : false;
   } catch {
-    return hiddenWithoutStorage;
+    return false;
   }
 }
 
 export function setBalanceHidden(isBalanceHidden: boolean): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(isBalanceHidden));
+    unsavedHidden = undefined;
   } catch {
-    hiddenWithoutStorage = isBalanceHidden;
+    unsavedHidden = isBalanceHidden;
   }
 
   // Notify other hook instances in the same window immediately
@@ -40,6 +42,7 @@ export function subscribeToBalanceHidden(listener: (isBalanceHidden: boolean) =>
   // Listen for localStorage changes from other contexts (main app, other addons)
   const handleStorageChange = (e: StorageEvent) => {
     if (e.key === STORAGE_KEY && e.newValue !== null) {
+      unsavedHidden = undefined;
       try {
         listener(JSON.parse(e.newValue));
       } catch {
