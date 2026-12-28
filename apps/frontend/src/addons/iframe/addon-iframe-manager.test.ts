@@ -193,6 +193,31 @@ describe("AddonIframeManager", () => {
     );
   });
 
+  it.each([
+    ["no argument", [], undefined],
+    ["false", [false], false],
+    ["true", [true], true],
+  ])("hands accounts.getAll the sandbox's %s", async (_name, args, includeArchived) => {
+    const getAccounts = vi.fn().mockResolvedValue([]);
+    const runtime = {
+      addonId: input.addonId,
+      api: createSDKHostAPIBridge({ getAccounts } as unknown as InternalHostAPI, input.addonId),
+      iframe: { contentWindow: { postMessage: vi.fn() } },
+      nonce: "nonce-1",
+    };
+    const internals = new AddonIframeManager() as unknown as {
+      dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+    };
+    await internals.dispatchMessage(runtime, {
+      type: "api",
+      method: "accounts.getAll",
+      args,
+      requestId: "accounts",
+    });
+    expect(getAccounts).toHaveBeenCalledOnce();
+    expect(getAccounts.mock.calls[0][0]).toBe(includeArchived);
+  });
+
   it("does not forward arbitrary errorCode properties", () => {
     const manager = new AddonIframeManager();
     const postMessage = vi.fn();

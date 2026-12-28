@@ -884,7 +884,7 @@ ctx.api.logger.debug(`Debug info: ${JSON.stringify(debugData)}`);
 | `portfolio.getHoldings(scope)`             | Get holdings by account scope or account ID | `portfolio`           |
 | `portfolio.getHolding(accountId, assetId)` | Get a specific holding                      | `portfolio`           |
 | `performance.calculateSummary(params)`     | Calculate performance metrics               | `performance`         |
-| `accounts.getAll()`                        | Get all account information                 | `accounts`            |
+| `accounts.getAll(includeArchived?)`        | Get accounts, without archived by default   | `accounts`            |
 | `accounts.create(account)`                 | Create an account                           | `accounts`            |
 | `activities.getAll(accountId?)`            | Get activity history                        | `activities`          |
 | `activities.create(activity)`              | Create an activity                          | `activities`          |
