@@ -22,4 +22,7 @@ third-party = [
     { name = "block2" }, { name = "objc2" }, { name = "objc2-app-kit" },
     { name = "objc2-core-foundation" }, { name = "objc2-foundation" },
     { name = "objc2-uniform-type-identifiers" },
+    # Only the web server exports traces, so the desktop app never builds these.
+    { name = "opentelemetry" }, { name = "opentelemetry_sdk" }, { name = "opentelemetry-proto" },
+    { name = "rand", version = "0.9" },
 ]
