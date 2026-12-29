@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "라이트로 전환",
   "appearance_theme_suggests": "{{theme}} 추천: {{value}}",
   "appearance_use_theme_defaults": "테마 기본값 사용",
+  "appearance_haptics_title": "햅틱 피드백",
+  "appearance_haptics_description": "탭하거나 스와이프하거나 차트를 살펴볼 때 가볍게 진동합니다.",
   "appearance_menu_bar": "메뉴 바 표시",
   "appearance_menu_bar_description": "애플리케이션 메뉴 바 표시 여부를 전환합니다.",
   "appearance_gain_colors_title": "손익 색상",

@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "ライトに切り替え",
   "appearance_theme_suggests": "{{theme}}のおすすめ: {{value}}",
   "appearance_use_theme_defaults": "テーマの既定値を使用",
+  "appearance_haptics_title": "触覚フィードバック",
+  "appearance_haptics_description": "タップ、スワイプ、チャートの操作時に軽く振動します。",
   "appearance_menu_bar": "メニューバーを表示",
   "appearance_menu_bar_description": "アプリケーションのメニューバーの表示を切り替えます。",
   "appearance_gain_colors_title": "損益の色",
