@@ -1,5 +1,5 @@
 import { HoldingPerformanceHint } from "@/components/holding-performance-hint";
-import { presentHoldingPerformance } from "@/lib/holding-performance";
+import { presentHoldingPerformance, type HoldingPerformanceMode } from "@/lib/holding-performance";
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { ListDisplayMenu, ViewMenuOptions, type ListDisplayOption } from "@/components/view-menu";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
@@ -40,8 +40,6 @@ import {
 } from "./holdings-visibility";
 import { filterHoldingsByType } from "./holdings-type-filter";
 
-type PerformanceMode = "daily" | "pnl" | "return";
-
 /** What a row shows beside the holding's value and performance. */
 const DEFAULT_LIST_DISPLAY = { realizedPnl: false, weight: false };
 
@@ -72,8 +70,8 @@ interface HoldingsTableMobileProps {
   showFilterButton?: boolean;
   sortBy?: "symbol" | "marketValue";
   setSortBy?: (value: "symbol" | "marketValue") => void;
-  performanceMode?: PerformanceMode;
-  setPerformanceMode?: (value: PerformanceMode) => void;
+  performanceMode?: HoldingPerformanceMode;
+  setPerformanceMode?: (value: HoldingPerformanceMode) => void;
   typeOptions?: { value: string; label: string }[];
   visibilityFilters?: HoldingsVisibilityFilter[];
   setVisibilityFilters?: (value: HoldingsVisibilityFilter[]) => void;
@@ -129,7 +127,8 @@ export const HoldingsTableMobile = ({
 
   // Internal state for uncontrolled mode
   const [internalSortBy, setInternalSortBy] = useState<"symbol" | "marketValue">("marketValue");
-  const [internalPerformanceMode, setInternalPerformanceMode] = useState<PerformanceMode>("pnl");
+  const [internalPerformanceMode, setInternalPerformanceMode] =
+    useState<HoldingPerformanceMode>("pnl");
 
   const sortBy = controlledSortBy ?? internalSortBy;
   const setSortBy = controlledSetSortBy ?? setInternalSortBy;
@@ -183,8 +182,9 @@ export const HoldingsTableMobile = ({
     });
   }, [holdings, selectedTypes, searchQuery, sortBy]);
 
-  const performanceLabels: Record<PerformanceMode, string> = {
+  const performanceLabels: Record<HoldingPerformanceMode, string> = {
     daily: t("holdings:daily"),
+    unrealized: t("holdings:unrealized_pnl"),
     pnl: t("holdings:pnl"),
     return: t("holdings:return"),
   };
@@ -307,7 +307,7 @@ export const HoldingsTableMobile = ({
           )
         }
         performance={
-          isClosed && performanceMode === "daily" ? (
+          isClosed && (performanceMode === "daily" || performanceMode === "unrealized") ? (
             <span className="text-muted-foreground">—</span>
           ) : (
             <HoldingPerformanceHint isFallback={performance.isFallback} insideLink={isNavigable}>
@@ -380,7 +380,7 @@ export const HoldingsTableMobile = ({
                 title={t("common:performance")}
                 value={performanceMode}
                 onChange={setPerformanceMode}
-                options={(["daily", "pnl", "return"] as const).map((value) => ({
+                options={(["daily", "unrealized", "pnl", "return"] as const).map((value) => ({
                   value,
                   label: performanceLabels[value],
                 }))}
