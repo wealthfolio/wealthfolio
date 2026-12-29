@@ -1,5 +1,5 @@
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
-import { isExpiredOptionAsset } from "./asset-utils";
+import { isExpiredOptionAsset, optionExpiryInstant } from "./asset-utils";
 import { createActivity, getAssetHoldings, getAssetLots, searchActivities } from "@/adapters";
 import { ActionPalette, type ActionPaletteGroup } from "@/components/action-palette";
 import { AssetLogoDialog } from "@/components/asset-logo/asset-logo-dialog";
@@ -538,18 +538,27 @@ export const AssetProfilePage = () => {
   const confirmExpiryMutation = useMutation({
     mutationFn: async () => {
       const accountHoldings = await getAssetHoldings(assetId);
-      const nonZeroHoldings = accountHoldings.filter((h) => h.quantity > 0);
-      if (nonZeroHoldings.length === 0) throw new Error(t("asset:profile.no_open_positions"));
+      // A holdings account takes its positions from snapshots, which an
+      // activity does not change.
+      const openHoldings = accountHoldings.filter(
+        (h) =>
+          h.quantity !== 0 &&
+          accounts.find((account) => account.id === h.accountId)?.trackingMode !== "HOLDINGS",
+      );
+      if (openHoldings.length === 0) throw new Error(t("asset:profile.no_open_positions"));
 
-      for (const h of nonZeroHoldings) {
+      for (const h of openHoldings) {
         await createActivity({
           idempotencyKey: generateId("option-expiry"),
           accountId: h.accountId,
           activityType: "ADJUSTMENT",
           subtype: "OPTION_EXPIRY",
-          activityDate: optionSpec?.expiration ?? new Date().toISOString().split("T")[0],
+          activityDate: optionExpiryInstant(
+            optionSpec?.expiration ?? new Date().toISOString().split("T")[0],
+            settings?.timezone,
+          ),
           asset: { id: assetId },
-          quantity: String(h.quantity),
+          quantity: String(Math.abs(h.quantity)),
           unitPrice: "0",
           fee: "0",
           currency: h.localCurrency,

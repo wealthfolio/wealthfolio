@@ -278,8 +278,6 @@
       "kicker": "支出",
       "title": "老後の支出",
       "none_configured": "老後の支出が設定されていません",
-      "must_have": "必須",
-      "flexible": "柔軟",
       "inflation_meta": "インフレ率{{pct}}",
       "default_label": "支出",
       "remove": "{{label}}を削除",
@@ -289,8 +287,6 @@
       "from_age": "開始年齢",
       "from_age_placeholder": "退職時",
       "to_age": "終了年齢",
-      "spending_type": "支出タイプ",
-      "spending_type_help": "必須の支出は柔軟な支出より優先して確保されます。",
       "inflation_override": "インフレ率の個別設定",
       "inflation_override_help": "空欄の場合はプランのインフレ率を使用します。",
       "plan_inflation_placeholder": "プラン{{pct}}",
@@ -507,13 +503,13 @@
     "what_if": {
       "title": "シミュレーションの見方",
       "market_paths_title": "市場パス",
-      "market_paths_desc": "設定した前提条件で異なる市場経路をモデル化します。塗りつぶしは各年齢の第10～第90パーセンタイル、線は経路全体の中央値を表し、個別の経路ではありません。 必須支出を賄い資金を残して終了する経路を数えます。FIREの経路は経済的自立への到達も必要です。",
+      "market_paths_desc": "設定した前提条件で異なる市場経路をモデル化します。塗りつぶしは各年齢の第10～第90パーセンタイル、線は経路全体の中央値を表し、個別の経路ではありません。 すべての年で計画支出を賄う経路を数えます。FIREの経路は経済的自立への到達も必要です。",
       "base_case_title": "基本ケース",
       "base_case_desc": "概要と同じ決定論的な基本プランを表示し、最も影響の大きいストレス結果を示して、何が最も重要かを確認できます。",
       "stress_tests_title": "ストレステスト",
       "stress_tests_desc": "リターン低下、インフレ上昇、支出増加、早期退職、貯蓄減少、退職直前の市場暴落が起きた場合にプランがどう変わるかを、固定のチェックで示します。",
       "what_moves_title": "プランを動かすものは?",
-      "what_moves_desc": "積立、利回り、退職年齢、支出を比較します。緑は基本計画より期末資金が多く、黄は少ないことを示します。赤は不足または残高なしを示します。",
+      "what_moves_desc": "積立、利回り、退職年齢、支出を比較します。緑は基本計画より期末資金が多く、黄は少ないことを示します。赤は不足を示します。",
       "crash_paths_title": "早期市場暴落パス",
       "crash_paths_desc": "退職前後の暴落タイミングのパスをいくつか比較します。退職1年目の暴落は、ポートフォリオが下落している間に取り崩しが発生するため、同じ暴落が後で起きる場合より打撃が大きくなることがあります。"
     },
@@ -850,15 +846,15 @@
       "from": "基準",
       "change_vs_base_plan": "基本プラン比の変化",
       "shortfall_at_retirement": "退職時の不足額",
-      "money_lasts_definition_traditional": "「資金持続」とは、必須支出を賄い、{{horizonAge}}歳までなお資金が残ることを意味します。",
-      "money_lasts_definition_fire": "「資金持続」とは、経済的自立に到達し、必須支出を賄い、{{horizonAge}}歳までなお資金が残ることを意味します。",
+      "money_lasts_definition_traditional": "「資金持続」とは、{{horizonAge}}歳まで計画支出を賄えることを意味します。",
+      "money_lasts_definition_fire": "「資金持続」とは、経済的自立に到達し、{{horizonAge}}歳まで計画支出を賄えることを意味します。",
       "money_lasts_summary_traditional": "{{horizonAge}}歳まで資金が持続",
       "money_lasts_summary_fire": "FI達成+{{horizonAge}}歳まで資金が持続",
       "money_lasts_prompt_traditional": "1万パスを実行して、{{horizonAge}}歳まで資金が持続する頻度を確認します。",
       "money_lasts_prompt_fire": "1万パスを実行して、FIに到達し{{horizonAge}}歳まで資金が持続する頻度を確認します。",
       "of_simulated_paths": "シミュレーション経路の割合",
-      "simulation_tooltip_traditional": "シミュレーション経路の{{percent}}が必須支出を賄い、資金を残して終了しました。色の参考区分は75%未満、75%以上90%未満、90%以上です。モデル上の結果であり、現実の確率ではありません。",
-      "simulation_tooltip_fire": "シミュレーション経路の{{percent}}が必須支出を賄い、資金を残して終了しました。経済的自立への到達も条件です。色の参考区分は75%未満、75%以上90%未満、90%以上です。モデル上の結果であり、現実の確率ではありません。"
+      "simulation_tooltip_traditional": "シミュレーション経路の{{percent}}がすべての年で計画支出を賄いました。色の参考区分は75%未満、75%以上90%未満、90%以上です。モデル上の結果であり、現実の確率ではありません。",
+      "simulation_tooltip_fire": "シミュレーション経路の{{percent}}がすべての年で計画支出を賄いました。経済的自立への到達も条件です。色の参考区分は75%未満、75%以上90%未満、90%以上です。モデル上の結果であり、現実の確率ではありません。"
     },
     "stress": {
       "eyebrow_with_count": "このプランを崩すものは? · {{count}}シナリオ",
@@ -904,12 +900,12 @@
       "retire": "退職",
       "goal": "目標",
       "market_paths_count_other": "{{count}}本の市場パス",
-      "percentile_at_age": "第{{percentile}}パーセンタイル · {{age}}歳"
+      "percentile_at_age": "第{{percentile}}パーセンタイル · {{age}}歳の終わり"
     },
     "moves": {
       "eyebrow": "プランを最も変えるものは?",
       "heading": "プランを動かすものは?",
-      "description": "積立、利回り、退職年齢、支出を比較します。緑は基本計画より期末資金が多く、黄は少ないことを示します。赤は不足または残高なしを示します。",
+      "description": "積立、利回り、退職年齢、支出を比較します。緑は基本計画より期末資金が多く、黄は少ないことを示します。赤は不足を示します。",
       "empty_title": "どの変更が最も効果的かを確認しましょう。",
       "empty_description": "積立を増やす、異なるリターン、支出を減らす、退職年齢を変える、を比較します。",
       "building": "作成中...",

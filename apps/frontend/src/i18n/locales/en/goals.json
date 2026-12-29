@@ -278,8 +278,6 @@
       "kicker": "Spending",
       "title": "Retirement Spending",
       "none_configured": "No retirement spending configured",
-      "must_have": "Must-have",
-      "flexible": "Flexible",
       "inflation_meta": "{{pct}} inflation",
       "default_label": "Spending",
       "remove": "Remove {{label}}",
@@ -289,8 +287,6 @@
       "from_age": "From age",
       "from_age_placeholder": "Retirement",
       "to_age": "To age",
-      "spending_type": "Spending type",
-      "spending_type_help": "Must-have spending is protected before flexible spending.",
       "inflation_override": "Inflation override",
       "inflation_override_help": "Leave blank to use plan inflation.",
       "plan_inflation_placeholder": "Plan {{pct}}",
@@ -507,13 +503,13 @@
     "what_if": {
       "title": "Understanding What If",
       "market_paths_title": "Market paths",
-      "market_paths_desc": "We model different market paths using your assumptions. The shading shows the 10th–90th percentile range at each age; the line shows the median across paths, not an individual path. Money lasts counts paths that cover essential spending and finish with money remaining; FIRE paths must also reach financial independence.",
+      "market_paths_desc": "We model different market paths using your assumptions. The shading shows the 10th–90th percentile range at each age; the line shows the median across paths, not an individual path. Money lasts counts paths that cover planned spending in every year; FIRE paths must also reach financial independence.",
       "base_case_title": "Base case",
       "base_case_desc": "Shows the same deterministic base plan as Overview, then points to the largest stress result so you can see what matters most.",
       "stress_tests_title": "Stress tests",
       "stress_tests_desc": "Fixed checks show how the plan changes if returns are lower, inflation is higher, spending rises, retirement starts earlier, savings fall, or a market crash happens near retirement.",
       "what_moves_title": "What moves the plan?",
-      "what_moves_desc": "Compare savings, returns, retirement age, and spending. Green means more money left than the base plan; amber means less. Red indicates a gap or no money remaining.",
+      "what_moves_desc": "Compare savings, returns, retirement age, and spending. Green means more money left than the base plan; amber means less. Red indicates a gap.",
       "crash_paths_title": "Early market crash paths",
       "crash_paths_desc": "Compares a few crash-timing paths near retirement. A crash in the first retirement year can hurt more than the same crash later because withdrawals happen while the portfolio is down."
     },
@@ -851,15 +847,15 @@
       "from": "from",
       "change_vs_base_plan": "Change vs base plan",
       "shortfall_at_retirement": "Shortfall at retirement",
-      "money_lasts_definition_traditional": "Money lasts means the plan covers essential spending and still has money left through age {{horizonAge}}.",
-      "money_lasts_definition_fire": "Money lasts means the plan reaches financial independence, covers essential spending, and still has money left through age {{horizonAge}}.",
+      "money_lasts_definition_traditional": "Money lasts means the plan covers planned spending through age {{horizonAge}}.",
+      "money_lasts_definition_fire": "Money lasts means the plan reaches financial independence and covers planned spending through age {{horizonAge}}.",
       "money_lasts_summary_traditional": "stays funded through age {{horizonAge}}",
       "money_lasts_summary_fire": "FI reached + funded through age {{horizonAge}}",
       "money_lasts_prompt_traditional": "Run 10k paths to see how often the plan stays funded through age {{horizonAge}}.",
       "money_lasts_prompt_fire": "Run 10k paths to see how often the plan reaches FI and stays funded through age {{horizonAge}}.",
       "of_simulated_paths": "of simulated paths",
-      "simulation_tooltip_traditional": "{{percent}} of simulated paths covered essential spending and finished with money remaining. Colors use reference bands: below 75%, 75% to below 90%, and 90% or above. These are modeled results, not real-world probabilities.",
-      "simulation_tooltip_fire": "{{percent}} of simulated paths covered essential spending and finished with money remaining. Paths must also reach financial independence. Colors use reference bands: below 75%, 75% to below 90%, and 90% or above. These are modeled results, not real-world probabilities."
+      "simulation_tooltip_traditional": "{{percent}} of simulated paths covered planned spending in every year. Colors use reference bands: below 75%, 75% to below 90%, and 90% or above. These are modeled results, not real-world probabilities.",
+      "simulation_tooltip_fire": "{{percent}} of simulated paths covered planned spending in every year. Paths must also reach financial independence. Colors use reference bands: below 75%, 75% to below 90%, and 90% or above. These are modeled results, not real-world probabilities."
     },
     "stress": {
       "eyebrow_with_count": "What could break this plan? · {{count}} scenarios",
@@ -907,12 +903,12 @@
       "goal": "goal",
       "market_paths_count_one": "{{count}} market path",
       "market_paths_count_other": "{{count}} market paths",
-      "percentile_at_age": "Percentile {{percentile}} · age {{age}}"
+      "percentile_at_age": "Percentile {{percentile}} · end of age {{age}}"
     },
     "moves": {
       "eyebrow": "What changes the plan most?",
       "heading": "What moves the plan?",
-      "description": "Compare savings, returns, retirement age, and spending. Green means more money left than the base plan; amber means less. Red indicates a gap or no money remaining.",
+      "description": "Compare savings, returns, retirement age, and spending. Green means more money left than the base plan; amber means less. Red indicates a gap.",
       "empty_title": "See which changes would help most.",
       "empty_description": "Compare saving more, earning a different return, spending less, or retiring at a different age.",
       "building": "Building...",

@@ -177,6 +177,10 @@ pub struct AssetSpec {
     /// derives from `kind`, so both harnesses read a fixture the same way.
     #[serde(default)]
     pub alternative: bool,
+    /// The engine harness's expiration fact for an option contract; core
+    /// reads it from the asset's OCC symbol, as it does in the app.
+    #[serde(default)]
+    pub option_expiration: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

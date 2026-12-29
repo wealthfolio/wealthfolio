@@ -283,8 +283,6 @@
       "kicker": "Spesa",
       "title": "Spesa pensionistica",
       "none_configured": "Nessuna spesa pensionistica configurata",
-      "must_have": "Essenziale",
-      "flexible": "Flessibile",
       "inflation_meta": "{{pct}} di inflazione",
       "default_label": "Spesa",
       "remove": "Rimuovi {{label}}",
@@ -294,8 +292,6 @@
       "from_age": "Dall'età",
       "from_age_placeholder": "Pensione",
       "to_age": "All'età",
-      "spending_type": "Tipo di spesa",
-      "spending_type_help": "La spesa essenziale è protetta prima di quella flessibile.",
       "inflation_override": "Sostituzione inflazione",
       "inflation_override_help": "Lascia vuoto per usare l'inflazione del piano.",
       "plan_inflation_placeholder": "Piano {{pct}}",
@@ -512,13 +508,13 @@
     "what_if": {
       "title": "Capire Simulazioni",
       "market_paths_title": "Traiettorie di mercato",
-      "market_paths_desc": "Modelliamo diversi percorsi di mercato con le tue ipotesi. L’area ombreggiata mostra il 10°–90° percentile a ogni età; la linea mostra la mediana tra i percorsi, non un percorso individuale. Si contano i percorsi che coprono le spese essenziali e terminano con capitale residuo; quelli FIRE devono anche raggiungere l’indipendenza finanziaria.",
+      "market_paths_desc": "Modelliamo diversi percorsi di mercato con le tue ipotesi. L’area ombreggiata mostra il 10°–90° percentile a ogni età; la linea mostra la mediana tra i percorsi, non un percorso individuale. Si contano i percorsi che coprono le spese pianificate ogni anno; quelli FIRE devono anche raggiungere l’indipendenza finanziaria.",
       "base_case_title": "Caso base",
       "base_case_desc": "Mostra lo stesso piano base deterministico di Panoramica, poi indica il risultato di stress più rilevante così puoi vedere cosa conta di più.",
       "stress_tests_title": "Stress test",
       "stress_tests_desc": "Verifiche fisse mostrano come cambia il piano se i rendimenti sono più bassi, l'inflazione è più alta, la spesa aumenta, la pensione inizia prima, il risparmio diminuisce o si verifica un crollo di mercato vicino alla pensione.",
       "what_moves_title": "Cosa muove il piano?",
-      "what_moves_desc": "Confronta risparmio, rendimenti, età pensionabile e spese. Verde indica più capitale finale del piano base; ambra, meno. Rosso indica un deficit o nessun capitale residuo.",
+      "what_moves_desc": "Confronta risparmio, rendimenti, età pensionabile e spese. Verde indica più capitale finale del piano base; ambra, meno. Rosso indica un deficit.",
       "crash_paths_title": "Traiettorie di crollo di mercato anticipato",
       "crash_paths_desc": "Confronta alcune traiettorie in base al momento del crollo vicino alla pensione. Un crollo nel primo anno di pensione può danneggiare più della stessa caduta più avanti, perché i prelievi avvengono mentre il portafoglio è in ribasso."
     },
@@ -860,15 +856,15 @@
       "from": "da",
       "change_vs_base_plan": "Variazione rispetto al piano base",
       "shortfall_at_retirement": "Deficit alla pensione",
-      "money_lasts_definition_traditional": "Il capitale dura significa che il piano copre la spesa essenziale e rimangono ancora soldi fino all'età {{horizonAge}}.",
-      "money_lasts_definition_fire": "Il capitale dura significa che il piano raggiunge l'indipendenza finanziaria, copre la spesa essenziale e rimangono ancora soldi fino all'età {{horizonAge}}.",
+      "money_lasts_definition_traditional": "Il capitale dura significa che il piano copre la spesa pianificata fino all'età {{horizonAge}}.",
+      "money_lasts_definition_fire": "Il capitale dura significa che il piano raggiunge l'indipendenza finanziaria e copre la spesa pianificata fino all'età {{horizonAge}}.",
       "money_lasts_summary_traditional": "resta finanziato fino all'età {{horizonAge}}",
       "money_lasts_summary_fire": "IF raggiunta + finanziato fino all'età {{horizonAge}}",
       "money_lasts_prompt_traditional": "Esegui 10k traiettorie per vedere con quale frequenza il piano resta finanziato fino all'età {{horizonAge}}.",
       "money_lasts_prompt_fire": "Esegui 10k traiettorie per vedere con quale frequenza il piano raggiunge l'IF e resta finanziato fino all'età {{horizonAge}}.",
       "of_simulated_paths": "dei percorsi simulati",
-      "simulation_tooltip_traditional": "Il {{percent}} dei percorsi simulati copre le spese essenziali e termina con capitale residuo. I colori usano fasce di riferimento: meno del 75%, dal 75% a meno del 90% e almeno il 90%. Sono risultati modellati, non probabilità reali.",
-      "simulation_tooltip_fire": "Il {{percent}} dei percorsi simulati copre le spese essenziali e termina con capitale residuo. I percorsi devono anche raggiungere l’indipendenza finanziaria. I colori usano fasce di riferimento: meno del 75%, dal 75% a meno del 90% e almeno il 90%. Sono risultati modellati, non probabilità reali."
+      "simulation_tooltip_traditional": "Il {{percent}} dei percorsi simulati copre le spese pianificate ogni anno. I colori usano fasce di riferimento: meno del 75%, dal 75% a meno del 90% e almeno il 90%. Sono risultati modellati, non probabilità reali.",
+      "simulation_tooltip_fire": "Il {{percent}} dei percorsi simulati copre le spese pianificate ogni anno. I percorsi devono anche raggiungere l’indipendenza finanziaria. I colori usano fasce di riferimento: meno del 75%, dal 75% a meno del 90% e almeno il 90%. Sono risultati modellati, non probabilità reali."
     },
     "stress": {
       "eyebrow_with_count": "Cosa potrebbe compromettere questo piano? · {{count}} scenari",
@@ -918,12 +914,12 @@
       "market_paths_count_one": "{{count}} traiettoria di mercato",
       "market_paths_count_many": "{{count}} traiettorie di mercato",
       "market_paths_count_other": "{{count}} traiettorie di mercato",
-      "percentile_at_age": "Percentile {{percentile}} · età {{age}}"
+      "percentile_at_age": "Percentile {{percentile}} · fine dei {{age}} anni"
     },
     "moves": {
       "eyebrow": "Cosa cambia di più il piano?",
       "heading": "Cosa muove il piano?",
-      "description": "Confronta risparmio, rendimenti, età pensionabile e spese. Verde indica più capitale finale del piano base; ambra, meno. Rosso indica un deficit o nessun capitale residuo.",
+      "description": "Confronta risparmio, rendimenti, età pensionabile e spese. Verde indica più capitale finale del piano base; ambra, meno. Rosso indica un deficit.",
       "empty_title": "Scopri quali modifiche aiuterebbero di più.",
       "empty_description": "Confronta il risparmiare di più, ottenere un rendimento diverso, spendere meno o andare in pensione a un'età diversa.",
       "building": "Elaborazione...",

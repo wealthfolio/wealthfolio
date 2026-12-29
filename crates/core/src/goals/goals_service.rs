@@ -363,8 +363,8 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
     if p.current_age >= p.planning_horizon_age {
         return invalid_input("Current age must be less than planning horizon");
     }
-    if p.target_retirement_age <= p.current_age {
-        return invalid_input("Target retirement age must be after current age");
+    if p.target_retirement_age < p.current_age {
+        return invalid_input("Target retirement age must not be before current age");
     }
     if p.target_retirement_age > p.planning_horizon_age {
         return invalid_input("Target retirement age must be before planning horizon");
@@ -494,13 +494,6 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
         )?;
         if let Some(rate) = tax.early_withdrawal_penalty_rate {
             validate_finite_range("Early withdrawal penalty", rate, 0.0, 1.0)?;
-        }
-        if let Some(age) = tax.early_withdrawal_penalty_age {
-            if age > p.planning_horizon_age {
-                return invalid_input(
-                    "Early withdrawal penalty age must be within the planning horizon",
-                );
-            }
         }
     }
     // Reject duplicate linkedAccountId values across DC streams
@@ -743,25 +736,30 @@ impl<T: GoalRepositoryTrait> GoalService<T> {
                         prepared.planner_mode,
                         as_of,
                     );
+                    // Today's money, like the current value beside it and the planner's hero.
+                    let target = &overview.target_reconciliation;
                     update.summary_target_amount = overview
                         .required_capital_reachable
-                        .then_some(overview.required_capital_at_goal_age);
-                    update.summary_progress = update
-                        .summary_target_amount
-                        .filter(|t| *t > 0.0)
-                        .map(|t| (current / t).clamp(0.0, 1.0));
+                        .then_some(target.required_capital_today_value);
+                    update.summary_progress = update.summary_target_amount.map(|t| {
+                        if t > 0.0 {
+                            (current / t).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        }
+                    });
                     let age = match prepared.planner_mode {
-                        RetirementTimingMode::Fire => overview
-                            .fi_age
-                            .or(overview.suggested_goal_age_if_unchanged)
-                            .unwrap_or(prepared.plan.personal.target_retirement_age),
+                        RetirementTimingMode::Fire => {
+                            overview.fi_age.or(overview.suggested_goal_age_if_unchanged)
+                        }
                         RetirementTimingMode::Traditional => {
-                            prepared.plan.personal.target_retirement_age
+                            Some(prepared.plan.personal.target_retirement_age)
                         }
                     };
                     update.projected_completion_date =
-                        date_for_plan_age(&prepared.plan, age, as_of);
-                    update.projected_value_at_target_date = Some(overview.portfolio_at_goal_age);
+                        age.and_then(|age| date_for_plan_age(&prepared.plan, age, as_of));
+                    update.projected_value_at_target_date =
+                        Some(target.portfolio_at_target_today_value);
                     update.status_health =
                         retirement_goal_health_from_overview_status(&overview.status);
                 }
@@ -2002,6 +2000,19 @@ mod tests {
             .expect_err("invalid tax penalty should be rejected")
             .to_string()
             .contains("Early withdrawal penalty"));
+
+        // The planner's default penalty age is 65; a plan may end before it.
+        let tax = plan.tax.as_mut().unwrap();
+        tax.early_withdrawal_penalty_rate = Some(0.0);
+        plan.personal.planning_horizon_age = 62;
+        validate_retirement_plan(&plan).expect("a plan may end before the penalty age");
+
+        // Retiring now is a plan; a target already behind you is not.
+        let mut plan = valid_retirement_plan();
+        plan.personal.target_retirement_age = plan.personal.current_age;
+        validate_retirement_plan(&plan).expect("a plan may retire now");
+        plan.personal.target_retirement_age -= 1;
+        assert!(validate_retirement_plan(&plan).is_err());
     }
 
     #[test]
@@ -2956,7 +2967,43 @@ mod tests {
                 saved.status_health,
                 retirement_goal_health_from_overview_status(&overview.status)
             );
+            let target = &overview.target_reconciliation;
+            assert!(target.required_capital_today_value < target.required_capital_nominal);
+            assert_eq!(
+                saved.summary_target_amount,
+                Some(target.required_capital_today_value)
+            );
+            assert_eq!(saved.summary_progress, Some(overview.progress));
+            assert_eq!(
+                saved.projected_value_at_target_date,
+                Some(target.portfolio_at_target_today_value)
+            );
+            assert_eq!(
+                overview.progress,
+                (value / target.required_capital_today_value).min(1.0)
+            );
+            assert!(saved.projected_completion_date.is_some());
         }
+
+        // No date to count down to when the plan never reaches independence.
+        let mut never = valid_retirement_plan();
+        never.investment.monthly_contribution = 0.0;
+        service
+            .save_goal_plan(SaveGoalPlan {
+                goal_id: "goal-1".into(),
+                plan_kind: "retirement".into(),
+                planner_mode: Some("fire".into()),
+                settings_json: serde_json::to_string(&never).unwrap(),
+                summary_json: None,
+            })
+            .await
+            .unwrap();
+        let saved = service
+            .refresh_summary_with_valuations("goal-1", &HashMap::from([("acct-1".into(), 0.0)]))
+            .await
+            .unwrap();
+        assert_eq!(saved.status_health, "off_track");
+        assert_eq!(saved.projected_completion_date, None);
     }
 
     #[tokio::test]

@@ -278,8 +278,6 @@
       "kicker": "支出",
       "title": "退休支出",
       "none_configured": "尚未設定退休支出",
-      "must_have": "必要",
-      "flexible": "彈性",
       "inflation_meta": "{{pct}} 通膨",
       "default_label": "支出",
       "remove": "移除 {{label}}",
@@ -289,8 +287,6 @@
       "from_age": "起始年齡",
       "from_age_placeholder": "退休",
       "to_age": "結束年齡",
-      "spending_type": "支出類型",
-      "spending_type_help": "會優先支應必要支出，再支應彈性支出。",
       "inflation_override": "自訂通膨率",
       "inflation_override_help": "留空則使用計畫通膨率。",
       "plan_inflation_placeholder": "計畫 {{pct}}",
@@ -507,13 +503,13 @@
     "what_if": {
       "title": "理解「假設分析」",
       "market_paths_title": "市場路徑",
-      "market_paths_desc": "我們根據您的假設模擬不同市場路徑。陰影顯示各年齡的第10至第90百分位區間；線條顯示各路徑的中位數，並非單一路徑。 統計涵蓋必要支出且期末仍有結餘的路徑；FIRE路徑還必須達到財務獨立。",
+      "market_paths_desc": "我們根據您的假設模擬不同市場路徑。陰影顯示各年齡的第10至第90百分位區間；線條顯示各路徑的中位數，並非單一路徑。 統計每年都涵蓋計畫支出的路徑；FIRE路徑還必須達到財務獨立。",
       "base_case_title": "基準情形",
       "base_case_desc": "顯示與「概覽」相同、採用固定假設的基礎計畫，再指出影響最大的壓力測試結果。",
       "stress_tests_title": "壓力測試",
       "stress_tests_desc": "固定檢查項顯示當報酬率降低、通膨升高、支出增加、退休提前、儲蓄減少或退休前後發生市場崩盤時，計畫將如何變化。",
       "what_moves_title": "哪些因素影響計畫？",
-      "what_moves_desc": "比較儲蓄、報酬率、退休年齡和支出。綠色表示期末資金比基礎計畫多，黃色表示更少。紅色表示存在缺口或沒有剩餘資金。",
+      "what_moves_desc": "比較儲蓄、報酬率、退休年齡和支出。綠色表示期末資金比基礎計畫多，黃色表示更少。紅色表示存在缺口。",
       "crash_paths_title": "早期市場崩盤路徑",
       "crash_paths_desc": "比較退休前後幾種市場崩盤時點。退休第一年發生崩盤，可能比之後發生相同跌幅造成更大影響，因為你會在投資組合下跌時提領。"
     },
@@ -851,15 +847,15 @@
       "from": "自",
       "change_vs_base_plan": "相對基礎計畫的變化",
       "shortfall_at_retirement": "退休時的缺口",
-      "money_lasts_definition_traditional": "「資金充足」表示計畫能支應必要支出，並在 {{horizonAge}} 歲前仍有餘額。",
-      "money_lasts_definition_fire": "「資金充足」表示計畫已達成財務獨立、能支應必要支出，並在 {{horizonAge}} 歲前仍有餘額。",
+      "money_lasts_definition_traditional": "「資金充足」表示計畫在 {{horizonAge}} 歲前能支應計畫支出。",
+      "money_lasts_definition_fire": "「資金充足」表示計畫已達成財務獨立，並在 {{horizonAge}} 歲前能支應計畫支出。",
       "money_lasts_summary_traditional": "在 {{horizonAge}} 歲前保持資金充足",
       "money_lasts_summary_fire": "實現財務獨立 + 在 {{horizonAge}} 歲前資金充足",
       "money_lasts_prompt_traditional": "執行 1 萬條模擬路徑，查看有多少比例的路徑能讓計畫維持資金充足至 {{horizonAge}} 歲。",
       "money_lasts_prompt_fire": "執行 1 萬條模擬路徑，查看有多少比例的路徑能達成財務獨立，並維持資金充足至 {{horizonAge}} 歲。",
       "of_simulated_paths": "模擬路徑占比",
-      "simulation_tooltip_traditional": "{{percent}}的模擬路徑涵蓋了必要支出，並在結束時仍有資金結餘。顏色採用參考區間：低於75%、75%至低於90%、90%及以上。這些是模型結果，不是現實機率。",
-      "simulation_tooltip_fire": "{{percent}}的模擬路徑涵蓋了必要支出，並在結束時仍有資金結餘。路徑還必須達到財務獨立。顏色採用參考區間：低於75%、75%至低於90%、90%及以上。這些是模型結果，不是現實機率。"
+      "simulation_tooltip_traditional": "{{percent}}的模擬路徑每年都涵蓋了計畫支出。顏色採用參考區間：低於75%、75%至低於90%、90%及以上。這些是模型結果，不是現實機率。",
+      "simulation_tooltip_fire": "{{percent}}的模擬路徑每年都涵蓋了計畫支出。路徑還必須達到財務獨立。顏色採用參考區間：低於75%、75%至低於90%、90%及以上。這些是模型結果，不是現實機率。"
     },
     "stress": {
       "eyebrow_with_count": "什麼情況可能使計畫失敗？ · {{count}} 個情境",
@@ -907,12 +903,12 @@
       "goal": "目標",
       "market_paths_count_other": "{{count}} 條市場路徑",
       "market_paths_count_one": "{{count}} 條市場路徑",
-      "percentile_at_age": "第{{percentile}}百分位 · {{age}}歲"
+      "percentile_at_age": "第{{percentile}}百分位 · {{age}}歲末"
     },
     "moves": {
       "eyebrow": "什麼對計畫影響最大？",
       "heading": "哪些因素影響計畫？",
-      "description": "比較儲蓄、報酬率、退休年齡和支出。綠色表示期末資金比基礎計畫多，黃色表示更少。紅色表示存在缺口或沒有剩餘資金。",
+      "description": "比較儲蓄、報酬率、退休年齡和支出。綠色表示期末資金比基礎計畫多，黃色表示更少。紅色表示存在缺口。",
       "empty_title": "看看哪些改變最有幫助。",
       "empty_description": "比較多儲蓄、獲得不同報酬率、減少支出，或在不同年齡退休。",
       "building": "正在建立……",

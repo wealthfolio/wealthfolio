@@ -278,8 +278,6 @@
       "kicker": "支出",
       "title": "退休支出",
       "none_configured": "未配置退休支出",
-      "must_have": "必需",
-      "flexible": "灵活",
       "inflation_meta": "{{pct}} 通胀",
       "default_label": "支出",
       "remove": "移除 {{label}}",
@@ -289,8 +287,6 @@
       "from_age": "起始年龄",
       "from_age_placeholder": "退休",
       "to_age": "结束年龄",
-      "spending_type": "支出类型",
-      "spending_type_help": "必需支出优先于灵活支出得到保障。",
       "inflation_override": "通胀覆盖值",
       "inflation_override_help": "留空则使用计划通胀率。",
       "plan_inflation_placeholder": "计划 {{pct}}",
@@ -507,13 +503,13 @@
     "what_if": {
       "title": "理解“假设分析”",
       "market_paths_title": "市场路径",
-      "market_paths_desc": "我们根据您的假设模拟不同市场路径。阴影显示各年龄的第10至第90百分位区间；线条显示各路径的中位数，并非单一路径。 统计覆盖必要支出且期末仍有结余的路径；FIRE路径还必须达到财务独立。",
+      "market_paths_desc": "我们根据您的假设模拟不同市场路径。阴影显示各年龄的第10至第90百分位区间；线条显示各路径的中位数，并非单一路径。 统计每年都覆盖计划支出的路径；FIRE路径还必须达到财务独立。",
       "base_case_title": "基准情形",
       "base_case_desc": "显示与“概览”相同的确定性基础计划，然后指出最大的压力测试结果，让您看到最重要的因素。",
       "stress_tests_title": "压力测试",
       "stress_tests_desc": "固定检查项显示当收益率降低、通胀升高、支出增加、退休提前、储蓄减少或退休前后发生市场崩盘时，计划将如何变化。",
       "what_moves_title": "哪些因素影响计划？",
-      "what_moves_desc": "比较储蓄、收益率、退休年龄和支出。绿色表示期末资金比基础计划多，黄色表示更少。红色表示存在缺口或没有剩余资金。",
+      "what_moves_desc": "比较储蓄、收益率、退休年龄和支出。绿色表示期末资金比基础计划多，黄色表示更少。红色表示存在缺口。",
       "crash_paths_title": "早期市场崩盘路径",
       "crash_paths_desc": "比较退休前后几种崩盘时点路径。退休第一年发生的崩盘可能比之后同样的崩盘造成更大伤害，因为提取发生在投资组合下跌之时。"
     },
@@ -850,15 +846,15 @@
       "from": "自",
       "change_vs_base_plan": "相对基础计划的变化",
       "shortfall_at_retirement": "退休时的缺口",
-      "money_lasts_definition_traditional": "“资金充足”表示计划覆盖必需支出，并在 {{horizonAge}} 岁前仍有余钱。",
-      "money_lasts_definition_fire": "“资金充足”表示计划实现财务独立、覆盖必需支出，并在 {{horizonAge}} 岁前仍有余钱。",
+      "money_lasts_definition_traditional": "“资金充足”表示计划在 {{horizonAge}} 岁前覆盖计划支出。",
+      "money_lasts_definition_fire": "“资金充足”表示计划实现财务独立，并在 {{horizonAge}} 岁前覆盖计划支出。",
       "money_lasts_summary_traditional": "在 {{horizonAge}} 岁前保持资金充足",
       "money_lasts_summary_fire": "实现财务独立 + 在 {{horizonAge}} 岁前资金充足",
       "money_lasts_prompt_traditional": "运行 1 万条路径，查看计划在 {{horizonAge}} 岁前保持资金充足的频率。",
       "money_lasts_prompt_fire": "运行 1 万条路径，查看计划实现财务独立并在 {{horizonAge}} 岁前保持资金充足的频率。",
       "of_simulated_paths": "模拟路径占比",
-      "simulation_tooltip_traditional": "{{percent}}的模拟路径覆盖了必要支出，并在结束时仍有资金结余。颜色采用参考区间：低于75%、75%至低于90%、90%及以上。这些是模型结果，不是现实概率。",
-      "simulation_tooltip_fire": "{{percent}}的模拟路径覆盖了必要支出，并在结束时仍有资金结余。路径还必须达到财务独立。颜色采用参考区间：低于75%、75%至低于90%、90%及以上。这些是模型结果，不是现实概率。"
+      "simulation_tooltip_traditional": "{{percent}}的模拟路径每年都覆盖了计划支出。颜色采用参考区间：低于75%、75%至低于90%、90%及以上。这些是模型结果，不是现实概率。",
+      "simulation_tooltip_fire": "{{percent}}的模拟路径每年都覆盖了计划支出。路径还必须达到财务独立。颜色采用参考区间：低于75%、75%至低于90%、90%及以上。这些是模型结果，不是现实概率。"
     },
     "stress": {
       "eyebrow_with_count": "什么可能破坏此计划？ · {{count}} 个情景",
@@ -904,12 +900,12 @@
       "retire": "退休",
       "goal": "目标",
       "market_paths_count_other": "{{count}} 条市场路径",
-      "percentile_at_age": "第{{percentile}}百分位 · {{age}}岁"
+      "percentile_at_age": "第{{percentile}}百分位 · {{age}}岁末"
     },
     "moves": {
       "eyebrow": "什么对计划影响最大？",
       "heading": "哪些因素影响计划？",
-      "description": "比较储蓄、收益率、退休年龄和支出。绿色表示期末资金比基础计划多，黄色表示更少。红色表示存在缺口或没有剩余资金。",
+      "description": "比较储蓄、收益率、退休年龄和支出。绿色表示期末资金比基础计划多，黄色表示更少。红色表示存在缺口。",
       "empty_title": "看看哪些改变最有帮助。",
       "empty_description": "比较多储蓄、获得不同收益率、减少支出，或在不同年龄退休。",
       "building": "正在构建……",

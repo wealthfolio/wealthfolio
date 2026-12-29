@@ -186,7 +186,7 @@ export interface InternalHostAPI {
   // Core data access
   getHoldings: SDKHostAPI["portfolio"]["getHoldings"];
   getActivities(accountId?: string): Promise<ActivityDetails[]>;
-  getAccounts(): Promise<Account[]>;
+  getAccounts(includeArchived?: boolean): Promise<Account[]>;
   getAlternativeHoldings(): Promise<AlternativeAssetHolding[]>;
 
   // Allocation targets (read-only)
@@ -628,7 +628,7 @@ export function createSDKHostAPIBridge(
 
   const accounts = guardNamespace(
     {
-      getAll: internalAPI.getAccounts,
+      getAll: (includeArchived?: boolean) => internalAPI.getAccounts(includeArchived),
       create: internalAPI.createAccount,
     },
     "accounts",

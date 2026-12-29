@@ -1058,6 +1058,11 @@ export interface Holding {
   totalReturn?: MonetaryValue | null;
   totalReturnPct?: number | null;
   returnBasis?: MonetaryValue | null;
+  /** Open cost with each account's long or short sign dropped before adding. */
+  grossCostBasis?: MonetaryValue | null;
+  /** `returnBasis` with each position's and each disposal's sign dropped: what
+   * the return percentages divide by, so a short and a long do not cancel. */
+  grossReturnBasis?: MonetaryValue | null;
   dayChange?: MonetaryValue | null;
   dayChangePct?: number | null;
   prevCloseValue?: MonetaryValue | null;
@@ -3075,6 +3080,8 @@ export interface RetirementOverview {
   suggestedGoalAgeIfUnchanged: number | null;
   coastAmountToday: number;
   coastReached: boolean;
+  /** Today's portfolio already covers retiring now. */
+  fiReached: boolean;
   progress: number;
   taxBucketBalances: TaxBucketBalances;
   budgetBreakdown: BudgetBreakdown;
@@ -3116,6 +3123,7 @@ export interface BudgetBreakdown {
 }
 
 export interface BudgetStreamItem {
+  streamId: string;
   label: string;
   monthlyAmount: number;
   percentageOfBudget: number;

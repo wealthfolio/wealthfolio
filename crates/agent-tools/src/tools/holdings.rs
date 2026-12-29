@@ -68,6 +68,8 @@ pub struct HoldingDto {
     pub total_return_base: Option<f64>,
     /// Base-currency total return, including FX effects.
     pub total_return_pct: Option<f64>,
+    /// What the return percentages divide by: open cost plus the cost of what
+    /// was sold, each long or short side counted without its sign.
     pub return_basis_base: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub day_change_base: Option<f64>,
@@ -158,7 +160,16 @@ fn holding_to_dto(h: Holding, account: String) -> HoldingDto {
     };
 
     let cost_basis_base = h.cost_basis.as_ref().and_then(|value| value.base);
-    let return_basis_base = h.return_basis.as_ref().and_then(|value| value.base);
+    let gross_cost_base = h
+        .gross_cost_basis
+        .as_ref()
+        .or(h.cost_basis.as_ref())
+        .and_then(|value| value.base);
+    let return_basis_base = h
+        .gross_return_basis
+        .as_ref()
+        .or(h.return_basis.as_ref())
+        .and_then(|value| value.base);
     let unrealized_gain_base = h.unrealized_gain.as_ref().and_then(|value| value.base);
     let total_gain_base = h.total_gain.as_ref().and_then(|value| value.base);
     let total_return_base = h.total_return.as_ref().and_then(|value| value.base);
@@ -176,7 +187,7 @@ fn holding_to_dto(h: Holding, account: String) -> HoldingDto {
         market_value_base: h.market_value.base.and_then(|value| value.to_f64()),
         cost_basis_base: cost_basis_base.and_then(|value| value.to_f64()),
         unrealized_gain_base: unrealized_gain_base.and_then(|value| value.to_f64()),
-        unrealized_gain_pct: base_percentage(unrealized_gain_base, cost_basis_base),
+        unrealized_gain_pct: base_percentage(unrealized_gain_base, gross_cost_base),
         realized_gain_base: h
             .realized_gain
             .as_ref()
@@ -377,6 +388,8 @@ mod tests {
             total_return: None,
             total_return_pct: None,
             return_basis: None,
+            gross_cost_basis: None,
+            gross_return_basis: None,
             day_change: None,
             day_change_pct: None,
             prev_close_value: None,

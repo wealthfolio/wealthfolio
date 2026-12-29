@@ -45,6 +45,23 @@ describe("retirement plan adapter", () => {
   });
 });
 
+describe("normalizeRetirementPlan ages", () => {
+  it("retires from today once a birthday reaches or passes the target age", () => {
+    const asOf = new Date(2026, 5, 15);
+    for (const targetRetirementAge of [65, 63]) {
+      const plan = parseSettingsJson(
+        JSON.stringify({
+          personal: { birthYearMonth: "1961-01", targetRetirementAge, planningHorizonAge: 90 },
+        }),
+        asOf,
+      );
+      expect(plan.personal.currentAge).toBe(65);
+      expect(plan.personal.targetRetirementAge).toBe(65);
+      expect(plan.personal.planningHorizonAge).toBe(90);
+    }
+  });
+});
+
 describe("createDefaultRetirementPlan", () => {
   it("sets the currency to the given base currency without altering amounts", () => {
     const plan = createDefaultRetirementPlan("IDR");

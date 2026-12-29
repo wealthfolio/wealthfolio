@@ -283,8 +283,6 @@
       "kicker": "Gastos",
       "title": "Gastos de aposentadoria",
       "none_configured": "Nenhum gasto de aposentadoria configurado",
-      "must_have": "Essencial",
-      "flexible": "Flexível",
       "inflation_meta": "{{pct}} de inflação",
       "default_label": "Gasto",
       "remove": "Remover {{label}}",
@@ -294,8 +292,6 @@
       "from_age": "A partir da idade",
       "from_age_placeholder": "Aposentadoria",
       "to_age": "Até a idade",
-      "spending_type": "Tipo de gasto",
-      "spending_type_help": "O gasto essencial é protegido antes do gasto flexível.",
       "inflation_override": "Substituir inflação",
       "inflation_override_help": "Deixe em branco para usar a inflação do plano.",
       "plan_inflation_placeholder": "Plano {{pct}}",
@@ -512,13 +508,13 @@
     "what_if": {
       "title": "Entendendo E se",
       "market_paths_title": "Trajetórias de mercado",
-      "market_paths_desc": "Modelamos diferentes trajetórias de mercado com suas premissas. A área sombreada mostra os percentis 10–90 em cada idade; a linha mostra a mediana entre trajetórias, não uma trajetória individual. São contadas as trajetórias que cobrem gastos essenciais e terminam com dinheiro restante; as de FIRE também precisam atingir a independência financeira.",
+      "market_paths_desc": "Modelamos diferentes trajetórias de mercado com suas premissas. A área sombreada mostra os percentis 10–90 em cada idade; a linha mostra a mediana entre trajetórias, não uma trajetória individual. São contadas as trajetórias que cobrem os gastos planejados em todos os anos; as de FIRE também precisam atingir a independência financeira.",
       "base_case_title": "Caso base",
       "base_case_desc": "Mostra o mesmo plano base determinístico que Resumo, e depois destaca o maior resultado de estresse para que você veja o que mais importa.",
       "stress_tests_title": "Testes de estresse",
       "stress_tests_desc": "Verificações fixas que mostram como o plano muda se os retornos são menores, a inflação é maior, os gastos sobem, a aposentadoria começa mais cedo, a poupança cai ou ocorre uma queda do mercado perto da aposentadoria.",
       "what_moves_title": "O que move o plano?",
-      "what_moves_desc": "Compare poupança, retornos, idade de aposentadoria e gastos. Verde indica mais dinheiro final que o plano base; âmbar, menos. Vermelho indica déficit ou nenhum dinheiro restante.",
+      "what_moves_desc": "Compare poupança, retornos, idade de aposentadoria e gastos. Verde indica mais dinheiro final que o plano base; âmbar, menos. Vermelho indica déficit.",
       "crash_paths_title": "Trajetórias de queda antecipada do mercado",
       "crash_paths_desc": "Compara várias trajetórias de acordo com o momento da queda perto da aposentadoria. Uma queda no primeiro ano de aposentadoria pode prejudicar mais do que a mesma queda mais tarde, porque os saques ocorrem enquanto a carteira está em baixa."
     },
@@ -860,15 +856,15 @@
       "from": "a partir de",
       "change_vs_base_plan": "Variação frente ao plano base",
       "shortfall_at_retirement": "Déficit na aposentadoria",
-      "money_lasts_definition_traditional": "O dinheiro dura significa que o plano cobre os gastos essenciais e ainda há dinheiro até a idade {{horizonAge}}.",
-      "money_lasts_definition_fire": "O dinheiro dura significa que o plano alcança a independência financeira, cobre os gastos essenciais e ainda há dinheiro até a idade {{horizonAge}}.",
+      "money_lasts_definition_traditional": "O dinheiro dura significa que o plano cobre os gastos planejados até a idade {{horizonAge}}.",
+      "money_lasts_definition_fire": "O dinheiro dura significa que o plano alcança a independência financeira e cobre os gastos planejados até a idade {{horizonAge}}.",
       "money_lasts_summary_traditional": "permanece financiado até a idade {{horizonAge}}",
       "money_lasts_summary_fire": "IF alcançada + financiado até a idade {{horizonAge}}",
       "money_lasts_prompt_traditional": "Execute 10k trajetórias para ver com que frequência o plano permanece financiado até a idade {{horizonAge}}.",
       "money_lasts_prompt_fire": "Execute 10k trajetórias para ver com que frequência o plano alcança a IF e permanece financiado até a idade {{horizonAge}}.",
       "of_simulated_paths": "das trajetórias simuladas",
-      "simulation_tooltip_traditional": "{{percent}} das trajetórias simuladas cobriram os gastos essenciais e terminaram com dinheiro restante. As cores usam faixas de referência: abaixo de 75%, de 75% a menos de 90% e 90% ou mais. São resultados modelados, não probabilidades reais.",
-      "simulation_tooltip_fire": "{{percent}} das trajetórias simuladas cobriram os gastos essenciais e terminaram com dinheiro restante. As trajetórias também precisam atingir a independência financeira. As cores usam faixas de referência: abaixo de 75%, de 75% a menos de 90% e 90% ou mais. São resultados modelados, não probabilidades reais."
+      "simulation_tooltip_traditional": "{{percent}} das trajetórias simuladas cobriram os gastos planejados em todos os anos. As cores usam faixas de referência: abaixo de 75%, de 75% a menos de 90% e 90% ou mais. São resultados modelados, não probabilidades reais.",
+      "simulation_tooltip_fire": "{{percent}} das trajetórias simuladas cobriram os gastos planejados em todos os anos. As trajetórias também precisam atingir a independência financeira. As cores usam faixas de referência: abaixo de 75%, de 75% a menos de 90% e 90% ou mais. São resultados modelados, não probabilidades reais."
     },
     "stress": {
       "eyebrow_with_count": "O que poderia romper este plano? · {{count}} cenários",
@@ -918,12 +914,12 @@
       "market_paths_count_one": "{{count}} trajetória de mercado",
       "market_paths_count_other": "{{count}} trajetórias de mercado",
       "market_paths_count_many": "{{count}} trajetórias de mercado",
-      "percentile_at_age": "Percentil {{percentile}} · idade {{age}}"
+      "percentile_at_age": "Percentil {{percentile}} · fim dos {{age}} anos"
     },
     "moves": {
       "eyebrow": "O que mais muda o plano?",
       "heading": "O que move o plano?",
-      "description": "Compare poupança, retornos, idade de aposentadoria e gastos. Verde indica mais dinheiro final que o plano base; âmbar, menos. Vermelho indica déficit ou nenhum dinheiro restante.",
+      "description": "Compare poupança, retornos, idade de aposentadoria e gastos. Verde indica mais dinheiro final que o plano base; âmbar, menos. Vermelho indica déficit.",
       "empty_title": "Descubra quais mudanças ajudariam mais.",
       "empty_description": "Compare poupar mais, obter um retorno diferente, gastar menos ou se aposentar em uma idade diferente.",
       "building": "Construindo...",

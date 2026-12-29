@@ -1607,6 +1607,8 @@ async fn a_zero_close_is_not_a_price_for_the_total_or_the_holdings_list() {
             total_return: None,
             total_return_pct: None,
             return_basis: None,
+            gross_cost_basis: None,
+            gross_return_basis: None,
             source_account_ids: vec![],
             metadata: None,
         }];
@@ -2650,6 +2652,7 @@ async fn risk_free_security_reads_only_stored_closes() {
         Some(RiskRatioNote::RiskFreePricesMissing)
     );
     assert!(h.quote_service.take_symbol_fetches().is_empty());
+    assert_eq!(h.quote_service.sync_calls(), 0);
 }
 
 /// A holdings account without a snapshot has not started: the portfolio
@@ -4551,4 +4554,60 @@ async fn a_close_in_another_currency_does_not_open_the_window() {
         .expect("symbol performance");
     assert_eq!(result.scope.currency, "USD");
     assert_eq!(result.period.start_date, day(3));
+}
+
+#[test]
+fn every_sixth_periodic_run_is_a_full_pass() {
+    let full: Vec<u64> = (0..13)
+        .filter(|run| scheduled_pass(*run) == ScheduledPass::Full)
+        .collect();
+    assert_eq!(full, [0, 6, 12]);
+}
+
+/// The app starts the periodic sync by itself, so it reports what came of it but
+/// not that it is running. A manual update reports both.
+#[tokio::test]
+async fn the_periodic_sync_does_not_report_that_it_started() {
+    #[derive(Default)]
+    struct Recorder(std::sync::Mutex<Vec<&'static str>>);
+    impl Recorder {
+        fn record(&self, event: &'static str) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+    #[async_trait]
+    impl JobObserver for Recorder {
+        fn market_sync_started(&self) {
+            self.record("sync started");
+        }
+        fn market_sync_completed(&self, _: &SyncResult) {
+            self.record("sync completed");
+        }
+        fn update_started(&self) {
+            self.record("update started");
+        }
+        async fn update_completed(&self) {
+            self.record("update completed");
+        }
+    }
+
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    let events = async |mode| {
+        let recorder = Recorder::default();
+        h.coordinator.update_all(mode, &recorder).await;
+        recorder.0.into_inner().unwrap()
+    };
+    assert_eq!(
+        events(MarketSyncMode::Scheduled(ScheduledPass::Full)).await,
+        ["sync completed", "update completed"]
+    );
+    assert_eq!(
+        events(MarketSyncMode::Incremental { asset_ids: None }).await,
+        [
+            "sync started",
+            "sync completed",
+            "update started",
+            "update completed"
+        ]
+    );
 }

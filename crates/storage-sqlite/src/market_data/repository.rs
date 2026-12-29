@@ -820,19 +820,18 @@ impl QuoteStore for MarketDataRepository {
 
         // Chunk the symbols to avoid SQLite parameter limits
         for chunk in chunk_for_sqlite(symbols) {
-            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-
+            // Seek the newest day per asset. Only same-day sources compete
+            // for priority, regardless of how much history is stored.
+            let requested = vec!["(?)"; chunk.len()].join(", ");
             let sql = format!(
-                "WITH RankedQuotes AS ( \
-                    SELECT \
-                        q.*, \
-                        ROW_NUMBER() OVER (PARTITION BY q.asset_id ORDER BY q.day DESC, {priority} ASC, q.timestamp DESC) as rn \
-                    FROM quotes q WHERE q.asset_id IN ({placeholders}) \
-                ) \
-                SELECT * FROM RankedQuotes WHERE rn = 1 \
-                ORDER BY asset_id",
-                priority = SOURCE_PRIORITY_CASE_Q,
-                placeholders = placeholders
+                "WITH requested(asset_id) AS (VALUES {requested}) \
+                 SELECT latest.* FROM requested r \
+                 JOIN quotes latest ON latest.id = ( \
+                     SELECT q.id FROM quotes q WHERE q.asset_id = r.asset_id \
+                       AND q.day = (SELECT MAX(d.day) FROM quotes d WHERE d.asset_id = r.asset_id) \
+                     ORDER BY {SOURCE_PRIORITY_CASE_Q} ASC, q.timestamp DESC \
+                     LIMIT 1 \
+                 )"
             );
 
             let mut query_builder = Box::new(sql_query(sql)).into_boxed::<Sqlite>();
@@ -841,10 +840,7 @@ impl QuoteStore for MarketDataRepository {
                 query_builder = query_builder.bind::<Text, _>(symbol_val);
             }
 
-            let ranked_quotes_db: Vec<QuoteDB> =
-                query_builder.load::<QuoteDB>(&mut conn).into_core()?;
-
-            for quote_db in ranked_quotes_db {
+            for quote_db in query_builder.load::<QuoteDB>(&mut conn).into_core()? {
                 result.insert(quote_db.asset_id.clone(), quote_db.into());
             }
         }
@@ -1908,6 +1904,55 @@ mod tests {
                 .load(std::sync::atomic::Ordering::SeqCst);
             assert!((2..=10).contains(&max_in_flight), "{max_in_flight}");
         }
+    }
+
+    #[tokio::test]
+    async fn scheduled_sync_fetches_only_what_is_due() {
+        use wealthfolio_core::quotes::{
+            AssetSkipReason, QuoteSyncServiceTrait, ScheduledPass, SyncMode, SyncStateStore,
+        };
+
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let provider = Arc::new(DailyProvider::default());
+        let (repo, states, sync, _temp) = sync_for_held_assets(
+            std::slice::from_ref(&provider),
+            &["BTC".to_string()],
+            day(2023, 3, 1),
+            day(2023, 1, 1),
+        )
+        .await;
+        // Crypto is open whenever this test runs.
+        diesel::sql_query("UPDATE assets SET instrument_type='CRYPTO'")
+            .execute(&mut get_connection(&repo.pool).unwrap())
+            .unwrap();
+        let requests = || provider.requests.lock().unwrap().len();
+
+        // Never synced: hourly passes leave it to the full one.
+        let hourly = SyncMode::Scheduled(ScheduledPass::OpenMarkets);
+        let result = sync.sync(hourly, None).await.unwrap();
+        assert_eq!((result.synced, requests()), (0, 0));
+        let full = SyncMode::Scheduled(ScheduledPass::Full);
+        let result = sync.sync(full, None).await.unwrap();
+        assert_eq!((result.synced, requests()), (1, 1));
+
+        // Just synced: nothing is due, but a manual refresh fetches it again.
+        for pass in [ScheduledPass::Full, ScheduledPass::OpenMarkets] {
+            let result = sync.sync(SyncMode::Scheduled(pass), None).await.unwrap();
+            assert_eq!(
+                result.skipped_reasons,
+                [("BTC".to_string(), AssetSkipReason::NotDue)]
+            );
+        }
+        assert_eq!(requests(), 1);
+        sync.sync(SyncMode::Incremental, None).await.unwrap();
+        assert_eq!(requests(), 2);
+
+        // An hour later, the hourly pass fetches it.
+        let mut state = states.get_by_asset_id("BTC").unwrap().unwrap();
+        state.last_synced_at = Some(Utc::now() - chrono::Duration::hours(1));
+        states.upsert(&state).await.unwrap();
+        let result = sync.sync(hourly, None).await.unwrap();
+        assert_eq!((result.synced, requests()), (1, 3));
     }
 
     #[tokio::test]
@@ -3537,6 +3582,32 @@ mod tests {
 
         assert_eq!(quote.timestamp.date_naive(), quote_day);
         assert_eq!(quote.close, Decimal::from(42));
+    }
+
+    #[tokio::test]
+    async fn latest_quotes_seek_newest_day_then_source_then_timestamp() {
+        let (repo, _temp) = create_test_repository().await;
+        let day = NaiveDate::from_ymd_opt(2025, 1, 2).unwrap();
+        for id in ["AAA", "BBB"] {
+            insert_test_asset(&repo, id);
+        }
+        for (id, date, source, hour) in [
+            ("AAA", day.pred_opt().unwrap(), "MANUAL", 17),
+            ("AAA", day, "BROKER", 18),
+            ("AAA", day, "YAHOO", 14),
+            ("AAA", day, "STOOQ", 16),
+            ("BBB", day, "MANUAL", 10),
+            ("BBB", day, "YAHOO", 17),
+        ] {
+            let mut quote = quote_with_source(id, date, source, Decimal::from(hour));
+            quote.timestamp = date.and_hms_opt(hour, 0, 0).unwrap().and_utc();
+            repo.save_quote(&quote).await.unwrap();
+        }
+        let symbols = ["AAA", "missing", "BBB", "AAA"].map(String::from);
+        let latest = repo.get_latest_quotes(&symbols).unwrap();
+        assert_eq!(latest.len(), 2);
+        assert_eq!(latest["AAA"].close, Decimal::from(16));
+        assert_eq!(latest["BBB"].close, Decimal::from(10));
     }
 
     #[tokio::test]

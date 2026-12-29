@@ -29,8 +29,9 @@ export function normalizePersonalProfile(
   const currentAge = Math.round(personal?.currentAge ?? fallback.currentAge);
   const birthYearMonth = personal?.birthYearMonth ?? inferBirthYearMonthFromAge(currentAge, asOf);
   const derivedAge = ageFromBirthYearMonth(birthYearMonth, asOf) ?? currentAge;
+  // A target age that is due or past means retiring now.
   const targetRetirementAge = Math.max(
-    derivedAge + 1,
+    derivedAge,
     Math.round(personal?.targetRetirementAge ?? fallback.targetRetirementAge),
   );
   const planningHorizonAge = Math.max(

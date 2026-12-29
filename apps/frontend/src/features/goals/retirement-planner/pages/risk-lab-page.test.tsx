@@ -1,0 +1,127 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import { FormattingProvider } from "@wealthfolio/ui";
+import { TooltipProvider } from "@wealthfolio/ui/components/ui/tooltip";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { RetirementOverview } from "@/lib/types";
+import { DEFAULT_RETIREMENT_PLAN } from "../lib/plan-adapter";
+import type { DecisionSensitivityCell, MonteCarloResult } from "../types";
+import RiskLabPage from "./risk-lab-page";
+
+const adapters = vi.hoisted(() => ({
+  runRetirementDecisionSensitivityMap: vi.fn(),
+  runRetirementMonteCarlo: vi.fn(),
+  runRetirementSorr: vi.fn(),
+  runRetirementStressTests: vi.fn(),
+}));
+vi.mock("@/adapters", () => adapters);
+vi.mock("@/hooks/use-balance-privacy", () => ({
+  useBalancePrivacy: () => ({ isBalanceHidden: false }),
+}));
+
+const cell = (overrides: Partial<DecisionSensitivityCell>): DecisionSensitivityCell => ({
+  fiAge: 65,
+  retirementStartAge: 65,
+  fundedAtGoalAge: true,
+  shortfallAtGoalAge: 0,
+  portfolioAtHorizon: 0,
+  ...overrides,
+});
+
+const overview = (taxable: number, taxDeferred: number) =>
+  ({
+    status: "on_track",
+    successStatus: "on_track",
+    portfolioNow: 100_000,
+    retirementStartAge: 65,
+    portfolioAtRetirementStart: 100_000,
+    taxBucketBalances: { taxable, taxDeferred, taxFree: 0 },
+  }) as unknown as RetirementOverview;
+
+const page = (client: QueryClient, retirementOverview: RetirementOverview) => (
+  <QueryClientProvider client={client}>
+    <FormattingProvider locale="en-US">
+      <TooltipProvider>
+        <RiskLabPage
+          plan={DEFAULT_RETIREMENT_PLAN}
+          totalValue={100_000}
+          isLoading={false}
+          retirementOverview={retirementOverview}
+          plannerMode="traditional"
+          goalId="goal"
+        />
+      </TooltipProvider>
+    </FormattingProvider>
+  </QueryClientProvider>
+);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  adapters.runRetirementStressTests.mockResolvedValue([]);
+  adapters.runRetirementMonteCarlo.mockResolvedValue({
+    successRate: 1,
+    medianFireAge: 65,
+    percentiles: { p10: [], p25: [], p50: [], p75: [], p90: [] },
+    ageAxis: [],
+    finalPortfolioAtHorizon: { p10: 0, p25: 0, p50: 0, p75: 0, p90: 0 },
+    nSimulations: 5_000,
+  } satisfies MonteCarloResult);
+  adapters.runRetirementDecisionSensitivityMap.mockImplementation(
+    (_plan: unknown, _portfolio: number, map: string) =>
+      Promise.resolve({
+        rowLabel: map,
+        columnLabel: "Age",
+        rowLabels: ["a"],
+        columnLabels: ["b", "c", "d"],
+        rowValues: [1],
+        columnValues: [1, 2, 3],
+        baselineRow: 0,
+        baselineColumn: 0,
+        cells: [[cell({}), cell({}), cell({ fundedAtGoalAge: false })]],
+      }),
+  );
+});
+
+it("reruns every result when only the account tax mix changes", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(page(client, overview(100_000, 0)));
+  const maps = adapters.runRetirementDecisionSensitivityMap;
+  await waitFor(() => expect(maps).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+
+  rerender(page(client, overview(0, 100_000)));
+  await waitFor(() => expect(maps).toHaveBeenCalledTimes(4), { timeout: 3_000 });
+  expect(adapters.runRetirementStressTests).toHaveBeenCalledTimes(2);
+  expect(adapters.runRetirementMonteCarlo).toHaveBeenCalledTimes(2);
+});
+
+it("says a plan runs short only when it is not funded", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(page(client, overview(100_000, 0)));
+  // One unfunded cell in each of the two maps; the funded ones also end at zero.
+  expect(await screen.findAllByText("Runs short", {}, { timeout: 3_000 })).toHaveLength(2);
+});
+
+it("marks the lower outcome as bad only when paths run short, not when they end at zero", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Every path lasts and ends at zero, as when a pension pays for the plan.
+  const { unmount } = render(page(client, overview(100_000, 0)));
+  const lasting = await screen.findByText("Lower outcome", {}, { timeout: 3_000 });
+  expect(lasting.nextElementSibling).not.toHaveClass("text-destructive");
+  // The three figures are what is left after the last year, not what it opens with.
+  expect(screen.getAllByText(/· end of age \d+$/)).toHaveLength(3);
+  unmount();
+
+  adapters.runRetirementMonteCarlo.mockResolvedValue({
+    successRate: 0.5,
+    medianFireAge: 65,
+    percentiles: { p10: [], p25: [], p50: [], p75: [], p90: [] },
+    ageAxis: [],
+    finalPortfolioAtHorizon: { p10: 0, p25: 0, p50: 0, p75: 0, p90: 0 },
+    nSimulations: 5_000,
+  } satisfies MonteCarloResult);
+  render(
+    page(new QueryClient({ defaultOptions: { queries: { retry: false } } }), overview(100_000, 0)),
+  );
+  const short = await screen.findByText("Lower outcome", {}, { timeout: 3_000 });
+  expect(short.nextElementSibling).toHaveClass("text-destructive");
+});

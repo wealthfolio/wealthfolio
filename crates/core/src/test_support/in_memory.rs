@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use async_trait::async_trait;
@@ -1172,11 +1172,12 @@ impl LotRepositoryTrait for InMemoryLotRepository {
 
 /// Quote service over fixture observations. Implements the sparse reads the
 /// valuation path uses (in-range keyframes plus one pre-range seed per asset)
-/// and the latest-on-or-before lookups; provider/sync methods are not needed.
+/// and the latest-on-or-before lookups. Sync is recorded without using a provider.
 pub struct InMemoryQuoteService {
     quotes_by_asset: RwLock<HashMap<String, Vec<Quote>>>,
     assets: HashMap<String, Asset>,
     symbol_fetches: Mutex<Vec<String>>,
+    sync_calls: AtomicUsize,
     fail_stored_daily_quotes: AtomicBool,
 }
 
@@ -1214,6 +1215,7 @@ impl InMemoryQuoteService {
                 .map(|asset| (asset.id.clone(), asset))
                 .collect(),
             symbol_fetches: Mutex::default(),
+            sync_calls: AtomicUsize::default(),
             fail_stored_daily_quotes: AtomicBool::default(),
         };
         service.add_quotes(quotes);
@@ -1256,6 +1258,10 @@ impl InMemoryQuoteService {
 
     pub fn fail_next_stored_daily_quotes(&self) {
         self.fail_stored_daily_quotes.store(true, Ordering::Relaxed);
+    }
+
+    pub fn sync_calls(&self) -> usize {
+        self.sync_calls.load(Ordering::Relaxed)
     }
 
     fn series(&self, asset_id: &str) -> Vec<Quote> {
@@ -1566,7 +1572,8 @@ impl QuoteServiceTrait for InMemoryQuoteService {
     }
 
     async fn sync(&self, _mode: SyncMode, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {
-        not_needed!("QuoteServiceTrait::sync")
+        self.sync_calls.fetch_add(1, Ordering::Relaxed);
+        Ok(SyncResult::default())
     }
 
     async fn resync(&self, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {

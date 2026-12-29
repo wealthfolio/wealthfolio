@@ -12,6 +12,7 @@ vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
   calculatePerformanceHistory: vi.fn(),
   calculatePerformanceSummary: vi.fn(),
+  getAccounts: vi.fn(),
   getHoldings: vi.fn(),
   get isWeb() {
     return web.isWeb;
@@ -34,6 +35,7 @@ vi.mock("@/features/profiles/session", async (importOriginal) => ({
 import {
   calculatePerformanceHistory,
   calculatePerformanceSummary,
+  getAccounts,
   getHoldings,
   openUrlInBrowser,
   updateSettings,
@@ -238,6 +240,27 @@ describe("addons runtime route policy", () => {
         routeId: "/addon/victim-addon/dashboard",
       }),
     ).toThrow("cannot register route");
+  });
+});
+
+describe("addon accounts", () => {
+  it("asks the account adapter for archived accounts only when the addon does", async () => {
+    vi.mocked(getAccounts).mockResolvedValue([]);
+    const api = createAddonHostAPI("bank-addon", [
+      {
+        category: "accounts",
+        purpose: "Follow linked accounts",
+        functions: [{ name: "getAll", isDeclared: true, isDetected: false }],
+      },
+    ]);
+
+    await api.accounts.getAll();
+    await api.accounts.getAll(true);
+
+    expect(vi.mocked(getAccounts).mock.calls.map(([includeArchived]) => includeArchived)).toEqual([
+      undefined,
+      true,
+    ]);
   });
 });
 

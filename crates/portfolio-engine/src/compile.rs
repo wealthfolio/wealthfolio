@@ -451,7 +451,13 @@ fn action_for(activity: &Activity, diagnostics: &mut Vec<Diagnostic>) -> Action 
             ));
             Action::None
         }
-        (Adjustment, Some(asset)) if activity.subtype == Some(Subtype::OptionExpiry) => {
+        // An exercise or assignment that carries cash was settled in it: closing
+        // the contract at zero would book a gain without that cash.
+        (Adjustment, Some(asset))
+            if activity.subtype == Some(Subtype::OptionExpiry)
+                || (activity.subtype == Some(Subtype::OptionExercise)
+                    && activity.amount.unwrap_or_default().is_zero()) =>
+        {
             Action::OptionExpiry {
                 asset,
                 quantity: activity.quantity,
@@ -725,6 +731,7 @@ mod tests {
                 instrument_type: Some("EQUITY".into()),
                 contract_multiplier: None,
                 alternative: false,
+                option_expiration: None,
             }],
             activities,
             quotes: vec![],

@@ -8,6 +8,10 @@ and this project adheres to
 
 ### Added
 
+- `accounts.getAll(includeArchived?)`: pass `true` to include archived accounts,
+  which have `isArchived: true`. An add-on that keeps a link to an account can
+  then tell an archived account from a deleted one. Without the argument,
+  archived accounts are left out, as before.
 - The app can use a base-currency investment as the risk-free source.
   `PerformanceRisk.riskFreeAsset` identifies it, `riskFreeRate` reports its
   annualized return over the measured window, and `sharpeVolatility` reports the
