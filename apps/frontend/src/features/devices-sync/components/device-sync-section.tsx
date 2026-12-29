@@ -9,6 +9,7 @@ import type {
   BrokerageStatusResponse,
   DestructiveTrustResetRequest,
 } from "@/features/wealthfolio-connect/types";
+import { QueryKeys } from "@/lib/query-keys";
 import { formatDistanceToNow } from "@/lib/utils";
 import { DesktopIcon } from "@phosphor-icons/react/dist/csr/Desktop";
 import { DeviceMobileIcon } from "@phosphor-icons/react/dist/csr/DeviceMobile";
@@ -193,6 +194,9 @@ export function DeviceSyncSection() {
     setPairingMode(null);
     queryClient.invalidateQueries({ queryKey: ["sync", "device", "current"] });
     queryClient.invalidateQueries({ queryKey: ["sync", "devices"] });
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
     status.refetch();
     // On the issuer, the newly paired device may finish its `/confirm` call a
     // couple seconds after the issuer closes the wizard; schedule one bounded
@@ -203,6 +207,7 @@ export function DeviceSyncSection() {
     devicesRefreshTimerRef.current = setTimeout(() => {
       devicesRefreshTimerRef.current = null;
       queryClient.invalidateQueries({ queryKey: ["sync", "devices"] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
     }, 4000);
   }, [queryClient, status.refetch, restoreOperation, restoreVisibility]);
 

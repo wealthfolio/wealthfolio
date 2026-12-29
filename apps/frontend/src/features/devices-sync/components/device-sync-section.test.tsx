@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RestoreOperation } from "../hooks/use-restore-operation";
+import { QueryKeys } from "@/lib/query-keys";
 import { findTooltip } from "@/test/tooltip";
 import { DeviceSyncSection } from "./device-sync-section";
 
@@ -1107,6 +1108,49 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
         reason: "all_devices_lost",
       }),
     );
+  });
+
+  it("invalidates broker readiness and inventory after trust-only pairing completes", async () => {
+    hookMocks.useSyncStatus.mockReturnValue({
+      isLoading: false,
+      error: null,
+      syncState: "READY",
+      trustedDevices: [{ id: "trusted-1", name: "Laptop", platform: "mac", lastSeenAt: null }],
+      device: { trustState: "untrusted" },
+      engineStatus: null,
+      refetch: vi.fn(),
+    });
+    hookMocks.useDevices.mockReturnValue({ data: [], isLoading: false, error: null });
+    hookMocks.useSyncActions.mockReturnValue(createActions());
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData([QueryKeys.BROKER_READINESS, false], {
+      readiness: {
+        state: "trust_required",
+        mandatory: true,
+        vault_schema_version: 2,
+        active_connection_count: 1,
+      },
+    });
+    queryClient.setQueryData([QueryKeys.BROKER_CONNECTIONS], []);
+    queryClient.setQueryData([QueryKeys.BROKER_ACCOUNTS], []);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DeviceSyncSection />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect this device" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Complete pairing stub" }));
+
+    await waitFor(() => {
+      expect(queryClient.getQueryState([QueryKeys.BROKER_READINESS, false])?.isInvalidated).toBe(
+        true,
+      );
+      expect(queryClient.getQueryState([QueryKeys.BROKER_CONNECTIONS])?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState([QueryKeys.BROKER_ACCOUNTS])?.isInvalidated).toBe(true);
+    });
   });
 });
 
