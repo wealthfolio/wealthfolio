@@ -788,7 +788,7 @@
     "once_at_age": "مرة واحدة عند سن {{age}}",
     "last_paid_age": "آخر دفعة عند سن {{age}}",
     "before_retirement": "قبل التقاعد، غير محتسب",
-    "from_retirement_age": "من سن {{age}} فأكثر، عند بدء التقاعد",
+    "from_retirement_age": "من سن {{age}} فأكثر. يُحتسب فقط بعد بدء التقاعد.",
     "income": {
       "add_income": "إضافة دخل تقاعدي",
       "add_pension_fund": "إضافة صندوق تقاعد",

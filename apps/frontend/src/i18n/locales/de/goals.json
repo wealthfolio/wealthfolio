@@ -251,7 +251,7 @@
     "once_at_age": "Einmalig mit {{age}}",
     "last_paid_age": "Letzte Zahlung mit {{age}}",
     "before_retirement": "Vor dem Ruhestand, nicht berücksichtigt",
-    "from_retirement_age": "Ab {{age}} Jahren, wenn der Ruhestand beginnt",
+    "from_retirement_age": "Ab {{age}} Jahren. Wird erst ab Beginn des Ruhestands berücksichtigt.",
     "warnings": {
       "high_inflation": "Hohe Inflationsannahme. Langfristige Ausgabenbedarfe reagieren bei diesem Satz empfindlicher.",
       "high_fee": "Hohe Gebührenannahme. Der Gebühreneffekt verringert die langfristigen Renditen erheblich.",

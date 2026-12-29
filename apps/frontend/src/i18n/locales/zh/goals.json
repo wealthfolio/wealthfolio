@@ -251,7 +251,7 @@
     "once_at_age": "{{age}} 岁时一次",
     "last_paid_age": "最后一次支付在 {{age}} 岁",
     "before_retirement": "退休前，不计入",
-    "from_retirement_age": "{{age}} 岁及以后，即退休开始时",
+    "from_retirement_age": "{{age}} 岁及以后。仅在退休开始后计入。",
     "warnings": {
       "high_inflation": "通胀假设偏高。在该通胀率下，长期支出需求会变得更加敏感。",
       "high_fee": "费用假设偏高。费用拖累会显著降低长期收益。",
