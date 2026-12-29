@@ -1163,7 +1163,15 @@ fn active_monthly_expense_today(plan: &RetirementPlan, age: u32) -> f64 {
 
 fn set_total_monthly_expense(expenses: &mut ExpenseBudget, base_total: f64, target_total: f64) {
     if base_total > 0.0 {
-        scale_expenses(expenses, target_total / base_total);
+        // The axis is recurring spending. A one-time bill stays the amount entered.
+        let factor = target_total / base_total;
+        for item in expenses
+            .items
+            .iter_mut()
+            .filter(|item| !item.is_single_year())
+        {
+            item.monthly_amount *= factor;
+        }
         return;
     }
 
@@ -1713,6 +1721,39 @@ mod tests {
         p.investment.inflation_rate = 0.0;
         p.investment.monthly_contribution = 0.0;
         p
+    }
+
+    /// Each spending row of the map is the plan with its recurring spending edited to
+    /// that amount and nothing else changed.
+    #[test]
+    fn spending_map_rows_match_editing_recurring_spending() {
+        // 12,000 a year for two years, and a 6,000 bill in the second.
+        let mut p = two_year_plan();
+        p.expenses.items.push(ExpenseBucket {
+            monthly_amount: 500.0,
+            start_age: Some(66),
+            end_age: Some(67),
+            ..p.expenses.items[0].clone()
+        });
+        let mode = RetirementTimingMode::Traditional;
+        let map = build_retirement_age_spending_sensitivity(&p, 30_000.0, mode, AS_OF);
+        let column = map.baseline_column.expect("the plan's own retirement age");
+        assert!(map.row_values.contains(&800.0) && map.row_values.contains(&1_200.0));
+
+        for (row, &monthly) in map.row_values.iter().enumerate() {
+            let mut edited = p.clone();
+            edited.expenses.items[0].monthly_amount = monthly;
+            let direct = decision_cell_from_plan(&edited, 30_000.0, mode, AS_OF);
+            let cell = &map.cells[row][column];
+            assert_eq!(
+                (cell.portfolio_at_horizon, cell.shortfall_at_goal_age),
+                (direct.portfolio_at_horizon, direct.shortfall_at_goal_age),
+                "{monthly} a month"
+            );
+        }
+        // 30,000 less two years of 9,600 and the 6,000 bill.
+        let at_800 = map.row_values.iter().position(|v| *v == 800.0).unwrap();
+        assert_eq!(map.cells[at_800][column].portfolio_at_horizon, 4_800.0);
     }
 
     fn two_year_monte_carlo(p: &RetirementPlan, portfolio: f64) -> MonteCarloResult {
