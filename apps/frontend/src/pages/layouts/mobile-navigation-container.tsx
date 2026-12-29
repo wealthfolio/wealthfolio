@@ -38,7 +38,7 @@ export function MobileNavigationContainer() {
 
       {/* Pull progress indicator: shows during pull before activation */}
       {!isRefreshing && ptr.isPulling && !ptr.isActivated && (
-        <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top,0px)+0.25rem)] left-1/2 z-50 -translate-x-1/2">
+        <div className="pointer-events-none absolute top-[calc(var(--inset-top)+0.25rem)] left-1/2 z-50 -translate-x-1/2">
           <div
             className="border-border/60 bg-background/70 text-muted-foreground flex items-center justify-center rounded-full border px-2 py-2 shadow-sm backdrop-blur-sm backdrop-saturate-125 transition-transform duration-75 ease-linear"
             style={{
@@ -52,7 +52,7 @@ export function MobileNavigationContainer() {
       )}
 
       {(isRefreshing || ptr.isActivated) && (
-        <div className="pointer-events-none absolute top-[calc(env(safe-area-inset-top,0px)+2rem)] left-1/2 z-50 -translate-x-1/2">
+        <div className="pointer-events-none absolute top-[calc(var(--inset-top)+2rem)] left-1/2 z-50 -translate-x-1/2">
           <div className="bg-background/80 text-muted-foreground flex items-center gap-2 rounded-full px-3 py-1 text-xs backdrop-blur-sm">
             <Spinner className="size-4" />
 
