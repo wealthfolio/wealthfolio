@@ -811,9 +811,14 @@ pub fn compute_retirement_overview_with_mode(
         (None, Some(shortfall)) => Some(shortfall),
         (None, None) => None,
     };
-    let funded_through_age = first_unfunded_age
-        .map(|age| age.saturating_sub(1))
-        .or(Some(plan.personal.planning_horizon_age));
+    // The last retirement year paid in full. None when no retirement year was: the plan
+    // never retires, or its first year is already short.
+    let funded_through_age = match (projection.retirement_start_age, first_unfunded_age) {
+        (None, _) => None,
+        (Some(start), Some(unfunded)) if unfunded <= start => None,
+        (Some(_), Some(unfunded)) => Some(unfunded - 1),
+        (Some(_), None) => Some(plan.personal.planning_horizon_age),
+    };
 
     // More saving only helps while there is a working year left to save in.
     let has_working_years = plan.personal.target_retirement_age > plan.personal.current_age;
@@ -1262,6 +1267,27 @@ mod tests {
         p.investment.inflation_rate = 0.0;
         p.investment.monthly_contribution = 0.0;
         p
+    }
+
+    #[test]
+    fn funded_through_age_needs_a_retirement_year_paid_in_full() {
+        // Two years of 12,000 and nothing to pay them with.
+        let never_retires = compute_retirement_overview(&flat_plan(66), 0.0, "fire", AS_OF);
+        assert_eq!(never_retires.retirement_start_age, None);
+        assert_eq!(never_retires.funded_through_age, None);
+
+        // Retiring anyway misses the first bill, so no year is paid.
+        let first_year_short =
+            compute_retirement_overview(&flat_plan(66), 0.0, "traditional", AS_OF);
+        assert_eq!(first_year_short.spending_shortfall_age, Some(65));
+        assert_eq!(first_year_short.funded_through_age, None);
+
+        // One year paid, then short.
+        let one_year = compute_retirement_overview(&flat_plan(66), 12_000.0, "traditional", AS_OF);
+        assert_eq!(one_year.funded_through_age, Some(65));
+        // Every year paid.
+        let paid = compute_retirement_overview(&flat_plan(66), 24_000.0, "traditional", AS_OF);
+        assert_eq!(paid.funded_through_age, Some(66));
     }
 
     #[test]
@@ -1777,10 +1803,8 @@ mod tests {
             overview.spending_shortfall_age,
             overview.retirement_start_age
         );
-        assert_eq!(
-            overview.funded_through_age,
-            overview.failure_age.map(|age| age.saturating_sub(1))
-        );
+        // The first retirement year is already short, so no year is paid in full.
+        assert_eq!(overview.funded_through_age, None);
     }
 
     #[test]
