@@ -75,7 +75,10 @@
     "dataAsOf": "数据截至 {{date}}",
     "emptyTitle": "尚未同步任何账户",
     "emptyDescription": "连接一家券商以开始同步您的账户。",
-    "needsSetup": "需要设置"
+    "needsSetup": "需要设置",
+    "toggleSync": "切换 {{name}} 的同步状态",
+    "syncEnabledToast": "已启用账户同步",
+    "syncDisabledToast": "已将账户排除在同步之外"
   },
   "connections": {
     "title": "券商连接",
@@ -96,7 +99,12 @@
     "accountCount_one": "{{count}} 个账户",
     "accountCount_other": "{{count}} 个账户",
     "excludedCount_one": "已排除 {{count}} 个",
-    "excludedCount_other": "已排除 {{count}} 个"
+    "excludedCount_other": "已排除 {{count}} 个",
+    "disconnect": "断开连接",
+    "disconnecting": "正在断开...",
+    "disconnectTitle": "断开 {{name}}？",
+    "disconnectMessage": "这将从 Wealthfolio Connect 断开 {{name}}。您的本地投资组合历史记录将保持不变。",
+    "disconnectSuccess": "已断开券商连接"
   },
   "sync": {
     "syncNow": "立即同步",
@@ -343,5 +351,63 @@
     "accountNeedsReview": "部分券商数据需要审核。请重试同步或管理券商连接。",
     "holdingsSynced": "持仓已同步，但交易同步需要处理。请重试同步或管理券商连接。",
     "holdingsDeferred": "持仓同步需要处理。请重试同步或管理券商连接。"
+  },
+  "security": {
+    "upgradePromptTitle": "升级您的券商连接安全保护",
+    "upgradePromptDescription": "使用设备授权加密保护您的券商连接。现有连接保持不变，无需重新连接。",
+    "mandatoryTitle": "需要安全升级才能继续同步券商",
+    "mandatoryDescription": "券商同步现已要求设备授权保护。请立即升级以继续同步 — 您的本地投资组合仍可正常使用。",
+    "reauthRequiredDescription": "请重新登录以完成券商连接安全升级。您的连接和本地投资组合保持不变。",
+    "reauthConfirmTitle": "重新登录以验证您的身份？",
+    "reauthConfirmMessage": "您将退出登录并立即重新登录以完成安全升级。您的本地投资组合不会受到影响。",
+    "signInAgain": "重新登录",
+    "trustNeededTitle": "信任此设备以使用券商连接",
+    "trustNeededDescription": "设置设备信任即可管理和同步券商连接。除非您主动开启，否则设备同步将保持关闭。",
+    "setUpTrust": "设置设备信任",
+    "settingUpTrust": "正在设置...",
+    "trustSetUpSuccess": "已为券商连接设置设备信任",
+    "continue": "继续",
+    "later": "稍后",
+    "notNow": "暂不",
+    "upgradeSecurity": "升级安全保护",
+    "upgrading": "正在升级...",
+    "upgradeSuccess": "券商保护已更新，您的连接保持不变。",
+    "deviceRevokedTitle": "此设备已不再受信任",
+    "deviceRevokedDescription": "请在“设备同步”设置中重新连接此设备以恢复券商同步。",
+    "epochMismatchTitle": "设备安全需要更新",
+    "epochMismatchDescription": "安全密钥已在另一台设备上更新。请在“设备同步”设置中重新连接此设备。",
+    "openDeviceSettings": "打开设置"
+  },
+  "deletion": {
+    "pendingTitle": "正在等待断开确认",
+    "pendingDescription": "我们正在与服务提供商确认券商断开连接。确认完成后即可重新连接。",
+    "failedTitle": "断开连接需要处理",
+    "failedDescription": "自动确认断开连接未能完成。请先在下方重试断开，然后再重新连接券商。"
+  },
+  "emergencyDisconnect": {
+    "title": "紧急断开所有券商",
+    "description": "断开所有券商连接并从 Wealthfolio Connect 中移除已保存的券商凭据。您的本地投资组合保持不变。",
+    "recentAuthHint": "需要最近 10 分钟内登录过。如遇提示，请退出后重新登录。",
+    "button": "断开所有券商",
+    "retryButton": "重试断开",
+    "confirmTitle": "断开所有券商？",
+    "confirmMessage": "这将断开您账户上的所有券商连接并清除已保存的券商凭据。您的本地数据保持不变，断开完成后可重新连接。",
+    "confirmButton": "全部断开",
+    "disconnecting": "正在断开...",
+    "startedToast": "已开始断开券商连接"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "需要安全升级才能继续同步券商。",
+    "vaultV2Disabled": "此服务器尚未启用设备授权券商同步。",
+    "vaultResetRequired": "继续之前需要重置券商连接安全状态。",
+    "vaultRecoveryRequired": "重置设备信任前必须先断开或重新加密券商连接。",
+    "deletionPending": "券商断开连接仍在等待确认，请稍后再重新连接。",
+    "deletionFailed": "先前的断开连接需要处理，请先重试断开再重新连接。",
+    "rootEpochMismatch": "安全密钥已在另一台设备上更改，请重新连接此设备以继续。",
+    "deviceRevoked": "此设备已不再受信任，请在设置中重新连接。",
+    "deviceNotTrusted": "访问券商连接前必须先信任此设备。",
+    "deviceSignatureRequired": "此券商请求需要受信任的已签名设备。",
+    "vaultConflict": "券商安全状态已更改，请刷新后重试。",
+    "idempotencyConflict": "该券商操作与另一请求冲突，请重试。"
   }
 }

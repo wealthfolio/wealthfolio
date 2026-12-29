@@ -75,7 +75,10 @@
     "dataAsOf": "{{date}} 기준 데이터",
     "emptyTitle": "동기화된 계좌가 아직 없습니다",
     "emptyDescription": "증권사를 연결하여 계좌 동기화를 시작하세요.",
-    "needsSetup": "설정 필요"
+    "needsSetup": "설정 필요",
+    "toggleSync": "{{name}} 동기화 전환",
+    "syncEnabledToast": "계좌 동기화가 활성화되었습니다",
+    "syncDisabledToast": "계좌가 동기화에서 제외되었습니다"
   },
   "connections": {
     "title": "증권사 연결",
@@ -96,7 +99,12 @@
     "accountCount_one": "계좌 {{count}}개",
     "accountCount_other": "계좌 {{count}}개",
     "excludedCount_one": "{{count}}개 제외",
-    "excludedCount_other": "{{count}}개 제외"
+    "excludedCount_other": "{{count}}개 제외",
+    "disconnect": "연결 해제",
+    "disconnecting": "연결 해제 중...",
+    "disconnectTitle": "{{name}} 연결을 해제할까요?",
+    "disconnectMessage": "Wealthfolio Connect에서 {{name}} 연결을 해제합니다. 로컬 포트폴리오 기록은 그대로 유지됩니다.",
+    "disconnectSuccess": "증권사 연결이 해제되었습니다"
   },
   "sync": {
     "syncNow": "지금 동기화",
@@ -343,5 +351,63 @@
     "accountNeedsReview": "일부 증권사 데이터를 검토해야 합니다. 동기화를 다시 시도하거나 증권사 연결을 관리하세요.",
     "holdingsSynced": "보유 자산은 동기화되었지만 활동 동기화를 확인해야 합니다. 다시 시도하거나 증권사 연결을 관리하세요.",
     "holdingsDeferred": "보유 자산 동기화를 확인해야 합니다. 다시 시도하거나 증권사 연결을 관리하세요."
+  },
+  "security": {
+    "upgradePromptTitle": "증권사 연결 보안 업그레이드",
+    "upgradePromptDescription": "기기 인증 암호화로 증권사 연결을 보호하세요. 기존 연결은 그대로 유지되며 다시 연결할 필요가 없습니다.",
+    "mandatoryTitle": "증권사 동기화를 계속하려면 보안 업그레이드가 필요합니다",
+    "mandatoryDescription": "이제 증권사 동기화에 기기 인증 보호가 필요합니다. 계속 동기화하려면 지금 업그레이드하세요. 로컬 포트폴리오는 계속 사용할 수 있습니다.",
+    "reauthRequiredDescription": "증권사 연결 보안 업그레이드를 완료하려면 다시 로그인하세요. 연결과 로컬 포트폴리오는 그대로 유지됩니다.",
+    "reauthConfirmTitle": "본인 확인을 위해 다시 로그인할까요?",
+    "reauthConfirmMessage": "보안 업그레이드를 완료하기 위해 로그아웃 후 다시 로그인합니다. 로컬 포트폴리오는 영향을 받지 않습니다.",
+    "signInAgain": "다시 로그인",
+    "trustNeededTitle": "증권사 연결을 위해 이 기기 신뢰",
+    "trustNeededDescription": "증권사 연결을 관리하고 동기화하려면 기기 신뢰를 설정하세요. 기기 동기화는 직접 켜지 않는 한 꺼진 상태로 유지됩니다.",
+    "setUpTrust": "기기 신뢰 설정",
+    "settingUpTrust": "설정 중...",
+    "trustSetUpSuccess": "증권사 연결용 기기 신뢰가 설정되었습니다",
+    "continue": "계속",
+    "later": "나중에",
+    "notNow": "지금 안 함",
+    "upgradeSecurity": "보안 업그레이드",
+    "upgrading": "업그레이드 중...",
+    "upgradeSuccess": "증권사 보호가 업데이트되었습니다. 연결은 변경되지 않았습니다.",
+    "deviceRevokedTitle": "이 기기는 더 이상 신뢰되지 않습니다",
+    "deviceRevokedDescription": "증권사 동기화를 재개하려면 기기 동기화 설정에서 이 기기를 다시 연결하세요.",
+    "epochMismatchTitle": "기기 보안 업데이트가 필요합니다",
+    "epochMismatchDescription": "다른 기기에서 보안 키가 업데이트되었습니다. 설정에서 이 기기를 다시 연결하세요.",
+    "openDeviceSettings": "설정 열기"
+  },
+  "deletion": {
+    "pendingTitle": "연결 해제 대기 중",
+    "pendingDescription": "공급자에게 증권사 연결 해제를 확인하고 있습니다. 확인이 완료되면 다시 연결할 수 있습니다.",
+    "failedTitle": "연결 해제 확인 필요",
+    "failedDescription": "자동 연결 해제 확인을 완료하지 못했습니다. 증권사를 다시 연결하기 전에 아래에서 연결 해제를 재시도하세요."
+  },
+  "emergencyDisconnect": {
+    "title": "모든 증권사 긴급 연결 해제",
+    "description": "모든 증권사 연결을 해제하고 Wealthfolio Connect에 저장된 자격 증명을 삭제합니다. 로컬 포트폴리오는 그대로 유지됩니다.",
+    "recentAuthHint": "최근 10분 이내의 로그인이 필요합니다. 안내가 표시되면 로그아웃 후 다시 로그인하세요.",
+    "button": "모든 증권사 연결 해제",
+    "retryButton": "연결 해제 재시도",
+    "confirmTitle": "모든 증권사 연결을 해제할까요?",
+    "confirmMessage": "계정의 모든 증권사 연결이 해제되고 저장된 자격 증명이 삭제됩니다. 로컬 데이터는 유지되며 완료 후 다시 연결할 수 있습니다.",
+    "confirmButton": "모두 연결 해제",
+    "disconnecting": "연결 해제 중...",
+    "startedToast": "증권사 연결 해제가 시작되었습니다"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "증권사 동기화를 계속하려면 보안 업그레이드가 필요합니다.",
+    "vaultV2Disabled": "이 서버에서는 아직 기기 인증 증권사 동기화가 활성화되지 않았습니다.",
+    "vaultResetRequired": "계속하기 전에 증권사 연결 보안을 재설정해야 합니다.",
+    "vaultRecoveryRequired": "기기 신뢰를 재설정하기 전에 증권사 연결을 해제하거나 다시 암호화해야 합니다.",
+    "deletionPending": "증권사 연결 해제 확인이 아직 진행 중입니다. 잠시 후 다시 연결하세요.",
+    "deletionFailed": "이전 연결 해제에 문제가 있습니다. 다시 연결하기 전에 연결 해제를 재시도하세요.",
+    "rootEpochMismatch": "다른 기기에서 보안 키가 변경되었습니다. 계속하려면 이 기기를 다시 연결하세요.",
+    "deviceRevoked": "이 기기는 더 이상 신뢰되지 않습니다. 계속하려면 설정에서 다시 연결하세요.",
+    "deviceNotTrusted": "증권사 연결에 접근하려면 먼저 이 기기를 신뢰해야 합니다.",
+    "deviceSignatureRequired": "이 증권사 요청에는 신뢰되고 서명된 기기가 필요합니다.",
+    "vaultConflict": "증권사 보안 상태가 변경되었습니다. 새로고침 후 다시 시도하세요.",
+    "idempotencyConflict": "다른 요청과 충돌했습니다. 다시 시도해 주세요."
   }
 }

@@ -76,7 +76,10 @@
     "dataAsOf": "Dati aggiornati al {{date}}",
     "emptyTitle": "Ancora nessun conto sincronizzato",
     "emptyDescription": "Collega un broker per iniziare a sincronizzare i tuoi conti.",
-    "needsSetup": "Richiede configurazione"
+    "needsSetup": "Richiede configurazione",
+    "toggleSync": "Attiva o disattiva la sincronizzazione per {{name}}",
+    "syncEnabledToast": "Sincronizzazione conto attivata",
+    "syncDisabledToast": "Conto escluso dalla sincronizzazione"
   },
   "connections": {
     "title": "Connessioni broker",
@@ -101,7 +104,12 @@
     "accountCount_other": "{{count}} conti",
     "excludedCount_one": "{{count}} escluso",
     "excludedCount_many": "{{count}} esclusi",
-    "excludedCount_other": "{{count}} esclusi"
+    "excludedCount_other": "{{count}} esclusi",
+    "disconnect": "Disconnetti",
+    "disconnecting": "Disconnessione...",
+    "disconnectTitle": "Disconnettere {{name}}?",
+    "disconnectMessage": "Questo disconnette {{name}} da Wealthfolio Connect. La cronologia locale del tuo portafoglio rimane intatta.",
+    "disconnectSuccess": "Connessione broker disconnessa"
   },
   "sync": {
     "syncNow": "Sincronizza ora",
@@ -368,5 +376,63 @@
     "accountNeedsReview": "Alcuni dati del broker richiedono una verifica. Riprova la sincronizzazione o gestisci la connessione al broker.",
     "holdingsSynced": "Le posizioni sono sincronizzate, ma la sincronizzazione delle attività richiede attenzione. Riprova o gestisci la connessione al broker.",
     "holdingsDeferred": "La sincronizzazione delle posizioni richiede attenzione. Riprova o gestisci la connessione al broker."
+  },
+  "security": {
+    "upgradePromptTitle": "Aggiorna la sicurezza delle connessioni broker",
+    "upgradePromptDescription": "Proteggi le tue connessioni broker con crittografia autorizzata dal dispositivo. Le connessioni restano intatte senza riconnessione.",
+    "mandatoryTitle": "Aggiornamento di sicurezza richiesto per continuare a sincronizzare i broker",
+    "mandatoryDescription": "La sincronizzazione dei broker ora richiede la protezione autorizzata dal dispositivo. Aggiorna ora per continuare — il tuo portafoglio locale resta disponibile.",
+    "reauthRequiredDescription": "Accedi di nuovo per completare l'aggiornamento di sicurezza delle connessioni broker. Le connessioni e il portafoglio locale restano intatti.",
+    "reauthConfirmTitle": "Accedere di nuovo per verificare la tua identità?",
+    "reauthConfirmMessage": "Uscirai e potrai accedere subito di nuovo per completare l'aggiornamento di sicurezza. Il tuo portafoglio locale resta invariato.",
+    "signInAgain": "Accedi di nuovo",
+    "trustNeededTitle": "Autorizza questo dispositivo per le connessioni broker",
+    "trustNeededDescription": "Configura l'affidabilità del dispositivo per gestire e sincronizzare i broker. La sincronizzazione dispositivi resta disattivata finché non la attivi.",
+    "setUpTrust": "Configura affidabilità",
+    "settingUpTrust": "Configurazione...",
+    "trustSetUpSuccess": "Dispositivo autorizzato per le connessioni broker",
+    "continue": "Continua",
+    "later": "Più tardi",
+    "notNow": "Non ora",
+    "upgradeSecurity": "Aggiorna sicurezza",
+    "upgrading": "Aggiornamento...",
+    "upgradeSuccess": "Protezione broker aggiornata. Le tue connessioni non sono cambiate.",
+    "deviceRevokedTitle": "Questo dispositivo non è più autorizzato",
+    "deviceRevokedDescription": "Riconnetti questo dispositivo nelle impostazioni di Sincronizzazione dispositivi per riprendere la sincronizzazione broker.",
+    "epochMismatchTitle": "La sicurezza del dispositivo va aggiornata",
+    "epochMismatchDescription": "Le chiavi di sicurezza sono state aggiornate su un altro dispositivo. Riconnetti questo dispositivo nelle impostazioni.",
+    "openDeviceSettings": "Apri impostazioni"
+  },
+  "deletion": {
+    "pendingTitle": "Disconnessione in corso",
+    "pendingDescription": "Stiamo confermando la disconnessione dei broker con il provider. Potrai riconnetterti al termine della conferma.",
+    "failedTitle": "La disconnessione richiede attenzione",
+    "failedDescription": "La conferma automatica della disconnessione non è riuscita. Riprova la disconnessione qui sotto prima di riconnettere i broker."
+  },
+  "emergencyDisconnect": {
+    "title": "Disconnessione di emergenza di tutti i broker",
+    "description": "Disconnetti tutte le connessioni broker e rimuovi le credenziali salvate da Wealthfolio Connect. Il tuo portafoglio locale resta intatto.",
+    "recentAuthHint": "Richiede un accesso recente (entro 10 minuti). Esci e accedi nuovamente se richiesto.",
+    "button": "Disconnetti tutti i broker",
+    "retryButton": "Riprova disconnessione",
+    "confirmTitle": "Disconnettere tutti i broker?",
+    "confirmMessage": "Questo disconnette ogni connessione broker del tuo account ed elimina le credenziali salvate. I dati locali restano intatti.",
+    "confirmButton": "Disconnetti tutto",
+    "disconnecting": "Disconnessione...",
+    "startedToast": "Disconnessione dei broker avviata"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "Aggiornamento di sicurezza richiesto per continuare a sincronizzare i broker.",
+    "vaultV2Disabled": "La sincronizzazione broker autorizzata dal dispositivo non è ancora attiva su questo server.",
+    "vaultResetRequired": "La sicurezza delle connessioni broker deve essere ripristinata prima di continuare.",
+    "vaultRecoveryRequired": "Le connessioni broker devono essere disconnesse o ricifrate prima di ripristinare l'affidabilità del dispositivo.",
+    "deletionPending": "La disconnessione dei broker è ancora in attesa di conferma. Attendi prima di riconnettere.",
+    "deletionFailed": "La disconnessione precedente richiede attenzione. Riprova prima di riconnettere.",
+    "rootEpochMismatch": "Le chiavi di sicurezza sono cambiate su un altro dispositivo. Riconnetti questo dispositivo.",
+    "deviceRevoked": "Questo dispositivo non è più autorizzato. Riconnettilo nelle impostazioni.",
+    "deviceNotTrusted": "Questo dispositivo deve essere autorizzato prima di accedere alle connessioni broker.",
+    "deviceSignatureRequired": "Questa richiesta broker richiede un dispositivo autorizzato e firmato.",
+    "vaultConflict": "Lo stato di sicurezza dei broker è cambiato. Aggiorna e riprova.",
+    "idempotencyConflict": "Questa azione broker è entrata in conflitto con un'altra richiesta. Riprova."
   }
 }

@@ -391,5 +391,26 @@
     "uploadRetryTitle": "Fluxo redefinido — nova cópia necessária",
     "uploadRetryDescription": "O fluxo foi redefinido, mas o envio da nova cópia falhou. Clique em Enviar nova cópia para que seus outros dispositivos possam se atualizar.",
     "resetFailed": "Falha ao redefinir o fluxo de sincronização"
+  },
+  "trustReset": {
+    "recoverableButton": "Redefinir confiança e manter corretoras",
+    "recoverableTitle": "Redefinir confiança do dispositivo e manter corretoras?",
+    "recoverableDescription": "Isso gera uma nova identidade de segurança neste dispositivo e recriptografa a proteção das suas corretoras no local.",
+    "recoverableKeepsBrokers": "Suas conexões de corretora permanecem conectadas (sem precisar reconectar).",
+    "recoverableRePairOthers": "Outros dispositivos precisarão ser conectados novamente.",
+    "recoverableConfirm": "Redefinir confiança",
+    "recoverableSuccessTitle": "Confiança do dispositivo redefinida",
+    "recoverableSuccessDescription": "Este dispositivo agora usa sua nova identidade de segurança e suas conexões de corretora continuam intactas.",
+    "recoverableFailedTitle": "Falha ao redefinir confiança do dispositivo",
+    "destructiveTitle": "Redefinir confiança e desconectar corretoras",
+    "destructiveDescription": "Nenhum dispositivo confiável está disponível. Redefinir a confiança desconectará suas corretoras para que você possa reconectá-las.",
+    "destructiveButton": "Redefinir confiança e desconectar corretoras",
+    "destructiveConfirmTitle": "Redefinir confiança e desconectar todas as corretoras?",
+    "destructiveConfirmDescription": "Como não há nenhum dispositivo confiável disponível, suas conexões de corretora serão desconectadas e removidas. Seu portfólio local permanece intacto e você poderá reconectar após a conclusão.",
+    "destructiveSuccessTitle": "Confiança do dispositivo redefinida",
+    "destructiveSuccessDescription": "A confiança do dispositivo foi redefinida e a desconexão das corretoras foi iniciada.",
+    "destructiveFailedTitle": "Falha ao redefinir confiança do dispositivo",
+    "recentAuthRequired": "Faça login novamente (nos últimos 10 minutos) para confirmar esta redefinição de segurança.",
+    "resetting": "Redefinindo..."
   }
 }

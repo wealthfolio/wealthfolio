@@ -76,7 +76,10 @@
     "dataAsOf": "Dados em {{date}}",
     "emptyTitle": "Nenhuma conta sincronizada ainda",
     "emptyDescription": "Conecte uma corretora para começar a sincronizar suas contas.",
-    "needsSetup": "Requer configuração"
+    "needsSetup": "Requer configuração",
+    "toggleSync": "Alternar sincronização para {{name}}",
+    "syncEnabledToast": "Sincronização da conta ativada",
+    "syncDisabledToast": "Conta excluída da sincronização"
   },
   "connections": {
     "title": "Conexões de corretoras",
@@ -101,7 +104,12 @@
     "accountCount_other": "{{count}} contas",
     "excludedCount_one": "{{count}} excluída",
     "excludedCount_many": "{{count}} excluídas",
-    "excludedCount_other": "{{count}} excluídas"
+    "excludedCount_other": "{{count}} excluídas",
+    "disconnect": "Desconectar",
+    "disconnecting": "Desconectando...",
+    "disconnectTitle": "Desconectar {{name}}?",
+    "disconnectMessage": "Isso desconecta {{name}} do Wealthfolio Connect. Seu histórico local do portfólio permanece intacto.",
+    "disconnectSuccess": "Conexão de corretora desconectada"
   },
   "sync": {
     "syncNow": "Sincronizar agora",
@@ -368,5 +376,63 @@
     "accountNeedsReview": "Alguns dados da corretora precisam de revisão. Tente sincronizar novamente ou gerencie a conexão com sua corretora.",
     "holdingsSynced": "As posições foram sincronizadas, mas a sincronização das atividades precisa de atenção. Tente novamente ou gerencie a conexão com sua corretora.",
     "holdingsDeferred": "A sincronização das posições precisa de atenção. Tente novamente ou gerencie a conexão com sua corretora."
+  },
+  "security": {
+    "upgradePromptTitle": "Atualize a segurança das suas conexões de corretora",
+    "upgradePromptDescription": "Proteja suas conexões de corretora com criptografia autorizada pelo dispositivo. Suas conexões permanecem intactas sem precisar reconectar.",
+    "mandatoryTitle": "Atualização de segurança necessária para continuar sincronizando corretoras",
+    "mandatoryDescription": "A sincronização de corretoras agora exige proteção autorizada pelo dispositivo. Atualize agora para continuar — seu portfólio local continua disponível.",
+    "reauthRequiredDescription": "Faça login novamente para concluir a atualização de segurança das conexões de corretora. Suas conexões e portfólio local permanecem intactos.",
+    "reauthConfirmTitle": "Fazer login novamente para verificar sua identidade?",
+    "reauthConfirmMessage": "Você sairá e fará login novamente para concluir a atualização de segurança. Seu portfólio local permanece intacto.",
+    "signInAgain": "Entrar novamente",
+    "trustNeededTitle": "Confiar neste dispositivo para conexões de corretora",
+    "trustNeededDescription": "Configure a confiança do dispositivo para gerenciar e sincronizar corretoras. A sincronização de dispositivos continua desativada até você ativá-la.",
+    "setUpTrust": "Configurar confiança",
+    "settingUpTrust": "Configurando...",
+    "trustSetUpSuccess": "Confiança do dispositivo configurada para corretoras",
+    "continue": "Continuar",
+    "later": "Depois",
+    "notNow": "Agora não",
+    "upgradeSecurity": "Atualizar segurança",
+    "upgrading": "Atualizando...",
+    "upgradeSuccess": "Proteção de corretoras atualizada. Suas conexões não mudaram.",
+    "deviceRevokedTitle": "Este dispositivo não é mais confiável",
+    "deviceRevokedDescription": "Reconecte este dispositivo nas configurações de Sincronização de dispositivos para retomar a sincronização de corretoras.",
+    "epochMismatchTitle": "A segurança do dispositivo precisa ser atualizada",
+    "epochMismatchDescription": "As chaves de segurança foram atualizadas em outro dispositivo. Reconecte este dispositivo nas configurações.",
+    "openDeviceSettings": "Abrir configurações"
+  },
+  "deletion": {
+    "pendingTitle": "Desconexão pendente",
+    "pendingDescription": "Estamos confirmando a desconexão da corretora com o provedor. Você poderá reconectar quando a confirmação terminar.",
+    "failedTitle": "A desconexão precisa de atenção",
+    "failedDescription": "A confirmação automática da desconexão não pôde ser concluída. Tente desconectar novamente abaixo antes de reconectar corretoras."
+  },
+  "emergencyDisconnect": {
+    "title": "Desconexão de emergência de todas as corretoras",
+    "description": "Desconecte todas as corretoras e remova as credenciais armazenadas do Wealthfolio Connect. Seu portfólio local permanece intacto.",
+    "recentAuthHint": "Exige um login recente (nos últimos 10 minutos). Saia e entre novamente se solicitado.",
+    "button": "Desconectar todas as corretoras",
+    "retryButton": "Tentar desconexão novamente",
+    "confirmTitle": "Desconectar todas as corretoras?",
+    "confirmMessage": "Isso desconecta todas as conexões de corretora da sua conta e remove as credenciais salvas. Seus dados locais permanecem intactos.",
+    "confirmButton": "Desconectar tudo",
+    "disconnecting": "Desconectando...",
+    "startedToast": "Desconexão de corretoras iniciada"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "Atualização de segurança necessária para continuar sincronizando corretoras.",
+    "vaultV2Disabled": "A sincronização de corretoras autorizada por dispositivo ainda não está ativada neste servidor.",
+    "vaultResetRequired": "A segurança das conexões de corretora precisa ser redefinida antes de continuar.",
+    "vaultRecoveryRequired": "As conexões de corretora precisam ser desconectadas ou recriptografadas antes de redefinir a confiança do dispositivo.",
+    "deletionPending": "A desconexão de corretoras ainda aguarda confirmação. Aguarde antes de reconectar.",
+    "deletionFailed": "A desconexão anterior precisa de atenção. Tente novamente antes de reconectar.",
+    "rootEpochMismatch": "As chaves de segurança mudaram em outro dispositivo. Reconecte este dispositivo para continuar.",
+    "deviceRevoked": "Este dispositivo não é mais confiável. Reconecte-o nas configurações.",
+    "deviceNotTrusted": "Este dispositivo precisa ser confiável antes de acessar conexões de corretora.",
+    "deviceSignatureRequired": "Esta solicitação de corretora requer um dispositivo confiável e assinado.",
+    "vaultConflict": "O estado de segurança das corretoras mudou. Atualize e tente novamente.",
+    "idempotencyConflict": "Essa ação de corretora entrou em conflito com outra solicitação. Tente novamente."
   }
 }

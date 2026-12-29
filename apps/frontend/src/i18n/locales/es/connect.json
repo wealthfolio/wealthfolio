@@ -76,7 +76,10 @@
     "dataAsOf": "Datos a fecha de {{date}}",
     "emptyTitle": "Aún no hay cuentas sincronizadas",
     "emptyDescription": "Conecta un corredor para empezar a sincronizar tus cuentas.",
-    "needsSetup": "Requiere configuración"
+    "needsSetup": "Requiere configuración",
+    "toggleSync": "Activar o desactivar sincronización para {{name}}",
+    "syncEnabledToast": "Sincronización de cuenta activada",
+    "syncDisabledToast": "Cuenta excluida de la sincronización"
   },
   "connections": {
     "title": "Conexiones de corredores",
@@ -101,7 +104,12 @@
     "accountCount_other": "{{count}} cuentas",
     "excludedCount_one": "{{count}} excluida",
     "excludedCount_many": "{{count}} excluidas",
-    "excludedCount_other": "{{count}} excluidas"
+    "excludedCount_other": "{{count}} excluidas",
+    "disconnect": "Desconectar",
+    "disconnecting": "Desconectando...",
+    "disconnectTitle": "¿Desconectar {{name}}?",
+    "disconnectMessage": "Esto desconecta {{name}} de Wealthfolio Connect. Tu historial local de cartera permanece intacto.",
+    "disconnectSuccess": "Conexión de bróker desconectada"
   },
   "sync": {
     "syncNow": "Sincronizar ahora",
@@ -368,5 +376,63 @@
     "accountNeedsReview": "Debes revisar algunos datos del bróker. Vuelve a sincronizar o gestiona la conexión con tu bróker.",
     "holdingsSynced": "Las posiciones se sincronizaron, pero la sincronización de actividades requiere atención. Vuelve a intentarlo o gestiona la conexión con tu bróker.",
     "holdingsDeferred": "La sincronización de posiciones requiere atención. Vuelve a intentarlo o gestiona la conexión con tu bróker."
+  },
+  "security": {
+    "upgradePromptTitle": "Mejora la seguridad de tus conexiones de bróker",
+    "upgradePromptDescription": "Protege tus conexiones de bróker con cifrado autorizado por dispositivo. Tus conexiones permanecen intactas sin necesidad de reconectar.",
+    "mandatoryTitle": "Se requiere actualización de seguridad para seguir sincronizando brókers",
+    "mandatoryDescription": "La sincronización de brókers ahora requiere protección autorizada por dispositivo. Actualiza ahora para continuar — tu cartera local sigue disponible.",
+    "reauthRequiredDescription": "Inicia sesión de nuevo para completar la mejora de seguridad de tus conexiones de bróker. Tus conexiones y cartera local permanecen intactas.",
+    "reauthConfirmTitle": "¿Iniciar sesión de nuevo para verificar tu identidad?",
+    "reauthConfirmMessage": "Cerrarás sesión y volverás a iniciarla para completar la mejora de seguridad. Tu cartera local permanece intacta.",
+    "signInAgain": "Iniciar sesión de nuevo",
+    "trustNeededTitle": "Confiar en este dispositivo para conexiones de bróker",
+    "trustNeededDescription": "Configura la confianza del dispositivo para gestionar y sincronizar tus brókers. La sincronización de dispositivos sigue desactivada salvo que la actives.",
+    "setUpTrust": "Configurar confianza",
+    "settingUpTrust": "Configurando...",
+    "trustSetUpSuccess": "Confianza del dispositivo configurada para brókers",
+    "continue": "Continuar",
+    "later": "Más tarde",
+    "notNow": "Ahora no",
+    "upgradeSecurity": "Actualizar seguridad",
+    "upgrading": "Actualizando...",
+    "upgradeSuccess": "Protección de brókers actualizada. Tus conexiones no han cambiado.",
+    "deviceRevokedTitle": "Este dispositivo ya no es de confianza",
+    "deviceRevokedDescription": "Vuelve a conectar este dispositivo en ajustes de Sincronización de dispositivos para reanudar la sincronización de brókers.",
+    "epochMismatchTitle": "La seguridad del dispositivo necesita actualizarse",
+    "epochMismatchDescription": "Las claves de seguridad cambiaron en otro dispositivo. Vuelve a conectar este dispositivo en ajustes para reanudar la sincronización.",
+    "openDeviceSettings": "Abrir ajustes"
+  },
+  "deletion": {
+    "pendingTitle": "Desconexión pendiente",
+    "pendingDescription": "Estamos confirmando la desconexión con el proveedor. Podrás volver a conectar cuando termine la confirmación.",
+    "failedTitle": "La desconexión requiere atención",
+    "failedDescription": "La confirmación automática de desconexión no pudo completarse. Reintenta la desconexión abajo antes de volver a conectar brókers."
+  },
+  "emergencyDisconnect": {
+    "title": "Desconexión de emergencia de todos los brókers",
+    "description": "Desconecta todas las conexiones de bróker y elimina las credenciales almacenadas en Wealthfolio Connect. Tu cartera local permanece intacta.",
+    "recentAuthHint": "Requiere un inicio de sesión reciente (en los últimos 10 minutos). Cierra sesión e inicia de nuevo si se solicita.",
+    "button": "Desconectar todos los brókers",
+    "retryButton": "Reintentar desconexión",
+    "confirmTitle": "¿Desconectar todos los brókers?",
+    "confirmMessage": "Esto desconecta todas las conexiones de bróker de tu cuenta y elimina las credenciales guardadas. Tus datos locales permanecen intactos. Podrás reconectar cuando termine la desconexión.",
+    "confirmButton": "Desconectar todo",
+    "disconnecting": "Desconectando...",
+    "startedToast": "Desconexión de brókers iniciada"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "Se requiere actualización de seguridad para seguir sincronizando brókers.",
+    "vaultV2Disabled": "La sincronización de brókers autorizada por dispositivo aún no está habilitada en este servidor.",
+    "vaultResetRequired": "Es necesario restablecer la seguridad de las conexiones de bróker antes de continuar.",
+    "vaultRecoveryRequired": "Las conexiones de bróker deben desconectarse o volver a cifrarse antes de restablecer la confianza del dispositivo.",
+    "deletionPending": "La desconexión de brókers sigue pendiente de confirmación. Espera antes de volver a conectar.",
+    "deletionFailed": "La desconexión anterior requiere atención. Reintenta la desconexión antes de volver a conectar.",
+    "rootEpochMismatch": "Las claves de seguridad cambiaron en otro dispositivo. Reconecta este dispositivo para continuar.",
+    "deviceRevoked": "Este dispositivo ya no es de confianza. Reconéctalo en ajustes para continuar.",
+    "deviceNotTrusted": "Este dispositivo debe ser de confianza antes de acceder a las conexiones de bróker.",
+    "deviceSignatureRequired": "Esta solicitud de bróker requiere un dispositivo de confianza y firmado.",
+    "vaultConflict": "El estado de seguridad de los brókers cambió. Actualiza e inténtalo de nuevo.",
+    "idempotencyConflict": "Esa acción de bróker entró en conflicto con otra solicitud. Inténtalo de nuevo."
   }
 }

@@ -378,5 +378,26 @@
     "uploadRetryTitle": "재설정 완료 — 새 복사본 업로드 필요",
     "uploadRetryDescription": "스트림은 재설정되었지만 새 복사본 업로드에 실패했습니다. 다른 기기가 동기화할 수 있도록 새 복사본 업로드를 클릭해 주세요.",
     "resetFailed": "동기화 스트림을 재설정하지 못했습니다"
+  },
+  "trustReset": {
+    "recoverableButton": "신뢰 재설정 및 증권사 유지",
+    "recoverableTitle": "기기 신뢰를 재설정하고 증권사 연결을 유지할까요?",
+    "recoverableDescription": "이 기기에서 새 보안 ID를 생성하고 증권사 보호를 제자리에서 다시 암호화합니다.",
+    "recoverableKeepsBrokers": "증권사 연결은 그대로 유지됩니다(재연결 불필요).",
+    "recoverableRePairOthers": "다른 기기는 다시 연결해야 합니다.",
+    "recoverableConfirm": "신뢰 재설정",
+    "recoverableSuccessTitle": "기기 신뢰가 재설정되었습니다",
+    "recoverableSuccessDescription": "이 기기는 이제 업데이트된 보안 ID를 사용하며 증권사 연결은 그대로 유지됩니다.",
+    "recoverableFailedTitle": "기기 신뢰 재설정에 실패했습니다",
+    "destructiveTitle": "신뢰 재설정 및 증권사 연결 해제",
+    "destructiveDescription": "신뢰된 기기가 없습니다. 신뢰를 재설정하면 증권사 연결이 해제되며 이후 새로 연결할 수 있습니다.",
+    "destructiveButton": "신뢰 재설정 및 증권사 연결 해제",
+    "destructiveConfirmTitle": "신뢰를 재설정하고 모든 증권사 연결을 해제할까요?",
+    "destructiveConfirmDescription": "신뢰된 기기가 없으므로 증권사 연결이 해제되고 삭제됩니다. 로컬 포트폴리오는 유지되며 해제가 완료되면 다시 연결할 수 있습니다.",
+    "destructiveSuccessTitle": "기기 신뢰가 재설정되었습니다",
+    "destructiveSuccessDescription": "기기 신뢰가 재설정되었고 증권사 연결 해제가 시작되었습니다.",
+    "destructiveFailedTitle": "기기 신뢰 재설정에 실패했습니다",
+    "recentAuthRequired": "이 보안 재설정을 확인하려면 최근 10분 이내에 다시 로그인하세요.",
+    "resetting": "재설정 중..."
   }
 }

@@ -378,5 +378,26 @@
     "uploadRetryTitle": "リセット完了 — 新しいコピーのアップロードが必要です",
     "uploadRetryDescription": "同期ストリームはリセットされましたが、新しいコピーのアップロードに失敗しました。他のデバイスが追いつけるように「新しいコピーをアップロード」をクリックしてください。",
     "resetFailed": "同期ストリームのリセットに失敗しました"
+  },
+  "trustReset": {
+    "recoverableButton": "信頼をリセット（証券会社を維持）",
+    "recoverableTitle": "デバイス信頼をリセットし、証券会社接続を維持しますか？",
+    "recoverableDescription": "このデバイスに新しいセキュリティIDを生成し、証券会社の保護をそのまま再暗号化します。",
+    "recoverableKeepsBrokers": "証券会社の接続は維持されます（再接続不要）。",
+    "recoverableRePairOthers": "他のデバイスは再度接続する必要があります。",
+    "recoverableConfirm": "信頼をリセット",
+    "recoverableSuccessTitle": "デバイス信頼をリセットしました",
+    "recoverableSuccessDescription": "このデバイスは新しいセキュリティIDを使用しており、証券会社の接続はそのまま維持されています。",
+    "recoverableFailedTitle": "デバイス信頼のリセットに失敗しました",
+    "destructiveTitle": "信頼をリセットして証券会社を解除",
+    "destructiveDescription": "信頼済みデバイスがありません。信頼をリセットすると証券会社の接続が解除され、あとで再接続できます。",
+    "destructiveButton": "信頼をリセットして証券会社を解除",
+    "destructiveConfirmTitle": "信頼をリセットし、すべての証券会社を解除しますか？",
+    "destructiveConfirmDescription": "信頼済みデバイスがないため、証券会社の接続は解除・削除されます。ローカルのポートフォリオは保持され、解除完了後に再接続できます。",
+    "destructiveSuccessTitle": "デバイス信頼をリセットしました",
+    "destructiveSuccessDescription": "デバイス信頼をリセットし、証券会社の接続解除を開始しました。",
+    "destructiveFailedTitle": "デバイス信頼のリセットに失敗しました",
+    "recentAuthRequired": "このセキュリティリセットを確認するには、直近10分以内に再サインインしてください。",
+    "resetting": "リセット中..."
   }
 }

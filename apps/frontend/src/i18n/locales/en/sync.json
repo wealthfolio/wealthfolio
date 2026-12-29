@@ -384,5 +384,26 @@
     "uploadRetryTitle": "Sync stream reset — fresh copy needed",
     "uploadRetryDescription": "The stream was reset, but uploading your fresh copy failed. Click Upload fresh copy so your other devices can catch up.",
     "resetFailed": "Failed to reset sync stream"
+  },
+  "trustReset": {
+    "recoverableButton": "Reset trust & keep brokerages",
+    "recoverableTitle": "Reset device trust and keep brokerages?",
+    "recoverableDescription": "This generates a new security identity on this device and re-encrypts your brokerage protection in place.",
+    "recoverableKeepsBrokers": "Your broker connections stay connected (no brokerage reconnect needed).",
+    "recoverableRePairOthers": "Other devices will need to be connected again.",
+    "recoverableConfirm": "Reset trust",
+    "recoverableSuccessTitle": "Device trust reset",
+    "recoverableSuccessDescription": "This device now uses your updated security identity, and your broker connections remain intact.",
+    "recoverableFailedTitle": "Failed to reset device trust",
+    "destructiveTitle": "Reset trust & disconnect brokerages",
+    "destructiveDescription": "No trusted device is available. Resetting trust will disconnect your brokerage connections so you can start fresh and reconnect them.",
+    "destructiveButton": "Reset trust & disconnect brokerages",
+    "destructiveConfirmTitle": "Reset trust and disconnect all brokerages?",
+    "destructiveConfirmDescription": "Because no trusted device is available, your brokerage connections will be disconnected and cleared. Your local portfolio stays intact, and you can reconnect brokerages once disconnection finishes.",
+    "destructiveSuccessTitle": "Device trust reset",
+    "destructiveSuccessDescription": "Device trust was reset and brokerage disconnection has started.",
+    "destructiveFailedTitle": "Failed to reset device trust",
+    "recentAuthRequired": "Sign in again (within the last 10 minutes) to confirm this security reset.",
+    "resetting": "Resetting..."
   }
 }

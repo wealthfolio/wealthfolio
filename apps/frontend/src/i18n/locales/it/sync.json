@@ -391,5 +391,26 @@
     "uploadRetryTitle": "Flusso reimpostato — nuova copia necessaria",
     "uploadRetryDescription": "Il flusso è stato reimpostato, ma il caricamento della nuova copia non è riuscito. Fai clic su Carica una nuova copia affinché gli altri dispositivi possano allinearsi.",
     "resetFailed": "Impossibile reimpostare il flusso di sincronizzazione"
+  },
+  "trustReset": {
+    "recoverableButton": "Ripristina affidabilità e mantieni i broker",
+    "recoverableTitle": "Ripristinare l'affidabilità del dispositivo e mantenere i broker?",
+    "recoverableDescription": "Questo genera una nuova identità di sicurezza su questo dispositivo e ricifra la protezione dei broker sul posto.",
+    "recoverableKeepsBrokers": "Le tue connessioni broker restano attive (nessuna riconnessione necessaria).",
+    "recoverableRePairOthers": "Gli altri dispositivi dovranno essere riconnessi.",
+    "recoverableConfirm": "Ripristina affidabilità",
+    "recoverableSuccessTitle": "Affidabilità del dispositivo ripristinata",
+    "recoverableSuccessDescription": "Questo dispositivo ora usa la nuova identità di sicurezza e le connessioni broker restano intatte.",
+    "recoverableFailedTitle": "Impossibile ripristinare l'affidabilità del dispositivo",
+    "destructiveTitle": "Ripristina affidabilità e disconnetti i broker",
+    "destructiveDescription": "Nessun dispositivo autorizzato disponibile. Il ripristino disconnetterà i tuoi broker così potrai ricominciare e riconnetterli.",
+    "destructiveButton": "Ripristina affidabilità e disconnetti i broker",
+    "destructiveConfirmTitle": "Ripristinare l'affidabilità e disconnettere tutti i broker?",
+    "destructiveConfirmDescription": "Poiché non ci sono dispositivi autorizzati disponibili, le connessioni broker saranno disconnesse ed eliminate. Il tuo portafoglio locale resta intatto e potrai riconnetterli al termine.",
+    "destructiveSuccessTitle": "Affidabilità del dispositivo ripristinata",
+    "destructiveSuccessDescription": "Affidabilità del dispositivo ripristinata e disconnessione broker avviata.",
+    "destructiveFailedTitle": "Impossibile ripristinare l'affidabilità del dispositivo",
+    "recentAuthRequired": "Accedi di nuovo (entro gli ultimi 10 minuti) per confermare questo ripristino di sicurezza.",
+    "resetting": "Ripristino..."
   }
 }
