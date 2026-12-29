@@ -397,7 +397,7 @@ impl<'a> TransferCandidatePool<'a> {
 }
 
 /// A file row with an import key, as the check and the import both see it:
-/// its position in the file and the asset it resolved to, if any.
+/// its position in the file and an asset ID usable as an alternate key, if any.
 struct KeyedImportRow<'a> {
     position: usize,
     activity: &'a ActivityImport,
@@ -6803,17 +6803,23 @@ impl ActivityService {
         isin: Option<&str>,
     ) -> Option<&'static str> {
         let isin = isin?.trim();
-        if isin.is_empty()
-            || Self::parse_instrument_type(instrument_type) != Some(InstrumentType::Bond)
-        {
+        if isin.is_empty() {
             return None;
         }
-        let (ticker, _) = parse_symbol_with_known_exchange(symbol.trim(), mic);
-        let expected = crate::assets::xbue_bond_isin(symbol, mic).or_else(|| {
-            crate::utils::isin::parse_isin(ticker.trim())
-                .ok()
-                .map(|_| ticker.trim())
-        })?;
+        let expected = match instrument_type.map(str::trim) {
+            None | Some("") => crate::assets::xbue_bond_isin(symbol, mic)?,
+            Some(_)
+                if Self::parse_instrument_type(instrument_type) == Some(InstrumentType::Bond) =>
+            {
+                crate::assets::xbue_bond_isin(symbol, mic).or_else(|| {
+                    let (ticker, _) = parse_symbol_with_known_exchange(symbol.trim(), mic);
+                    crate::utils::isin::parse_isin(ticker.trim())
+                        .ok()
+                        .map(|_| ticker.trim())
+                })?
+            }
+            _ => return None,
+        };
         (!expected.eq_ignore_ascii_case(isin))
             .then_some("The bond symbol and ISIN identify different securities.")
     }
@@ -7416,10 +7422,11 @@ impl ActivityService {
                 .zip(&keys)
                 .enumerate()
                 .filter_map(|(position, (activity, key))| {
+                    let source = listing_sources.get(&position).unwrap_or(activity);
                     Some(KeyedImportRow {
                         position,
-                        activity: listing_sources.get(&position).unwrap_or(activity),
-                        asset_id: activity.asset_id.as_deref(),
+                        activity: source,
+                        asset_id: source.asset_id.as_deref(),
                         key: key.as_deref()?,
                     })
                 })
@@ -9424,14 +9431,14 @@ impl ActivityServiceTrait for ActivityService {
             let held = self.match_import_bond(activity, &mut assets)?;
             let mut writer = activity.clone();
             if let Some(held) = held {
-                source_slice.push(Self::settlement_source(activity));
+                source_slice.push((Self::settlement_source(activity), true));
                 writer.asset_id = Some(held.id.clone());
                 writer.symbol = held.instrument_symbol.clone().unwrap_or_default();
                 writer
                     .exchange_mic
                     .clone_from(&held.instrument_exchange_mic);
             } else {
-                source_slice.push(activity.clone());
+                source_slice.push((activity.clone(), false));
             }
             new_activities.push(NewActivity::from(writer));
             // Symbol-required rows with no asset_id need quote_ccy + instrument_type
@@ -9499,7 +9506,7 @@ impl ActivityServiceTrait for ActivityService {
         }
 
         // ── 4. Normalize writer values and key by the source row ───────────
-        for (new_act, src) in new_activities.iter_mut().zip(source_slice.iter()) {
+        for (new_act, (src, _)) in new_activities.iter_mut().zip(source_slice.iter()) {
             new_act.subtype = NewActivity::canonicalize_subtype_for_activity(
                 &new_act.activity_type,
                 new_act.subtype.as_deref(),
@@ -9544,19 +9551,23 @@ impl ActivityServiceTrait for ActivityService {
         } else {
             self.check_existing_duplicates(first_index_by_key.keys().cloned().collect())?
         };
-        // Pass the asset step 4.5 resolved, so a symbol-only row is also
-        // looked up under its asset ID.
+        // Only use the resolved ID as an alternate key for the same listing.
+        // A bridged holding's ID could match a trade in its own ticker.
         let inexact_duplicates = {
             let rows: Vec<KeyedImportRow> = source_slice
                 .iter()
                 .zip(new_activities.iter())
                 .enumerate()
                 .filter(|(position, _)| !policy_failed_positions.contains(position))
-                .filter_map(|(position, (activity, prepared))| {
+                .filter_map(|(position, ((activity, bridged), prepared))| {
                     Some(KeyedImportRow {
                         position,
                         activity,
-                        asset_id: prepared.get_symbol_id(),
+                        asset_id: if *bridged {
+                            None
+                        } else {
+                            prepared.get_symbol_id()
+                        },
                         key: prepared.idempotency_key.as_deref()?,
                     })
                 })

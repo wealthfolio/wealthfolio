@@ -20913,14 +20913,17 @@ pub(crate) mod tests {
             "USD",
         );
         let (service, repository, _) = qa_import_service("USD", vec![bond]);
-        for (symbol, mic) in [
-            ("AL30", "XBUE"),
-            ("AL30", " xbue "),
-            ("AL30.BA", " "),
-            ("AL30 .BA", ""),
-            ("ARARGE3209S6", ""),
+        for (symbol, mic, kind) in [
+            ("AL30", "XBUE", Some("BOND")),
+            ("AL30", " xbue ", Some("BOND")),
+            ("AL30.BA", " ", Some("BOND")),
+            ("AL30 .BA", "", Some("BOND")),
+            ("ARARGE3209S6", "", Some("BOND")),
+            ("AL30", "XBUE", None),
+            ("AL30.BA", "", Some(" ")),
         ] {
             let mut row = xbue_bond_sale();
+            row.instrument_type = kind.map(str::to_owned);
             row.symbol = symbol.into();
             row.exchange_mic = Some(mic.into());
             row.isin = Some("AR0550263393".into()); // AO29
@@ -20950,6 +20953,9 @@ pub(crate) mod tests {
             let result = service.import_activities(vec![row]).await.unwrap();
             assert!(!checked[0].is_valid);
             assert!(!result.summary.success);
+            for invalid in [&checked[0], &result.activities[0]] {
+                assert!(invalid.errors.as_ref().unwrap().contains_key("symbol"));
+            }
         }
         assert!(repository.get_activities().unwrap().is_empty());
     }
@@ -21171,6 +21177,43 @@ pub(crate) mod tests {
         assert!(replay.iter().all(|row| row.duplicate_of_id.is_some()));
         assert_ne!(replay[0].duplicate_of_id, replay[1].duplicate_of_id);
         assert_eq!(replay[0].duplicate_of_id, replay[2].duplicate_of_id);
+    }
+
+    #[tokio::test]
+    async fn xbue_held_listing_sale_does_not_hide_another_listing() {
+        let mut bond = create_test_asset_with_instrument(
+            "held",
+            "AL30D",
+            Some("XBUE"),
+            Some(InstrumentType::Bond),
+            "USD",
+        );
+        bond.instrument_key = Some("BOND:AL30D@XBUE".into());
+        let (service, repo, _) = qa_import_service("USD", vec![bond]);
+        let mut sale = xbue_bond_sale();
+        sale.currency = "USD".into();
+        sale.fx_rate = None;
+        for ticker in ["AL30D", "AL30C"] {
+            sale.symbol = ticker.into();
+            let checked = service
+                .check_activities_import(vec![sale.clone()])
+                .await
+                .unwrap();
+            assert_eq!(checked[0].asset_id.as_deref(), Some("held"));
+            assert!(checked[0].duplicate_of_id.is_none(), "{ticker}");
+            assert_eq!(
+                service
+                    .import_activities(checked)
+                    .await
+                    .unwrap()
+                    .summary
+                    .imported,
+                1
+            );
+            let replay = service.import_activities(vec![sale.clone()]).await.unwrap();
+            assert_eq!(replay.summary.duplicates, 1);
+        }
+        assert_eq!(repo.get_activities().unwrap().len(), 2);
     }
 
     #[tokio::test]
