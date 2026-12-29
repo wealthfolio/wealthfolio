@@ -19,7 +19,7 @@ export function useHapticFeedbackSetting() {
 }
 
 /** Read at each use, so that the many callers don't all follow the setting. */
-function isHapticFeedbackOff() {
+export function isHapticFeedbackOff() {
   try {
     return readProfilePreference(HAPTIC_FEEDBACK_KEY) === "false";
   } catch {
