@@ -6748,6 +6748,15 @@ impl ActivityService {
         crate::assets::xbue_bond_isin(&row.symbol, row.exchange_mic.as_deref())
     }
 
+    // The holding identifies the position, but a bridged trade's duplicate
+    // key must distinguish broker listings and survive later holdings syncs.
+    fn settlement_source(row: &ActivityImport) -> ActivityImport {
+        ActivityImport {
+            asset_id: None,
+            ..row.clone()
+        }
+    }
+
     fn match_import_bond<'a>(
         &self,
         row: &mut ActivityImport,
@@ -6863,8 +6872,10 @@ impl ActivityService {
         let account_currency = resolve_currency(&[&account.currency, &base_ccy]);
 
         let mut assets = None;
-        for row in &mut activities {
+        let mut bridged_positions = Vec::new();
+        for (position, row) in activities.iter_mut().enumerate() {
             if let Some(held) = self.match_import_bond(row, &mut assets)? {
+                bridged_positions.push(position);
                 row.asset_id = Some(held.id.clone());
                 // A blank settlement currency means the account default. Do
                 // this before hydration can take the other listing's quote.
@@ -7357,6 +7368,12 @@ impl ActivityService {
             }
         }
 
+        // Use the validated row (including normalized date and currency)
+        // for both exact and alternate keys. Keep the resolved ID for review.
+        let listing_sources: HashMap<_, _> = bridged_positions
+            .into_iter()
+            .map(|idx| (idx, Self::settlement_source(&activities_with_status[idx])))
+            .collect();
         let mut keys: Vec<Option<String>> = Vec::with_capacity(activities_with_status.len());
         let mut first_index_by_key: HashMap<String, usize> = HashMap::new();
         let mut batch_dup_sources: HashMap<usize, usize> = HashMap::new();
@@ -7372,7 +7389,8 @@ impl ActivityService {
                 continue;
             }
 
-            let Some(key) = Self::build_import_idempotency_key(activity, &account_id) else {
+            let source = listing_sources.get(&idx).unwrap_or(activity);
+            let Some(key) = Self::build_import_idempotency_key(source, &account_id) else {
                 keys.push(None);
                 continue;
             };
@@ -7400,7 +7418,7 @@ impl ActivityService {
                 .filter_map(|(position, (activity, key))| {
                     Some(KeyedImportRow {
                         position,
-                        activity,
+                        activity: listing_sources.get(&position).unwrap_or(activity),
                         asset_id: activity.asset_id.as_deref(),
                         key: key.as_deref()?,
                     })
@@ -9403,20 +9421,18 @@ impl ActivityServiceTrait for ActivityService {
                 has_validation_errors = true;
                 continue;
             }
-            // Key both checked and direct imports by the broker listing when
-            // bridging. The held ID can change after a sync adds that listing.
             let held = self.match_import_bond(activity, &mut assets)?;
-            let mut source = activity.clone();
             let mut writer = activity.clone();
             if let Some(held) = held {
-                source.asset_id = None;
+                source_slice.push(Self::settlement_source(activity));
                 writer.asset_id = Some(held.id.clone());
                 writer.symbol = held.instrument_symbol.clone().unwrap_or_default();
                 writer
                     .exchange_mic
                     .clone_from(&held.instrument_exchange_mic);
+            } else {
+                source_slice.push(activity.clone());
             }
-            source_slice.push(source);
             new_activities.push(NewActivity::from(writer));
             // Symbol-required rows with no asset_id need quote_ccy + instrument_type
             // so the asset can be created or matched by the writer boundary in

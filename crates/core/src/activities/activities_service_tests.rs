@@ -21133,6 +21133,47 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn xbue_duplicate_check_and_save_distinguish_settlement_listings() {
+        let bond = create_test_asset_with_instrument(
+            "held",
+            "AL30",
+            Some("XBUE"),
+            Some(InstrumentType::Bond),
+            "ARS",
+        );
+        let (service, repo, _) = qa_import_service("USD", vec![bond]);
+        let mut sales = Vec::new();
+        for (index, ticker) in ["AL30D", "AL30C", "AL30D"].into_iter().enumerate() {
+            let mut sale = xbue_bond_sale();
+            sale.symbol = ticker.into();
+            sale.line_number = Some(index as i32 + 1);
+            sale.currency = "USD".into();
+            sale.quote_ccy = Some("ARS".into());
+            sale.fx_rate = None;
+            sales.push(sale);
+        }
+        let checked = service
+            .check_activities_import(sales.clone())
+            .await
+            .unwrap();
+        assert!(checked
+            .iter()
+            .all(|row| row.is_valid && row.asset_id.as_deref() == Some("held")));
+        assert_eq!(checked[0].duplicate_of_line_number, None);
+        assert_eq!(checked[1].duplicate_of_line_number, None);
+        assert_eq!(checked[2].duplicate_of_line_number, Some(1));
+        let result = service.import_activities(checked).await.unwrap();
+        assert_eq!(result.summary.imported, 2);
+        assert_eq!(result.summary.duplicates, 1);
+        assert_eq!(repo.get_activities().unwrap().len(), 2);
+
+        let replay = service.check_activities_import(sales).await.unwrap();
+        assert!(replay.iter().all(|row| row.duplicate_of_id.is_some()));
+        assert_ne!(replay[0].duplicate_of_id, replay[1].duplicate_of_id);
+        assert_eq!(replay[0].duplicate_of_id, replay[2].duplicate_of_id);
+    }
+
+    #[tokio::test]
     async fn checked_and_direct_xbue_sales_share_duplicate_detection() {
         for (symbol, mic) in [
             ("AL30", Some("XBUE")),
