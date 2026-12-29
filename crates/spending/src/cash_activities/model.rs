@@ -222,6 +222,9 @@ pub struct CashActivity {
     /// agree with the server headline without re-deriving either rule.
     #[serde(default)]
     pub visible_spending_amount: f64,
+    /// Posted income after category exclusions, in the row's currency.
+    #[serde(default)]
+    pub visible_income_amount: rust_decimal::Decimal,
     /// The cash of this row's account after the row, in
     /// `cash_balance_currency`: filled only when the search asked for balances
     /// and covers exactly one cash or credit-card account that holds no

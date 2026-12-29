@@ -331,11 +331,23 @@ async fn all_time_payee_income_respects_splits_without_changing_the_ledger() {
         })
         .await
         .unwrap();
+    f.activity("draft", "checking", "DEPOSIT", "100");
+    f.execute("UPDATE activities SET status='DRAFT' WHERE id='draft'");
+    f.link("draft", Some("employer"), None, "manual");
     let usage = f.cash.payee_usage("EUR", "UTC").await.unwrap();
     assert_eq!(usage[0].income, 20.0);
     assert_eq!(f.insight(None).await.headline.income, 20.0);
     let rows = f.cash.list(CashActivityFilter::default()).await.unwrap();
-    assert_eq!(rows[0].net_amount, 100.0);
+    let pay = rows.iter().find(|row| row.activity.id == "pay").unwrap();
+    assert_eq!(pay.net_amount, 100.0);
+    assert_eq!(
+        serde_json::to_value(pay).unwrap()["visibleIncomeAmount"],
+        20.0
+    );
+    assert!(rows
+        .iter()
+        .filter(|row| row.activity.id == "draft")
+        .all(|row| row.visible_income_amount.is_zero()));
 }
 
 #[tokio::test]

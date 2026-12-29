@@ -72,6 +72,7 @@ function mockSettings(accountIds: string[]) {
     isEnabled: true,
     accountIds,
     excludedCategoryIds: [],
+    excludedIncomeCategoryIds: [],
     isLoading: false,
     error: null,
   });

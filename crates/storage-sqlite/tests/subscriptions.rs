@@ -259,6 +259,44 @@ fn op(operation: SyncOperation) -> String {
     op.as_str().unwrap().to_string()
 }
 
+#[tokio::test]
+async fn recurring_income_counts_only_the_included_split() {
+    let f = Fixture::new().await;
+    for day in ["2026-01-05", "2026-02-05", "2026-03-05", "2026-04-05"] {
+        let id = f.pay("checking", "DEPOSIT", "employer", day, "100");
+        f.execute(&format!("INSERT INTO spending_activity_splits (id,activity_id,taxonomy_id,category_id,amount,sort_order,created_at,updated_at) VALUES
+          ('salary-{id}','{id}','income_sources','cat_income_salary','20',0,'2026','2026'),
+          ('pass-{id}','{id}','income_sources','cat_income_gifts','80',1,'2026','2026')"));
+    }
+    f.settings
+        .update(SpendingSettingsUpdate {
+            enabled: None,
+            account_ids: None,
+            excluded_category_ids: None,
+            excluded_income_category_ids: Some(vec!["cat_income_other".into()]),
+        })
+        .await
+        .unwrap();
+    let found = f.proposal().await;
+    f.service
+        .decide(decision(&found, SubscriptionStatus::Active))
+        .await
+        .unwrap();
+    let overview = f.overview().await;
+    assert_eq!(
+        overview.totals[0].this_month.as_ref().unwrap().paid,
+        amount("20")
+    );
+    assert_eq!(
+        overview.subscriptions[0]
+            .last_payment
+            .as_ref()
+            .unwrap()
+            .amount,
+        amount("20")
+    );
+}
+
 /// Only posted spending and income of a payee is read, up to the day. Each of
 /// the other rows would otherwise make two payments in one slot.
 #[tokio::test]

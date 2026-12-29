@@ -41,15 +41,17 @@ const CADENCES: SubscriptionCadence[] = ["weekly", "biweekly", "monthly", "quart
 
 /**
  * Which way a transaction pays, as recurring payments count them: posted
- * spending that goes out, or posted income that comes in. Spending in an
- * excluded category is left out, as its recurring payment would be hidden.
+ * spending that goes out, or posted income that comes in. Fully excluded
+ * payments are hidden from the recurring overview.
  */
 export function recurringDirection(activity: CashActivity): PaymentDirection | null {
   if (activity.status !== ActivityStatus.POSTED) return null;
   if (activity.cashFlowBucket === "spending" && activity.netAmount < 0) {
     return activity.visibleSpendingAmount === 0 ? null : "outflow";
   }
-  if (activity.cashFlowBucket === "income" && activity.netAmount > 0) return "inflow";
+  if (activity.cashFlowBucket === "income" && activity.netAmount > 0) {
+    return activity.visibleIncomeAmount === 0 ? null : "inflow";
+  }
   return null;
 }
 
@@ -154,7 +156,11 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
   const [payee, setPayee] = useState<PayeeValue | null>(
     activity.payee ? { id: activity.payee.id } : null,
   );
-  const [amount, setAmount] = useState<number | undefined>(Math.abs(activity.netAmount));
+  const [amount, setAmount] = useState<number | undefined>(
+    direction === "inflow"
+      ? (activity.visibleIncomeAmount ?? activity.netAmount)
+      : Math.abs(activity.netAmount),
+  );
   const [cadence, setCadence] = useState<SubscriptionCadence>("monthly");
   const [varies, setVaries] = useState(false);
   const pending = decide.isPending || createPayee.isPending || setPayees.isPending;

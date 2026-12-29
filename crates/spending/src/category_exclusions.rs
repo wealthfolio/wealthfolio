@@ -1,9 +1,8 @@
 //! Category exclusion filtering for spending aggregates.
 //!
 //! Expense and income exclusions use separate sets because category IDs are
-//! scoped to their taxonomy. An
-//! activity's income or spend is excluded when its allocation lands on one of those ids
-//! or any of their descendants. Every aggregation surface (insight, monthly
+//! scoped to their taxonomy. An allocation is excluded when its category or
+//! an ancestor is excluded. Every aggregation surface (insight, monthly
 //! report, budget, event summaries) must derive included/excluded portions
 //! from `split_spending_allocations` so headline totals, per-category
 //! breakdowns, and daily series stay mutually reconciled.
