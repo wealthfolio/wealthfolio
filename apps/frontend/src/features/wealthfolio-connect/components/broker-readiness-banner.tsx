@@ -116,7 +116,11 @@ export function BrokerReadinessBanner({
       <Alert
         role="status"
         variant={mandatory ? "destructive" : "default"}
-        className={mandatory ? undefined : "border-warning/30 bg-warning/5"}
+        className={
+          mandatory
+            ? undefined
+            : "bg-warning-subtle text-warning-subtle-foreground border-warning-subtle-border"
+        }
         data-testid={mandatory ? "broker-reauth-mandatory-banner" : "broker-reauth-soft-banner"}
       >
         <Icons.ShieldAlert className="h-4 w-4" aria-hidden="true" />
@@ -177,7 +181,11 @@ export function BrokerReadinessBanner({
       <Alert
         role="status"
         variant={mandatory ? "destructive" : "default"}
-        className={mandatory ? undefined : "border-warning/30 bg-warning/5"}
+        className={
+          mandatory
+            ? undefined
+            : "bg-warning-subtle text-warning-subtle-foreground border-warning-subtle-border"
+        }
         data-testid={mandatory ? "broker-trust-mandatory-banner" : "broker-trust-soft-banner"}
       >
         <Icons.ShieldAlert className="h-4 w-4" aria-hidden="true" />
