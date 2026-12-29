@@ -217,27 +217,41 @@ it("does not use cached ownership when its refresh fails", async () => {
 });
 
 it("waits for an in-flight accounts refresh before choosing the sell account", async () => {
+  const secondCryptoAccount = { ...cryptoAccount, id: "acc-crypto-2", name: "Cold Wallet" };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData([QueryKeys.ACCOUNTS, false], [spendingAccount]);
-  let resolveAccounts: (accounts: (typeof spendingAccount)[]) => void = () => {};
+  client.setQueryData([QueryKeys.ACCOUNTS, false], [cryptoAccount]);
+  let resolveAccounts: (accounts: (typeof cryptoAccount)[]) => void = () => {};
   mocks.getAccounts.mockReturnValue(
     new Promise((resolve) => {
       resolveAccounts = resolve;
     }),
   );
-  mocks.getAssetHoldingsScope.mockResolvedValue({
-    holdings: [
-      { accountId: spendingAccount.id, quantity: 1 },
-      { accountId: cryptoAccount.id, quantity: 1 },
-    ],
-    incompleteAccounts: [],
-  });
+  let resolveHoldings: (scope: ReturnType<typeof owned>) => void = () => {};
+  mocks.getAssetHoldingsScope.mockReturnValue(
+    new Promise((resolve) => {
+      resolveHoldings = resolve;
+    }),
+  );
   renderManager("/activities/manage?type=SELL&assetId=asset-btc", client);
   await waitFor(() => expect(mocks.getAssetHoldingsScope).toHaveBeenCalledTimes(1));
+
+  await act(async () => {
+    resolveHoldings(
+      owned(
+        { accountId: cryptoAccount.id, quantity: 1 },
+        { accountId: secondCryptoAccount.id, quantity: 1 },
+      ),
+    );
+  });
+  await waitFor(() => {
+    const queryState = client.getQueryState([QueryKeys.ASSET_HOLDINGS, "asset-btc", "scope"]);
+    expect(queryState?.status).toBe("success");
+    expect(queryState?.fetchStatus).toBe("idle");
+  });
   expect(mocks.rendered).toHaveLength(0);
 
   await act(async () => {
-    resolveAccounts([spendingAccount, cryptoAccount]);
+    resolveAccounts([cryptoAccount, secondCryptoAccount]);
   });
   await waitFor(() => expect(mocks.rendered.at(-1)?.accounts).toHaveLength(2));
   expect(mocks.rendered.at(-1)?.defaultValues.accountId).toBe("");
