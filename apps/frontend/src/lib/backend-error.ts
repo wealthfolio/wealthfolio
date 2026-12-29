@@ -16,6 +16,18 @@ export const DEVICE_SIGNATURE_EXPIRED = "DEVICE_SIGNATURE_EXPIRED";
 export const PAIRING_SIGNATURE_INVALID = "PAIRING_SIGNATURE_INVALID";
 export const PAIRING_UPDATE_REQUIRED = "PAIRING_UPDATE_REQUIRED";
 export const PAIRING_SIGNING_KEY_REQUIRED = "PAIRING_SIGNING_KEY_REQUIRED";
+export const BROKER_VAULT_V2_REQUIRED = "BROKER_VAULT_V2_REQUIRED";
+export const BROKER_VAULT_V2_DISABLED = "BROKER_VAULT_V2_DISABLED";
+export const BROKER_VAULT_RESET_REQUIRED = "BROKER_VAULT_RESET_REQUIRED";
+export const BROKER_VAULT_RECOVERY_REQUIRED = "BROKER_VAULT_RECOVERY_REQUIRED";
+export const BROKER_DELETION_PENDING = "BROKER_DELETION_PENDING";
+export const BROKER_DELETION_FAILED = "BROKER_DELETION_FAILED";
+export const ROOT_EPOCH_MISMATCH = "ROOT_EPOCH_MISMATCH";
+export const DEVICE_REVOKED = "DEVICE_REVOKED";
+export const DEVICE_NOT_TRUSTED = "DEVICE_NOT_TRUSTED";
+export const DEVICE_SIGNATURE_REQUIRED = "DEVICE_SIGNATURE_REQUIRED";
+export const VAULT_CONFLICT = "VAULT_CONFLICT";
+export const IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT";
 export const ACCOUNT_PERFORMANCE_PENDING = "ACCOUNT_PERFORMANCE_PENDING";
 
 // Backend identifiers are an API contract; translation keys belong to the UI.
@@ -70,6 +82,18 @@ const ERROR_KEYS: Record<string, string> = {
   [PAIRING_SIGNATURE_INVALID]: "common:backendErrors.pairingSignatureInvalid",
   [PAIRING_UPDATE_REQUIRED]: "common:backendErrors.pairingUpdateRequired",
   [PAIRING_SIGNING_KEY_REQUIRED]: "common:backendErrors.pairingSigningKeyRequired",
+  [BROKER_VAULT_V2_REQUIRED]: "connect:vaultErrors.vaultV2Required",
+  [BROKER_VAULT_V2_DISABLED]: "connect:vaultErrors.vaultV2Disabled",
+  [BROKER_VAULT_RESET_REQUIRED]: "connect:vaultErrors.vaultResetRequired",
+  [BROKER_VAULT_RECOVERY_REQUIRED]: "connect:vaultErrors.vaultRecoveryRequired",
+  [BROKER_DELETION_PENDING]: "connect:vaultErrors.deletionPending",
+  [BROKER_DELETION_FAILED]: "connect:vaultErrors.deletionFailed",
+  [ROOT_EPOCH_MISMATCH]: "connect:vaultErrors.rootEpochMismatch",
+  [DEVICE_REVOKED]: "connect:vaultErrors.deviceRevoked",
+  [DEVICE_NOT_TRUSTED]: "connect:vaultErrors.deviceNotTrusted",
+  [DEVICE_SIGNATURE_REQUIRED]: "connect:vaultErrors.deviceSignatureRequired",
+  [VAULT_CONFLICT]: "connect:vaultErrors.vaultConflict",
+  [IDEMPOTENCY_KEY_CONFLICT]: "connect:vaultErrors.idempotencyConflict",
 };
 
 /** Retains a code, never the server's arbitrary message, cause, or parameters. */
@@ -122,7 +146,7 @@ export function backendError(cause: unknown): BackendError | undefined {
     }
     // Legacy desktop commands stringify DeviceSyncError::ApiError.
     const apiCode =
-      /^(?:API error \(\d{3}\): )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED|RECENT_AUTH_REQUIRED|SIGNING_KEY_ALREADY_BOUND|SIGNING_KEY_INVALID|DEVICE_SIGNATURE_EXPIRED|PAIRING_SIGNATURE_INVALID|PAIRING_UPDATE_REQUIRED|PAIRING_SIGNING_KEY_REQUIRED)(?::|$)/.exec(
+      /^(?:API error \(\d{3}\): |API error \d{3}: )?(BACKUP_REAUTHENTICATION_REQUIRED|BACKUP_MANUAL_LIMIT|PAIRING_INVALID_CODE|PAIRING_SESSION_EXPIRED|RECENT_AUTH_REQUIRED|SIGNING_KEY_ALREADY_BOUND|SIGNING_KEY_INVALID|DEVICE_SIGNATURE_EXPIRED|PAIRING_SIGNATURE_INVALID|PAIRING_UPDATE_REQUIRED|PAIRING_SIGNING_KEY_REQUIRED|BROKER_VAULT_V2_REQUIRED|BROKER_VAULT_V2_DISABLED|BROKER_VAULT_RESET_REQUIRED|BROKER_VAULT_RECOVERY_REQUIRED|BROKER_DELETION_PENDING|BROKER_DELETION_FAILED|ROOT_EPOCH_MISMATCH|DEVICE_REVOKED|DEVICE_NOT_TRUSTED|DEVICE_SIGNATURE_REQUIRED|VAULT_CONFLICT|IDEMPOTENCY_KEY_CONFLICT)(?::|$)/.exec(
         cause,
       )?.[1];
     if (apiCode) return new BackendError(apiCode);
@@ -140,7 +164,19 @@ export function backendError(cause: unknown): BackendError | undefined {
       prefix === DEVICE_SIGNATURE_EXPIRED ||
       prefix === PAIRING_SIGNATURE_INVALID ||
       prefix === PAIRING_UPDATE_REQUIRED ||
-      prefix === PAIRING_SIGNING_KEY_REQUIRED
+      prefix === PAIRING_SIGNING_KEY_REQUIRED ||
+      prefix === BROKER_VAULT_V2_REQUIRED ||
+      prefix === BROKER_VAULT_V2_DISABLED ||
+      prefix === BROKER_VAULT_RESET_REQUIRED ||
+      prefix === BROKER_VAULT_RECOVERY_REQUIRED ||
+      prefix === BROKER_DELETION_PENDING ||
+      prefix === BROKER_DELETION_FAILED ||
+      prefix === ROOT_EPOCH_MISMATCH ||
+      prefix === DEVICE_REVOKED ||
+      prefix === DEVICE_NOT_TRUSTED ||
+      prefix === DEVICE_SIGNATURE_REQUIRED ||
+      prefix === VAULT_CONFLICT ||
+      prefix === IDEMPOTENCY_KEY_CONFLICT
     ) {
       return new BackendError(prefix);
     }

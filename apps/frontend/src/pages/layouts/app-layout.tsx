@@ -8,6 +8,7 @@ import { PortfolioSyncProvider } from "@/context/portfolio-sync-context";
 import { MobileSyncAttentionBanner } from "@/features/devices-sync/components";
 import { useLocalDeviceSyncStatus } from "@/features/devices-sync/hooks";
 import { useActiveAppSyncTrigger } from "@/features/devices-sync/hooks/use-active-app-sync-trigger";
+import { BrokerSecurityLaunchPrompt } from "@/features/wealthfolio-connect/components/broker-security-prompt";
 import { usePostLoginConnectSync } from "@/features/wealthfolio-connect/hooks";
 import { useIsMobileViewport, usePlatform } from "@/hooks/use-platform";
 import { useSettingsContext } from "@/lib/settings-provider";
@@ -167,6 +168,7 @@ const AppLayoutContent = () => {
 
         <AppLauncher />
         <UpdateDialog />
+        <BrokerSecurityLaunchPrompt />
       </ApplicationShell>
     </ErrorBoundary>
   );

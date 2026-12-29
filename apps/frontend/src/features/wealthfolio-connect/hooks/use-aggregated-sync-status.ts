@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 import { getLastBrokerSyncAt } from "../lib/connect-overview";
 import { hasBrokerSync, isSubscriptionStatusActive } from "../lib/plan-capabilities";
+import { doesBrokerReadinessNeedAttention, useBrokerReadiness } from "./use-broker-readiness";
 import { useSyncStates } from "./use-sync-states";
 import type { AggregatedSyncStatus, BrokerSyncState } from "../types";
 
@@ -52,6 +53,10 @@ export function useAggregatedSyncStatus() {
   } = useWealthfolioConnect();
   const showBrokerSync = hasBrokerSync(userInfo);
   const { data: syncStates = [], isLoading } = useSyncStates({ enabled: showBrokerSync });
+  const { data: brokerReadiness } = useBrokerReadiness({
+    enabled: isEnabled && isConnected && showBrokerSync,
+  });
+  const readinessNeedsAttention = doesBrokerReadinessNeedAttention(brokerReadiness);
 
   // Determine if user has an active subscription
   const hasSubscription = useMemo(() => {
@@ -66,7 +71,11 @@ export function useAggregatedSyncStatus() {
     if (userInfo && !hasSubscription) return "subscription_required";
     if (!userInfo) return "restoring";
     if (!showBrokerSync) return "idle";
-    return determineAggregatedStatus(isConnected, hasSubscription, syncStates);
+    const syncStatus = determineAggregatedStatus(isConnected, hasSubscription, syncStates);
+    if (syncStatus === "idle" && readinessNeedsAttention) {
+      return "needs_review";
+    }
+    return syncStatus;
   }, [
     isEnabled,
     showBrokerSync,
@@ -74,6 +83,7 @@ export function useAggregatedSyncStatus() {
     hasSubscription,
     userInfo,
     syncStates,
+    readinessNeedsAttention,
     isInitializing,
     isLoadingUserInfo,
     isSessionUnavailable,

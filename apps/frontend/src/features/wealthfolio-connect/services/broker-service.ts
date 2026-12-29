@@ -9,6 +9,12 @@ import {
   getInstitutions as getInstitutionsAdapter,
   listBrokerConnections as listBrokerConnectionsAdapter,
   listBrokerAccounts as listBrokerAccountsAdapter,
+  getBrokerReadiness as getBrokerReadinessAdapter,
+  upgradeBrokerVault as upgradeBrokerVaultAdapter,
+  createBrokerPortalUrl as createBrokerPortalUrlAdapter,
+  removeBrokerConnection as removeBrokerConnectionAdapter,
+  updateBrokerAccountPreferences as updateBrokerAccountPreferencesAdapter,
+  emergencyDisconnectAllBrokerages as emergencyDisconnectAllBrokeragesAdapter,
   getSubscriptionPlans as getSubscriptionPlansAdapter,
   getSubscriptionPlansPublic as getSubscriptionPlansPublicAdapter,
   getUserInfo as getUserInfoAdapter,
@@ -19,7 +25,14 @@ import type { Account, Institution } from "@/lib/types";
 import type {
   BrokerConnection,
   BrokerAccount,
+  BrokerReadinessResponse,
+  CreateBrokerPortalRequest,
+  CreateBrokerPortalResponse,
+  EmergencyDisconnectResponse,
   PlansResponse,
+  RemoveBrokerConnectionResponse,
+  UpdateAccountPreferencesResponse,
+  UpgradeVaultResponse,
   UserInfo,
   BrokerSyncState,
   ImportRun,
@@ -75,6 +88,83 @@ export const listBrokerAccounts = async (): Promise<BrokerAccount[]> => {
     return await listBrokerAccountsAdapter();
   } catch (error) {
     logger.error("Error listing broker accounts.");
+    throw error;
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Device-Authorized Brokerage v2 Readiness & Management
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const getBrokerReadiness = async (options?: {
+  allowSilentUpgrade?: boolean;
+}): Promise<BrokerReadinessResponse> => {
+  try {
+    return await getBrokerReadinessAdapter(options);
+  } catch (error) {
+    logger.error("Error getting broker readiness.");
+    throw error;
+  }
+};
+
+export const upgradeBrokerVault = async (operationId?: string): Promise<UpgradeVaultResponse> => {
+  try {
+    return await upgradeBrokerVaultAdapter(operationId);
+  } catch (error) {
+    logger.error("Error upgrading broker vault.");
+    throw error;
+  }
+};
+
+export const createBrokerPortalUrl = async (
+  request?: CreateBrokerPortalRequest,
+): Promise<CreateBrokerPortalResponse> => {
+  try {
+    return await createBrokerPortalUrlAdapter(request);
+  } catch (error) {
+    logger.error("Error creating broker portal URL.");
+    throw error;
+  }
+};
+
+export const removeBrokerConnection = async (
+  authorizationId: string,
+  operationId?: string,
+): Promise<RemoveBrokerConnectionResponse> => {
+  try {
+    return await removeBrokerConnectionAdapter(authorizationId, operationId);
+  } catch (error) {
+    logger.error("Error removing broker connection.");
+    throw error;
+  }
+};
+
+export const updateBrokerAccountPreferences = async (
+  accountId: string,
+  authorizationId: string,
+  syncEnabled: boolean,
+  operationId?: string,
+): Promise<UpdateAccountPreferencesResponse> => {
+  try {
+    return await updateBrokerAccountPreferencesAdapter(
+      accountId,
+      authorizationId,
+      syncEnabled,
+      operationId,
+    );
+  } catch (error) {
+    logger.error("Error updating broker account preferences.");
+    throw error;
+  }
+};
+
+export const emergencyDisconnectAllBrokerages = async (
+  operationId?: string,
+): Promise<EmergencyDisconnectResponse> => {
+  try {
+    return await emergencyDisconnectAllBrokeragesAdapter(operationId);
+  } catch (error) {
+    logger.error("Error disconnecting all brokerages.");
     throw error;
   }
 };
