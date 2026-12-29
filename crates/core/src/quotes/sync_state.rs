@@ -188,7 +188,8 @@ impl SyncCategory {
 // =============================================================================
 
 use super::constants::{
-    BACKFILL_TOLERANCE_DAYS, MIN_SYNC_LOOKBACK_DAYS, OVERLAP_DAYS, QUOTE_HISTORY_BUFFER_DAYS,
+    BACKFILL_TOLERANCE_DAYS, CLOSED_POSITION_GRACE_PERIOD_DAYS, MIN_SYNC_LOOKBACK_DAYS,
+    OVERLAP_DAYS, QUOTE_HISTORY_BUFFER_DAYS,
 };
 
 /// Inputs for sync planning, computed on-the-fly from operational tables.
@@ -304,7 +305,20 @@ pub fn calculate_sync_window(
                 .map(|d| d - Duration::days(QUOTE_HISTORY_BUFFER_DAYS))
                 .unwrap_or_else(|| today - Duration::days(QUOTE_HISTORY_BUFFER_DAYS));
 
-            Some((start, today))
+            // For already-closed historical positions, avoid fetching years of post-close quotes
+            let end = if inputs.is_active {
+                today
+            } else {
+                inputs
+                    .position_closed_date
+                    .or(inputs.activity_max)
+                    .map(|closed| {
+                        (closed + Duration::days(CLOSED_POSITION_GRACE_PERIOD_DAYS)).min(today)
+                    })
+                    .unwrap_or(today)
+            };
+
+            Some((start, end.max(start)))
         }
 
         SyncCategory::NeedsBackfill => {
@@ -884,5 +898,38 @@ mod tests {
         let (_, end) = window.unwrap();
 
         assert_eq!(end, today, "New category should always end at today");
+    }
+
+    #[test]
+    fn test_new_category_window_caps_end_for_closed_historical_position() {
+        let today = NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+        let opened = NaiveDate::from_ymd_opt(2022, 1, 10).unwrap();
+        let closed = NaiveDate::from_ymd_opt(2023, 5, 10).unwrap();
+
+        let inputs = create_inputs(false, Some(closed), Some(opened), Some(closed), None, None);
+
+        let category = determine_sync_category(&inputs, 30, today);
+        assert_eq!(category, SyncCategory::New);
+
+        let (start, end) = calculate_sync_window(&category, &inputs, today).unwrap();
+        assert_eq!(start, opened - Duration::days(QUOTE_HISTORY_BUFFER_DAYS));
+        assert_eq!(
+            end,
+            closed + Duration::days(CLOSED_POSITION_GRACE_PERIOD_DAYS)
+        );
+
+        // Recently closed position still clamps to today
+        let recent_close = today - Duration::days(5);
+        let recent_inputs = create_inputs(
+            false,
+            Some(recent_close),
+            Some(today - Duration::days(60)),
+            Some(recent_close),
+            None,
+            None,
+        );
+        let (_, recent_end) =
+            calculate_sync_window(&SyncCategory::New, &recent_inputs, today).unwrap();
+        assert_eq!(recent_end, today);
     }
 }
