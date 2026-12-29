@@ -29,6 +29,7 @@ pub const SIGNING_KEY_INVALID: &str = "SIGNING_KEY_INVALID";
 pub const DEVICE_REVOKED: &str = "DEVICE_REVOKED";
 pub const DEVICE_NOT_FOUND: &str = "DEVICE_NOT_FOUND";
 pub const DEVICE_NOT_TRUSTED: &str = "DEVICE_NOT_TRUSTED";
+pub const BROKER_VAULT_RECOVERY_REQUIRED: &str = "BROKER_VAULT_RECOVERY_REQUIRED";
 pub const SYNC_SEGMENT_OBJECT_MISSING: &str = "SYNC_SEGMENT_OBJECT_MISSING";
 pub const SYNC_SEGMENT_OFFSET_INVALID: &str = "SYNC_SEGMENT_OFFSET_INVALID";
 pub const SYNC_SEGMENT_CHECKSUM_MISMATCH: &str = "SYNC_SEGMENT_CHECKSUM_MISMATCH";
@@ -120,6 +121,12 @@ impl DeviceSyncError {
     /// Create an invalid request error
     pub fn invalid_request(message: impl Into<String>) -> Self {
         Self::InvalidRequest(message.into())
+    }
+
+    /// Returns `true` when Cloud rejected key initialization because an existing
+    /// Vault v2 broker vault requires explicit recovery with zero trusted devices.
+    pub fn is_broker_vault_recovery_required(&self) -> bool {
+        matches!(self, Self::Api { code, .. } if code == BROKER_VAULT_RECOVERY_REQUIRED)
     }
 
     /// Create an auth error
