@@ -203,6 +203,10 @@ pub struct BrokerReadinessResponse {
     pub has_local_device_trust: bool,
     pub has_staged_trust_reset: bool,
     pub silent_upgrade_completed: bool,
+    /// Present when this readiness check reconciled and promoted an interrupted
+    /// staged recoverable trust reset to a new root key epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promoted_reset_epoch: Option<i32>,
 }
 
 /// Strictly non-secret snapshot of local device trust state read from `SecretStore`.

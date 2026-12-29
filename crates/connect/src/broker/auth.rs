@@ -296,4 +296,56 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, BrokerAuthError::SigningKeyMissing(_)));
     }
+
+    #[test]
+    fn profile_binding_snapshot_succeeds_after_legacy_profile_binds_and_detects_rebind() {
+        let dir =
+            std::env::temp_dir().join(format!("wf-profile-snapshot-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy_db = dir.join("legacy.db");
+        std::fs::write(&legacy_db, b"").unwrap();
+        let registry = ProfileRegistry::open(
+            dir.clone(),
+            legacy_db,
+            std::sync::Arc::new(MemorySecretStore::default()),
+        )
+        .unwrap();
+        let profile_id = registry.list().unwrap()[0].id;
+
+        // Adopted legacy profile starts without a ConnectBinding until first authentication.
+        assert!(ProfileBindingSnapshot::capture(&registry, profile_id).is_err());
+
+        // After ensure_profile_access_token lazily binds the verified Connect user:
+        let user_1 = "11111111-1111-4111-8111-111111111111";
+        registry
+            .bind_connect(
+                profile_id,
+                wealthfolio_core::profiles::ConnectBinding {
+                    issuer: "https://auth.wealthfolio.app".to_string(),
+                    user_id: user_1.to_string(),
+                    team_id: None,
+                },
+            )
+            .unwrap();
+
+        let snapshot = ProfileBindingSnapshot::capture(&registry, profile_id).unwrap();
+        assert_eq!(snapshot.internal_user_id, user_1);
+        snapshot.assert_unchanged(&registry).unwrap();
+
+        // Mid-flight account rebind must invalidate the captured snapshot.
+        registry
+            .replace_connect(
+                profile_id,
+                wealthfolio_core::profiles::ConnectBinding {
+                    issuer: "https://auth.wealthfolio.app".to_string(),
+                    user_id: "22222222-2222-4222-8222-222222222222".to_string(),
+                    team_id: None,
+                },
+            )
+            .unwrap();
+        let err = snapshot.assert_unchanged(&registry).unwrap_err();
+        assert!(err.contains("PROFILE_STALE"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

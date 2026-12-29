@@ -27,4 +27,4 @@ pub use sync_readiness::{
     resolve_holdings_readiness, should_advance_activity_cursor, ProviderReadiness,
 };
 pub use traits::*;
-pub use v2_service::BrokerClientTransport;
+pub use v2_service::{BrokerClientTransport, ResolvedBrokerTransport};

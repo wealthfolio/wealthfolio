@@ -24,10 +24,10 @@ pub use broker::{
     DestructiveResetConfirmation, DeviceTrustResetResponse, EmergencyDisconnectResponse,
     LocalDeviceTrustSnapshot, NoOpProgressReporter, PaginatedUniversalActivity, PlanLimitValue,
     PlanLimits, PlanPricing, PlansResponse, PlatformRepositoryTrait, ProfileBindingSnapshot,
-    RemoveBrokerConnectionResponse, SubscriptionPlan, SyncAccountsResponse, SyncActivitiesResponse,
-    SyncConfig, SyncConnectionsResponse, SyncOrchestrator, SyncProgressPayload,
-    SyncProgressReporter, SyncResult, SyncStatus, UpdateAccountPreferencesResponse,
-    UpgradeVaultResponse, UserInfo, UserTeam,
+    RemoveBrokerConnectionResponse, ResolvedBrokerTransport, SubscriptionPlan,
+    SyncAccountsResponse, SyncActivitiesResponse, SyncConfig, SyncConnectionsResponse,
+    SyncOrchestrator, SyncProgressPayload, SyncProgressReporter, SyncResult, SyncStatus,
+    UpdateAccountPreferencesResponse, UpgradeVaultResponse, UserInfo, UserTeam,
 };
 
 // Re-export the HTTP client and public functions

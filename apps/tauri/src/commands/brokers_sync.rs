@@ -10,11 +10,12 @@ use crate::context::ServiceContext;
 use crate::events::{BROKER_SYNC_COMPLETE, BROKER_SYNC_ERROR, BROKER_SYNC_START};
 use wealthfolio_connect::{
     acquire_broker_sync_guard, broker::BrokerApiClient, fetch_subscription_plans_public,
-    BrokerAccount, BrokerConnection, BrokerReadinessResponse, BrokerSyncRunGuard,
-    CreateBrokerPortalRequest, CreateBrokerPortalResponse, EmergencyDisconnectResponse,
-    PlansResponse, RemoveBrokerConnectionResponse, SyncConfig, SyncOrchestrator,
-    SyncProgressPayload, SyncProgressReporter, SyncResult, UpdateAccountPreferencesResponse,
-    UpgradeVaultResponse, UserInfo,
+    BrokerAccount, BrokerClientTransport, BrokerConnection, BrokerReadinessResponse,
+    BrokerSyncRunGuard, CreateBrokerPortalRequest, CreateBrokerPortalResponse,
+    EmergencyDisconnectResponse, PlansResponse, ProfileBindingSnapshot,
+    RemoveBrokerConnectionResponse, SyncConfig, SyncOrchestrator, SyncProgressPayload,
+    SyncProgressReporter, SyncResult, UpdateAccountPreferencesResponse, UpgradeVaultResponse,
+    UserInfo,
 };
 
 pub(crate) fn try_acquire_broker_sync_guard(
@@ -130,6 +131,32 @@ fn connect_control_message(message: String) -> String {
     PublicError::from_control_message(&message).map_or(message, |public| public.error_code)
 }
 
+async fn finalize_promoted_reset_if_needed(
+    context: &ServiceContext,
+    promoted_epoch: Option<i32>,
+) -> Result<(), String> {
+    #[cfg(feature = "device-sync")]
+    if let Some(epoch) = promoted_epoch {
+        crate::commands::device_sync::finalize_recoverable_trust_reset_local_state(context, epoch)
+            .await?;
+    }
+    #[cfg(not(feature = "device-sync"))]
+    let _ = (context, promoted_epoch);
+    Ok(())
+}
+
+pub(crate) async fn resolve_broker_transport_for_context(
+    context: &ServiceContext,
+    allow_silent_upgrade: bool,
+) -> Result<(BrokerClientTransport, Option<ProfileBindingSnapshot>), String> {
+    let (resolved, snapshot) = context
+        .connect_service()
+        .get_broker_api_transport(allow_silent_upgrade)
+        .await?;
+    finalize_promoted_reset_if_needed(context, resolved.promoted_reset_epoch).await?;
+    Ok((resolved.transport, snapshot))
+}
+
 /// Sync broker data from the cloud API (non-blocking with SSE events).
 /// Returns immediately after triggering the sync. Results are delivered via events:
 /// - `broker:sync-start` - emitted when sync begins
@@ -138,12 +165,7 @@ fn connect_control_message(message: String) -> String {
 #[tauri::command]
 pub async fn sync_broker_data(app: AppHandle, state: ConnectAccess) -> Result<(), String> {
     let context = state.context()?;
-    let snapshot = context
-        .connect_service()
-        .capture_profile_binding_snapshot()?;
-    let transport = context
-        .connect_service()
-        .get_broker_api_transport(true)
+    let (transport, snapshot) = resolve_broker_transport_for_context(context.as_ref(), true)
         .await
         .map_err(connect_control_message)?;
     let Some(guard) = try_acquire_broker_sync_guard(context.as_ref()) else {
@@ -152,7 +174,7 @@ pub async fn sync_broker_data(app: AppHandle, state: ConnectAccess) -> Result<()
     };
 
     // The first real protected operation preserves synchronous rejection. Its
-    // result belongs to this run and is passed into the background worker.
+    // result and resolved transport belong to this run and are reused by the worker.
     let connections = transport.list_connections().await.map_err(connect_error)?;
     context
         .connect_service()
@@ -172,6 +194,7 @@ pub async fn sync_broker_data(app: AppHandle, state: ConnectAccess) -> Result<()
             Some(&app_handle),
             guard,
             Some(connections),
+            Some((transport, snapshot)),
         )
         .await
         {
@@ -210,7 +233,7 @@ pub async fn perform_broker_sync(
 ) -> Result<SyncResult, String> {
     let guard = try_acquire_broker_sync_guard(context)
         .ok_or_else(|| "Broker sync already running".to_string())?;
-    perform_broker_sync_with_guard(context, app, guard, None).await
+    perform_broker_sync_with_guard(context, app, guard, None, None).await
 }
 
 pub(crate) async fn perform_broker_sync_with_guard(
@@ -218,26 +241,23 @@ pub(crate) async fn perform_broker_sync_with_guard(
     app: Option<&AppHandle>,
     _guard: BrokerSyncRunGuard,
     connections: Option<Vec<BrokerConnection>>,
+    resolved_transport: Option<(BrokerClientTransport, Option<ProfileBindingSnapshot>)>,
 ) -> Result<SyncResult, String> {
     info!("Starting broker data sync...");
 
-    let snapshot = context
-        .connect_service()
-        .capture_profile_binding_snapshot()?;
-    let transport = match context
-        .connect_service()
-        .get_broker_api_transport(true)
-        .await
-    {
-        Ok(transport) => transport,
-        Err(err) => {
-            if !wealthfolio_connect::is_quiet_broker_pause_error(&err) {
-                if let Some(app_handle) = app {
-                    emit_broker_sync_error(app_handle, context, &err);
+    let (transport, snapshot) = match resolved_transport {
+        Some(pair) => pair,
+        None => match resolve_broker_transport_for_context(context.as_ref(), true).await {
+            Ok(pair) => pair,
+            Err(err) => {
+                if !wealthfolio_connect::is_quiet_broker_pause_error(&err) {
+                    if let Some(app_handle) = app {
+                        emit_broker_sync_error(app_handle, context, &err);
+                    }
                 }
+                return Err(connect_control_message(err));
             }
-            return Err(connect_control_message(err));
-        }
+        },
     };
 
     let connections = match connections {
@@ -300,12 +320,7 @@ pub async fn list_broker_connections(
     let context = state.context()?;
     debug!("Fetching broker connections from cloud API...");
 
-    let snapshot = context
-        .connect_service()
-        .capture_profile_binding_snapshot()?;
-    let transport = context
-        .connect_service()
-        .get_broker_api_transport(true)
+    let (transport, snapshot) = resolve_broker_transport_for_context(context.as_ref(), true)
         .await
         .map_err(connect_control_message)?;
     let connections = transport.list_connections().await.map_err(connect_error)?;
@@ -324,12 +339,7 @@ pub async fn list_broker_accounts(state: ConnectAccess) -> Result<Vec<BrokerAcco
     let context = state.context()?;
     debug!("Fetching broker accounts from cloud API...");
 
-    let snapshot = context
-        .connect_service()
-        .capture_profile_binding_snapshot()?;
-    let transport = context
-        .connect_service()
-        .get_broker_api_transport(true)
+    let (transport, snapshot) = resolve_broker_transport_for_context(context.as_ref(), true)
         .await
         .map_err(connect_control_message)?;
     let accounts = transport.list_accounts(None).await.map_err(connect_error)?;
@@ -354,16 +364,16 @@ pub async fn get_broker_readiness(
     let context = state.context()?;
     let client = context.connect_service().get_api_client().await?;
     let (profile_id, user_id) = context.connect_service().verified_profile_user_id()?;
-    Ok(
-        wealthfolio_connect::broker::v2_service::resolve_broker_readiness(
-            &client,
-            context.secret_store.as_ref(),
-            user_id.as_deref(),
-            profile_id,
-            allow_silent_upgrade.unwrap_or(false),
-        )
-        .await,
+    let response = wealthfolio_connect::broker::v2_service::resolve_broker_readiness(
+        &client,
+        context.secret_store.as_ref(),
+        user_id.as_deref(),
+        profile_id,
+        allow_silent_upgrade.unwrap_or(false),
     )
+    .await;
+    finalize_promoted_reset_if_needed(context.as_ref(), response.promoted_reset_epoch).await?;
+    Ok(response)
 }
 
 /// Explicitly upgrade an existing v1 brokerage vault to device-authorized Vault v2.

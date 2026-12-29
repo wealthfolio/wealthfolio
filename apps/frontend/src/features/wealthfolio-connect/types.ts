@@ -324,6 +324,7 @@ export interface BrokerReadinessResponse {
   hasLocalDeviceTrust: boolean;
   hasStagedTrustReset: boolean;
   silentUpgradeCompleted: boolean;
+  promotedResetEpoch?: number;
 }
 
 export interface UpgradeVaultResponse {

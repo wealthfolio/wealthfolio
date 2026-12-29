@@ -24,11 +24,11 @@ use super::models::{
     PaginatedUniversalActivity,
 };
 use super::readiness::{
-    evaluate_broker_readiness, readiness_from_error, should_use_signed_broker_api,
-    BrokerDeletionStatus, BrokerReadiness, BrokerReadinessResponse, CreateBrokerPortalRequest,
-    CreateBrokerPortalResponse, DeviceTrustResetResponse, EmergencyDisconnectResponse,
-    LocalDeviceTrustSnapshot, RemoveBrokerConnectionResponse, UpdateAccountPreferencesResponse,
-    UpgradeVaultResponse,
+    classify_broker_error_code, evaluate_broker_readiness, readiness_from_error,
+    should_use_signed_broker_api, BrokerDeletionStatus, BrokerReadiness, BrokerReadinessResponse,
+    CreateBrokerPortalRequest, CreateBrokerPortalResponse, DeviceTrustResetResponse,
+    EmergencyDisconnectResponse, LocalDeviceTrustSnapshot, RemoveBrokerConnectionResponse,
+    UpdateAccountPreferencesResponse, UpgradeVaultResponse,
 };
 use super::traits::{BrokerAccountContext, BrokerApiClient, BrokerTrackingMode};
 use crate::client::{ConnectApiClient, SignedBrokerApiClient};
@@ -148,6 +148,7 @@ pub async fn resolve_broker_readiness(
                 has_local_device_trust: false,
                 has_staged_trust_reset: false,
                 silent_upgrade_completed: false,
+                promoted_reset_epoch: None,
             };
         }
     };
@@ -162,9 +163,12 @@ pub async fn resolve_broker_readiness(
                 has_local_device_trust: local.has_complete_local_trust(),
                 has_staged_trust_reset: local.has_staged_trust_reset,
                 silent_upgrade_completed: false,
+                promoted_reset_epoch: None,
             };
         }
     };
+
+    let mut promoted_reset_epoch = None;
 
     // Reconcile any interrupted staged recoverable trust reset before computing readiness.
     if local.has_staged_trust_reset {
@@ -178,6 +182,7 @@ pub async fn resolve_broker_readiness(
                     "[BrokerV2] Reconciled and promoted staged recoverable trust reset to epoch {}",
                     new_epoch
                 );
+                promoted_reset_epoch = Some(new_epoch);
                 if let Ok(refreshed) = LocalDeviceTrustSnapshot::read_from_store(store) {
                     local = refreshed;
                 }
@@ -253,27 +258,27 @@ pub async fn resolve_broker_readiness(
         has_local_device_trust: local.has_complete_local_trust(),
         has_staged_trust_reset: local.has_staged_trust_reset,
         silent_upgrade_completed,
+        promoted_reset_epoch,
     }
 }
 
-/// Resolve the broker API transport (Legacy v1 vs Signed v2) for sync/list operations.
-///
-/// Enforces fail-closed security invariants:
-/// - Once `vault_schema_version == 2`, `vault_v2_required == true`, or
-///   `(vault_schema_version == 0 && vault_v2_enabled)`, NEVER returns `Legacy`.
-/// - When `vault_schema_version == 1 && upgrade_eligible && !vault_v2_required`:
-///   - If trusted & `recent_auth_valid` and `allow_silent_upgrade`, upgrades silently and returns `Signed`.
-///   - Otherwise (expired interactive auth or user chose `Later` before cutoff), returns `Legacy`
-///     ONLY while `!vault_v2_required` so existing v1 connections keep working without disruption.
-/// - Once `vault_v2_required == true`, returns a typed refusal error (`BROKER_VAULT_V2_REQUIRED` /
-///   `RECENT_AUTH_REQUIRED` / `DEVICE_NOT_TRUSTED`) instead of calling legacy GET endpoints.
-pub async fn resolve_broker_api_transport(
+/// Resolved broker transport plus any staged trust reset epoch that was reconciled
+/// and promoted during readiness evaluation so runtimes can run local sync cleanup.
+#[derive(Debug, Clone)]
+pub struct ResolvedBrokerTransport {
+    pub transport: BrokerClientTransport,
+    pub promoted_reset_epoch: Option<i32>,
+}
+
+/// Resolve the broker API transport (Legacy v1 vs Signed v2) for sync/list operations,
+/// returning any reconciled trust-reset epoch alongside the transport.
+pub async fn resolve_broker_api_transport_with_reconciliation(
     client: ConnectApiClient,
     store: &dyn SecretStore,
     internal_user_id: Option<&str>,
     profile_id: Option<uuid::Uuid>,
     allow_silent_upgrade: bool,
-) -> std::result::Result<BrokerClientTransport, String> {
+) -> std::result::Result<ResolvedBrokerTransport, String> {
     let resolved = resolve_broker_readiness(
         &client,
         store,
@@ -282,6 +287,7 @@ pub async fn resolve_broker_api_transport(
         allow_silent_upgrade,
     )
     .await;
+    let promoted_reset_epoch = resolved.promoted_reset_epoch;
 
     let Some(status) = resolved.status else {
         return Err(readiness_error_message(&resolved.readiness));
@@ -306,9 +312,12 @@ pub async fn resolve_broker_api_transport(
                 let unlock_ctx =
                     BrokerUnlockContext::derive_from_secret_store(store, uid, profile_id)
                         .map_err(|e| e.to_string())?;
-                return Ok(BrokerClientTransport::Signed(Box::new(
-                    SignedBrokerApiClient::new(client, unlock_ctx),
-                )));
+                return Ok(ResolvedBrokerTransport {
+                    transport: BrokerClientTransport::Signed(Box::new(SignedBrokerApiClient::new(
+                        client, unlock_ctx,
+                    ))),
+                    promoted_reset_epoch,
+                });
             }
             other => {
                 // Fail closed: NEVER fall back to legacy unsigned endpoints.
@@ -318,7 +327,29 @@ pub async fn resolve_broker_api_transport(
     }
 
     // Legacy v1 coexistence path (`vault_schema_version <= 1 && !vault_v2_required` and not yet upgraded).
-    Ok(BrokerClientTransport::Legacy(client))
+    Ok(ResolvedBrokerTransport {
+        transport: BrokerClientTransport::Legacy(client),
+        promoted_reset_epoch,
+    })
+}
+
+/// Resolve the broker API transport (Legacy v1 vs Signed v2) for sync/list operations.
+pub async fn resolve_broker_api_transport(
+    client: ConnectApiClient,
+    store: &dyn SecretStore,
+    internal_user_id: Option<&str>,
+    profile_id: Option<uuid::Uuid>,
+    allow_silent_upgrade: bool,
+) -> std::result::Result<BrokerClientTransport, String> {
+    resolve_broker_api_transport_with_reconciliation(
+        client,
+        store,
+        internal_user_id,
+        profile_id,
+        allow_silent_upgrade,
+    )
+    .await
+    .map(|resolved| resolved.transport)
 }
 
 fn deletion_error_code(status: BrokerDeletionStatus) -> &'static str {
@@ -571,9 +602,13 @@ pub async fn reset_device_trust_recoverable(
                         });
                     }
                     Ok(StagedResetReconciliation::NotCommittedCanRetry { .. }) => {
-                        // Cloud cleanly did not commit; discard staging so retries start fresh
-                        // unless the user explicitly retries immediately.
-                        let _ = clear_staged_trust_reset(store);
+                        // Only discard staged keys when Cloud explicitly refused BEFORE
+                        // committing (deterministic 4xx client gate). On ambiguous failures
+                        // (504, timeout, network drop), KEEP the staged keys so retries reuse
+                        // the same operation_id and any late Cloud commit reconciles cleanly.
+                        if is_deterministic_precommit_reset_refusal(&err_msg) {
+                            let _ = clear_staged_trust_reset(store);
+                        }
                     }
                     Ok(StagedResetReconciliation::ConflictDiscarded { .. })
                     | Ok(StagedResetReconciliation::NoStagedReset)
@@ -606,6 +641,24 @@ pub async fn reset_device_trust_destructive(
         )
         .await
         .map_err(format_connect_error)
+}
+
+fn is_deterministic_precommit_reset_refusal(message: &str) -> bool {
+    matches!(
+        classify_broker_error_code(message),
+        Some(
+            "RECENT_AUTH_REQUIRED"
+                | "VAULT_UNLOCK_KEY_REQUIRED"
+                | "VAULT_UNLOCK_KEY_INVALID"
+                | "VAULT_DECRYPT_FAILED"
+                | "DEVICE_SIGNATURE_REQUIRED"
+                | "DEVICE_SIGNATURE_INVALID"
+                | "DEVICE_SIGNATURE_EXPIRED"
+                | "DEVICE_REVOKED"
+                | "DEVICE_NOT_TRUSTED"
+                | "BROKER_VAULT_RESET_REQUIRED"
+        )
+    )
 }
 
 fn format_connect_error(error: Error) -> String {
@@ -838,6 +891,140 @@ mod tests {
         let recorded = paths.lock().unwrap().clone();
         assert!(recorded[0].starts_with("GET /api/v1/brokerage/status "));
         assert!(recorded[1].starts_with("POST /api/v1/sync/team/keys/reset "));
+        handle.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn ambiguous_504_reset_failure_retains_staged_keys_for_late_commit_reconciliation() {
+        let store = MemorySecretStore::default();
+        let (user_id, _device_id, old_kp) = seed_trusted_device(&store, 2);
+
+        let old_status = serde_json::json!({
+            "vault_schema_version": 2,
+            "vault_v2_enabled": true,
+            "vault_v2_required": false,
+            "upgrade_eligible": false,
+            "current_root_epoch": 2,
+            "e2ee_enabled": true,
+            "trusted_device_count": 1,
+            "broker_plan_active": true,
+            "active_connection_count": 1,
+            "deletion_status": "none",
+            "recent_auth_valid": true,
+            "device": {
+                "trusted": true,
+                "signing_key_bound": true,
+                "signing_key_id": old_kp.key_id(),
+                "trusted_key_version": 2
+            },
+            "destructive_reset_confirmation": null
+        })
+        .to_string();
+
+        // 1. Preflight status (old epoch 2), 2. Reset returns 504 Gateway Timeout,
+        // 3. Immediate recheck status STILL observes old epoch 2 (late commit in flight).
+        let (base_url, _, handle) = start_sequence_server(vec![
+            (200, old_status.clone()),
+            (504, r#"{"error":"gateway_timeout"}"#.to_string()),
+            (200, old_status),
+        ]);
+        let client = ConnectApiClient::new(&base_url, "jwt_sample").unwrap();
+
+        let err = reset_device_trust_recoverable(&client, &store, &user_id, Some("rotation"))
+            .await
+            .expect_err("504 must return error");
+        assert!(err.contains("504"));
+
+        // Staged keys MUST still be preserved so late Cloud commit can reconcile cleanly.
+        let staged = wealthfolio_device_sync::load_staged_trust_reset(&store)
+            .unwrap()
+            .expect("staged keys must survive ambiguous 504 failure");
+        let pending_key_id = staged.meta.pending_signing_key_id.clone();
+        let original_op_id = staged.meta.operation_id.clone();
+        handle.join().unwrap();
+
+        // Simulate Cloud finishing the commit slightly later (epoch 3 + pending_key_id).
+        let committed_status = serde_json::json!({
+            "vault_schema_version": 2,
+            "vault_v2_enabled": true,
+            "vault_v2_required": false,
+            "upgrade_eligible": false,
+            "current_root_epoch": 3,
+            "e2ee_enabled": true,
+            "trusted_device_count": 1,
+            "broker_plan_active": true,
+            "active_connection_count": 1,
+            "deletion_status": "none",
+            "recent_auth_valid": true,
+            "device": {
+                "trusted": true,
+                "signing_key_bound": true,
+                "signing_key_id": pending_key_id,
+                "trusted_key_version": 3
+            },
+            "destructive_reset_confirmation": null
+        })
+        .to_string();
+
+        let (base_url2, _, handle2) = start_sequence_server(vec![(200, committed_status)]);
+        let client2 = ConnectApiClient::new(&base_url2, "jwt_sample").unwrap();
+        let readiness =
+            resolve_broker_readiness(&client2, &store, Some(&user_id), None, false).await;
+
+        assert_eq!(readiness.promoted_reset_epoch, Some(3));
+        assert!(!readiness.has_staged_trust_reset);
+        assert!(!wealthfolio_device_sync::has_staged_trust_reset(&store));
+        assert_eq!(
+            load_device_signing_key(&store).unwrap().unwrap().key_id(),
+            pending_key_id
+        );
+        assert!(!original_op_id.is_empty());
+        handle2.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn deterministic_precommit_rejection_clears_staged_keys() {
+        let store = MemorySecretStore::default();
+        let (user_id, _device_id, old_kp) = seed_trusted_device(&store, 2);
+
+        let old_status = serde_json::json!({
+            "vault_schema_version": 2,
+            "vault_v2_enabled": true,
+            "vault_v2_required": false,
+            "upgrade_eligible": false,
+            "current_root_epoch": 2,
+            "e2ee_enabled": true,
+            "trusted_device_count": 1,
+            "broker_plan_active": true,
+            "active_connection_count": 1,
+            "deletion_status": "none",
+            "recent_auth_valid": true,
+            "device": {
+                "trusted": true,
+                "signing_key_bound": true,
+                "signing_key_id": old_kp.key_id(),
+                "trusted_key_version": 2
+            },
+            "destructive_reset_confirmation": null
+        })
+        .to_string();
+
+        let (base_url, _, handle) = start_sequence_server(vec![
+            (200, old_status.clone()),
+            (
+                403,
+                r#"{"code":"RECENT_AUTH_REQUIRED","message":"Recent sign-in required"}"#
+                    .to_string(),
+            ),
+            (200, old_status),
+        ]);
+        let client = ConnectApiClient::new(&base_url, "jwt_sample").unwrap();
+
+        let err = reset_device_trust_recoverable(&client, &store, &user_id, None)
+            .await
+            .expect_err("403 must return error");
+        assert!(err.contains("RECENT_AUTH_REQUIRED"));
+        assert!(!wealthfolio_device_sync::has_staged_trust_reset(&store));
         handle.join().unwrap();
     }
 }

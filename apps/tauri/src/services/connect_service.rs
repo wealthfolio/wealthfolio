@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use wealthfolio_connect::{
     default_cloud_api_url, ensure_profile_access_token, ensure_valid_access_token,
-    AccessTokenSource, BrokerClientTransport, ConnectApiClient, ProfileBindingSnapshot,
+    AccessTokenSource, ConnectApiClient, ProfileBindingSnapshot, ResolvedBrokerTransport,
     TokenLifecycleConfig, TokenLifecycleState,
 };
 use wealthfolio_core::{secrets::SecretStore, settings::SettingsServiceTrait};
@@ -268,36 +268,41 @@ impl ConnectService {
         snapshot.assert_unchanged(binding.0.as_ref())
     }
 
-    /// Resolve the verified internal Wealthfolio Connect user UUID, falling back to
-    /// `/api/v1/user/me` only when no profile binding is attached.
+    /// Resolve the verified internal Wealthfolio Connect user UUID, authenticating first
+    /// so adopted legacy profiles lazily establish their `ConnectBinding` before reading it.
     pub async fn require_verified_internal_user_id(
         self: &Arc<Self>,
     ) -> Result<(Option<uuid::Uuid>, String), String> {
+        let client = self.get_api_client().await?;
         let (profile_id, user_id) = self.verified_profile_user_id()?;
         if let Some(uid) = user_id {
             return Ok((profile_id, uid));
         }
-        let client = self.get_api_client().await?;
         let user = client.get_user_info().await.map_err(|e| e.to_string())?;
         Ok((profile_id, user.id))
     }
 
     /// Resolve a v2-aware brokerage API transport (`Legacy` only while v1 coexistence
-    /// is allowed; `Signed` with zero legacy fallback once v2 is active or required).
+    /// is allowed; `Signed` with zero legacy fallback once v2 is active or required),
+    /// authenticating first so adopted legacy profiles establish their Connect binding
+    /// before capturing the active-profile snapshot.
     pub async fn get_broker_api_transport(
         self: &Arc<Self>,
         allow_silent_upgrade: bool,
-    ) -> Result<BrokerClientTransport, String> {
+    ) -> Result<(ResolvedBrokerTransport, Option<ProfileBindingSnapshot>), String> {
         let client = self.get_api_client().await?;
         let (profile_id, user_id) = self.verified_profile_user_id()?;
-        wealthfolio_connect::broker::v2_service::resolve_broker_api_transport(
-            client,
-            self.secret_store.as_ref(),
-            user_id.as_deref(),
-            profile_id,
-            allow_silent_upgrade,
-        )
-        .await
+        let snapshot = self.capture_profile_binding_snapshot()?;
+        let resolved =
+            wealthfolio_connect::broker::v2_service::resolve_broker_api_transport_with_reconciliation(
+                client,
+                self.secret_store.as_ref(),
+                user_id.as_deref(),
+                profile_id,
+                allow_silent_upgrade,
+            )
+            .await?;
+        Ok((resolved, snapshot))
     }
 }
 

@@ -462,6 +462,36 @@ pub async fn reset_team_sync(
     Ok(result)
 }
 
+/// Shared local sync cleanup after a recoverable device trust reset promotes a new
+/// key epoch (either directly or via crash-recovery reconciliation). Preserves
+/// `portfolio_sync_enabled` consent and leaves initial bootstrap pending.
+pub(crate) async fn finalize_recoverable_trust_reset_local_state(
+    context: &ServiceContext,
+    new_key_version: i32,
+) -> Result<(), String> {
+    context.device_sync_runtime().clear_restore().await;
+    context
+        .device_sync_runtime()
+        .ensure_background_stopped()
+        .await;
+    clear_min_snapshot_created_at_from_store(context);
+    context
+        .app_sync_repository()
+        .clear_all_min_snapshot_created_at()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = read_sync_identity_status(context.secret_store.as_ref())?;
+    let device_id = status.device_id.ok_or_else(|| {
+        "Missing enrolled device ID while finalizing recoverable trust reset".to_string()
+    })?;
+    context
+        .app_sync_repository()
+        .reset_local_sync_session_for_trusted_epoch(device_id, new_key_version)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Crash-safe staged recoverable device trust reset: rotates personal root key &
 /// Ed25519 signing key while keeping broker connections intact.
 #[tauri::command]
@@ -488,24 +518,8 @@ pub async fn reset_device_trust_recoverable(
     .map_err(control_error)?;
 
     // Cloud wiped the portfolio stream and bumped key_version; reset local sync cursor
-    // while preserving the freshly promoted trusted device identity & signing key.
-    context.device_sync_runtime().clear_restore().await;
-    context
-        .device_sync_runtime()
-        .ensure_background_stopped()
-        .await;
-    let _ = context
-        .app_sync_repository()
-        .reset_local_sync_session()
-        .await;
-    if let Ok(status) = read_sync_identity_status(context.secret_store.as_ref()) {
-        if let Some(device_id) = status.device_id {
-            let _ = context
-                .app_sync_repository()
-                .upsert_device_config(device_id, Some(result.key_version), "trusted".to_string())
-                .await;
-        }
-    }
+    // while preserving portfolio_sync_enabled consent and keeping bootstrap pending.
+    finalize_recoverable_trust_reset_local_state(&context, result.key_version).await?;
 
     Ok(result)
 }

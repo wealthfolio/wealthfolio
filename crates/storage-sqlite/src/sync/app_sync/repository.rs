@@ -3696,6 +3696,45 @@ impl AppSyncRepository {
         self.reset_sync_session(false).await
     }
 
+    /// Reset the local sync cursor and control-plane tables after a recoverable
+    /// device trust reset (new key epoch) while preserving the user's
+    /// `portfolio_sync_enabled` consent and keeping initial bootstrap pending.
+    pub async fn reset_local_sync_session_for_trusted_epoch(
+        &self,
+        device_id_value: String,
+        key_version_value: i32,
+    ) -> Result<()> {
+        let sync_state = self.writer.sync_state();
+        self.writer
+            .exec(move |conn| {
+                let now = Utc::now().to_rfc3339();
+                Self::reset_sync_session_in_tx(conn, false, true, &now, None)?;
+                sync_state.broker_activity_patches.clear();
+
+                diesel::insert_into(sync_device_config::table)
+                    .values(SyncDeviceConfigDB {
+                        device_id: device_id_value.clone(),
+                        key_version: Some(key_version_value),
+                        trust_state: "trusted".to_string(),
+                        last_bootstrap_at: None,
+                        min_snapshot_created_at: None,
+                    })
+                    .on_conflict(sync_device_config::device_id)
+                    .do_update()
+                    .set((
+                        sync_device_config::key_version.eq(Some(key_version_value)),
+                        sync_device_config::trust_state.eq("trusted"),
+                        sync_device_config::last_bootstrap_at.eq(None::<String>),
+                        sync_device_config::min_snapshot_created_at.eq(None::<String>),
+                    ))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+
+                Ok(())
+            })
+            .await
+    }
+
     fn reset_sync_session_in_tx(
         conn: &mut diesel::SqliteConnection,
         detach_connect: bool,
@@ -8763,6 +8802,46 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[tokio::test]
+    async fn reset_local_sync_session_for_trusted_epoch_preserves_consent_and_keeps_bootstrap_pending(
+    ) {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+
+        repo.set_portfolio_sync_enabled(true)
+            .await
+            .expect("enable portfolio sync");
+        repo.reset_and_mark_bootstrap_complete("device-1".to_string(), Some(2))
+            .await
+            .expect("complete bootstrap");
+        repo.set_cursor(25).await.expect("set cursor");
+        assert!(repo.is_portfolio_sync_enabled().expect("consent"));
+        assert!(!repo.needs_bootstrap("device-1").expect("bootstrapped"));
+
+        repo.reset_local_sync_session_for_trusted_epoch("device-1".to_string(), 3)
+            .await
+            .expect("reset preserving consent");
+
+        assert!(
+            repo.is_portfolio_sync_enabled().expect("consent preserved"),
+            "recoverable trust reset must preserve portfolio_sync_enabled consent"
+        );
+        assert!(
+            repo.needs_bootstrap("device-1").expect("bootstrap pending"),
+            "recoverable trust reset must leave bootstrap pending for the new epoch"
+        );
+        let status = repo.get_engine_status().expect("engine status");
+        assert_eq!(status.cursor, 0);
+        let mut conn = get_connection(&pool).expect("conn");
+        let cfg: SyncDeviceConfigDB = sync_device_config::table
+            .filter(sync_device_config::device_id.eq("device-1"))
+            .first(&mut conn)
+            .expect("device config row");
+        assert_eq!(cfg.key_version, Some(3));
+        assert_eq!(cfg.trust_state, "trusted");
+        assert!(cfg.last_bootstrap_at.is_none());
     }
 
     #[tokio::test]
