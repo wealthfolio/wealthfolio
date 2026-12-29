@@ -149,10 +149,10 @@ impl AssetClassificationService {
         // Load only the taxonomies referenced by the returned assignments so
         // unrelated taxonomies (such as spending categories) are never queried.
         let mut taxonomy_cache: HashMap<String, TaxonomyWithCategories> = HashMap::new();
-        let mut failed_taxonomies = std::collections::HashSet::new();
+        let mut missing_taxonomies = std::collections::HashSet::new();
         for assignment in &assignments {
             if taxonomy_cache.contains_key(&assignment.taxonomy_id)
-                || failed_taxonomies.contains(assignment.taxonomy_id.as_str())
+                || missing_taxonomies.contains(assignment.taxonomy_id.as_str())
             {
                 continue;
             }
@@ -160,9 +160,10 @@ impl AssetClassificationService {
                 Ok(Some(twc)) => {
                     taxonomy_cache.insert(assignment.taxonomy_id.clone(), twc);
                 }
-                _ => {
-                    failed_taxonomies.insert(assignment.taxonomy_id.clone());
+                Ok(None) => {
+                    missing_taxonomies.insert(assignment.taxonomy_id.clone());
                 }
+                Err(_) => {}
             }
         }
 
