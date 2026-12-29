@@ -330,7 +330,7 @@ export function SwipablePage({
                         // so no plain band shows below it.
                         withPadding ? "p-2" : "flex min-h-full flex-col [&>*]:grow",
                         "pt-[var(--page-header-height,0px)]",
-                        withMobileNavOffset && "pb-[var(--mobile-nav-total-offset)]",
+                        withMobileNavOffset && "pb-[calc(var(--bottom-nav-clearance)+1rem)]",
                       )}
                     >
                       {v.actions && mobileActionsPlacement === "view" && (
@@ -363,7 +363,7 @@ export function SwipablePage({
           /* Desktop: Navigation at top center + content below */
           <div className="hidden h-full flex-col md:flex">
             {/* Header with Navigation and Actions */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-2 pt-4 pb-3 lg:px-4">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-2 pt-[max(1rem,var(--inset-top))] pb-3 lg:px-4">
               <div className="titlebar-nudge flex shrink-0 items-center gap-3">
                 {title && <h1 className="text-muted-foreground text-sm font-medium">{title}</h1>}
                 <NavigationPills
@@ -382,7 +382,8 @@ export function SwipablePage({
             <div
               className={cn(
                 "relative grow overflow-y-auto pt-8 md:pt-2",
-                withPadding && "px-2 pb-2 lg:px-4 lg:pb-4",
+                withPadding &&
+                  "px-2 pb-[calc(var(--bottom-nav-clearance)+0.5rem)] lg:px-4 lg:pb-[calc(var(--bottom-nav-clearance)+1rem)]",
                 desktopContentClassName,
               )}
             >

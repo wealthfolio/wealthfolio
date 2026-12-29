@@ -409,7 +409,8 @@ export function InsightsDashboard({
           {t("insights:customize.empty")}
         </div>
       )}
-      <div ref={containerRef} className="insights-dashboard">
+      {/* Each widget ends in its own gap; on a phone the page already adds the last one. */}
+      <div ref={containerRef} className="insights-dashboard max-md:-mb-4">
         {mounted && (
           <Responsive
             width={width}
