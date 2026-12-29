@@ -124,6 +124,8 @@ mod probes {
             total_return: Some(both(gain)),
             total_return_pct: None,
             return_basis: Some(both(cost)),
+            gross_cost_basis: None,
+            gross_return_basis: None,
             day_change: None,
             day_change_pct: None,
             prev_close_value: None,

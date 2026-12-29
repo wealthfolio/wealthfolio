@@ -21,6 +21,8 @@ vi.mock("@assistant-ui/react", () => ({
     toolUi.render = config.render;
     return () => null;
   },
+  // Outside a streaming message.
+  useAuiState: () => false,
 }));
 vi.mock("@/hooks/use-settings", () => ({ useSettings: () => ({ data: { baseCurrency: "USD" } }) }));
 vi.mock("@/lib/settings-provider", () => ({

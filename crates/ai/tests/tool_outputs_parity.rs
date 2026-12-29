@@ -766,7 +766,6 @@ fn categorization_env() -> Arc<MockEnvironment> {
                 Some(("spending_categories", "cat-coffee")),
             ),
         ],
-        ..Default::default()
     });
     Arc::new(env)
 }
@@ -1021,7 +1020,6 @@ fn categorization_env_with(rows: &[(&str, Row)]) -> Arc<MockEnvironment> {
                 row
             })
             .collect(),
-        ..Default::default()
     });
     Arc::new(env)
 }
