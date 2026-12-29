@@ -596,6 +596,8 @@
     "aiDataSharingDescription": "Enabled AI tools may share relevant portfolio data and attachments with your selected AI provider when used in chat.",
     "onDeviceData": "Stays on this device",
     "onDeviceDataDescription": "This model runs on your device. Your portfolio data and messages are not sent to any server.",
+    "experimental": "Experimental",
+    "experimentalDescription": "Apple's on-device model is small. It can misread your data and state a wrong figure with confidence, keeps only a short conversation, and can't import files, edit records or read individual transactions. Check important answers before relying on them.",
     "deviceStatus": {
       "notEnabled": "Turned off",
       "notEnabledDescription": "{{name}} is turned off. Turn it on in System Settings to use this model.",

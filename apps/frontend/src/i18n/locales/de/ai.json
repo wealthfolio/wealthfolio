@@ -596,6 +596,8 @@
     "aiDataSharingDescription": "Aktivierte KI-Tools können relevante Portfoliodaten und Anhänge mit Ihrem ausgewählten KI-Anbieter teilen, wenn sie im Chat verwendet werden.",
     "onDeviceData": "Bleibt auf diesem Gerät",
     "onDeviceDataDescription": "Dieses Modell läuft auf Ihrem Gerät. Ihre Portfoliodaten und Nachrichten werden an keinen Server gesendet.",
+    "experimental": "Experimentell",
+    "experimentalDescription": "Apples Modell auf dem Gerät ist klein. Es kann Ihre Daten falsch lesen und eine falsche Zahl selbstsicher nennen, behält nur ein kurzes Gespräch und kann keine Dateien importieren, keine Einträge bearbeiten und keine einzelnen Transaktionen lesen. Prüfen Sie wichtige Antworten, bevor Sie sich darauf verlassen.",
     "deviceStatus": {
       "notEnabled": "Ausgeschaltet",
       "notEnabledDescription": "{{name}} ist ausgeschaltet. Schalten Sie es in den Systemeinstellungen ein, um dieses Modell zu verwenden.",

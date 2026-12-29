@@ -578,6 +578,8 @@
     "aiDataSharingDescription": "활성화된 AI 도구는 채팅에서 사용될 때 관련 포트폴리오 데이터와 첨부파일을 선택한 AI 제공자와 공유할 수 있습니다.",
     "onDeviceData": "이 기기에서 처리",
     "onDeviceDataDescription": "이 모델은 사용자의 기기에서 실행됩니다. 포트폴리오 데이터와 메시지는 어떤 서버로도 전송되지 않습니다.",
+    "experimental": "실험적",
+    "experimentalDescription": "Apple의 온디바이스 모델은 작습니다. 데이터를 잘못 읽고 틀린 수치를 확신 있게 말할 수 있으며, 짧은 대화만 기억하고, 파일 가져오기, 기록 편집, 개별 거래 조회는 할 수 없습니다. 중요한 답변은 믿기 전에 확인하세요.",
     "deviceStatus": {
       "notEnabled": "꺼짐",
       "notEnabledDescription": "{{name}}이(가) 꺼져 있습니다. 이 모델을 사용하려면 시스템 설정에서 켜세요.",

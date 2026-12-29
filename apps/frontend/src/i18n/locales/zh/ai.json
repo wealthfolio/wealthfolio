@@ -578,6 +578,8 @@
     "aiDataSharingDescription": "启用的 AI 工具在对话中使用时，可能会与您选择的 AI 提供商共享相关的投资组合数据和附件。",
     "onDeviceData": "数据留在此设备上",
     "onDeviceDataDescription": "此模型在您的设备上运行。您的投资组合数据和消息不会发送到任何服务器。",
+    "experimental": "实验性",
+    "experimentalDescription": "Apple 的设备端模型规模较小。它可能读错你的数据，并自信地给出错误的数字；只能记住较短的对话；无法导入文件、编辑记录或读取单笔交易。依赖重要回答前请先核实。",
     "deviceStatus": {
       "notEnabled": "已关闭",
       "notEnabledDescription": "{{name}} 已关闭。请在“系统设置”中打开它以使用此模型。",

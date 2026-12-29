@@ -634,6 +634,8 @@
     "aiDataSharingDescription": "Las herramientas de IA habilitadas pueden compartir datos relevantes de la cartera y adjuntos con el proveedor de IA seleccionado cuando se usan en el chat.",
     "onDeviceData": "Se queda en este dispositivo",
     "onDeviceDataDescription": "Este modelo se ejecuta en tu dispositivo. Los datos de tu cartera y tus mensajes no se envían a ningún servidor.",
+    "experimental": "Experimental",
+    "experimentalDescription": "El modelo integrado de Apple es pequeño. Puede leer mal tus datos y dar una cifra incorrecta con seguridad, solo recuerda una conversación corta y no puede importar archivos, editar registros ni leer transacciones individuales. Comprueba las respuestas importantes antes de fiarte de ellas.",
     "deviceStatus": {
       "notEnabled": "Desactivado",
       "notEnabledDescription": "{{name}} está desactivado. Actívalo en Ajustes del Sistema para usar este modelo.",

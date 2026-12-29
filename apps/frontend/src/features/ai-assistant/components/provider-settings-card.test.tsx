@@ -1,4 +1,5 @@
 import { render, screen } from "@/test/render";
+import { findTooltip } from "@/test/tooltip";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { MergedProvider } from "../types";
@@ -102,6 +103,12 @@ describe("ProviderSettingsCard data access", () => {
     expect(screen.getByText("AI data sharing")).toBeInTheDocument();
     expect(screen.queryByText("Stays on this device")).not.toBeInTheDocument();
   });
+
+  it("does not mark a cloud provider as experimental", async () => {
+    await openDataAccess(null);
+
+    expect(screen.queryByRole("button", { name: /^experimental/i })).not.toBeInTheDocument();
+  });
 });
 
 const DEVICE_TOOLS = [
@@ -199,6 +206,25 @@ describe("ProviderSettingsCard for the device's own model", () => {
         "Apple Intelligence is turned off. Turn it on in System Settings to use this model.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("is marked experimental, and its limits show on hover and on focus", async () => {
+    await openDevice("available");
+    const label = screen.getByRole("button", { name: /^experimental/i });
+    expect(label).toHaveAccessibleName(/state a wrong figure with confidence/);
+
+    await userEvent.hover(label);
+    expect(await findTooltip()).toHaveTextContent(
+      /can't import files, edit records or read individual transactions/,
+    );
+  });
+
+  it("opens the experimental note from the keyboard", async () => {
+    await openDevice("available");
+    const label = screen.getByRole("button", { name: /^experimental/i });
+
+    label.focus();
+    expect(await findTooltip()).toHaveTextContent(/Check important answers/);
   });
 
   it("says when the model is not ready yet", async () => {

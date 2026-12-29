@@ -634,6 +634,8 @@
     "aiDataSharingDescription": "Gli strumenti IA abilitati possono condividere dati rilevanti del portafoglio e allegati con il provider IA selezionato quando vengono usati in chat.",
     "onDeviceData": "Resta su questo dispositivo",
     "onDeviceDataDescription": "Questo modello funziona sul tuo dispositivo. I dati del tuo portafoglio e i tuoi messaggi non vengono inviati a nessun server.",
+    "experimental": "Sperimentale",
+    "experimentalDescription": "Il modello sul dispositivo di Apple è piccolo. Può leggere male i tuoi dati e indicare con sicurezza una cifra sbagliata, ricorda solo una conversazione breve e non può importare file, modificare record né leggere singole transazioni. Verifica le risposte importanti prima di farci affidamento.",
     "deviceStatus": {
       "notEnabled": "Disattivato",
       "notEnabledDescription": "{{name}} è disattivato. Attivalo in Impostazioni di Sistema per usare questo modello.",

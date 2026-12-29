@@ -11,7 +11,8 @@ import {
   type FormattingApi,
   Spinner,
 } from "@wealthfolio/ui";
-import { Badge } from "@wealthfolio/ui/components/ui/badge";
+import { Badge, badgeVariants } from "@wealthfolio/ui/components/ui/badge";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@wealthfolio/ui/components/ui/tooltip";
 import { SettingsListMedia, SettingsListRow } from "@/components/settings-list";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Checkbox } from "@wealthfolio/ui/components/ui/checkbox";
@@ -408,6 +409,31 @@ export function ProviderSettingsCard({
             <>
               {provider.isDefault && (
                 <Badge variant="secondary">{t("ai:providerSettings.default")}</Badge>
+              )}
+              {/* The device's small model: a button, so the limits it explains
+                  are reachable by keyboard too. */}
+              {onDevice && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        className={cn(
+                          badgeVariants({ variant: "info-subtle" }),
+                          "shrink-0 cursor-help",
+                        )}
+                      />
+                    }
+                  >
+                    {t("ai:providerSettings.experimental")}
+                    <span className="sr-only">
+                      {t("ai:providerSettings.experimentalDescription")}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs text-xs">
+                    {t("ai:providerSettings.experimentalDescription")}
+                  </TooltipContent>
+                </Tooltip>
               )}
               {provider.enabled && !provider.hasApiKey && provider.type === "api" && (
                 <Badge variant="warning-subtle" className="shrink-0">
