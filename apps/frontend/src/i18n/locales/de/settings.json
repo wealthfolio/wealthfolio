@@ -1496,7 +1496,7 @@
       },
       "market_data_write": {
         "label": "Marktdaten — schreiben",
-        "description": "Geprüfte Kurse speichern, den Kursverlauf eines Vermögenswerts aktualisieren oder ersetzen und ändern, wie er bewertet wird: Symbol, Börse, Kurswährung, Kursmodus oder Datenanbieter. Erfordert die Berechtigung Bestände & Wert (Lesen)."
+        "description": "Geprüfte Kurse speichern oder entfernen, den Kursverlauf eines Vermögenswerts aktualisieren oder ersetzen und ändern, wie er bewertet wird: Symbol, Börse, Kurswährung, Kursmodus oder Datenanbieter. Erfordert die Berechtigung Bestände & Wert (Lesen)."
       },
       "spending_read": {
         "label": "Ausgaben ansehen",
@@ -1516,7 +1516,7 @@
       },
       "holdings_write": {
         "label": "Bestände — schreiben",
-        "description": "Bestandsaufnahmen (Positionen und Bargeld zu einem Datum) für Konten speichern, die Bestände erfassen, und alternative Vermögenswerte sowie Verbindlichkeiten hinzufügen. Erfordert die Berechtigung Bestände & Wert (Lesen)."
+        "description": "Bestandsaufnahmen (Positionen und Bargeld zu einem Datum) für Konten speichern oder löschen, die Bestände erfassen, und alternative Vermögenswerte sowie Verbindlichkeiten hinzufügen oder bearbeiten. Erfordert die Berechtigung Bestände & Wert (Lesen)."
       }
     },
     "preset": {

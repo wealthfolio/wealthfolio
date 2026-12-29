@@ -1536,7 +1536,7 @@
       },
       "market_data_write": {
         "label": "Dati di mercato — scrittura",
-        "description": "Salva prezzi (quotazioni) revisionati, aggiorna o sostituisce lo storico prezzi di un asset e cambia come viene quotato: simbolo, borsa, valuta di quotazione, modalità di quotazione o provider di dati. Richiede l'ambito posizioni (lettura)."
+        "description": "Salva o rimuove prezzi (quotazioni) revisionati, aggiorna o sostituisce lo storico prezzi di un asset e cambia come viene quotato: simbolo, borsa, valuta di quotazione, modalità di quotazione o provider di dati. Richiede l'ambito posizioni (lettura)."
       },
       "spending_read": {
         "label": "Visualizza spese",
@@ -1556,7 +1556,7 @@
       },
       "holdings_write": {
         "label": "Posizioni — scrittura",
-        "description": "Salva istantanee delle posizioni (posizioni e liquidità a una data) per i conti che monitorano le posizioni, e aggiungi asset alternativi e passività. Richiede l'ambito posizioni (lettura)."
+        "description": "Salva o elimina istantanee delle posizioni (posizioni e liquidità a una data) per i conti che monitorano le posizioni, e aggiungi o modifica asset alternativi e passività. Richiede l'ambito posizioni (lettura)."
       }
     },
     "preset": {

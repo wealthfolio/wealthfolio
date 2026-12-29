@@ -455,6 +455,7 @@ get_net_worth
 get_contribution_limits
 get_allocation_drift
 get_allocation_targets
+list_alternative_assets
 ```
 
 `get_allocation_drift` compares each non-archived allocation target with the
@@ -466,6 +467,14 @@ that the tool is unavailable. Holding-level drift needs a `targetId`, so one
 call stays bounded. Without a `targetId`, a target whose drift cannot be
 computed is reported in `failedTargets` with the reason and the other targets
 are still returned; a target asked for by id fails the call instead.
+
+`list_alternative_assets` returns each alternative asset and liability with its
+id, latest value and date, type, purchase details and the asset a liability
+finances, from `AlternativeAssetServiceTrait::get_alternative_holdings`, the
+call behind the app's own list, so a scheduled loan shows its calculated
+balance. That balance is as of today, so it has no `valueDate`; an asset with no
+stored value has a null `value`, not zero. Notes are left out;
+`prepare_alternative_asset` shows them when an edit changes them.
 
 `get_allocation_targets` returns the non-archived targets as the user defined
 them: settings, weights in percent with category names from the target's
@@ -946,8 +955,8 @@ get_holdings_snapshots             -- list an account's snapshot dates, or read 
 prepare_holdings_snapshot          -- preview one date's positions and cash
 commit_holdings_snapshot           -- save it, or delete the date's snapshot
 get_exchange_rates                 -- read stored exchange rates
-prepare_alternative_asset          -- preview creating an alternative asset or liability
-commit_alternative_asset           -- create it
+prepare_alternative_asset          -- preview creating or editing an alternative asset or liability
+commit_alternative_asset           -- save it
 ```
 
 These let an agent create the accounts it imports into, and fix an account's
@@ -1053,17 +1062,18 @@ unit. A name another asset of the same kind already has is refused unless
 `allowDuplicateName` is set, so a repeated create adds nothing. Dated values and
 balances go through `prepare_quote_import` / `commit_quote_import`
 (`market-data:write`), which accept manual alternative assets: a batch of
-monthly balances is one call and one recalculation. The quote import takes
-prices above zero only, so a paid-off (zero) balance is entered as the
-`currentValue` at creation or in the app. The commit is the one additive MCP
-write besides `commit_categorization_rule`: it creates an asset, its first
-manual price and, for a non-base currency, its FX pair, and changes nothing
-stored. Creating an alternative asset in another currency than the base one
-registers the pair to the base currency in core (`with_fx_registration`), as
-account creation does; before, no pair was registered and net worth history
-counted the value unconverted. The audit log keeps the kind, currency, dates and
-link, never names or amounts. The tools reach the service through
-`AgentEnvironment::alternative_asset_service`, `None` by default.
+monthly balances is one call and one recalculation, and a paid-off balance is
+zero. With `assetId`, the tools edit a stored asset instead: its name, its notes
+(null clears) and, for a liability, the asset it finances (null unlinks), saved
+together through `update_asset_details`. Kind and currency are fixed, and loan
+terms and purchase details stay in the app. The preview lists the fields that
+differ, and only those are saved. Creating an alternative asset in another
+currency than the base one registers the pair to the base currency in core
+(`with_fx_registration`), as account creation does; before, no pair was
+registered and net worth history counted the value unconverted. The audit log
+keeps the kind, currency, dates and link, never names or amounts. The tools
+reach the service through `AgentEnvironment::alternative_asset_service`, `None`
+by default.
 
 ### Deferred Indefinitely
 
@@ -1092,6 +1102,7 @@ Read scopes:
 accounts:read            get_accounts, get_cash_balances, get_portfolios
 holdings:read            get_holdings, get_asset_allocation,
                          get_allocation_drift, get_allocation_targets,
+                         list_alternative_assets,
                          get_valuation_history, get_income, get_net_worth,
                          get_asset, get_quote_history,
                          get_market_data_providers, get_holdings_snapshots,

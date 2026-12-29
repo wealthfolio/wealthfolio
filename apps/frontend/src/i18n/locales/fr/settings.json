@@ -1536,7 +1536,7 @@
       },
       "market_data_write": {
         "label": "Données de marché — écrire",
-        "description": "Enregistrer des cours révisés, actualiser ou remplacer l'historique des cours d'un actif et modifier sa cotation : symbole, bourse, devise de cotation, mode de cotation ou fournisseur de données. Nécessite la portée positions (lecture)."
+        "description": "Enregistrer ou supprimer des cours révisés, actualiser ou remplacer l'historique des cours d'un actif et modifier sa cotation : symbole, bourse, devise de cotation, mode de cotation ou fournisseur de données. Nécessite la portée positions (lecture)."
       },
       "spending_read": {
         "label": "Consulter les dépenses",
@@ -1556,7 +1556,7 @@
       },
       "holdings_write": {
         "label": "Positions — écrire",
-        "description": "Enregistrer des instantanés de positions (positions et liquidités à une date) pour les comptes qui suivent des positions, et ajouter des actifs alternatifs et des passifs. Nécessite la portée positions (lecture)."
+        "description": "Enregistrer ou supprimer des instantanés de positions (positions et liquidités à une date) pour les comptes qui suivent des positions, et ajouter ou modifier des actifs alternatifs et des passifs. Nécessite la portée positions (lecture)."
       }
     },
     "preset": {

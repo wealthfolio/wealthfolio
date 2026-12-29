@@ -1536,7 +1536,7 @@
       },
       "market_data_write": {
         "label": "Dados de mercado: gravar",
-        "description": "Salvar preços (cotações) revisados, atualizar ou substituir o histórico de preços de um ativo e mudar como ele é cotado: símbolo, bolsa, moeda de cotação, modo de cotação ou provedor de dados. Requer o escopo de posições (leitura)."
+        "description": "Salvar ou remover preços (cotações) revisados, atualizar ou substituir o histórico de preços de um ativo e mudar como ele é cotado: símbolo, bolsa, moeda de cotação, modo de cotação ou provedor de dados. Requer o escopo de posições (leitura)."
       },
       "spending_read": {
         "label": "Ver despesas",
@@ -1556,7 +1556,7 @@
       },
       "holdings_write": {
         "label": "Posições: gravar",
-        "description": "Salvar instantâneos de posições (posições e caixa em uma data) em contas que acompanham posições, e adicionar ativos alternativos e passivos. Requer o escopo de posições (leitura)."
+        "description": "Salvar ou excluir instantâneos de posições (posições e caixa em uma data) em contas que acompanham posições, e adicionar ou editar ativos alternativos e passivos. Requer o escopo de posições (leitura)."
       }
     },
     "preset": {
