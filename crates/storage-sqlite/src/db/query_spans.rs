@@ -185,24 +185,26 @@ fn is_identifier(c: char) -> bool {
 /// unless that name was masked.
 fn summary(sql: &str) -> String {
     let mut words = sql
-        .split(|c: char| !is_identifier(c) && c != '?')
+        .split(|c: char| !is_identifier(c) && !matches!(c, '?' | '.'))
         .filter(|word| !word.is_empty());
     let operation = words.next().unwrap_or("SQL").to_ascii_uppercase();
     let before_table = match operation.as_str() {
         "SELECT" | "DELETE" | "WITH" => "FROM",
         "INSERT" | "REPLACE" => "INTO",
         "UPDATE" => {
-            return match words.next() {
-                Some("?") | None => operation,
-                Some(table) => format!("{operation} {}", table.trim_matches('`')),
-            }
+            return with_table(operation, words.next());
         }
         _ => return operation,
     };
-    match words
+    let table = words
         .skip_while(|word| !word.eq_ignore_ascii_case(before_table))
-        .nth(1)
-    {
+        .nth(1);
+    with_table(operation, table)
+}
+
+fn with_table(operation: String, table: Option<&str>) -> String {
+    // The last part of `schema`.`table`.
+    match table.and_then(|name| name.rsplit('.').next()) {
         Some("?") | None => operation,
         Some(table) => format!("{operation} {}", table.trim_matches('`')),
     }
@@ -272,6 +274,9 @@ mod tests {
             ("DELETE FROM quotes", "DELETE quotes"),
             ("DELETE FROM ? WHERE ? = ?", "DELETE"),
             ("UPDATE ? SET a = ?", "UPDATE"),
+            ("SELECT a FROM `main`.`quotes`", "SELECT quotes"),
+            ("UPDATE main.quotes SET a = ?", "UPDATE quotes"),
+            ("SELECT a FROM main.?", "SELECT"),
             ("SELECT ?", "SELECT"),
             ("", "SQL"),
         ] {

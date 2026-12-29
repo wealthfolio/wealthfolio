@@ -216,7 +216,8 @@ async fn a_collector_that_never_answers_delays_neither_requests_nor_stopping() {
     assert!(started.elapsed() < Duration::from_secs(8));
     let (code, stopping) = server.stop().await;
     assert_eq!(code, Some(143));
-    assert!(stopping < Duration::from_secs(8), "{stopping:?}");
+    // The three-second limit, and time for the process to end.
+    assert!(stopping < Duration::from_secs(5), "{stopping:?}");
 }
 
 #[tokio::test]

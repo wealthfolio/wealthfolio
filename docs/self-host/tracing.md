@@ -35,7 +35,8 @@ starts.
 
 Only the `http/protobuf` protocol is supported, usually on port 4318. With
 another protocol or an invalid endpoint the server logs a warning and runs
-without tracing. Redirects are not followed, so set the collector's final address.
+without tracing. Redirects are not followed, so set the collector's final
+address.
 
 ## What a trace contains
 
