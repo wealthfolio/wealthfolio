@@ -216,6 +216,45 @@ it("does not use cached ownership when its refresh fails", async () => {
   await waitFor(() => expect(mocks.rendered.at(-1)?.defaultValues.accountId).toBe(""));
 });
 
+it("waits for an in-flight accounts refresh before choosing the sell account", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData([QueryKeys.ACCOUNTS, false], [spendingAccount]);
+  let resolveAccounts: (accounts: (typeof spendingAccount)[]) => void = () => {};
+  mocks.getAccounts.mockReturnValue(
+    new Promise((resolve) => {
+      resolveAccounts = resolve;
+    }),
+  );
+  mocks.getAssetHoldingsScope.mockResolvedValue({
+    holdings: [
+      { accountId: spendingAccount.id, quantity: 1 },
+      { accountId: cryptoAccount.id, quantity: 1 },
+    ],
+    incompleteAccounts: [],
+  });
+  renderManager("/activities/manage?type=SELL&assetId=asset-btc", client);
+  await waitFor(() => expect(mocks.getAssetHoldingsScope).toHaveBeenCalledTimes(1));
+  expect(mocks.rendered).toHaveLength(0);
+
+  await act(async () => {
+    resolveAccounts([spendingAccount, cryptoAccount]);
+  });
+  await waitFor(() => expect(mocks.rendered.at(-1)?.accounts).toHaveLength(2));
+  expect(mocks.rendered.at(-1)?.defaultValues.accountId).toBe("");
+});
+
+it("does not select from stale cached accounts when the accounts refresh fails", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData([QueryKeys.ACCOUNTS, false], [cryptoAccount]);
+  mocks.getAccounts.mockRejectedValue(new Error("Accounts refresh failed"));
+  mocks.getAssetHoldingsScope.mockResolvedValue(
+    owned({ accountId: cryptoAccount.id, quantity: 1 }),
+  );
+  renderManager("/activities/manage?type=SELL&assetId=asset-btc", client);
+  await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.rendered.at(-1)?.defaultValues.accountId).toBe(""));
+});
+
 it("does not change the form's account default when holdings refresh during entry", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   mocks.getAccounts.mockResolvedValue([spendingAccount, cryptoAccount]);
