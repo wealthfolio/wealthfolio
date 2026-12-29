@@ -74,6 +74,7 @@ pub use allocation_targets::{
     AllocationTargetDto, GetAllocationTargets, GetAllocationTargetsArgs,
     GetAllocationTargetsOutput, TargetCategoryDto, UntargetedCategoryDto,
 };
+pub use alternative_assets::ListAlternativeAssets;
 pub use asset_lookup::ResolvedAssetDto;
 pub use asset_taxonomies::{
     AssetTaxonomyAssignmentDto, AssetTaxonomyCategoryDto, AssetTaxonomyDto,
@@ -224,6 +225,7 @@ pub fn v1_read_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(GetContributionLimits),
         Arc::new(GetAllocationDrift),
         Arc::new(GetAllocationTargets),
+        Arc::new(ListAlternativeAssets),
     ]
 }
 
@@ -456,6 +458,16 @@ pub(crate) fn check_review_id(
     }
 }
 
+/// A field that is either left out (keep the stored value) or sent, possibly
+/// as null (clear it).
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    <Option<T> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
 /// The result of a commit that saves each row on its own. When every row
 /// failed it says `committed: false`, as a refused commit does.
 pub(crate) fn batch_result(
@@ -562,6 +574,7 @@ mod tests {
                 "get_contribution_limits",
                 "get_allocation_drift",
                 "get_allocation_targets",
+                "list_alternative_assets",
             ]
         );
     }

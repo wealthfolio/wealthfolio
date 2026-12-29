@@ -1536,7 +1536,7 @@
       },
       "market_data_write": {
         "label": "Datos de mercado: escribir",
-        "description": "Guardar precios (cotizaciones) revisados, actualizar o reemplazar el historial de precios de un activo y cambiar cómo se cotiza: su símbolo, mercado, divisa de cotización, modo de cotización o proveedor de datos. Requiere el ámbito de posiciones (lectura)."
+        "description": "Guardar o eliminar precios (cotizaciones) revisados, actualizar o reemplazar el historial de precios de un activo y cambiar cómo se cotiza: su símbolo, mercado, divisa de cotización, modo de cotización o proveedor de datos. Requiere el ámbito de posiciones (lectura)."
       },
       "spending_read": {
         "label": "Ver gastos",
@@ -1556,7 +1556,7 @@
       },
       "holdings_write": {
         "label": "Posiciones: escribir",
-        "description": "Guardar instantáneas de posiciones (posiciones y efectivo en una fecha) en cuentas que siguen posiciones, y añadir activos alternativos y pasivos. Requiere el ámbito de posiciones (lectura)."
+        "description": "Guardar o eliminar instantáneas de posiciones (posiciones y efectivo en una fecha) en cuentas que siguen posiciones, y añadir o editar activos alternativos y pasivos. Requiere el ámbito de posiciones (lectura)."
       }
     },
     "preset": {

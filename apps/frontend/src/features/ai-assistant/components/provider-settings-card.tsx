@@ -87,7 +87,7 @@ const DATA_ACCESS_OPTIONS = [
     descriptionKey: "ai:providerSettings.dataAccess.accountsDescription",
   },
   {
-    toolIds: ["get_holdings", "get_net_worth"],
+    toolIds: ["get_holdings", "get_net_worth", "list_alternative_assets"],
     labelKey: "ai:providerSettings.dataAccess.holdingsLabel",
     descriptionKey: "ai:providerSettings.dataAccess.holdingsDescription",
   },

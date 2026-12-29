@@ -1455,7 +1455,7 @@
       },
       "market_data_write": {
         "label": "Market data — write",
-        "description": "Save reviewed prices (quotes), refresh or replace an asset's price history, and change how an asset is priced: its symbol, exchange, quote currency, quote mode or data provider. Requires the holdings read scope."
+        "description": "Save or remove reviewed prices (quotes), refresh or replace an asset's price history, and change how an asset is priced: its symbol, exchange, quote currency, quote mode or data provider. Requires the holdings read scope."
       },
       "spending_read": {
         "label": "View spending",
@@ -1475,7 +1475,7 @@
       },
       "holdings_write": {
         "label": "Holdings — write",
-        "description": "Save holdings snapshots (positions and cash on a date) for accounts that track holdings, and add alternative assets and liabilities. Requires the holdings read scope."
+        "description": "Save or delete holdings snapshots (positions and cash on a date) for accounts that track holdings, and add or edit alternative assets and liabilities. Requires the holdings read scope."
       }
     },
     "preset": {

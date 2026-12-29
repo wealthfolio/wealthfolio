@@ -375,8 +375,8 @@ async fn mcp_pat_lifecycle() {
         .collect();
     assert_eq!(
         tools.len(),
-        54,
-        "read-only catalog must expose 54 tools (including Spending reads and proposals): {names:?}"
+        55,
+        "read-only catalog must expose 55 tools (including Spending reads and proposals): {names:?}"
     );
 
     // (h) tools/call succeeds and writes an audit row (awaited before the
@@ -570,8 +570,8 @@ async fn mcp_write_scoped_token_sees_write_tools() {
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(
         tools.len(),
-        95,
-        "full-scope token must see all 95 tools: {names:?}"
+        96,
+        "full-scope token must see all 96 tools: {names:?}"
     );
     for name in [
         "list_categorization_rules",
@@ -593,6 +593,7 @@ async fn mcp_write_scoped_token_sees_write_tools() {
         "get_exchange_rates",
         "prepare_alternative_asset",
         "commit_alternative_asset",
+        "list_alternative_assets",
     ] {
         assert!(names.contains(&name), "{name} visible");
     }
@@ -1782,6 +1783,79 @@ async fn mcp_creates_a_liability_and_records_its_dated_balances() {
         .unwrap_or_else(|| panic!("{net_worth}"));
     assert!((total - 303_600.0).abs() < 0.01, "{net_worth}");
     assert_eq!(net_worth["currency"], "USD", "{net_worth}");
+
+    // Paid off: the last balance is zero (#3216).
+    let paid_off = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "commit_quote_import",
+        serde_json::json!({ "quotes": [
+            { "assetId": asset_id, "date": "2026-02-28", "price": 0, "currency": "EUR" }
+        ] }),
+    )
+    .await;
+    assert_eq!(paid_off["saved"], 1, "{paid_off}");
+
+    // Rename it and link the home it financed, then find both in the list.
+    let home = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "commit_alternative_asset",
+        serde_json::json!({
+            "kind": "PROPERTY", "name": "Home", "currency": "USD",
+            "currentValue": 500000, "valueDate": "2026-01-31"
+        }),
+    )
+    .await;
+    let edit = serde_json::json!({
+        "assetId": asset_id, "name": "Home loan", "notes": "Paid off",
+        "linkedAssetId": home["assetId"]
+    });
+    let preview = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "prepare_alternative_asset",
+        edit.clone(),
+    )
+    .await;
+    assert_eq!(preview["action"], "update", "{preview}");
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 3, "{preview}");
+    let edited = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "commit_alternative_asset",
+        edit.clone(),
+    )
+    .await;
+    assert_eq!(edited["committed"], true, "{edited}");
+    let repeated = mcp_call_tool(&server, &pat, &session, "commit_alternative_asset", edit).await;
+    assert_eq!(repeated["changes"], serde_json::json!([]), "{repeated}");
+
+    let listed = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "list_alternative_assets",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(listed["count"], 2, "{listed}");
+    let loan = listed["assets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|asset| asset["id"] == asset_id.as_str())
+        .unwrap();
+    assert_eq!(loan["name"], "Home loan", "{loan}");
+    assert_eq!(loan["value"], 0.0, "{loan}");
+    assert_eq!(loan["valueDate"], "2026-02-28", "{loan}");
+    assert_eq!(loan["subType"], "mortgage", "{loan}");
+    assert_eq!(loan["linkedAssetId"], home["assetId"], "{loan}");
+    assert_eq!(loan["balanceSource"], "recorded", "{loan}");
 }
 
 /// Mints a read/draft/write activity token and opens an MCP session.

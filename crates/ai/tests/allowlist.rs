@@ -100,6 +100,13 @@ fn normalize_expands_accounts_group_to_cash_balances() {
 }
 
 #[test]
+fn normalize_expands_holdings_group_to_alternative_assets() {
+    let tools = normalize_tools_allowlist(Some(vec!["get_holdings".to_string()])).unwrap();
+    assert!(tools.contains(&"list_alternative_assets".to_string()));
+    assert!(DEFAULT_TOOLS_ALLOWLIST.contains(&"list_alternative_assets"));
+}
+
+#[test]
 fn normalize_expands_allocation_group_to_allocation_drift() {
     let tools = normalize_tools_allowlist(Some(vec!["get_asset_allocation".to_string()])).unwrap();
     assert!(tools.contains(&"get_allocation_drift".to_string()));
