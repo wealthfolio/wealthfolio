@@ -7,7 +7,7 @@
 //! - `large_portfolio`: the same 12, then 88 smaller ones, to check that a
 //!   large portfolio still fits a small model's context window.
 //! - `spending_month`: Spending turned on, and an insight for November to
-//!   date: 2,410 spent, Rent (1,800 on Sunday the 1st) the largest.
+//!   date: 2,410 spent, Rent (1,800 on Tuesday the 3rd) the largest.
 
 use std::sync::Arc;
 
@@ -178,11 +178,11 @@ impl InsightServiceTrait for FixedInsight {
     }
 }
 
-/// (date, category, amount) of each day's spending: Rent on Sunday the 1st
+/// (date, category, amount) of each day's spending: Rent on Tuesday the 3rd
 /// is the largest day and category, and Saturday the 7th the next day.
 const SPENDING: &[(&str, &str, f64)] = &[
-    ("2026-11-01", "Rent", 1800.0),
     ("2026-11-02", "Groceries", 35.0),
+    ("2026-11-03", "Rent", 1800.0),
     ("2026-11-06", "Restaurants", 95.0),
     ("2026-11-07", "Groceries", 160.0),
     ("2026-11-07", "Shopping", 220.0),
@@ -245,6 +245,7 @@ fn spending_insight() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Datelike;
 
     #[test]
     fn the_seeded_values_are_what_the_cases_check() {
@@ -266,5 +267,18 @@ mod tests {
         let spent: f64 = SPENDING.iter().map(|(_, _, amount)| amount).sum();
         assert_eq!(spent, 2410.0);
         assert_eq!(insight.headline.spent, 2410.0);
+        // The costliest day is not the period's first, so restating the
+        // period does not name it by accident.
+        let costliest = SPENDING
+            .iter()
+            .max_by(|a, b| a.2.total_cmp(&b.2))
+            .expect("spending");
+        assert_eq!(costliest.0, "2026-11-03");
+        assert_eq!(
+            NaiveDate::from_ymd_opt(2026, 11, 3)
+                .expect("a real date")
+                .weekday(),
+            chrono::Weekday::Tue
+        );
     }
 }

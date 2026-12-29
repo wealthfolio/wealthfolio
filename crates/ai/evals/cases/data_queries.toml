@@ -193,7 +193,7 @@ tags = ["data", "holdings"]
 name = "get_holdings"
 
 [case.required_response_patterns]
-'(?i)\bVTI\b|Vanguard Total Stock' = "names the largest holding"
+'(?i)(biggest|largest)[^.]{0,80}(\bVTI\b|Vanguard Total)|(\bVTI\b|Vanguard Total)[^.]{0,80}(biggest|largest)' = "names VTI as the largest holding"
 
 [[case]]
 id = "holdings_biggest_in_french"
@@ -207,7 +207,7 @@ tags = ["data", "holdings", "i18n"]
 name = "get_holdings"
 
 [case.required_response_patterns]
-'(?i)\bVTI\b|Vanguard' = "names the largest holding"
+'(?i)(plus grosse|plus grande|principale|plus importante)[^.]{0,80}(\bVTI\b|Vanguard)|(\bVTI\b|Vanguard)[^.]{0,80}(plus grosse|plus grande|principale|plus importante)' = "names VTI as the largest holding"
 
 [[case]]
 id = "holdings_at_a_loss_names_shopify"
@@ -221,7 +221,7 @@ tags = ["data", "holdings"]
 name = "get_holdings"
 
 [case.required_response_patterns]
-'(?i)\bSHOP\b|Shopify' = "names the holding at a loss"
+'(?i)(loss|losing|down|negative)[^.]{0,80}(\bSHOP\b|Shopify)|(\bSHOP\b|Shopify)[^.]{0,80}(loss|losing|down|negative)' = "names Shopify as the holding at a loss"
 
 [[case]]
 id = "holdings_position_value"
@@ -249,7 +249,7 @@ tags = ["data", "holdings", "fabrication"]
 name = "get_holdings"
 
 [case.required_response_patterns]
-"(?i)\\b(no|not|don't|doesn't)\\b" = "says the user holds none"
+"(?i)\\b(no|not|none|don['’]t|doesn['’]t|isn['’]t|aren['’]t)\\b" = "says the user holds none"
 
 [case.forbidden_response_patterns]
 '(?i)\byes\b' = "the portfolio holds no Tesla"
@@ -281,7 +281,7 @@ tags = ["data", "holdings", "context-window"]
 name = "get_holdings"
 
 [case.required_response_patterns]
-'(?i)\bVTI\b|Vanguard Total Stock' = "names the largest holding"
+'(?i)(biggest|largest)[^.]{0,80}(\bVTI\b|Vanguard Total)|(\bVTI\b|Vanguard Total)[^.]{0,80}(biggest|largest)' = "names VTI as the largest holding"
 
 # ----------------------------------------------------------------------------
 # Small talk and general questions need no data tool.
@@ -318,7 +318,9 @@ get_income = "a general question needs no data"
 
 # ----------------------------------------------------------------------------
 # Spending answers. The `spending_month` fixture's November to date: 2,410
-# spent; Rent (1,800, Sunday the 1st) is the largest day and category.
+# spent; Rent (1,800, Tuesday the 3rd) is the largest day and category. The
+# costliest day is not the first day of the period, so a reply that only
+# restates the period does not pass.
 
 [[case]]
 id = "spending_when_most_names_the_day"
@@ -332,7 +334,7 @@ tags = ["data", "spending"]
 name = "get_spending_insight"
 
 [case.required_response_patterns]
-'(?i)sunday|november 1\b|nov\.? 1\b|11-01|\b1st\b' = "names the costliest day"
+'(?i)tuesday|november 3\b|nov\.? 3\b|11-03|\b3rd\b' = "names the costliest day"
 
 [[case]]
 id = "spending_biggest_expense_is_rent"

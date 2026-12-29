@@ -1,6 +1,9 @@
 # Rust build output
 /target/
 
+# `swift test` output for the Apple Intelligence bridge
+/apple-intelligence/.build/
+
 
 # Default SQLite DB (if used)
 /app.db

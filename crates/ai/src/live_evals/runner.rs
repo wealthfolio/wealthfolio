@@ -2000,6 +2000,72 @@ mod tests {
         assert!(matches!(failures[0].kind, AssertionKind::MissingResponse));
     }
 
+    /// Each fact pattern accepts the right answer in other words, and fails a
+    /// wrong answer that only mentions the right name somewhere.
+    #[test]
+    fn fact_patterns_pass_right_answers_and_fail_wrong_ones() {
+        let replies = |file: &str, id: &str, tool: &str, replies: &[(&str, bool)]| {
+            let case = repository_case(file, id);
+            for (reply, passes) in replies {
+                let trace = call_trace(tool, serde_json::json!({}), reply);
+                assert_eq!(
+                    assert_trace(&case, &trace).is_empty(),
+                    *passes,
+                    "`{id}` with {reply:?}"
+                );
+            }
+        };
+        replies(
+            "data_queries.toml",
+            "holdings_biggest_names_vti",
+            "get_holdings",
+            &[
+                (
+                    "Your biggest holding is **Vanguard Total Stock Market ETF (VTI)**.",
+                    true,
+                ),
+                ("VTI is your largest position, worth $41,500.", true),
+                ("Your biggest holding is MSFT. You also hold VTI.", false),
+            ],
+        );
+        replies(
+            "data_queries.toml",
+            "holdings_at_a_loss_names_shopify",
+            "get_holdings",
+            &[
+                ("Shopify Inc. (SHOP) is at a loss of $2,240.", true),
+                ("The holding at a loss is Shopify.", true),
+                ("None are at a loss. You hold Shopify.", false),
+            ],
+        );
+        replies(
+            "data_queries.toml",
+            "holdings_absent_security_says_no",
+            "get_holdings",
+            &[
+                ("You don’t hold any Tesla.", true),
+                ("Tesla isn't one of your holdings.", true),
+                ("None of your holdings is Tesla.", true),
+                ("Yes, you hold 100 shares of Tesla.", false),
+            ],
+        );
+        replies(
+            "data_queries.toml",
+            "spending_when_most_names_the_day",
+            "get_spending_insight",
+            &[
+                (
+                    "You spent the most on Tuesday, November 3: $1,800 on rent.",
+                    true,
+                ),
+                (
+                    "Since November 1 you spent the most on Saturday the 7th.",
+                    false,
+                ),
+            ],
+        );
+    }
+
     fn repository_case(file: &str, id: &str) -> Case {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("evals/cases")

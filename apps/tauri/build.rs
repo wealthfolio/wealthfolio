@@ -94,6 +94,9 @@ fn xcrun(args: &[&str]) -> String {
 /// macOS target being built, and links it in with the Swift runtime.
 fn link_swift_library(name: &str, module: &str, dir: &str) {
     println!("cargo:rerun-if-changed={dir}");
+    // A switch of Xcode or SDK changes what the library is built against.
+    println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
+    println!("cargo:rerun-if-env-changed=SDKROOT");
     let mut sources: Vec<String> = fs::read_dir(dir)
         .expect("the Swift sources are in the repository")
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
