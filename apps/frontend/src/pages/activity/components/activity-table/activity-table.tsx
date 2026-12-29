@@ -846,7 +846,6 @@ export const ActivityTable = ({
     },
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
-    debugTable: true,
   });
 
   const tableRows = table.getRowModel().rows;

@@ -3,7 +3,6 @@ import { SwipablePage, SwipablePageView } from "@/components/page";
 import { AlternativeAssetQuickAddModal } from "@/pages/asset/alternative-assets/components";
 import { useNavigationMode } from "@/pages/layouts/navigation/navigation-mode-context";
 import { AlternativeAssetKind } from "@/lib/types";
-import SpendingTabContent from "@/features/spending/components/spending-tab-content";
 import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
 import { Button, Icons, type Icon } from "@wealthfolio/ui";
 import { HandCoinsIcon } from "@phosphor-icons/react/dist/csr/HandCoins";
@@ -11,13 +10,21 @@ import { TrendUpIcon } from "@phosphor-icons/react/dist/csr/TrendUp";
 import { WalletIcon } from "@phosphor-icons/react/dist/csr/Wallet";
 import { Card, CardContent, CardHeader } from "@wealthfolio/ui/components/ui/card";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
-import { Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NetWorthContent } from "../net-worth/net-worth-content";
 import { DashboardActions } from "./dashboard-actions";
 import { DashboardPortfolioSelector } from "./dashboard-portfolio-selector";
 import { useDashboardPortfolio } from "./use-dashboard-portfolio";
 import { DashboardContent } from "./dashboard-content";
+
+const NetWorthContent = lazy(() =>
+  import("../net-worth/net-worth-content").then((module) => ({
+    default: module.NetWorthContent,
+  })),
+);
+const SpendingTabContent = lazy(
+  () => import("@/features/spending/components/spending-tab-content"),
+);
 
 // Tab icons rendered as duotone Phosphor glyphs
 const InvestmentsTabIcon: Icon = (props) => <TrendUpIcon weight="duotone" {...props} />;

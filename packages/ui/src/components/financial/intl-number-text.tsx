@@ -1,3 +1,5 @@
+import { getCachedNumberFormat } from "../../lib/formatting";
+
 /** Arabic letters, or the marks Intl puts in right-to-left figures without any. */
 const RTL_TEXT = /[\u200f\u061c\p{Script=Arabic}]/u;
 
@@ -16,7 +18,7 @@ interface IntlNumberTextProps {
  * isolated, so "US$" doesn't read "$US" there.
  */
 export function IntlNumberText({ value, locale, format, suffix, ...props }: IntlNumberTextProps) {
-  const parts = new Intl.NumberFormat(locale, format).formatToParts(value);
+  const parts = getCachedNumberFormat(locale, format).formatToParts(value);
   const text = parts.map((part) => part.value).join("");
   const isRtl = RTL_TEXT.test(text);
   return (

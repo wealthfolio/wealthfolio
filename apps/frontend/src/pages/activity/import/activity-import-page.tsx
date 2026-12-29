@@ -291,7 +291,7 @@ function ImportWizardContent() {
 
   // Fetch accounts to determine tracking mode based on selected account
   const { data: accounts } = useQuery<Account[], Error>({
-    queryKey: [QueryKeys.ACCOUNTS],
+    queryKey: [QueryKeys.ACCOUNTS, false],
     queryFn: () => getAccounts(),
   });
 

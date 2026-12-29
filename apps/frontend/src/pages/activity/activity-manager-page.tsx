@@ -53,7 +53,7 @@ const ActivityManagerPage = () => {
   const redirectTo = searchParams.get("redirect-to");
 
   const { data: accounts = [], isLoading: isAccountsLoading } = useQuery<Account[], Error>({
-    queryKey: [QueryKeys.ACCOUNTS],
+    queryKey: [QueryKeys.ACCOUNTS, false],
     queryFn: () => getAccounts(),
   });
 

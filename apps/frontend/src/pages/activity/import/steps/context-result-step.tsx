@@ -109,7 +109,7 @@ export function ContextResultStep() {
   const { importResult, accountId } = state;
 
   const { data: accounts } = useQuery<Account[], Error>({
-    queryKey: [QueryKeys.ACCOUNTS],
+    queryKey: [QueryKeys.ACCOUNTS, false],
     queryFn: () => getAccounts(),
   });
 

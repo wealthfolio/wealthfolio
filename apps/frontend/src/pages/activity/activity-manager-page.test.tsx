@@ -178,7 +178,7 @@ it.each([0, 5 * 60 * 1000])(
   "waits for fresh ownership with cached holdings and staleTime=%s",
   async (staleTime) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
-    client.setQueryData([QueryKeys.ACCOUNTS], [spendingAccount, cryptoAccount]);
+    client.setQueryData([QueryKeys.ACCOUNTS, false], [spendingAccount, cryptoAccount]);
     client.setQueryData(
       [QueryKeys.ASSET_HOLDINGS, "asset-btc", "scope"],
       owned({ accountId: spendingAccount.id, quantity: 1 }),
@@ -238,7 +238,7 @@ it("does not change the form's account default when holdings refresh during entr
 it("waits for an account that is still recalculating before choosing the owner", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // Accounts are usually loaded long before Sell opens.
-  client.setQueryData([QueryKeys.ACCOUNTS], [spendingAccount, cryptoAccount]);
+  client.setQueryData([QueryKeys.ACCOUNTS, false], [spendingAccount, cryptoAccount]);
   mocks.getAccounts.mockResolvedValue([spendingAccount, cryptoAccount]);
   mocks.getAssetHoldingsScope.mockResolvedValue({
     holdings: [],

@@ -6,7 +6,7 @@ import { formatDate } from "@/lib/utils";
 import { AmountDisplay, useAmountFormatting, useDateFormatting } from "@wealthfolio/ui";
 import { ChartConfig, ChartContainer } from "@wealthfolio/ui/components/ui/chart";
 import type { TFunction } from "i18next";
-import { useId, useRef } from "react";
+import { useId, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Area, AreaChart, ReferenceLine, Tooltip, YAxis } from "recharts";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
@@ -138,7 +138,7 @@ export function NetWorthChart({ data, isLoading }: NetWorthChartProps) {
   const id = useId();
   const fillGradientId = `nwFill-${id}`;
 
-  const chartData = transformData(data);
+  const chartData = useMemo(() => transformData(data), [data]);
 
   const chartConfig = {
     netWorth: {

@@ -36,14 +36,24 @@ function pad2(value: number) {
   return String(value).padStart(2, "0");
 }
 
-export function getZonedDateParts(date: Date, timezone?: string | null): ZonedCalendarDate {
+const zonedDateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getZonedDateFormatter(timezone?: string | null): Intl.DateTimeFormat {
+  const resolved = resolveDisplayTimezone(timezone);
+  const cached = zonedDateFormatters.get(resolved);
+  if (cached) return cached;
   const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone: resolveDisplayTimezone(timezone),
+    timeZone: resolved,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   });
-  const parts = formatter.formatToParts(date);
+  zonedDateFormatters.set(resolved, formatter);
+  return formatter;
+}
+
+export function getZonedDateParts(date: Date, timezone?: string | null): ZonedCalendarDate {
+  const parts = getZonedDateFormatter(timezone).formatToParts(date);
   return {
     year: partNumber(parts, "year"),
     month: partNumber(parts, "month"),

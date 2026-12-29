@@ -75,7 +75,7 @@ export function useMappingStepModel() {
 
   // Fetch accounts
   const { data: accounts = [] } = useQuery<Account[], Error>({
-    queryKey: [QueryKeys.ACCOUNTS],
+    queryKey: [QueryKeys.ACCOUNTS, false],
     queryFn: () => getAccounts(),
   });
   const selectedAccount = useMemo(

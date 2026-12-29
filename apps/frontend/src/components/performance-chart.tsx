@@ -12,16 +12,7 @@ import { stripBidiControls, useDateFormatting, useNumberFormatting } from "@weal
 import { ChartConfig, ChartContainer, ChartTooltip } from "@wealthfolio/ui/components/ui/chart";
 import { useId, useMemo, useRef } from "react";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
-import {
-  Area,
-  CartesianGrid,
-  ComposedChart,
-  Line,
-  ReferenceLine,
-  ResponsiveContainer,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
 
 // Recharts computes vertical grid positions even with `vertical={false}`. On a
 // new chart's first render it does so with default axis settings, measuring one
@@ -337,140 +328,132 @@ export function PerformanceChart({
       onTouchCancel={compact ? endScrub : undefined}
     >
       <ChartContainer config={chartConfig} className="h-full w-full">
-        <ResponsiveContainer width="100%" height="100%" aspect={undefined}>
-          <ComposedChart
-            data={formattedData}
-            margin={
-              compact
-                ? { top: 14, right: 4, left: 4, bottom: 4 }
-                : { top: 8, right: showEndLabel ? endLabelMargin : 16, left: 8, bottom: 4 }
-            }
-            onMouseMove={compact ? handleMouseMove : undefined}
-            onMouseLeave={compact ? endScrub : undefined}
-            onTouchMove={compact ? handleTouchMove : undefined}
-          >
-            <defs>
-              <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset={0} stopColor={activeColor} stopOpacity={0.22} />
-                <stop offset={zeroOffset} stopColor={activeColor} stopOpacity={0.02} />
-                <stop
-                  offset={1}
-                  stopColor={activeColor}
-                  stopOpacity={zeroOffset < 1 ? 0.16 : 0.02}
-                />
-              </linearGradient>
-            </defs>
-            <CartesianGrid
-              vertical={false}
-              verticalCoordinatesGenerator={noVerticalGridPoints}
-              strokeOpacity={0.5}
-            />
-            <XAxis
-              dataKey="date"
-              tickLine={false}
-              axisLine={false}
-              tickMargin={compact ? 6 : 8}
-              ticks={axis.ticks}
-              interval={0}
-              tick={tickStyle}
-              tickFormatter={(date: string) =>
-                formatPerformanceAxisDate(date, axis, dateFormatting)
-              }
-            />
-            {/* Phones label the gridlines inside the chart, so the lines get the full width
+        <ComposedChart
+          data={formattedData}
+          margin={
+            compact
+              ? { top: 14, right: 4, left: 4, bottom: 4 }
+              : { top: 8, right: showEndLabel ? endLabelMargin : 16, left: 8, bottom: 4 }
+          }
+          onMouseMove={compact ? handleMouseMove : undefined}
+          onMouseLeave={compact ? endScrub : undefined}
+          onTouchMove={compact ? handleTouchMove : undefined}
+        >
+          <defs>
+            <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset={0} stopColor={activeColor} stopOpacity={0.22} />
+              <stop offset={zeroOffset} stopColor={activeColor} stopOpacity={0.02} />
+              <stop offset={1} stopColor={activeColor} stopOpacity={zeroOffset < 1 ? 0.16 : 0.02} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid
+            vertical={false}
+            verticalCoordinatesGenerator={noVerticalGridPoints}
+            strokeOpacity={0.5}
+          />
+          <XAxis
+            dataKey="date"
+            tickLine={false}
+            axisLine={false}
+            tickMargin={compact ? 6 : 8}
+            ticks={axis.ticks}
+            interval={0}
+            tick={tickStyle}
+            tickFormatter={(date: string) => formatPerformanceAxisDate(date, axis, dateFormatting)}
+          />
+          {/* Phones label the gridlines inside the chart, so the lines get the full width
                 and a narrow axis can't clip a minus sign. */}
-            <YAxis
-              tickFormatter={formatTick}
-              width={compact ? undefined : yAxisWidth}
-              tickLine={false}
-              axisLine={false}
-              ticks={yAxis.ticks}
-              domain={[yAxis.ticks[0], yAxis.ticks[yAxis.ticks.length - 1]]}
-              interval={0}
-              orientation={compact ? "right" : "left"}
-              mirror={compact}
-              tickMargin={compact ? 0 : 8}
-              // Lines pass under these in-chart labels; a card-coloured outline keeps them legible.
-              tick={
-                compact
-                  ? {
-                      fontSize: "0.6875rem",
-                      dy: -7,
-                      stroke: "var(--card)",
-                      strokeWidth: 3,
-                      strokeLinejoin: "round",
-                      paintOrder: "stroke",
-                    }
-                  : undefined
-              }
+          <YAxis
+            tickFormatter={formatTick}
+            width={compact ? undefined : yAxisWidth}
+            tickLine={false}
+            axisLine={false}
+            ticks={yAxis.ticks}
+            domain={[yAxis.ticks[0], yAxis.ticks[yAxis.ticks.length - 1]]}
+            interval={0}
+            orientation={compact ? "right" : "left"}
+            mirror={compact}
+            tickMargin={compact ? 0 : 8}
+            // Lines pass under these in-chart labels; a card-coloured outline keeps them legible.
+            tick={
+              compact
+                ? {
+                    fontSize: "0.6875rem",
+                    dy: -7,
+                    stroke: "var(--card)",
+                    strokeWidth: 3,
+                    strokeLinejoin: "round",
+                    paintOrder: "stroke",
+                  }
+                : undefined
+            }
+          />
+          <ReferenceLine y={0} stroke="var(--muted-foreground)" strokeOpacity={0.45} />
+          <ChartTooltip
+            cursor={{
+              stroke: "var(--muted-foreground)",
+              strokeOpacity: 0.4,
+              strokeWidth: 1,
+            }}
+            content={(props) =>
+              compact ? null : (
+                <PerformanceTooltip
+                  {...(props as unknown as {
+                    active?: boolean;
+                    payload?: TooltipEntry[];
+                    label?: string | number;
+                  })}
+                  series={data}
+                  formatValue={formatSigned}
+                  formatDate={(date) =>
+                    dateFormatting.formatCalendarDate(date, {
+                      year: "numeric",
+                      month: "long",
+                      day: "numeric",
+                    })
+                  }
+                />
+              )
+            }
+          />
+          {/* Context lines first, so the active series draws on top of them. */}
+          {data.slice(1).map((series, offset) => (
+            <Line
+              key={series.id}
+              type="linear"
+              dataKey={series.id}
+              stroke={seriesColor(series, offset + 1)}
+              strokeLinejoin="round"
+              strokeOpacity={0.75}
+              strokeWidth={1.5}
+              dot={false}
+              activeDot={{ r: 2.5, strokeWidth: 0 }}
+              connectNulls={true}
+              name={series.name}
+              isAnimationActive={compact ? false : "auto"}
+              animationDuration={300}
             />
-            <ReferenceLine y={0} stroke="var(--muted-foreground)" strokeOpacity={0.45} />
-            <ChartTooltip
-              cursor={{
-                stroke: "var(--muted-foreground)",
-                strokeOpacity: 0.4,
-                strokeWidth: 1,
-              }}
-              content={(props) =>
-                compact ? null : (
-                  <PerformanceTooltip
-                    {...(props as unknown as {
-                      active?: boolean;
-                      payload?: TooltipEntry[];
-                      label?: string | number;
-                    })}
-                    series={data}
-                    formatValue={formatSigned}
-                    formatDate={(date) =>
-                      dateFormatting.formatCalendarDate(date, {
-                        year: "numeric",
-                        month: "long",
-                        day: "numeric",
-                      })
-                    }
-                  />
-                )
-              }
+          ))}
+          {data[0] && (
+            <Area
+              key={data[0].id}
+              type="linear"
+              dataKey={data[0].id}
+              stroke={activeColor}
+              strokeWidth={2.25}
+              strokeLinejoin="round"
+              fill={`url(#${fillId})`}
+              fillOpacity={1}
+              dot={false}
+              activeDot={{ r: 3.5, strokeWidth: 0 }}
+              connectNulls={true}
+              name={data[0].name}
+              isAnimationActive={compact ? false : "auto"}
+              animationDuration={300}
+              label={!compact && showEndLabel ? renderEndLabel : false}
             />
-            {/* Context lines first, so the active series draws on top of them. */}
-            {data.slice(1).map((series, offset) => (
-              <Line
-                key={series.id}
-                type="linear"
-                dataKey={series.id}
-                stroke={seriesColor(series, offset + 1)}
-                strokeLinejoin="round"
-                strokeOpacity={0.75}
-                strokeWidth={1.5}
-                dot={false}
-                activeDot={{ r: 2.5, strokeWidth: 0 }}
-                connectNulls={true}
-                name={series.name}
-                isAnimationActive={compact ? false : "auto"}
-                animationDuration={300}
-              />
-            ))}
-            {data[0] && (
-              <Area
-                key={data[0].id}
-                type="linear"
-                dataKey={data[0].id}
-                stroke={activeColor}
-                strokeWidth={2.25}
-                strokeLinejoin="round"
-                fill={`url(#${fillId})`}
-                fillOpacity={1}
-                dot={false}
-                activeDot={{ r: 3.5, strokeWidth: 0 }}
-                connectNulls={true}
-                name={data[0].name}
-                isAnimationActive={compact ? false : "auto"}
-                animationDuration={300}
-                label={!compact && showEndLabel ? renderEndLabel : false}
-              />
-            )}
-          </ComposedChart>
-        </ResponsiveContainer>
+          )}
+        </ComposedChart>
       </ChartContainer>
     </div>
   );

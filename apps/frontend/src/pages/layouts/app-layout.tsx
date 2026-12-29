@@ -1,4 +1,3 @@
-import SpendingActivityPage from "@/features/spending/pages/spending-activity-page";
 import { getSpendingBackgroundLocation } from "@/features/spending/lib/activity-entry";
 import { AppScreenRoutes } from "@/app-screen-routes";
 import AppLauncher from "@/components/app-launcher";
@@ -15,7 +14,15 @@ import { cn } from "@/lib/utils";
 import { MobileNavigationContainer } from "@/pages/layouts/mobile-navigation-container";
 import useGlobalEventListener from "@/use-global-event-listener";
 import { ApplicationShell, ErrorBoundary, PageScrollContainer } from "@wealthfolio/ui";
-import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useNavigation } from "./navigation/app-navigation";
 import { AppSidebar } from "./navigation/app-sidebar";
@@ -26,6 +33,8 @@ import { MobileStackProvider } from "./mobile-stack/mobile-stack-provider";
 import { HOME_TAB, OUTSIDE_TAB_PREFIXES, stackTabsFor } from "./mobile-stack/stack-config";
 import { PageErrorBoundary } from "./page-error-boundary";
 import { getPageScrollKey } from "./page-scroll-key";
+
+const SpendingActivityPage = lazy(() => import("@/features/spending/pages/spending-activity-page"));
 
 interface MobileStackBoundaryProps {
   enabled: boolean;
@@ -165,7 +174,11 @@ const AppLayoutContent = () => {
                 >
                   <PageErrorBoundary>
                     <AppScreenRoutes location={spendingBackgroundLocation} />
-                    {spendingBackgroundLocation && <SpendingActivityPage />}
+                    {spendingBackgroundLocation && (
+                      <Suspense fallback={null}>
+                        <SpendingActivityPage />
+                      </Suspense>
+                    )}
                   </PageErrorBoundary>
                 </PageScrollContainer>
               )}

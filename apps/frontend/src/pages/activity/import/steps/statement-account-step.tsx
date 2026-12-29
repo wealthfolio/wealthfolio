@@ -26,7 +26,7 @@ export function StatementAccountStep() {
   const { statementAccounts: sourceAccounts, mapping } = state;
 
   const { data: accounts = [] } = useQuery<Account[], Error>({
-    queryKey: [QueryKeys.ACCOUNTS],
+    queryKey: [QueryKeys.ACCOUNTS, false],
     queryFn: () => getAccounts(),
   });
   const accountsById = useMemo(

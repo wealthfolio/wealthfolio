@@ -1,17 +1,19 @@
 import { AccountScopeSelector } from "@/components/account-filter-selector";
 import { SwipablePage, SwipablePageView } from "@/components/page";
 import { useSpendingSettings } from "@/features/spending/hooks/use-spending-settings";
-import SpendingInsightsPage from "@/features/spending/pages/spending-insights-page";
-
 import { useAccountScopeStore } from "@/lib/account-scope-store";
-import IncomePage from "@/pages/income/income-page";
-import PerformancePage from "@/pages/performance/performance-page";
 import { Icons } from "@wealthfolio/ui";
 import { Card, CardContent, CardHeader } from "@wealthfolio/ui/components/ui/card";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
-import { Suspense, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { OverviewPage } from "./overview/overview-page";
+
+const OverviewPage = lazy(() =>
+  import("./overview/overview-page").then((module) => ({ default: module.OverviewPage })),
+);
+const PerformancePage = lazy(() => import("@/pages/performance/performance-page"));
+const IncomePage = lazy(() => import("@/pages/income/income-page"));
+const SpendingInsightsPage = lazy(() => import("@/features/spending/pages/spending-insights-page"));
 
 // Loading skeleton to show while the dashboard is loading
 const DashboardLoader = () => {

@@ -4,7 +4,15 @@ import { Button } from "@wealthfolio/ui";
 import { useTranslation } from "react-i18next";
 import { isTauri, logger } from "@/adapters";
 import { setAddonLocalizationSnapshot } from "@/addons/iframe/addon-sandbox-localization";
-import { createContext, ReactNode, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
 import { getPlatform } from "@/hooks/use-platform";
 import { useSettings } from "@/hooks/use-settings";
@@ -64,51 +72,61 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [appearanceAttempt, setAppearanceAttempt] = useState(0);
   const [settings, setSettings] = useState<Settings | null>(null);
 
-  const updateMutation = useSettingsMutation(setSettings, applySettingsToDocument);
+  const { mutateAsync: mutateSettingsAsync } = useSettingsMutation(
+    setSettings,
+    applySettingsToDocument,
+  );
+  const hasLoadedSettings = settings !== null;
 
-  const updateBaseCurrency = async (baseCurrency: Settings["baseCurrency"]) => {
-    if (!settings) throw new Error("Settings not loaded");
-    await updateMutation.mutateAsync({ baseCurrency });
-  };
+  const updateBaseCurrency = useCallback(
+    async (baseCurrency: Settings["baseCurrency"]) => {
+      if (!hasLoadedSettings) throw new Error("Settings not loaded");
+      await mutateSettingsAsync({ baseCurrency });
+    },
+    [hasLoadedSettings, mutateSettingsAsync],
+  );
 
   // Batch update function
-  const updateSettings = async (
-    updates: Partial<
-      Pick<
-        Settings,
-        | "themeId"
-        | "gainColors"
-        | "theme"
-        | "font"
-        | "textSize"
-        | "language"
-        | "formattingRegion"
-        | "currencyFormattingRegions"
-        | "baseCurrency"
-        | "defaultReturnMetric"
-        | "riskFreeRatePercent"
-        | "timezone"
-        | "onboardingCompleted"
-        | "menuBarVisible"
-        | "syncEnabled"
-        | "insightsOverviewLayout"
-        | "accountOrder"
-        | "accountGroupOrder"
-      >
-    >,
-  ) => {
-    if (!settings) throw new Error("Settings not loaded");
-    if (updates.themeId !== undefined && !isThemeId(updates.themeId)) {
-      throw new Error(`Unknown theme: ${updates.themeId}`);
-    }
-    if (updates.textSize !== undefined && !isTextSize(updates.textSize)) {
-      throw new Error(`Unknown text size: ${updates.textSize}`);
-    }
-    if (updates.gainColors !== undefined && !isGainColors(updates.gainColors)) {
-      throw new Error(`Unknown gain and loss colours: ${updates.gainColors}`);
-    }
-    await updateMutation.mutateAsync(updates);
-  };
+  const updateSettings = useCallback(
+    async (
+      updates: Partial<
+        Pick<
+          Settings,
+          | "themeId"
+          | "gainColors"
+          | "theme"
+          | "font"
+          | "textSize"
+          | "language"
+          | "formattingRegion"
+          | "currencyFormattingRegions"
+          | "baseCurrency"
+          | "defaultReturnMetric"
+          | "riskFreeRatePercent"
+          | "timezone"
+          | "onboardingCompleted"
+          | "menuBarVisible"
+          | "syncEnabled"
+          | "insightsOverviewLayout"
+          | "accountOrder"
+          | "accountGroupOrder"
+        >
+      >,
+    ) => {
+      if (!hasLoadedSettings) throw new Error("Settings not loaded");
+      if (updates.themeId !== undefined && !isThemeId(updates.themeId)) {
+        throw new Error(`Unknown theme: ${updates.themeId}`);
+      }
+      if (updates.textSize !== undefined && !isTextSize(updates.textSize)) {
+        throw new Error(`Unknown text size: ${updates.textSize}`);
+      }
+      if (updates.gainColors !== undefined && !isGainColors(updates.gainColors)) {
+        throw new Error(`Unknown gain and loss colours: ${updates.gainColors}`);
+      }
+      await mutateSettingsAsync(updates);
+    },
+    [hasLoadedSettings, mutateSettingsAsync],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -162,16 +180,21 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [followsSystemTextSize]);
 
-  const contextValue: ExtendedSettingsContextType = {
-    settings,
-    isLoading,
-    isError,
-    updateBaseCurrency,
-    updateSettings,
-    refetch: async () => {
-      await refetch();
-    },
-  };
+  const refetchSettings = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
+
+  const contextValue = useMemo<ExtendedSettingsContextType>(
+    () => ({
+      settings,
+      isLoading,
+      isError,
+      updateBaseCurrency,
+      updateSettings,
+      refetch: refetchSettings,
+    }),
+    [settings, isLoading, isError, updateBaseCurrency, updateSettings, refetchSettings],
+  );
   const formattingRegion = settings ? settings.formattingRegion : "system";
   const uiLocale = settings ? settings.language : DEFAULT_LOCALE;
   const resolvedFormattingLocale = resolveFormattingLocale(formattingRegion);
