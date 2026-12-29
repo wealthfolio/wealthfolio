@@ -403,14 +403,15 @@
     "recoverableSuccessDescription": "Questo dispositivo ora usa la nuova identità di sicurezza e le connessioni broker restano intatte.",
     "recoverableFailedTitle": "Impossibile ripristinare l'affidabilità del dispositivo",
     "destructiveTitle": "Ripristina affidabilità e disconnetti i broker",
-    "destructiveDescription": "Nessun dispositivo autorizzato disponibile. Il ripristino disconnetterà i tuoi broker così potrai ricominciare e riconnetterli.",
+    "destructiveDescription": "Nessun dispositivo autorizzato disponibile. Il ripristino disconnette i broker ed elimina i dati di sincronizzazione cloud mantenendo intatti i portafogli locali.",
     "destructiveButton": "Ripristina affidabilità e disconnetti i broker",
     "destructiveConfirmTitle": "Ripristinare l'affidabilità e disconnettere tutti i broker?",
-    "destructiveConfirmDescription": "Poiché non ci sono dispositivi autorizzati disponibili, le connessioni broker saranno disconnesse ed eliminate. Il tuo portafoglio locale resta intatto e potrai riconnetterli al termine.",
+    "destructiveConfirmDescription": "Poiché non ci sono dispositivi autorizzati disponibili, le connessioni broker saranno disconnesse e la cronologia e gli snapshot di sincronizzazione cloud verranno eliminati. I tuoi portafogli locali restano intatti — potrai riconnettere i broker al termine e riavviare la sincronizzazione da un dispositivo con il tuo portafoglio completo.",
     "destructiveSuccessTitle": "Affidabilità del dispositivo ripristinata",
     "destructiveSuccessDescription": "Affidabilità del dispositivo ripristinata e disconnessione broker avviata.",
     "destructiveFailedTitle": "Impossibile ripristinare l'affidabilità del dispositivo",
     "recentAuthRequired": "Accedi di nuovo (entro gli ultimi 10 minuti) per confermare questo ripristino di sicurezza.",
-    "resetting": "Ripristino..."
+    "resetting": "Ripristino...",
+    "clearsCloudSync": "I tuoi portafogli locali restano intatti, ma la cronologia e gli snapshot di sincronizzazione cloud vengono eliminati. La sincronizzazione dispositivi dovrà ripartire da un dispositivo con il tuo portafoglio completo."
   }
 }

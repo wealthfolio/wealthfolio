@@ -390,14 +390,15 @@
     "recoverableSuccessDescription": "此设备现已使用更新后的安全身份，您的券商连接保持完好。",
     "recoverableFailedTitle": "重置设备信任失败",
     "destructiveTitle": "重置信任并断开券商",
-    "destructiveDescription": "没有可用的受信任设备。重置信任将断开您的券商连接，以便您重新开始并再次连接。",
+    "destructiveDescription": "没有可用的受信任设备。重置信任会断开券商连接并清除云端同步数据，同时保持本地投资组合完整。",
     "destructiveButton": "重置信任并断开券商",
     "destructiveConfirmTitle": "重置信任并断开所有券商？",
-    "destructiveConfirmDescription": "由于没有可用的受信任设备，您的券商连接将被断开并清除。您的本地投资组合保持不变，断开完成后即可重新连接券商。",
+    "destructiveConfirmDescription": "由于没有可用的受信任设备，您的券商连接将被断开，云端同步历史和快照也会被清除。您的本地投资组合保持不变 — 断开完成后可重新连接券商，并从包含完整投资组合的设备重新开启设备同步。",
     "destructiveSuccessTitle": "已重置设备信任",
     "destructiveSuccessDescription": "已重置设备信任，并开始断开券商连接。",
     "destructiveFailedTitle": "重置设备信任失败",
     "recentAuthRequired": "请重新登录（最近 10 分钟内）以确认此安全重置。",
-    "resetting": "正在重置..."
+    "resetting": "正在重置...",
+    "clearsCloudSync": "您的本地投资组合保持不变，但云端同步历史和快照会被清除。设备同步需要从包含完整投资组合的设备重新初始化。"
   }
 }
