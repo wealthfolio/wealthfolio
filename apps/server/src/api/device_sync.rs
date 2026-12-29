@@ -259,6 +259,106 @@ async fn reset_team_sync(
     Ok(Json(result))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DestructiveTrustResetBody {
+    expected_vault_id: String,
+    expected_root_epoch: i32,
+    expected_vault_revision: i32,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    operation_id: Option<String>,
+}
+
+/// Shared local sync cleanup after a recoverable device trust reset promotes a new
+/// key epoch (either directly or via crash-recovery reconciliation). Preserves
+/// `portfolio_sync_enabled` consent and leaves initial bootstrap pending.
+pub(crate) async fn finalize_recoverable_trust_reset_local_state(
+    state: &AppState,
+    new_key_version: i32,
+) -> ApiResult<()> {
+    state.device_sync_runtime.clear_restore().await;
+    state.device_sync_runtime.ensure_background_stopped().await;
+    device_sync_engine::clear_min_snapshot_created_at_from_store(state);
+    state
+        .app_sync_repository
+        .clear_all_min_snapshot_created_at()
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let status =
+        read_sync_identity_status(state.secret_store.as_ref()).map_err(ApiError::Internal)?;
+    let device_id = status.device_id.ok_or_else(|| {
+        ApiError::Internal(
+            "Missing enrolled device ID while finalizing recoverable trust reset".to_string(),
+        )
+    })?;
+    state
+        .app_sync_repository
+        .reset_local_sync_session_for_trusted_epoch(device_id, new_key_version)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(())
+}
+
+async fn reset_device_trust_recoverable(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    body: Option<Json<ResetTeamSyncBody>>,
+) -> ApiResult<Json<wealthfolio_connect::DeviceTrustResetResponse>> {
+    info!("[DeviceSync] Running staged recoverable device trust reset...");
+
+    let client = super::connect::create_connect_client(&state).await?;
+    let (_profile_id, user_id) = super::connect::require_verified_internal_user_id(&state).await?;
+    let reason = body.and_then(|Json(b)| b.reason);
+
+    let result = wealthfolio_connect::broker::v2_service::reset_device_trust_recoverable(
+        &client,
+        state.secret_store.as_ref(),
+        &user_id,
+        reason.as_deref(),
+    )
+    .await
+    .map_err(super::connect::connect_control_error)?;
+
+    // Cloud wiped the portfolio stream and bumped key_version; reset local sync cursor
+    // while preserving portfolio_sync_enabled consent and keeping bootstrap pending.
+    finalize_recoverable_trust_reset_local_state(&state, result.key_version).await?;
+
+    Ok(Json(result))
+}
+
+async fn reset_device_trust_destructive(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<DestructiveTrustResetBody>,
+) -> ApiResult<Json<wealthfolio_connect::DeviceTrustResetResponse>> {
+    info!("[DeviceSync] Running destructive device trust reset...");
+
+    let expected_enrollment =
+        wealthfolio_device_sync::read_enrollment_binding(state.secret_store.as_ref())
+            .await
+            .map_err(ApiError::Internal)?;
+    let client = super::connect::create_connect_client(&state).await?;
+
+    let result = wealthfolio_connect::broker::v2_service::reset_device_trust_destructive(
+        &client,
+        body.reason.as_deref(),
+        &body.expected_vault_id,
+        body.expected_root_epoch,
+        body.expected_vault_revision,
+        body.operation_id,
+    )
+    .await
+    .map_err(super::connect::connect_control_error)?;
+
+    super::connect::clear_local_sync_state(
+        &state,
+        wealthfolio_device_sync::EnrollmentClearGuard::IfMatches(expected_enrollment.as_ref()),
+    )
+    .await?;
+
+    Ok(Json(result))
+}
+
 async fn reset_portfolio_sync_data(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<Json<ResetPortfolioSyncResponse>> {
@@ -545,6 +645,14 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         // Sync reset & device signing key
         .route("/sync/team/reset", post(reset_team_sync))
+        .route(
+            "/sync/team/reset-recoverable",
+            post(reset_device_trust_recoverable),
+        )
+        .route(
+            "/sync/team/reset-destructive",
+            post(reset_device_trust_destructive),
+        )
         .route(
             "/sync/team/reset-portfolio",
             post(reset_portfolio_sync_data),

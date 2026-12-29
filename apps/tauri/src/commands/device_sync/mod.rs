@@ -462,6 +462,106 @@ pub async fn reset_team_sync(
     Ok(result)
 }
 
+/// Shared local sync cleanup after a recoverable device trust reset promotes a new
+/// key epoch (either directly or via crash-recovery reconciliation). Preserves
+/// `portfolio_sync_enabled` consent and leaves initial bootstrap pending.
+pub(crate) async fn finalize_recoverable_trust_reset_local_state(
+    context: &ServiceContext,
+    new_key_version: i32,
+) -> Result<(), String> {
+    context.device_sync_runtime().clear_restore().await;
+    context
+        .device_sync_runtime()
+        .ensure_background_stopped()
+        .await;
+    clear_min_snapshot_created_at_from_store(context);
+    context
+        .app_sync_repository()
+        .clear_all_min_snapshot_created_at()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = read_sync_identity_status(context.secret_store.as_ref())?;
+    let device_id = status.device_id.ok_or_else(|| {
+        "Missing enrolled device ID while finalizing recoverable trust reset".to_string()
+    })?;
+    context
+        .app_sync_repository()
+        .reset_local_sync_session_for_trusted_epoch(device_id, new_key_version)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Crash-safe staged recoverable device trust reset: rotates personal root key &
+/// Ed25519 signing key while keeping broker connections intact.
+#[tauri::command]
+pub async fn reset_device_trust_recoverable(
+    reason: Option<String>,
+    state: ConnectAccess,
+) -> Result<wealthfolio_connect::DeviceTrustResetResponse, String> {
+    let context = state.context()?;
+    info!("[DeviceSync] Running staged recoverable device trust reset...");
+
+    let client = context.connect_service().get_api_client().await?;
+    let (_profile_id, user_id) = context
+        .connect_service()
+        .require_verified_internal_user_id()
+        .await?;
+
+    let result = wealthfolio_connect::broker::v2_service::reset_device_trust_recoverable(
+        &client,
+        context.secret_store.as_ref(),
+        &user_id,
+        reason.as_deref(),
+    )
+    .await
+    .map_err(control_error)?;
+
+    // Cloud wiped the portfolio stream and bumped key_version; reset local sync cursor
+    // while preserving portfolio_sync_enabled consent and keeping bootstrap pending.
+    finalize_recoverable_trust_reset_local_state(&context, result.key_version).await?;
+
+    Ok(result)
+}
+
+/// Destructive device trust reset bound to the confirmed Vault v2 identity snapshot.
+/// Works when all trusted devices are lost; clears local sync state after Cloud accepts.
+#[tauri::command]
+pub async fn reset_device_trust_destructive(
+    expected_vault_id: String,
+    expected_root_epoch: i32,
+    expected_vault_revision: i32,
+    reason: Option<String>,
+    operation_id: Option<String>,
+    state: ConnectAccess,
+) -> Result<wealthfolio_connect::DeviceTrustResetResponse, String> {
+    let context = state.context()?;
+    info!("[DeviceSync] Running destructive device trust reset...");
+
+    let expected_enrollment =
+        wealthfolio_device_sync::read_enrollment_binding(context.secret_store.as_ref()).await?;
+    let client = context.connect_service().get_api_client().await?;
+
+    let result = wealthfolio_connect::broker::v2_service::reset_device_trust_destructive(
+        &client,
+        reason.as_deref(),
+        &expected_vault_id,
+        expected_root_epoch,
+        expected_vault_revision,
+        operation_id,
+    )
+    .await
+    .map_err(control_error)?;
+
+    crate::commands::device_enroll_service::clear_local_sync_state(
+        &context,
+        wealthfolio_device_sync::EnrollmentClearGuard::IfMatches(expected_enrollment.as_ref()),
+    )
+    .await?;
+
+    Ok(result)
+}
+
 /// Normalize reviewed control error codes so the Tauri adapter preserves typed
 /// `BackendError` classifications without leaking diagnostic suffixes.
 fn control_error(message: String) -> String {

@@ -686,6 +686,18 @@ pub fn run() {
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::list_broker_accounts,
             #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::get_broker_readiness,
+            #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::upgrade_broker_vault,
+            #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::create_broker_portal_url,
+            #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::remove_broker_connection,
+            #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::update_broker_account_preferences,
+            #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::emergency_disconnect_all_brokerages,
+            #[cfg(feature = "connect-sync")]
             commands::brokers_sync::get_subscription_plans,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::get_subscription_plans_public,
@@ -717,6 +729,10 @@ pub fn run() {
             // Sync reset & device signing key
             #[cfg(feature = "device-sync")]
             commands::device_sync::reset_team_sync,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::reset_device_trust_recoverable,
+            #[cfg(feature = "device-sync")]
+            commands::device_sync::reset_device_trust_destructive,
             #[cfg(feature = "device-sync")]
             commands::device_sync::reset_portfolio_sync_data,
             #[cfg(feature = "device-sync")]

@@ -498,21 +498,21 @@ async fn perform_broker_sync(
         return Err("Connect sync feature is disabled in this build.".to_string());
     }
 
-    // The client reads a current access token for each request.
-    let client = token_source
-        .connect_client()
+    // Use the v2-aware broker transport (signed POST for v2, legacy only while v1 coexistence applies).
+    let transport = token_source
+        .broker_transport(true)
         .await
         .map_err(|e| e.to_string())?;
 
-    perform_broker_sync_with_client(connect_sync_service, event_bus, &client).await
+    perform_broker_sync_with_client(connect_sync_service, event_bus, &transport).await
 }
 
 pub(crate) async fn perform_broker_sync_with_client(
     connect_sync_service: Arc<dyn BrokerSyncServiceTrait + Send + Sync>,
     event_bus: EventBus,
-    client: &wealthfolio_connect::ConnectApiClient,
+    client: &dyn wealthfolio_connect::BrokerApiClient,
 ) -> Result<wealthfolio_connect::SyncResult, String> {
-    use wealthfolio_connect::{BrokerApiClient, SyncConfig, SyncOrchestrator};
+    use wealthfolio_connect::{SyncConfig, SyncOrchestrator};
 
     // A denied automatic sync is a quiet skip before any progress events.
     let connections = client.list_connections().await.map_err(|e| e.to_string())?;

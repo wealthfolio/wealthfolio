@@ -15,17 +15,25 @@ pub mod token_lifecycle;
 // Re-export commonly used types
 #[cfg(feature = "broker")]
 pub use broker::{
-    AccountUniversalActivity, BrokerAccount, BrokerApiClient, BrokerBrokerage, BrokerConnection,
-    BrokerSyncService, BrokerSyncServiceTrait, NoOpProgressReporter, PaginatedUniversalActivity,
-    PlanLimitValue, PlanLimits, PlanPricing, PlansResponse, PlatformRepositoryTrait,
-    SubscriptionPlan, SyncAccountsResponse, SyncActivitiesResponse, SyncConfig,
-    SyncConnectionsResponse, SyncOrchestrator, SyncProgressPayload, SyncProgressReporter,
-    SyncResult, SyncStatus, UserInfo, UserTeam,
+    classify_broker_error_code, evaluate_broker_readiness, is_quiet_broker_pause_error,
+    readiness_from_error, should_use_signed_broker_api, AccountUniversalActivity, BrokerAccount,
+    BrokerApiClient, BrokerAuthError, BrokerBrokerage, BrokerClientTransport, BrokerConnection,
+    BrokerDeletionStatus, BrokerReadiness, BrokerReadinessResponse, BrokerRecentAuthReason,
+    BrokerStatusDevice, BrokerSyncService, BrokerSyncServiceTrait, BrokerUnlockContext,
+    BrokerageStatusResponse, CreateBrokerPortalRequest, CreateBrokerPortalResponse,
+    DestructiveResetConfirmation, DeviceTrustResetResponse, EmergencyDisconnectResponse,
+    LocalDeviceTrustSnapshot, NoOpProgressReporter, PaginatedUniversalActivity, PlanLimitValue,
+    PlanLimits, PlanPricing, PlansResponse, PlatformRepositoryTrait, ProfileBindingSnapshot,
+    RemoveBrokerConnectionResponse, ResolvedBrokerTransport, SubscriptionPlan,
+    SyncAccountsResponse, SyncActivitiesResponse, SyncConfig, SyncConnectionsResponse,
+    SyncOrchestrator, SyncProgressPayload, SyncProgressReporter, SyncResult, SyncStatus,
+    UpdateAccountPreferencesResponse, UpgradeVaultResponse, UserInfo, UserTeam,
 };
 
 // Re-export the HTTP client and public functions
 pub use client::{
     default_cloud_api_url, fetch_subscription_plans_public, AccessTokenSource, ConnectApiClient,
+    SignedBrokerApiClient,
 };
 pub use post_login_bootstrap::{
     acquire_broker_sync_guard, is_subscription_denial, BrokerSyncRunGuard,

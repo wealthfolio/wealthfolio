@@ -236,6 +236,149 @@ export interface ImportRun {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Device-Authorized Brokerage v2 Readiness & Management Types
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type BrokerDeletionStatus = "none" | "pending" | "requested" | "confirmed" | "failed";
+
+export interface BrokerStatusDevice {
+  trusted: boolean;
+  signing_key_bound: boolean;
+  signing_key_id: string | null;
+  trusted_key_version: number | null;
+}
+
+export interface DestructiveResetConfirmation {
+  expected_vault_id: string;
+  expected_root_epoch: number;
+  expected_vault_revision: number;
+}
+
+export interface BrokerageStatusResponse {
+  vault_schema_version: number;
+  vault_v2_enabled: boolean;
+  vault_v2_required: boolean;
+  upgrade_eligible: boolean;
+  current_root_epoch: number;
+  e2ee_enabled: boolean;
+  trusted_device_count: number;
+  broker_plan_active: boolean;
+  active_connection_count: number;
+  deletion_status: BrokerDeletionStatus;
+  recent_auth_valid: boolean;
+  device: BrokerStatusDevice | null;
+  destructive_reset_confirmation: DestructiveResetConfirmation | null;
+}
+
+export type BrokerRecentAuthReason =
+  | "vault_upgrade"
+  | "recoverable_trust_reset"
+  | "destructive_trust_reset"
+  | "emergency_disconnect";
+
+export type BrokerReadiness =
+  | {
+      state: "ready";
+      vault_schema_version: number;
+      current_root_epoch: number;
+      active_connection_count: number;
+    }
+  | { state: "unconfigured" }
+  | {
+      state: "trust_required";
+      mandatory: boolean;
+      vault_schema_version: number;
+      active_connection_count: number;
+    }
+  | {
+      state: "recent_auth_required";
+      reason: BrokerRecentAuthReason;
+      mandatory: boolean;
+    }
+  | {
+      state: "upgrade_available";
+      mandatory: boolean;
+      active_connection_count: number;
+    }
+  | {
+      state: "pending_deletion";
+      status: BrokerDeletionStatus;
+    }
+  | {
+      state: "root_epoch_mismatch";
+      local_epoch: number | null;
+      server_epoch: number;
+    }
+  | { state: "device_revoked" }
+  | { state: "plan_unavailable" }
+  | { state: "offline" }
+  | {
+      state: "provider_failure";
+      code: string;
+      retryable: boolean;
+    };
+
+export interface BrokerReadinessResponse {
+  readiness: BrokerReadiness;
+  status: BrokerageStatusResponse | null;
+  hasLocalDeviceTrust: boolean;
+  hasStagedTrustReset: boolean;
+  silentUpgradeCompleted: boolean;
+  promotedResetEpoch?: number;
+}
+
+export interface UpgradeVaultResponse {
+  status: string;
+  root_epoch: number;
+  revision: number;
+}
+
+export interface CreateBrokerPortalRequest {
+  brokerSlug?: string;
+  reconnectAuthorizationId?: string;
+  darkMode?: boolean;
+  redirectUrl?: string;
+  provider?: string;
+}
+
+export interface CreateBrokerPortalResponse {
+  redirectUrl: string;
+  sessionId?: string | null;
+}
+
+export interface RemoveBrokerConnectionResponse {
+  success: boolean;
+  authorizationId: string;
+}
+
+export interface UpdateAccountPreferencesResponse {
+  accountId: string;
+  authorizationId: string;
+  syncEnabled: boolean;
+}
+
+export interface EmergencyDisconnectResponse {
+  success: boolean;
+  deletionStatus: BrokerDeletionStatus;
+}
+
+export interface DeviceTrustResetResponse {
+  success: boolean;
+  keyVersion: number;
+  resetAt?: string | null;
+  signingKeyId?: string | null;
+  brokerDeletionStatus?: BrokerDeletionStatus | null;
+}
+
+export interface DestructiveTrustResetRequest {
+  expectedVaultId: string;
+  expectedRootEpoch: number;
+  expectedVaultRevision: number;
+  reason?: string;
+  operationId?: string;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Aggregated Sync Status (for navigation icon)
 // ─────────────────────────────────────────────────────────────────────────────
 

@@ -14,9 +14,18 @@ import type {
 import type {
   BrokerAccount,
   BrokerConnection,
+  BrokerReadinessResponse,
   BrokerSyncState,
+  CreateBrokerPortalRequest,
+  CreateBrokerPortalResponse,
+  DestructiveTrustResetRequest,
+  DeviceTrustResetResponse,
+  EmergencyDisconnectResponse,
   ImportRun,
   PlansResponse,
+  RemoveBrokerConnectionResponse,
+  UpdateAccountPreferencesResponse,
+  UpgradeVaultResponse,
   UserInfo,
 } from "@/features/wealthfolio-connect/types";
 import type { Account } from "@/lib/types";
@@ -60,6 +69,66 @@ export async function listBrokerConnections(): Promise<BrokerConnection[]> {
 
 export async function listBrokerAccounts(): Promise<BrokerAccount[]> {
   return invoke<BrokerAccount[]>("list_broker_accounts");
+}
+
+export async function getBrokerReadiness(options?: {
+  allowSilentUpgrade?: boolean;
+}): Promise<BrokerReadinessResponse> {
+  return invoke<BrokerReadinessResponse>(
+    "get_broker_readiness",
+    options?.allowSilentUpgrade !== undefined
+      ? { allowSilentUpgrade: options.allowSilentUpgrade }
+      : undefined,
+  );
+}
+
+export async function upgradeBrokerVault(operationId?: string): Promise<UpgradeVaultResponse> {
+  return invoke<UpgradeVaultResponse>(
+    "upgrade_broker_vault",
+    operationId ? { operationId } : undefined,
+  );
+}
+
+export async function createBrokerPortalUrl(
+  request?: CreateBrokerPortalRequest,
+): Promise<CreateBrokerPortalResponse> {
+  return invoke<CreateBrokerPortalResponse>(
+    "create_broker_portal_url",
+    request ? { request } : undefined,
+  );
+}
+
+export async function removeBrokerConnection(
+  authorizationId: string,
+  operationId?: string,
+): Promise<RemoveBrokerConnectionResponse> {
+  return invoke<RemoveBrokerConnectionResponse>("remove_broker_connection", {
+    authorizationId,
+    ...(operationId ? { operationId } : {}),
+  });
+}
+
+export async function updateBrokerAccountPreferences(
+  accountId: string,
+  authorizationId: string,
+  syncEnabled: boolean,
+  operationId?: string,
+): Promise<UpdateAccountPreferencesResponse> {
+  return invoke<UpdateAccountPreferencesResponse>("update_broker_account_preferences", {
+    accountId,
+    authorizationId,
+    syncEnabled,
+    ...(operationId ? { operationId } : {}),
+  });
+}
+
+export async function emergencyDisconnectAllBrokerages(
+  operationId?: string,
+): Promise<EmergencyDisconnectResponse> {
+  return invoke<EmergencyDisconnectResponse>(
+    "emergency_disconnect_all_brokerages",
+    operationId ? { operationId } : undefined,
+  );
 }
 
 export async function getSubscriptionPlans(): Promise<PlansResponse> {
@@ -200,6 +269,27 @@ export const revokeDevice = async (deviceId: string): Promise<SuccessResponse> =
 
 export const resetTeamSync = async (reason?: string): Promise<ResetTeamSyncResponse> => {
   return invoke<ResetTeamSyncResponse>("reset_team_sync", { reason });
+};
+
+export const resetDeviceTrustRecoverable = async (
+  reason?: string,
+): Promise<DeviceTrustResetResponse> => {
+  return invoke<DeviceTrustResetResponse>(
+    "reset_device_trust_recoverable",
+    reason ? { reason } : undefined,
+  );
+};
+
+export const resetDeviceTrustDestructive = async (
+  request: DestructiveTrustResetRequest,
+): Promise<DeviceTrustResetResponse> => {
+  return invoke<DeviceTrustResetResponse>("reset_device_trust_destructive", {
+    expectedVaultId: request.expectedVaultId,
+    expectedRootEpoch: request.expectedRootEpoch,
+    expectedVaultRevision: request.expectedVaultRevision,
+    ...(request.reason ? { reason: request.reason } : {}),
+    ...(request.operationId ? { operationId: request.operationId } : {}),
+  });
 };
 
 export const resetPortfolioSyncData = async (): Promise<ResetPortfolioSyncResponse> => {

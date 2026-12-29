@@ -11,7 +11,7 @@ use wealthfolio_core::secrets::SecretStore;
 use wealthfolio_core::settings::SettingsServiceTrait;
 
 use axum::{
-    extract::Query,
+    extract::{Path, Query},
     routing::{delete, get, post},
     Json, Router,
 };
@@ -30,8 +30,11 @@ use wealthfolio_connect::prepare_post_login_broker_bootstrap;
 use wealthfolio_connect::{
     acquire_broker_sync_guard,
     broker::{
-        BrokerApiClient, PlansResponse, SyncAccountsResponse, SyncActivitiesResponse,
-        SyncConnectionsResponse, UserInfo,
+        BrokerApiClient, BrokerClientTransport, BrokerReadinessResponse, CreateBrokerPortalRequest,
+        CreateBrokerPortalResponse, EmergencyDisconnectResponse, PlansResponse,
+        ProfileBindingSnapshot, RemoveBrokerConnectionResponse, ResolvedBrokerTransport,
+        SyncAccountsResponse, SyncActivitiesResponse, SyncConnectionsResponse,
+        UpdateAccountPreferencesResponse, UpgradeVaultResponse, UserInfo,
     },
     ensure_profile_access_token, fetch_subscription_plans_public, AccessTokenSource,
     BrokerSyncRunGuard, ConnectApiClient, PostLoginBootstrapReason, PostLoginBootstrapResult,
@@ -162,10 +165,13 @@ fn connect_refusal(error: wealthfolio_core::Error) -> String {
     }
 }
 
-/// Cloud refusals the app acts on (subscription, plan, rate limit) keep their
-/// reviewed code; any other Connect failure stays internal.
+/// Cloud refusals the app acts on (subscription, plan, rate limit, broker/trust gates)
+/// keep their reviewed code; any other Connect failure stays internal.
 fn connect_error(error: wealthfolio_core::Error) -> ApiError {
-    let message = connect_refusal(error);
+    connect_control_error(connect_refusal(error))
+}
+
+pub(super) fn connect_control_error(message: String) -> ApiError {
     if PublicError::from_control_message(&message).is_some() {
         ApiError::Forbidden(message)
     } else {
@@ -174,8 +180,49 @@ fn connect_error(error: wealthfolio_core::Error) -> ApiError {
 }
 
 /// Create a ConnectApiClient that reads a current access token for each request
-async fn create_connect_client(state: &AppState) -> ApiResult<ConnectApiClient> {
+pub(super) async fn create_connect_client(state: &AppState) -> ApiResult<ConnectApiClient> {
     ConnectTokenSource::from_state(state).connect_client().await
+}
+
+async fn finalize_promoted_reset_if_needed(
+    state: &AppState,
+    promoted_epoch: Option<i32>,
+) -> ApiResult<()> {
+    #[cfg(feature = "device-sync")]
+    if let Some(epoch) = promoted_epoch {
+        super::device_sync::finalize_recoverable_trust_reset_local_state(state, epoch).await?;
+    }
+    #[cfg(not(feature = "device-sync"))]
+    let _ = (state, promoted_epoch);
+    Ok(())
+}
+
+async fn create_broker_transport(
+    state: &AppState,
+    allow_silent_upgrade: bool,
+) -> ApiResult<(BrokerClientTransport, Option<ProfileBindingSnapshot>)> {
+    let (resolved, snapshot) = ConnectTokenSource::from_state(state)
+        .broker_transport_with_snapshot(allow_silent_upgrade)
+        .await?;
+    // Always finalize local sync cleanup when reconciliation promoted a staged reset,
+    // even if brokerage transport itself is denied (e.g. SUBSCRIPTION_REQUIRED).
+    finalize_promoted_reset_if_needed(state, resolved.promoted_reset_epoch).await?;
+    let transport = resolved.transport.map_err(connect_control_error)?;
+    Ok((transport, snapshot))
+}
+
+pub(super) fn verified_profile_user_id(
+    state: &AppState,
+) -> ApiResult<(Option<uuid::Uuid>, Option<String>)> {
+    ConnectTokenSource::from_state(state).verified_profile_user_id()
+}
+
+pub(super) async fn require_verified_internal_user_id(
+    state: &AppState,
+) -> ApiResult<(Option<uuid::Uuid>, String)> {
+    ConnectTokenSource::from_state(state)
+        .require_verified_internal_user_id()
+        .await
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -453,14 +500,21 @@ async fn run_post_login_trust_readiness(_state: Arc<AppState>) {}
 pub(crate) async fn run_broker_bootstrap(state: Arc<AppState>) -> PostLoginBootstrapSyncResult {
     let connections_state = Arc::clone(&state);
     let guard_state = Arc::clone(&state);
+    let resolved_transport = Arc::new(tokio::sync::Mutex::new(None));
+    let transport_slot = Arc::clone(&resolved_transport);
 
     let decision = prepare_post_login_broker_bootstrap(
         crate::features::connect_sync_enabled(),
         move || async move {
-            let client = create_connect_client(&connections_state)
+            let (transport, snapshot) = create_broker_transport(&connections_state, true)
                 .await
                 .map_err(|e| e.to_string())?;
-            client.list_connections().await.map_err(|e| e.to_string())
+            let connections = transport
+                .list_connections()
+                .await
+                .map_err(|e| e.to_string())?;
+            *transport_slot.lock().await = Some((transport, snapshot));
+            Ok(connections)
         },
         move || try_acquire_broker_sync_guard(&guard_state),
     )
@@ -473,8 +527,10 @@ pub(crate) async fn run_broker_bootstrap(state: Arc<AppState>) -> PostLoginBoots
         }
     };
 
+    let transport_pair = resolved_transport.lock().await.take();
     tokio::spawn(async move {
-        match perform_broker_sync_with_guard(&state, guard, Some(connections)).await {
+        match perform_broker_sync_with_guard(&state, guard, Some(connections), transport_pair).await
+        {
             Ok(_result) => {
                 info!("[Connect] Broker bootstrap sync completed successfully");
             }
@@ -707,6 +763,105 @@ impl ConnectTokenSource {
         ConnectApiClient::with_token_source(&base_url, Arc::new(self))
             .map_err(|e| ApiError::Internal(e.to_string()))
     }
+
+    pub(crate) fn verified_profile_user_id(
+        &self,
+    ) -> ApiResult<(Option<uuid::Uuid>, Option<String>)> {
+        let Some((registry, profile_id)) = self.profile_binding.get() else {
+            return Ok((None, None));
+        };
+        let profile = registry
+            .profile(*profile_id)
+            .map_err(|e| ApiError::Forbidden(e.to_string()))?;
+        Ok((
+            Some(*profile_id),
+            profile.connect.map(|connect| connect.user_id),
+        ))
+    }
+
+    pub(crate) fn capture_profile_binding_snapshot(
+        &self,
+    ) -> ApiResult<Option<ProfileBindingSnapshot>> {
+        let Some((registry, profile_id)) = self.profile_binding.get() else {
+            return Ok(None);
+        };
+        ProfileBindingSnapshot::capture(registry.as_ref(), *profile_id)
+            .map(Some)
+            .map_err(connect_control_error)
+    }
+
+    pub(crate) fn assert_profile_binding_unchanged(
+        &self,
+        snapshot: Option<&ProfileBindingSnapshot>,
+    ) -> ApiResult<()> {
+        let Some(snapshot) = snapshot else {
+            return Ok(());
+        };
+        let (registry, _) = self
+            .profile_binding
+            .get()
+            .ok_or_else(|| ApiError::Forbidden("PROFILE_STALE".into()))?;
+        snapshot
+            .assert_unchanged(registry.as_ref())
+            .map_err(connect_control_error)
+    }
+
+    pub(crate) async fn require_verified_internal_user_id(
+        self,
+    ) -> ApiResult<(Option<uuid::Uuid>, String)> {
+        // Authenticate first so adopted legacy profiles establish their ConnectBinding lazily.
+        self.mint().await?;
+        let (profile_id, user_id) = self.verified_profile_user_id()?;
+        if let Some(uid) = user_id {
+            return Ok((profile_id, uid));
+        }
+        let client = self.connect_client().await?;
+        let user = client.get_user_info().await.map_err(connect_error)?;
+        Ok((profile_id, user.id))
+    }
+
+    pub(crate) async fn broker_transport_with_snapshot(
+        self,
+        allow_silent_upgrade: bool,
+    ) -> ApiResult<(ResolvedBrokerTransport, Option<ProfileBindingSnapshot>)> {
+        // Authenticate first so adopted legacy profiles establish their ConnectBinding
+        // before we read `verified_profile_user_id()` and capture the active snapshot.
+        self.mint().await?;
+        let store = self.secret_store.clone();
+        let (profile_id, user_id) = self.verified_profile_user_id()?;
+        let snapshot = self.capture_profile_binding_snapshot()?;
+        let base_url = cloud_api_base_url()?;
+        let client = ConnectApiClient::with_token_source(&base_url, Arc::new(self))
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        let resolved =
+            wealthfolio_connect::broker::v2_service::resolve_broker_api_transport_with_reconciliation(
+                client,
+                store.as_ref(),
+                user_id.as_deref(),
+                profile_id,
+                allow_silent_upgrade,
+            )
+            .await;
+        Ok((resolved, snapshot))
+    }
+
+    pub(crate) async fn broker_transport(
+        self,
+        allow_silent_upgrade: bool,
+    ) -> ApiResult<BrokerClientTransport> {
+        // Callers without `AppState` (e.g. event queue worker) cannot finalize local
+        // SQLite sync cleanup if a crashed staged trust reset is promoted, so defer
+        // reconciliation cleanly to API/scheduler paths that own `AppSyncRepository`.
+        if wealthfolio_device_sync::has_staged_trust_reset(self.secret_store.as_ref()) {
+            return Err(ApiError::Forbidden(
+                "ROOT_EPOCH_MISMATCH: Pending staged trust reset awaits reconciliation.".into(),
+            ));
+        }
+        let (resolved, _) = self
+            .broker_transport_with_snapshot(allow_silent_upgrade)
+            .await?;
+        resolved.transport.map_err(connect_control_error)
+    }
 }
 
 #[async_trait::async_trait]
@@ -737,13 +892,12 @@ async fn sync_broker_connections(
     ensure_connect_sync_enabled()?;
     info!("[Connect] Syncing broker connections...");
 
-    let client = create_connect_client(&state).await?;
+    let token_source = ConnectTokenSource::from_state(&state);
+    let (transport, snapshot) = create_broker_transport(&state, true).await?;
 
-    // Fetch connections from cloud using the shared client
-    let connections = client
-        .list_connections()
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    // Fetch connections from cloud using the v2-aware transport
+    let connections = transport.list_connections().await.map_err(connect_error)?;
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
 
     info!(
         "[Connect] Fetched {} connections from cloud",
@@ -771,15 +925,23 @@ async fn sync_broker_accounts(
     ensure_connect_sync_enabled()?;
     info!("[Connect] Syncing broker accounts...");
 
-    let client = create_connect_client(&state).await?;
+    let token_source = ConnectTokenSource::from_state(&state);
+    let (transport, snapshot) = create_broker_transport(&state, true).await?;
 
-    // Fetch accounts from cloud using the shared client
-    let accounts = client
+    // Fetch accounts from cloud using the v2-aware transport and strictly honor sync_enabled
+    let accounts: Vec<_> = transport
         .list_accounts(None)
         .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+        .map_err(connect_error)?
+        .into_iter()
+        .filter(|account| account.sync_enabled)
+        .collect();
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
 
-    info!("[Connect] Fetched {} accounts from cloud", accounts.len());
+    info!(
+        "[Connect] Fetched {} sync-enabled accounts from cloud",
+        accounts.len()
+    );
 
     // Sync to local database
     let result = state
@@ -818,20 +980,29 @@ async fn sync_broker_data(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
 ) -> ApiResult<StatusCode> {
     ensure_connect_sync_enabled()?;
-    let client = create_connect_client(&state).await?;
+    let token_source = ConnectTokenSource::from_state(&state);
+    let (transport, snapshot) = create_broker_transport(&state, true).await?;
     let Some(guard) = try_acquire_broker_sync_guard(&state) else {
         return Ok(StatusCode::CONFLICT);
     };
     // Authorize using a real protected operation before accepting background work.
-    let connections = client
+    let connections = transport
         .list_connections()
         .await
         .map_err(|error| ApiError::Forbidden(connect_refusal(error)))?;
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
     info!("[Connect] Starting broker data sync (non-blocking)...");
 
-    // Spawn background task to perform the sync
+    // Spawn background task to perform the sync, reusing the already-resolved transport.
     tokio::spawn(async move {
-        match perform_broker_sync_with_guard(&state, guard, Some(connections)).await {
+        match perform_broker_sync_with_guard(
+            &state,
+            guard,
+            Some(connections),
+            Some((transport, snapshot)),
+        )
+        .await
+        {
             Ok(_result) => {
                 info!("[Connect] Broker sync completed successfully");
                 // Events are emitted by the orchestrator via EventBusProgressReporter
@@ -852,32 +1023,44 @@ async fn sync_broker_data(
 pub async fn perform_broker_sync(state: &AppState) -> Result<SyncResult, String> {
     let guard = try_acquire_broker_sync_guard(state)
         .ok_or_else(|| "Broker sync already running".to_string())?;
-    perform_broker_sync_with_guard(state, guard, None).await
+    perform_broker_sync_with_guard(state, guard, None, None).await
 }
 
 async fn perform_broker_sync_with_guard(
     state: &AppState,
     _guard: BrokerSyncRunGuard,
     connections: Option<Vec<wealthfolio_connect::broker::BrokerConnection>>,
+    resolved_transport: Option<(BrokerClientTransport, Option<ProfileBindingSnapshot>)>,
 ) -> Result<SyncResult, String> {
     ensure_connect_sync_enabled().map_err(|e| e.to_string())?;
-    // Create API client
-    let client = match create_connect_client(state).await {
-        Ok(client) => client,
-        Err(err) => {
-            let message = err.to_string();
-            state.event_bus.publish(ServerEvent::with_payload(
-                BROKER_SYNC_ERROR,
-                serde_json::json!({ "error": message }),
-            ));
-            return Err(message);
-        }
+    let token_source = ConnectTokenSource::from_state(state);
+    let (transport, snapshot) = match resolved_transport {
+        Some(pair) => pair,
+        None => match create_broker_transport(state, true).await {
+            Ok(pair) => pair,
+            Err(err) => {
+                let message = err.to_string();
+                if !wealthfolio_connect::is_quiet_broker_pause_error(&message) {
+                    state.event_bus.publish(ServerEvent::with_payload(
+                        BROKER_SYNC_ERROR,
+                        serde_json::json!({ "error": message }),
+                    ));
+                }
+                return Err(message);
+            }
+        },
     };
 
     let connections = match connections {
         Some(connections) => connections,
-        None => client.list_connections().await.map_err(|e| e.to_string())?,
+        None => transport
+            .list_connections()
+            .await
+            .map_err(|e| e.to_string())?,
     };
+    token_source
+        .assert_profile_binding_unchanged(snapshot.as_ref())
+        .map_err(|e| e.to_string())?;
 
     // Create progress reporter and orchestrator
     let reporter = Arc::new(EventBusProgressReporter::new(state.event_bus.clone()));
@@ -890,7 +1073,7 @@ async fn perform_broker_sync_with_guard(
     // Run the sync via the centralized orchestrator
     // Note: Asset enrichment is handled automatically via domain events (AssetsCreated)
     orchestrator
-        .sync_all_with_connections(&client, Some(connections))
+        .sync_all_with_connections(&transport, Some(connections))
         .await
 }
 
@@ -900,7 +1083,7 @@ async fn perform_broker_activities_only_sync(
     state: &AppState,
 ) -> Result<SyncActivitiesResponse, String> {
     ensure_connect_sync_enabled().map_err(|e| e.to_string())?;
-    let client = create_connect_client(state)
+    let (transport, _snapshot) = create_broker_transport(state, true)
         .await
         .map_err(|e| e.to_string())?;
     let reporter = Arc::new(EventBusProgressReporter::new(state.event_bus.clone()));
@@ -910,7 +1093,7 @@ async fn perform_broker_activities_only_sync(
         SyncConfig::default(),
     );
 
-    orchestrator.sync_activities_only(&client).await
+    orchestrator.sync_activities_only(&transport).await
 }
 
 async fn get_subscription_plans(
@@ -964,12 +1147,11 @@ async fn list_broker_connections(
     ensure_connect_sync_enabled()?;
     info!("[Connect] Listing broker connections from cloud...");
 
-    let client = create_connect_client(&state).await?;
+    let token_source = ConnectTokenSource::from_state(&state);
+    let (transport, snapshot) = create_broker_transport(&state, true).await?;
 
-    let connections = client
-        .list_connections()
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let connections = transport.list_connections().await.map_err(connect_error)?;
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
 
     info!("[Connect] Found {} broker connections", connections.len());
     Ok(Json(connections))
@@ -981,15 +1163,159 @@ async fn list_broker_accounts(
     ensure_connect_sync_enabled()?;
     info!("[Connect] Listing broker accounts from cloud...");
 
-    let client = create_connect_client(&state).await?;
+    let token_source = ConnectTokenSource::from_state(&state);
+    let (transport, snapshot) = create_broker_transport(&state, true).await?;
 
-    let accounts = client
-        .list_accounts(None)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let accounts = transport.list_accounts(None).await.map_err(connect_error)?;
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
 
     info!("[Connect] Found {} broker accounts", accounts.len());
     Ok(Json(accounts))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Device-Authorized Brokerage v2 Management Endpoints
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct BrokerReadinessQuery {
+    #[serde(default)]
+    allow_silent_upgrade: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct OptionalOperationIdBody {
+    #[serde(default)]
+    operation_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateBrokerAccountPreferencesBody {
+    authorization_id: String,
+    sync_enabled: bool,
+    #[serde(default)]
+    operation_id: Option<String>,
+}
+
+async fn get_broker_readiness(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Query(query): Query<BrokerReadinessQuery>,
+) -> ApiResult<Json<BrokerReadinessResponse>> {
+    ensure_connect_sync_enabled()?;
+    let client = create_connect_client(&state).await?;
+    let (profile_id, user_id) = verified_profile_user_id(&state)?;
+    let response = wealthfolio_connect::broker::v2_service::resolve_broker_readiness(
+        &client,
+        state.secret_store.as_ref(),
+        user_id.as_deref(),
+        profile_id,
+        query.allow_silent_upgrade,
+    )
+    .await;
+    finalize_promoted_reset_if_needed(&state, response.promoted_reset_epoch).await?;
+    Ok(Json(response))
+}
+
+async fn upgrade_broker_vault(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    body: Option<Json<OptionalOperationIdBody>>,
+) -> ApiResult<Json<UpgradeVaultResponse>> {
+    ensure_connect_sync_enabled()?;
+    let client = create_connect_client(&state).await?;
+    let (profile_id, user_id) = require_verified_internal_user_id(&state).await?;
+    let operation_id = body.and_then(|Json(b)| b.operation_id);
+    let response = wealthfolio_connect::broker::v2_service::upgrade_broker_vault(
+        &client,
+        state.secret_store.as_ref(),
+        &user_id,
+        profile_id,
+        operation_id,
+    )
+    .await
+    .map_err(connect_control_error)?;
+    Ok(Json(response))
+}
+
+async fn create_broker_portal_url(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    body: Option<Json<CreateBrokerPortalRequest>>,
+) -> ApiResult<Json<CreateBrokerPortalResponse>> {
+    ensure_connect_sync_enabled()?;
+    let client = create_connect_client(&state).await?;
+    let (profile_id, user_id) = require_verified_internal_user_id(&state).await?;
+    let request = body.map(|Json(b)| b).unwrap_or_default();
+    let response = wealthfolio_connect::broker::v2_service::create_broker_portal(
+        &client,
+        state.secret_store.as_ref(),
+        &user_id,
+        profile_id,
+        &request,
+    )
+    .await
+    .map_err(connect_control_error)?;
+    Ok(Json(response))
+}
+
+async fn remove_broker_connection(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(authorization_id): Path<String>,
+    body: Option<Json<OptionalOperationIdBody>>,
+) -> ApiResult<Json<RemoveBrokerConnectionResponse>> {
+    ensure_connect_sync_enabled()?;
+    let client = create_connect_client(&state).await?;
+    let (profile_id, user_id) = require_verified_internal_user_id(&state).await?;
+    let operation_id = body.and_then(|Json(b)| b.operation_id);
+    let response = wealthfolio_connect::broker::v2_service::remove_broker_connection(
+        &client,
+        state.secret_store.as_ref(),
+        &user_id,
+        profile_id,
+        &authorization_id,
+        operation_id,
+    )
+    .await
+    .map_err(connect_control_error)?;
+    Ok(Json(response))
+}
+
+async fn update_broker_account_preferences(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Path(account_id): Path<String>,
+    Json(body): Json<UpdateBrokerAccountPreferencesBody>,
+) -> ApiResult<Json<UpdateAccountPreferencesResponse>> {
+    ensure_connect_sync_enabled()?;
+    let client = create_connect_client(&state).await?;
+    let (profile_id, user_id) = require_verified_internal_user_id(&state).await?;
+    let response = wealthfolio_connect::broker::v2_service::update_broker_account_preferences(
+        &client,
+        state.secret_store.as_ref(),
+        &user_id,
+        profile_id,
+        &account_id,
+        &body.authorization_id,
+        body.sync_enabled,
+        body.operation_id,
+    )
+    .await
+    .map_err(connect_control_error)?;
+    Ok(Json(response))
+}
+
+async fn emergency_disconnect_all_brokerages(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    body: Option<Json<OptionalOperationIdBody>>,
+) -> ApiResult<Json<EmergencyDisconnectResponse>> {
+    ensure_connect_sync_enabled()?;
+    let client = create_connect_client(&state).await?;
+    let operation_id = body.and_then(|Json(b)| b.operation_id);
+    let response =
+        wealthfolio_connect::broker::v2_service::emergency_disconnect_all(&client, operation_id)
+            .await
+            .map_err(connect_control_error)?;
+    Ok(Json(response))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1525,6 +1851,25 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         // List operations (fetch from cloud without syncing)
         .route("/connect/connections", get(list_broker_connections))
         .route("/connect/accounts", get(list_broker_accounts))
+        // Device-authorized Brokerage v2 management endpoints
+        .route("/connect/brokerage/readiness", get(get_broker_readiness))
+        .route(
+            "/connect/brokerage/upgrade-vault",
+            post(upgrade_broker_vault),
+        )
+        .route("/connect/brokerage/portal", post(create_broker_portal_url))
+        .route(
+            "/connect/brokerage/connections/{authorization_id}/remove",
+            post(remove_broker_connection),
+        )
+        .route(
+            "/connect/brokerage/accounts/{account_id}/preferences",
+            post(update_broker_account_preferences),
+        )
+        .route(
+            "/connect/brokerage/disconnect-all",
+            post(emergency_disconnect_all_brokerages),
+        )
         // Unified sync (non-blocking, emits SSE events)
         .route("/connect/sync", post(sync_broker_data))
         // Individual sync operations (kept for backwards compatibility)

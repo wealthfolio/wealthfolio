@@ -1,6 +1,7 @@
 #[cfg(feature = "connect-sync")]
 use crate::commands::brokers_sync::{
-    perform_broker_sync_with_guard, try_acquire_broker_sync_guard,
+    perform_broker_sync_with_guard, resolve_broker_transport_for_context,
+    try_acquire_broker_sync_guard,
 };
 #[cfg(feature = "device-sync")]
 use crate::commands::device_sync::{
@@ -177,14 +178,20 @@ pub(crate) async fn run_broker_bootstrap(
     let connections_context = Arc::clone(&context);
     let guard_context = Arc::clone(&context);
 
+    let resolved_transport = Arc::new(tokio::sync::Mutex::new(None));
+    let transport_slot = Arc::clone(&resolved_transport);
+
     let decision = prepare_post_login_broker_bootstrap(
         true,
         move || async move {
-            let client = connections_context
-                .connect_service()
-                .get_api_client()
-                .await?;
-            client.list_connections().await.map_err(|e| e.to_string())
+            let (transport, snapshot) =
+                resolve_broker_transport_for_context(connections_context.as_ref(), true).await?;
+            let connections = transport
+                .list_connections()
+                .await
+                .map_err(|e| e.to_string())?;
+            *transport_slot.lock().await = Some((transport, snapshot));
+            Ok(connections)
         },
         move || try_acquire_broker_sync_guard(guard_context.as_ref()),
     )
@@ -197,10 +204,17 @@ pub(crate) async fn run_broker_bootstrap(
         }
     };
 
+    let transport_pair = resolved_transport.lock().await.take();
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        match perform_broker_sync_with_guard(&context, Some(&app_handle), guard, Some(connections))
-            .await
+        match perform_broker_sync_with_guard(
+            &context,
+            Some(&app_handle),
+            guard,
+            Some(connections),
+            transport_pair,
+        )
+        .await
         {
             Ok(_result) => {
                 debug!("[Connect] Broker bootstrap sync completed successfully");

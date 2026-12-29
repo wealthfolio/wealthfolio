@@ -371,10 +371,16 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
         &self,
         api_client: &dyn BrokerApiClient,
     ) -> Result<SyncActivitiesResponse, String> {
-        let provider_transaction_statuses: HashMap<String, BrokerSyncStatusDetail> = api_client
+        let all_accounts = api_client
             .list_accounts(None)
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let sync_enabled_broker_ids: HashSet<String> = all_accounts
+            .iter()
+            .filter(|a| a.sync_enabled)
+            .filter_map(|a| a.id.clone())
+            .collect();
+        let provider_transaction_statuses: HashMap<String, BrokerSyncStatusDetail> = all_accounts
             .into_iter()
             .filter_map(|account| {
                 Some((
@@ -395,6 +401,14 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
             };
 
             if job.tracking_mode != BrokerTrackingMode::Transactions {
+                continue;
+            }
+
+            if !sync_enabled_broker_ids.contains(&job.broker_account_id) {
+                info!(
+                    "Skipping activity-only sync for account '{}' (sync disabled)",
+                    job.account_name
+                );
                 continue;
             }
 
@@ -811,6 +825,7 @@ mod tests {
                 transactions,
                 holdings,
             }),
+            sync_enabled: true,
             ..BrokerAccount::default()
         }
     }
@@ -1196,6 +1211,62 @@ mod tests {
             vec![BrokerTrackingMode::Transactions]
         );
         assert_eq!(service.calls.lock().unwrap().save_holdings_calls, 0);
+    }
+
+    #[tokio::test]
+    async fn activities_only_sync_skips_accounts_with_sync_enabled_false() {
+        let service = Arc::new(MockSyncService {
+            accounts: vec![
+                synced_account(
+                    "account-enabled",
+                    "broker-enabled",
+                    TrackingMode::Transactions,
+                ),
+                synced_account(
+                    "account-disabled",
+                    "broker-disabled",
+                    TrackingMode::Transactions,
+                ),
+            ],
+            upsert_result: (1, 0, Vec::new(), 0),
+            ..MockSyncService::default()
+        });
+        let mut disabled_broker = broker_account(
+            "broker-disabled",
+            Some(ready_status("2026-05-22", None)),
+            None,
+        );
+        disabled_broker.sync_enabled = false;
+        let api_client = MockBrokerApiClient {
+            broker_accounts: vec![
+                broker_account(
+                    "broker-enabled",
+                    Some(ready_status("2026-05-22", None)),
+                    None,
+                ),
+                disabled_broker,
+            ],
+            activity_pages: Mutex::new(vec![PaginatedUniversalActivity {
+                data: vec![AccountUniversalActivity {
+                    id: Some("activity-1".to_string()),
+                    ..AccountUniversalActivity::default()
+                }],
+                pagination: Some(PaginationDetails {
+                    has_more: Some(false),
+                    total: Some(1),
+                    ..PaginationDetails::default()
+                }),
+            }]),
+            ..MockBrokerApiClient::default()
+        };
+
+        let activities = orchestrator(service.clone())
+            .sync_activities_only(&api_client)
+            .await
+            .unwrap();
+
+        assert_eq!(activities.accounts_synced, 1);
+        assert_eq!(api_client.activity_calls.lock().unwrap().len(), 1);
     }
 
     /// Returns token-1 until the cloud has expired it, then token-2, as the

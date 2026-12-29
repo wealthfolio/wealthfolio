@@ -5,7 +5,8 @@ use base64::{engine::general_purpose, Engine as _};
 use serde::Deserialize;
 use tokio::sync::{Mutex, RwLock};
 use wealthfolio_core::secrets::{
-    SecretStore, DEVICE_SIGNING_KEY, LEGACY_SYNC_DEVICE_ID_KEY, SYNC_IDENTITY_KEY,
+    SecretStore, DEVICE_SIGNING_KEY, LEGACY_SYNC_DEVICE_ID_KEY, STAGED_TRUST_RESET_META_KEY,
+    STAGED_TRUST_RESET_ROOT_KEY, STAGED_TRUST_RESET_SIGNING_KEY, SYNC_IDENTITY_KEY,
 };
 
 use crate::request_metadata::{
@@ -64,6 +65,9 @@ pub fn clear_restored_sync_identity(store: &dyn SecretStore) -> Result<(), Strin
     let keys_to_clear: &[&str] = if retained.is_some() {
         &[
             SYNC_IDENTITY_KEY,
+            STAGED_TRUST_RESET_META_KEY,
+            STAGED_TRUST_RESET_ROOT_KEY,
+            STAGED_TRUST_RESET_SIGNING_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ]
@@ -71,6 +75,9 @@ pub fn clear_restored_sync_identity(store: &dyn SecretStore) -> Result<(), Strin
         &[
             SYNC_IDENTITY_KEY,
             DEVICE_SIGNING_KEY,
+            STAGED_TRUST_RESET_META_KEY,
+            STAGED_TRUST_RESET_ROOT_KEY,
+            STAGED_TRUST_RESET_SIGNING_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ]
@@ -102,6 +109,9 @@ fn clear_connect_binding_credentials(store: &dyn SecretStore) -> Result<(), Stri
             CLOUD_REFRESH_TOKEN_KEY,
             SYNC_IDENTITY_KEY,
             DEVICE_SIGNING_KEY,
+            STAGED_TRUST_RESET_META_KEY,
+            STAGED_TRUST_RESET_ROOT_KEY,
+            STAGED_TRUST_RESET_SIGNING_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ],

@@ -81,6 +81,7 @@ pub async fn run_startup_sync(handle: &AppHandle, context: &Arc<ServiceContext>)
                 || e.contains("not authenticated")
                 || e.contains("Broker sync already running")
                 || wealthfolio_connect::is_subscription_denial(&e)
+                || wealthfolio_connect::is_quiet_broker_pause_error(&e)
             {
                 debug!("Startup sync skipped: {}", e);
             } else {
