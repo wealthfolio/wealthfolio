@@ -757,7 +757,8 @@
     "google": "Google 生成式 AI 模型",
     "anthropic": "Anthropic 的 Claude AI 模型",
     "openai": "OpenAI 的 ChatGPT 與 GPT 模型",
-    "openrouter": "透過 OpenRouter 存取多種 AI 模型"
+    "openrouter": "透過 OpenRouter 存取多種 AI 模型",
+    "apple-intelligence": "Apple 的裝置端模型。你的資料留在此裝置上。"
   },
   "spendingReview": {
     "drafting": "正在準備變更…",

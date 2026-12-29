@@ -937,7 +937,8 @@
     "google": "نماذج الذكاء الاصطناعي التوليدي من Google",
     "anthropic": "نماذج Claude للذكاء الاصطناعي من Anthropic",
     "openai": "نماذج ChatGPT وGPT من OpenAI",
-    "openrouter": "الوصول إلى نماذج ذكاء اصطناعي متعددة عبر OpenRouter"
+    "openrouter": "الوصول إلى نماذج ذكاء اصطناعي متعددة عبر OpenRouter",
+    "apple-intelligence": "نموذج Apple على الجهاز. تبقى بياناتك على هذا الجهاز."
   },
   "spendingReview": {
     "drafting": "جارٍ تحضير التغيير…",

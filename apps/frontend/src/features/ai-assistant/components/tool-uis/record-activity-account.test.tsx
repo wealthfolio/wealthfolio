@@ -12,8 +12,11 @@ const adapter = vi.hoisted(() => ({
   updateToolResult: vi.fn(),
   logger: { error: vi.fn() },
 }));
+const runtime = vi.hoisted(() => ({ threadId: null as string | null }));
 const toolUi = vi.hoisted(() => ({
-  render: undefined as ((props: { result: unknown; args?: unknown }) => ReactNode) | undefined,
+  render: undefined as
+    | ((props: { result: unknown; args?: unknown; toolCallId?: string }) => ReactNode)
+    | undefined,
 }));
 vi.mock("@/adapters", () => adapter);
 vi.mock("@assistant-ui/react", () => ({
@@ -32,7 +35,7 @@ vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: false }),
 }));
 vi.mock("../../hooks/use-runtime-context", () => ({
-  useRuntimeContext: () => ({ currentThreadId: null }),
+  useRuntimeContext: () => ({ currentThreadId: runtime.threadId }),
 }));
 import "./record-activity-tool-ui";
 
@@ -69,7 +72,7 @@ function renderCard(result: unknown, args: unknown = {}) {
     <MemoryRouter>
       <QueryClientProvider client={new QueryClient()}>
         <ActivitySplitReviewProvider>
-          {toolUi.render?.({ result, args })}
+          {toolUi.render?.({ result, args, toolCallId: "call" })}
         </ActivitySplitReviewProvider>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -88,6 +91,7 @@ async function pickAndConfirm(account: RegExp) {
 describe("an AI draft without an account", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    runtime.threadId = null;
     adapter.createActivity.mockImplementation(
       async (activity: { accountId: string; currency: string }) => ({
         id: "created-deposit",
@@ -145,6 +149,25 @@ describe("an AI draft without an account", () => {
     expect(await screen.findByText("Activity Recorded")).toBeInTheDocument();
     expect(screen.getByText("TFSA")).toBeInTheDocument();
     expect(screen.getByText(/CA\$500/)).toBeInTheDocument();
+  });
+
+  it("saves the picked account and its currency with the chat", async () => {
+    runtime.threadId = "thread";
+    adapter.updateToolResult.mockResolvedValue(undefined);
+    renderCard(draftResult());
+
+    await pickAndConfirm(/TFSA/);
+
+    await waitFor(() => expect(adapter.updateToolResult).toHaveBeenCalledTimes(1));
+    expect(adapter.updateToolResult.mock.calls[0][0]).toMatchObject({
+      threadId: "thread",
+      toolCallId: "call",
+      resultPatch: {
+        submitted: true,
+        createdActivityId: "created-deposit",
+        recorded: { accountId: "acc-tfsa", accountName: "TFSA", currency: "CAD" },
+      },
+    });
   });
 
   it("shows what was recorded when the thread is opened again", () => {

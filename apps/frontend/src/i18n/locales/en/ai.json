@@ -757,7 +757,8 @@
     "google": "Google Generative AI models",
     "anthropic": "Claude AI models from Anthropic",
     "openai": "ChatGPT and GPT models from OpenAI",
-    "openrouter": "Access to multiple AI models via OpenRouter"
+    "openrouter": "Access to multiple AI models via OpenRouter",
+    "apple-intelligence": "Apple's on-device model. Your data stays on this device."
   },
   "spendingReview": {
     "drafting": "Preparing the change…",

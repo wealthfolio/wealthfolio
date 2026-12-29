@@ -739,7 +739,8 @@
     "google": "Googleの生成AIモデル",
     "anthropic": "AnthropicのClaude AIモデル",
     "openai": "OpenAIのChatGPTおよびGPTモデル",
-    "openrouter": "OpenRouter経由で複数のAIモデルを利用"
+    "openrouter": "OpenRouter経由で複数のAIモデルを利用",
+    "apple-intelligence": "Apple のオンデバイスモデル。データはこのデバイスから出ません。"
   },
   "spendingReview": {
     "drafting": "変更を準備しています…",
