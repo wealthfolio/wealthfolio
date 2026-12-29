@@ -160,6 +160,21 @@ describe("BrokerReadinessBanner", () => {
     expect(onSetUpDeviceTrust).toHaveBeenCalledTimes(1);
   });
 
+  it("suppresses migration warning banner for brand-new subscribers with schema 0 and zero connections", () => {
+    renderBanner({
+      ...baseResponse,
+      readiness: {
+        state: "trust_required",
+        mandatory: true,
+        vault_schema_version: 0,
+        active_connection_count: 0,
+      },
+    });
+
+    expect(screen.queryByTestId("broker-trust-mandatory-banner")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("broker-trust-soft-banner")).not.toBeInTheDocument();
+  });
+
   it("renders revoked and root epoch mismatch banners with settings shortcut", () => {
     const onOpenSettings = vi.fn();
     renderBanner(

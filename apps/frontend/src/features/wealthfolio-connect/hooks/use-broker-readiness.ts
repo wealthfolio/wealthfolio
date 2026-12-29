@@ -74,7 +74,10 @@ export function doesBrokerReadinessNeedAttention(
     case "root_epoch_mismatch":
       return true;
     case "trust_required":
-      return readiness.mandatory || readiness.active_connection_count > 0;
+      return (
+        readiness.vault_schema_version > 0 &&
+        (readiness.mandatory || readiness.active_connection_count > 0)
+      );
     default:
       return false;
   }

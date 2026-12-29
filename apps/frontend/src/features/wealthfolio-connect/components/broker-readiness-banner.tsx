@@ -174,6 +174,7 @@ export function BrokerReadinessBanner({
 
   if (
     readiness.state === "trust_required" &&
+    readiness.vault_schema_version > 0 &&
     (readiness.mandatory || readiness.active_connection_count > 0)
   ) {
     const mandatory = readiness.mandatory;
