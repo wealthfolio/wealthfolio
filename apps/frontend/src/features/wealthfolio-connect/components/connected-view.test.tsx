@@ -9,6 +9,7 @@ const sync = vi.hoisted(() => ({
   success: vi.fn(),
   loading: vi.fn(),
   enableDeviceSync: vi.fn(),
+  bindDeviceSigningKey: vi.fn(),
   openUrlInBrowser: vi.fn(),
   getBrokerReadiness: vi.fn(),
   createBrokerPortalUrl: vi.fn(),
@@ -54,6 +55,7 @@ vi.mock("@/features/devices-sync", () => ({
 vi.mock("@/adapters", () => ({
   openUrlInBrowser: sync.openUrlInBrowser,
   enableDeviceSync: sync.enableDeviceSync,
+  bindDeviceSigningKey: sync.bindDeviceSigningKey,
 }));
 vi.mock("../services/broker-service", () => ({
   listBrokerAccounts: sync.listBrokerAccounts,
@@ -534,5 +536,71 @@ describe("authenticated subscription view", () => {
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: "connect:connections.reconnect" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "connect:connections.disconnect" })).toBeDisabled();
+  });
+
+  it("binds signing key directly when an already-trusted legacy device has fresh auth", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.listBrokerConnections.mockResolvedValue([]);
+    sync.listBrokerAccounts.mockResolvedValue([]);
+    sync.getBrokerReadiness.mockResolvedValue({
+      readiness: {
+        state: "trust_required",
+        mandatory: false,
+        vault_schema_version: 1,
+        active_connection_count: 1,
+      },
+      status: {
+        vault_schema_version: 1,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: true,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: {
+          trusted: true,
+          signing_key_bound: false,
+          signing_key_id: null,
+          trusted_key_version: 1,
+        },
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+    sync.bindDeviceSigningKey.mockResolvedValue({ keyId: "key-new", alreadyBound: false });
+
+    renderView();
+
+    const trustButton = await screen.findByRole("button", {
+      name: "connect:security.setUpTrust",
+    });
+    fireEvent.click(trustButton);
+    await waitFor(() => expect(sync.bindDeviceSigningKey).toHaveBeenCalledTimes(1));
+    expect(sync.enableDeviceSync).not.toHaveBeenCalled();
+  });
+
+  it("does not expose legacy portal links when readiness check fails with status null", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.listBrokerConnections.mockResolvedValue([]);
+    sync.listBrokerAccounts.mockResolvedValue([]);
+    sync.getBrokerReadiness.mockResolvedValue({
+      readiness: { state: "offline" },
+      status: null,
+      hasLocalDeviceTrust: true,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderView();
+
+    await waitFor(() => expect(sync.getBrokerReadiness).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("connect:connections.manage")).toBeNull();
+    expect(screen.queryByText("connect:accounts.manage")).toBeNull();
   });
 });

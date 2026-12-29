@@ -36,6 +36,16 @@ export function shouldUseInAppBrokerManagement(status?: BrokerageStatusResponse 
   );
 }
 
+/**
+ * Only show legacy web portal links when Cloud positively confirmed a
+ * legacy-compatible vault (avoiding legacy fallbacks while loading or offline).
+ */
+export function shouldShowLegacyBrokerPortalLinks(
+  status?: BrokerageStatusResponse | null,
+): boolean {
+  return !!status && !shouldUseInAppBrokerManagement(status);
+}
+
 export function isBrokerReadinessBlocking(readiness?: BrokerReadiness | null): boolean {
   if (!readiness) return false;
   return (

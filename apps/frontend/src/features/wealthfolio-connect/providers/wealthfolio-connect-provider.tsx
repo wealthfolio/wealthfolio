@@ -322,10 +322,12 @@ function EnabledWealthfolioConnectProvider({ children }: { children: ReactNode }
           setUserInfo(null);
           setPostLoginSyncRequest(null);
         }
-        // Reconnect clears the backend's read-only restore flag.
+        // Reconnect clears the backend's read-only restore flag and refreshes auth-sensitive readiness.
         void queryClient.invalidateQueries({ queryKey: [QueryKeys.SETTINGS] });
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
       } else {
         await clearSyncSession();
+        queryClient.removeQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
       }
       return true;
     },
@@ -792,7 +794,8 @@ function EnabledWealthfolioConnectProvider({ children }: { children: ReactNode }
     setPostLoginSyncRequest(null);
     setIsLoadingUserInfo(false);
     clearProcessedAuthCodes();
-  }, [setSession, clearProcessedAuthCodes]);
+    queryClient.removeQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
+  }, [setSession, clearProcessedAuthCodes, queryClient]);
 
   const signOut = useCallback(async () => {
     await runAuthTransition(async () => {

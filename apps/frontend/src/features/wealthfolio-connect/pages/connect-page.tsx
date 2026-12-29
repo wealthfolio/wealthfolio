@@ -16,6 +16,7 @@ import { ConnectedView } from "../components/connected-view";
 import { ConnectEmptyState } from "@/features/wealthfolio-connect/components/connect-empty-state";
 import {
   isBrokerReadinessBlocking,
+  shouldShowLegacyBrokerPortalLinks,
   shouldUseInAppBrokerManagement,
   useAggregatedSyncStatus,
   useBrokerAccounts,
@@ -94,6 +95,7 @@ export default function ConnectPage() {
   const createBrokerPortalMutation = useCreateBrokerPortal();
   const brokerStatus = brokerReadinessQuery.data?.status ?? null;
   const useInAppBrokerManagement = shouldUseInAppBrokerManagement(brokerStatus);
+  const showLegacyPortalLinks = shouldShowLegacyBrokerPortalLinks(brokerStatus);
   const isDeletionActive =
     brokerStatus?.deletion_status === "pending" ||
     brokerStatus?.deletion_status === "requested" ||
@@ -325,6 +327,7 @@ export default function ConnectPage() {
                       isSyncing={isSyncRunning}
                       onRetry={() => syncBrokerData()}
                       useInAppManagement={useInAppBrokerManagement}
+                      showLegacyPortalLinks={showLegacyPortalLinks}
                       canManageConnections={canUseSignedBrokerOps}
                       isCreatingPortal={createBrokerPortalMutation.isPending}
                       onReconnect={(authorizationId) =>
@@ -348,6 +351,7 @@ export default function ConnectPage() {
                       void refetchBrokerAccounts();
                     }}
                     useInAppManagement={useInAppBrokerManagement}
+                    showLegacyPortalLinks={showLegacyPortalLinks}
                     canConnectBroker={canConnectBroker}
                     isCreatingPortal={createBrokerPortalMutation.isPending}
                     onConnectBroker={() => {
@@ -507,6 +511,7 @@ function AttentionCard({
   isSyncing,
   onRetry,
   useInAppManagement = false,
+  showLegacyPortalLinks = false,
   canManageConnections = true,
   isCreatingPortal = false,
   onReconnect,
@@ -515,6 +520,7 @@ function AttentionCard({
   isSyncing: boolean;
   onRetry: () => void;
   useInAppManagement?: boolean;
+  showLegacyPortalLinks?: boolean;
   canManageConnections?: boolean;
   isCreatingPortal?: boolean;
   onReconnect?: (authorizationId: string) => void;
@@ -537,6 +543,7 @@ function AttentionCard({
             isSyncing={isSyncing}
             onRetry={onRetry}
             useInAppManagement={useInAppManagement}
+            showLegacyPortalLinks={showLegacyPortalLinks}
             canManageConnections={canManageConnections}
             isCreatingPortal={isCreatingPortal}
             onReconnect={onReconnect}
@@ -552,6 +559,7 @@ function AttentionRow({
   isSyncing,
   onRetry,
   useInAppManagement = false,
+  showLegacyPortalLinks = false,
   canManageConnections = true,
   isCreatingPortal = false,
   onReconnect,
@@ -560,6 +568,7 @@ function AttentionRow({
   isSyncing: boolean;
   onRetry: () => void;
   useInAppManagement?: boolean;
+  showLegacyPortalLinks?: boolean;
   canManageConnections?: boolean;
   isCreatingPortal?: boolean;
   onReconnect?: (authorizationId: string) => void;
@@ -605,7 +614,7 @@ function AttentionRow({
           >
             {t("connect:connections.reconnect")}
           </Button>
-        ) : (
+        ) : showLegacyPortalLinks ? (
           <Button
             size="sm"
             className={buttonClass}
@@ -615,7 +624,7 @@ function AttentionRow({
             {t("connect:connections.reconnect")}
             <Icons.ExternalLink className="size-3.5" aria-hidden="true" />
           </Button>
-        );
+        ) : null;
       break;
     }
     case "failed":
@@ -684,6 +693,7 @@ function BrokeragesCard({
   isUnavailable,
   onRetry,
   useInAppManagement = false,
+  showLegacyPortalLinks = false,
   canConnectBroker = true,
   isCreatingPortal = false,
   onConnectBroker,
@@ -693,6 +703,7 @@ function BrokeragesCard({
   isUnavailable: boolean;
   onRetry: () => void;
   useInAppManagement?: boolean;
+  showLegacyPortalLinks?: boolean;
   canConnectBroker?: boolean;
   isCreatingPortal?: boolean;
   onConnectBroker?: () => void;
@@ -720,9 +731,9 @@ function BrokeragesCard({
           >
             {t("connect:connections.manage")}
           </Link>
-        ) : (
+        ) : showLegacyPortalLinks ? (
           <PortalLink href={connectionsUrl} label={t("connect:connections.manage")} />
-        )
+        ) : undefined
       }
     >
       {isLoading ? (
@@ -761,7 +772,7 @@ function BrokeragesCard({
                 {isCreatingPortal ? <Spinner className="me-1.5 size-3.5" /> : null}
                 {t("connect:connections.connectBroker")}
               </Button>
-            ) : (
+            ) : showLegacyPortalLinks ? (
               <Button
                 size="sm"
                 variant="outline"
@@ -772,7 +783,7 @@ function BrokeragesCard({
                 {t("connect:connections.connectBroker")}
                 <Icons.ExternalLink className="size-3.5" aria-hidden="true" />
               </Button>
-            )
+            ) : undefined
           }
         />
       ) : (
