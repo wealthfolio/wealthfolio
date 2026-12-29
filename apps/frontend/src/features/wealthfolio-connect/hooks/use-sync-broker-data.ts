@@ -1,4 +1,5 @@
 import { cloudSubscriptionErrorMessage } from "@/features/devices-sync/utils/error-messages";
+import { backendError, backendErrorText } from "@/lib/backend-error";
 import { useTranslation } from "react-i18next";
 import { useMutation } from "@tanstack/react-query";
 import { syncBrokerData } from "../services/broker-service";
@@ -14,11 +15,18 @@ export function useSyncBrokerData() {
   return useMutation({
     mutationFn: syncBrokerData,
     onError: (error) => {
+      const subscriptionMessage = cloudSubscriptionErrorMessage(error);
+      const normalized = backendError(error);
+      const message =
+        subscriptionMessage ??
+        (normalized && normalized.errorCode !== "internal_error"
+          ? backendErrorText(normalized, t)
+          : error instanceof Error
+            ? error.message
+            : t("connect:errors.unknown"));
       toast.error(
         t("connect:sync.startFailed", {
-          error:
-            cloudSubscriptionErrorMessage(error) ??
-            (error instanceof Error ? error.message : t("connect:errors.unknown")),
+          error: message,
         }),
       );
     },

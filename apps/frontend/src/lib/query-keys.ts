@@ -118,6 +118,7 @@ export const QueryKeys = {
   ADDON_AUTO_UPDATE_CHECK: "addonAutoUpdateCheck",
 
   // Cloud Sync
+  BROKER_READINESS: "brokerReadiness",
   BROKER_CONNECTIONS: "brokerConnections",
   BROKER_ACCOUNTS: "brokerAccounts",
   PLATFORMS: "platforms",
