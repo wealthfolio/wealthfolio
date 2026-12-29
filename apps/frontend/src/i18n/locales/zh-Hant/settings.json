@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "切換到淺色",
   "appearance_theme_suggests": "{{theme}} 建議使用{{value}}",
   "appearance_use_theme_defaults": "使用主題預設值",
+  "appearance_haptics_title": "觸覺回饋",
+  "appearance_haptics_description": "點按、滑動或查看圖表時輕微震動。",
   "appearance_menu_bar": "顯示選單列",
   "appearance_menu_bar_description": "顯示應用程式選單列。",
   "appearance_gain_colors_title": "漲跌顏色",

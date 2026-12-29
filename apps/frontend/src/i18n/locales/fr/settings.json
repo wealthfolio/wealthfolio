@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "Passer en clair",
   "appearance_theme_suggests": "{{theme}} suggère {{value}}",
   "appearance_use_theme_defaults": "Utiliser les réglages du thème",
+  "appearance_haptics_title": "Retour haptique",
+  "appearance_haptics_description": "Vibre légèrement lorsque vous touchez, balayez ou parcourez un graphique.",
   "appearance_menu_bar": "Afficher la barre de menu",
   "appearance_menu_bar_description": "Basculer pour afficher la barre de menu de l'application.",
   "appearance_gain_colors_title": "Couleurs des gains et des pertes",

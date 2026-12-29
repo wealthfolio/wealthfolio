@@ -51,6 +51,8 @@
   "appearance_switch_to_light": "Zu Hell wechseln",
   "appearance_theme_suggests": "{{theme}} empfiehlt {{value}}",
   "appearance_use_theme_defaults": "Theme-Standards verwenden",
+  "appearance_haptics_title": "Haptisches Feedback",
+  "appearance_haptics_description": "Vibriert leicht beim Tippen, Wischen und Erkunden von Diagrammen.",
   "appearance_menu_bar": "Menüleiste anzeigen",
   "appearance_menu_bar_description": "Ein- und Ausblenden der Anwendungsmenüleiste.",
   "appearance_gain_colors_title": "Farben für Gewinne und Verluste",

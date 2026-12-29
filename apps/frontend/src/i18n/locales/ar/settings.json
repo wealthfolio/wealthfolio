@@ -514,6 +514,8 @@
   "appearance_font_error": "اختر خطًا",
   "appearance_font_required": "يُرجى اختيار خط.",
   "appearance_font_title": "عائلة الخط",
+  "appearance_haptics_title": "الاهتزاز اللمسي",
+  "appearance_haptics_description": "اهتزاز خفيف عند النقر أو السحب أو تتبّع الرسم البياني.",
   "appearance_menu_bar": "إظهار شريط القوائم",
   "appearance_menu_bar_description": "بدّل لعرض شريط قوائم التطبيق.",
   "appearance_gain_colors_title": "ألوان الأرباح والخسائر",
