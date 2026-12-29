@@ -3322,6 +3322,51 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[tokio::test]
+    async fn holdings_and_broker_sync_keep_xbue_settlement_listings_separate() {
+        use crate::activities::activities_service_tests::tests::MockActivityRepository;
+
+        let stored = Asset {
+            id: "held".into(),
+            is_active: true,
+            instrument_type: Some(InstrumentType::Bond),
+            instrument_symbol: Some("AL30D".into()),
+            instrument_exchange_mic: Some("XBUE".into()),
+            instrument_key: Some("BOND:AL30D@XBUE".into()),
+            quote_ccy: "USD".into(),
+            ..Default::default()
+        };
+        let service = test_asset_service(vec![stored], TestQuoteService::default());
+        let mut input = import_input("AL30", "USD");
+        input.activity_currency = Some("ARS".into());
+        input.instrument_type = Some(InstrumentType::Bond);
+        input.exchange_mic = Some("XBUE".into());
+        let mut qualified = input.clone();
+        qualified.key = "qualified".into();
+        qualified.source_symbol = "AL30.BA".into();
+        qualified.exchange_mic = None;
+        let results = service
+            .resolve_import_asset_inputs(vec![input, qualified])
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 2);
+        for result in results {
+            assert!(result.existing_asset_id.is_none());
+        }
+        let spec = AssetSpec::market_instrument(
+            "AL30".into(),
+            "AL30".into(),
+            Some("XBUE".into()),
+            InstrumentType::Bond,
+            "ARS".into(),
+        );
+        let ensured = service
+            .ensure_assets(vec![spec], &MockActivityRepository::default())
+            .await
+            .unwrap();
+        assert_ne!(ensured.input_to_asset_id["BOND:AL30@XBUE"], "held");
+    }
+
+    #[tokio::test]
     async fn bond_import_reuses_legacy_metadata_without_changing_currency() {
         let mut stored = treasury_test_asset();
         stored.instrument_symbol = Some("BROKER-ID".into());

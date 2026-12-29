@@ -20889,6 +20889,210 @@ pub(crate) mod tests {
         (service, activity_repository, account)
     }
 
+    fn xbue_bond_sale() -> ActivityImport {
+        let mut row = qa_import_row("qa-acc", "SELL", "ARS");
+        row.instrument_type = Some("BOND".into());
+        row.exchange_mic = Some("XBUE".into());
+        row.symbol = "AL30".into();
+        // Reviewed rows skip provider resolution and look up the holding by its fields.
+        row.quote_ccy = Some("USD".into());
+        row.quantity = Some(dec!(10));
+        row.unit_price = Some(dec!(1000));
+        row.fee = Some(dec!(5));
+        row.fx_rate = Some(dec!(0.001));
+        row
+    }
+
+    #[tokio::test]
+    async fn reviewed_xbue_bond_sale_rejects_a_conflicting_isin() {
+        let bond = create_test_asset_with_instrument(
+            "held",
+            "AL30D",
+            Some("XBUE"),
+            Some(InstrumentType::Bond),
+            "USD",
+        );
+        let (service, repository, _) = qa_import_service("USD", vec![bond]);
+        for (symbol, mic) in [
+            ("AL30", "XBUE"),
+            ("AL30", " xbue "),
+            ("AL30.BA", " "),
+            ("AL30 .BA", ""),
+            ("ARARGE3209S6", ""),
+        ] {
+            let mut row = xbue_bond_sale();
+            row.symbol = symbol.into();
+            row.exchange_mic = Some(mic.into());
+            row.isin = Some("AR0550263393".into()); // AO29
+            let preview = service
+                .preview_import_assets(vec![ImportAssetCandidate {
+                    key: symbol.into(),
+                    account_id: "qa-acc".into(),
+                    symbol: row.symbol.clone(),
+                    instrument_type: row.instrument_type.clone(),
+                    exchange_mic: row.exchange_mic.clone(),
+                    isin: row.isin.clone(),
+                    currency: Some(row.currency.clone()),
+                    quote_ccy: None,
+                    quote_mode: None,
+                    provider_id: None,
+                    provider_symbol: None,
+                    name: None,
+                }])
+                .await
+                .unwrap();
+            assert_eq!(preview[0].status, ImportAssetPreviewStatus::NeedsFixing);
+            assert!(preview[0].asset_id.is_none());
+            let checked = service
+                .check_activities_import(vec![row.clone()])
+                .await
+                .unwrap();
+            let result = service.import_activities(vec![row]).await.unwrap();
+            assert!(!checked[0].is_valid);
+            assert!(!result.summary.success);
+        }
+        assert!(repository.get_activities().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cash_fee_ignores_unrelated_bond_columns() {
+        let (service, _, _) = qa_import_service("USD", vec![]);
+        let mut row = qa_import_row("qa-acc", "FEE", "USD");
+        row.amount = Some(dec!(3));
+        row.symbol = "AL30".into();
+        row.exchange_mic = Some("XBUE".into());
+        row.instrument_type = Some("BOND".into());
+        row.isin = Some("AR0550263393".into());
+        let checked = service
+            .check_activities_import(vec![row.clone()])
+            .await
+            .unwrap();
+        assert!(checked[0].is_valid);
+        assert!(checked[0].asset_id.is_none());
+        assert_eq!(
+            service
+                .import_activities(vec![row])
+                .await
+                .unwrap()
+                .summary
+                .imported,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn replaying_a_new_qualified_bond_buy_keeps_the_original_duplicate_key() {
+        let (service, repository, _) = qa_import_service("ARS", vec![]);
+        let mut row = xbue_bond_sale();
+        row.activity_type = "BUY".into();
+        row.symbol = "AL30.BA".into();
+        row.exchange_mic = None;
+        row.quote_ccy = Some("ARS".into());
+        row.fx_rate = None;
+        let first = service.import_activities(vec![row.clone()]).await.unwrap();
+        assert_eq!(first.summary.imported, 1);
+        let replay = service.import_activities(vec![row]).await.unwrap();
+        assert_eq!(replay.summary.imported, 0);
+        assert_eq!(replay.summary.duplicates, 1);
+        assert_eq!(repository.get_activities().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn reviewed_xbue_bond_sale_preserves_the_settlement_currency_and_manual_quote() {
+        let mut bond = create_test_asset_with_instrument(
+            "held",
+            "AL30D",
+            Some("XBUE"),
+            Some(InstrumentType::Bond),
+            "USD",
+        );
+        bond.instrument_key = Some("BOND:AL30D@XBUE".into());
+        bond.quote_mode = QuoteMode::Manual;
+        let accounts = Arc::new(MockAccountService::new());
+        accounts.add_account(create_test_account("qa-acc", "USD"));
+        let assets = Arc::new(MockAssetService::new());
+        assets.add_asset(bond);
+        let repository = Arc::new(MockActivityRepository::new());
+        let quotes = Arc::new(RecordingQuoteService::default());
+        let service = ActivityService::new(
+            repository.clone(),
+            accounts,
+            assets.clone(),
+            Arc::new(MockFxService::new()),
+            quotes.clone(),
+        );
+        let mut buy = xbue_bond_sale();
+        buy.activity_type = "BUY".into();
+        buy.symbol = "AL30D".into();
+        buy.currency = "USD".into();
+        buy.unit_price = Some(dec!(0.75));
+        buy.fee = None;
+        buy.fx_rate = None;
+        assert_eq!(
+            service
+                .import_activities(vec![buy])
+                .await
+                .unwrap()
+                .summary
+                .imported,
+            1
+        );
+
+        let mut sale = xbue_bond_sale();
+        sale.symbol = "AL30.BA".into();
+        sale.exchange_mic = Some(" ".into());
+        let preview = service
+            .preview_import_assets(vec![ImportAssetCandidate {
+                key: "sale".into(),
+                account_id: "qa-acc".into(),
+                symbol: sale.symbol.clone(),
+                instrument_type: sale.instrument_type.clone(),
+                exchange_mic: sale.exchange_mic.clone(),
+                isin: None,
+                currency: Some(sale.currency.clone()),
+                quote_ccy: None,
+                quote_mode: None,
+                provider_id: None,
+                provider_symbol: None,
+                name: None,
+            }])
+            .await
+            .unwrap();
+        assert_eq!(preview[0].asset_id.as_deref(), Some("held"));
+        let checked = service
+            .check_activities_import(vec![sale.clone()])
+            .await
+            .unwrap();
+        assert_eq!(checked[0].asset_id.as_deref(), Some("held"));
+        // Apply the original row, so the checked ID cannot mask a different lookup.
+        let result = service.import_activities(vec![sale.clone()]).await.unwrap();
+        let replay = service.import_activities(vec![sale.clone()]).await.unwrap();
+        assert_eq!(replay.summary.duplicates, 1);
+        // A subsequent holdings sync can add the other listing.
+        let mut pesos = create_test_asset_with_instrument(
+            "pesos",
+            "AL30",
+            Some("XBUE"),
+            Some(InstrumentType::Bond),
+            "ARS",
+        );
+        pesos.instrument_key = Some("BOND:AL30@XBUE".into());
+        assets.add_asset(pesos);
+        let after_sync = service.import_activities(vec![sale]).await.unwrap();
+        assert_eq!(after_sync.summary.duplicates, 1);
+        assert_eq!(result.summary.imported, 1);
+        let stored = repository.get_activities().unwrap();
+        assert_eq!(stored.len(), 2);
+        assert!(stored.iter().all(|a| a.asset_id.as_deref() == Some("held")));
+        let sale = stored.iter().find(|a| a.activity_type == "SELL").unwrap();
+        assert_eq!(sale.currency, "ARS");
+        assert_eq!(sale.amount, Some(dec!(9995)));
+        let updates = quotes.updated_quotes();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].currency, "USD");
+        assert_eq!(updates[0].close, dec!(0.75));
+    }
+
     /// The trade-total policy table (module docs in activities_service.rs),
     /// driven through the real import path. Every case is the same MSFT buy —
     /// 10 x $50 with a $5 fee, final cash $505 — and differs only in the total
