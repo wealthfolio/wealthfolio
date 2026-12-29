@@ -167,10 +167,19 @@ pub fn run_monte_carlo_with_mode_and_seed(
                         Some(cumulative_inflation),
                         default_post_payout_return,
                     );
+                    let one_time_income = one_time_income_at_age(
+                        &streams_clone,
+                        payouts,
+                        age,
+                        i,
+                        inflation_rate,
+                        Some(cumulative_inflation),
+                    );
                     let outcome = apply_planned_spending_withdrawal(
                         &grown_buckets,
                         total_expenses,
                         income,
+                        one_time_income,
                         &tax_clone,
                         age,
                     );
@@ -821,10 +830,19 @@ pub fn run_sorr(
                     returns[i]
                 };
                 let grown_buckets = apply_growth(buckets, effective_return);
+                let one_time_income = one_time_income_at_age(
+                    &plan.income_streams,
+                    &resolved_payouts,
+                    age,
+                    years_from_now,
+                    inflation,
+                    None,
+                );
                 let outcome = apply_planned_spending_withdrawal(
                     &grown_buckets,
                     total_expenses,
                     income,
+                    one_time_income,
                     &plan.tax,
                     age,
                 );
@@ -1846,6 +1864,21 @@ mod tests {
             ..single_years.expenses.items[0].clone()
         });
 
+        // A receipt of five years' spending at 67: what that year leaves is kept, and
+        // it is not enough for the rest. Once more with taxed withdrawals.
+        let mut windfall = two_year_plan();
+        windfall.personal.planning_horizon_age = 75;
+        windfall.investment.retirement_annual_return = 0.03;
+        windfall.income_streams = serde_json::from_value(serde_json::json!([income(
+            "receipt",
+            67,
+            Some(68),
+            5_000.07
+        )]))
+        .unwrap();
+        let mut taxed_windfall = windfall.clone();
+        taxed_windfall.tax = taxed.tax.clone();
+
         assert_eq!(
             compute_required_capital(&flat, 65).map(|required| (required * 100.0).round()),
             Some(2_400_000.0)
@@ -1869,6 +1902,8 @@ mod tests {
             ("bridged", bridged),
             ("ending job", ending_job),
             ("single years", single_years),
+            ("windfall", windfall),
+            ("taxed windfall", taxed_windfall),
         ] {
             let required = compute_required_capital(&plan, 65).unwrap();
             let cent_below = (required * 100.0).floor() / 100.0;

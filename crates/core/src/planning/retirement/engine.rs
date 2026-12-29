@@ -372,6 +372,31 @@ pub(crate) fn plan_income_at_age_with_drawdown(
         .sum()
 }
 
+/// The part of this year's income that is paid once. What the year's spending leaves of
+/// it is kept in the portfolio; see `apply_planned_spending_withdrawal`.
+pub(crate) fn one_time_income_at_age(
+    streams: &[RetirementIncomeStream],
+    resolved_payouts: &HashMap<String, f64>,
+    age: u32,
+    years_from_now: u32,
+    inflation_rate: f64,
+    cumulative_inflation: Option<f64>,
+) -> f64 {
+    streams
+        .iter()
+        .filter(|s| s.is_single_year() && s.pays_at(age))
+        .map(|s| {
+            scheduled_stream_annual_income(
+                s,
+                resolved_payouts,
+                years_from_now,
+                inflation_rate,
+                cumulative_inflation,
+            )
+        })
+        .sum()
+}
+
 /// What each stream already paying at `retirement_age` pays in that first year. A fund
 /// that emptied before then is listed at zero.
 pub(crate) fn plan_income_by_stream_at_retirement(
@@ -774,10 +799,24 @@ fn retirement_feasible_from_capital(
             None,
             default_post_payout_return,
         );
+        let one_time_income = one_time_income_at_age(
+            &plan.income_streams,
+            &resolved_payouts,
+            age,
+            years_from_now,
+            inflation,
+            None,
+        );
         // Required capital is a target-sizing problem: can the portfolio fund
         // the planned spending schedule? This drives the dashed "need" path.
-        let outcome =
-            apply_planned_spending_withdrawal(&grown_buckets, expenses, income, &plan.tax, age);
+        let outcome = apply_planned_spending_withdrawal(
+            &grown_buckets,
+            expenses,
+            income,
+            one_time_income,
+            &plan.tax,
+            age,
+        );
         if is_material_shortfall(unpaid_spending(expenses, income, outcome.spending_funded)) {
             return false;
         }
@@ -1060,11 +1099,15 @@ pub(crate) fn project_retirement_with_mode_cached(
                 plan_retirement_return(plan),
             );
 
+            let one_time_income =
+                one_time_income_at_age(&plan.income_streams, payouts, age, i, inflation, None);
+
             let grown_buckets = apply_growth(buckets, r);
             let outcome = apply_planned_spending_withdrawal(
                 &grown_buckets,
                 total_expenses,
                 income,
+                one_time_income,
                 &plan.tax,
                 age,
             );
@@ -1079,7 +1122,8 @@ pub(crate) fn project_retirement_with_mode_cached(
                 phase: "fire".to_string(),
                 portfolio_value: portfolio.max(0.0),
                 portfolio_end_value,
-                annual_contribution: 0.0,
+                // The only money added in retirement: one-time income the year did not spend.
+                annual_contribution: outcome.one_time_income_kept,
                 annual_withdrawal: outcome.spending_funded + income,
                 annual_income: income,
                 net_withdrawal_from_portfolio: outcome.spending_funded,
