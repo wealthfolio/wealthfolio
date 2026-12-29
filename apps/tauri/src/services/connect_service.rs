@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use wealthfolio_connect::{
     default_cloud_api_url, ensure_profile_access_token, ensure_valid_access_token,
-    AccessTokenSource, ConnectApiClient, TokenLifecycleConfig, TokenLifecycleState,
+    AccessTokenSource, BrokerClientTransport, ConnectApiClient, ProfileBindingSnapshot,
+    TokenLifecycleConfig, TokenLifecycleState,
 };
 use wealthfolio_core::{secrets::SecretStore, settings::SettingsServiceTrait};
 
@@ -213,6 +214,90 @@ impl ConnectService {
         let token_source: Arc<dyn AccessTokenSource> = self.clone();
         ConnectApiClient::with_token_source(&cloud_api_base_url, token_source)
             .map_err(|e| e.to_string())
+    }
+
+    /// Read the verified Connect internal user UUID from the active profile binding,
+    /// returning `(Option<profile_id>, Option<internal_user_id>)`.
+    pub fn verified_profile_user_id(&self) -> Result<(Option<uuid::Uuid>, Option<String>), String> {
+        let binding = self
+            .binding
+            .read()
+            .map_err(|_| "Profile binding unavailable")?
+            .clone();
+        let Some((registry, profile_id)) = binding else {
+            return Ok((None, None));
+        };
+        let profile = registry.profile(profile_id).map_err(|e| e.to_string())?;
+        Ok((
+            Some(profile_id),
+            profile.connect.map(|connect| connect.user_id),
+        ))
+    }
+
+    /// Capture an active-profile Connect identity snapshot before an async brokerage
+    /// operation so mid-flight profile switches or account rebinds discard responses.
+    pub fn capture_profile_binding_snapshot(
+        &self,
+    ) -> Result<Option<ProfileBindingSnapshot>, String> {
+        let binding = self
+            .binding
+            .read()
+            .map_err(|_| "Profile binding unavailable")?
+            .clone();
+        let Some((registry, profile_id)) = binding else {
+            return Ok(None);
+        };
+        ProfileBindingSnapshot::capture(registry.as_ref(), profile_id).map(Some)
+    }
+
+    /// Verify that the active profile remains bound to the exact Connect user captured
+    /// before an async brokerage request.
+    pub fn assert_profile_binding_unchanged(
+        &self,
+        snapshot: Option<&ProfileBindingSnapshot>,
+    ) -> Result<(), String> {
+        let Some(snapshot) = snapshot else {
+            return Ok(());
+        };
+        let binding = self
+            .binding
+            .read()
+            .map_err(|_| "Profile binding unavailable")?
+            .clone()
+            .ok_or_else(|| "PROFILE_STALE: Profile binding unavailable".to_string())?;
+        snapshot.assert_unchanged(binding.0.as_ref())
+    }
+
+    /// Resolve the verified internal Wealthfolio Connect user UUID, falling back to
+    /// `/api/v1/user/me` only when no profile binding is attached.
+    pub async fn require_verified_internal_user_id(
+        self: &Arc<Self>,
+    ) -> Result<(Option<uuid::Uuid>, String), String> {
+        let (profile_id, user_id) = self.verified_profile_user_id()?;
+        if let Some(uid) = user_id {
+            return Ok((profile_id, uid));
+        }
+        let client = self.get_api_client().await?;
+        let user = client.get_user_info().await.map_err(|e| e.to_string())?;
+        Ok((profile_id, user.id))
+    }
+
+    /// Resolve a v2-aware brokerage API transport (`Legacy` only while v1 coexistence
+    /// is allowed; `Signed` with zero legacy fallback once v2 is active or required).
+    pub async fn get_broker_api_transport(
+        self: &Arc<Self>,
+        allow_silent_upgrade: bool,
+    ) -> Result<BrokerClientTransport, String> {
+        let client = self.get_api_client().await?;
+        let (profile_id, user_id) = self.verified_profile_user_id()?;
+        wealthfolio_connect::broker::v2_service::resolve_broker_api_transport(
+            client,
+            self.secret_store.as_ref(),
+            user_id.as_deref(),
+            profile_id,
+            allow_silent_upgrade,
+        )
+        .await
     }
 }
 

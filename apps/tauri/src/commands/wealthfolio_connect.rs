@@ -180,11 +180,14 @@ pub(crate) async fn run_broker_bootstrap(
     let decision = prepare_post_login_broker_bootstrap(
         true,
         move || async move {
-            let client = connections_context
+            let transport = connections_context
                 .connect_service()
-                .get_api_client()
+                .get_broker_api_transport(true)
                 .await?;
-            client.list_connections().await.map_err(|e| e.to_string())
+            transport
+                .list_connections()
+                .await
+                .map_err(|e| e.to_string())
         },
         move || try_acquire_broker_sync_guard(guard_context.as_ref()),
     )

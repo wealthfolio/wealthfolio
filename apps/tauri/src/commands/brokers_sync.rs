@@ -10,8 +10,11 @@ use crate::context::ServiceContext;
 use crate::events::{BROKER_SYNC_COMPLETE, BROKER_SYNC_ERROR, BROKER_SYNC_START};
 use wealthfolio_connect::{
     acquire_broker_sync_guard, broker::BrokerApiClient, fetch_subscription_plans_public,
-    BrokerAccount, BrokerConnection, BrokerSyncRunGuard, PlansResponse, SyncConfig,
-    SyncOrchestrator, SyncProgressPayload, SyncProgressReporter, SyncResult, UserInfo,
+    BrokerAccount, BrokerConnection, BrokerReadinessResponse, BrokerSyncRunGuard,
+    CreateBrokerPortalRequest, CreateBrokerPortalResponse, EmergencyDisconnectResponse,
+    PlansResponse, RemoveBrokerConnectionResponse, SyncConfig, SyncOrchestrator,
+    SyncProgressPayload, SyncProgressReporter, SyncResult, UpdateAccountPreferencesResponse,
+    UpgradeVaultResponse, UserInfo,
 };
 
 pub(crate) fn try_acquire_broker_sync_guard(
@@ -120,6 +123,10 @@ fn connect_error(error: wealthfolio_core::Error) -> String {
         wealthfolio_core::Error::Unexpected(message) => message,
         other => other.to_string(),
     };
+    connect_control_message(message)
+}
+
+fn connect_control_message(message: String) -> String {
     PublicError::from_control_message(&message).map_or(message, |public| public.error_code)
 }
 
@@ -131,7 +138,14 @@ fn connect_error(error: wealthfolio_core::Error) -> String {
 #[tauri::command]
 pub async fn sync_broker_data(app: AppHandle, state: ConnectAccess) -> Result<(), String> {
     let context = state.context()?;
-    let client = context.connect_service().get_api_client().await?;
+    let snapshot = context
+        .connect_service()
+        .capture_profile_binding_snapshot()?;
+    let transport = context
+        .connect_service()
+        .get_broker_api_transport(true)
+        .await
+        .map_err(connect_control_message)?;
     let Some(guard) = try_acquire_broker_sync_guard(context.as_ref()) else {
         info!("[Connect] Broker sync skipped: sync already running");
         return Err("Broker sync already running".to_string());
@@ -139,7 +153,11 @@ pub async fn sync_broker_data(app: AppHandle, state: ConnectAccess) -> Result<()
 
     // The first real protected operation preserves synchronous rejection. Its
     // result belongs to this run and is passed into the background worker.
-    let connections = client.list_connections().await.map_err(connect_error)?;
+    let connections = transport.list_connections().await.map_err(connect_error)?;
+    context
+        .connect_service()
+        .assert_profile_binding_unchanged(snapshot.as_ref())
+        .map_err(connect_control_message)?;
 
     info!("[Connect] Starting broker data sync ...");
 
@@ -203,20 +221,34 @@ pub(crate) async fn perform_broker_sync_with_guard(
 ) -> Result<SyncResult, String> {
     info!("Starting broker data sync...");
 
-    let client = match context.connect_service().get_api_client().await {
-        Ok(client) => client,
+    let snapshot = context
+        .connect_service()
+        .capture_profile_binding_snapshot()?;
+    let transport = match context
+        .connect_service()
+        .get_broker_api_transport(true)
+        .await
+    {
+        Ok(transport) => transport,
         Err(err) => {
-            if let Some(app_handle) = app {
-                emit_broker_sync_error(app_handle, context, &err);
+            if !wealthfolio_connect::is_quiet_broker_pause_error(&err) {
+                if let Some(app_handle) = app {
+                    emit_broker_sync_error(app_handle, context, &err);
+                }
             }
-            return Err(err);
+            return Err(connect_control_message(err));
         }
     };
 
     let connections = match connections {
         Some(connections) => connections,
-        None => client.list_connections().await.map_err(|e| e.to_string())?,
+        None => transport.list_connections().await.map_err(connect_error)?,
     };
+
+    context
+        .connect_service()
+        .assert_profile_binding_unchanged(snapshot.as_ref())
+        .map_err(connect_control_message)?;
 
     // Create progress reporter and orchestrator
     // Use TauriProgressReporter if we have an AppHandle, otherwise use NoOp
@@ -228,14 +260,14 @@ pub(crate) async fn perform_broker_sync_with_guard(
         let orchestrator =
             SyncOrchestrator::new(context.sync_service(), reporter, SyncConfig::default());
         orchestrator
-            .sync_all_with_connections(&client, Some(connections))
+            .sync_all_with_connections(&transport, Some(connections))
             .await
     } else {
         let reporter = Arc::new(wealthfolio_connect::NoOpProgressReporter);
         let orchestrator =
             SyncOrchestrator::new(context.sync_service(), reporter, SyncConfig::default());
         orchestrator
-            .sync_all_with_connections(&client, Some(connections))
+            .sync_all_with_connections(&transport, Some(connections))
             .await
     }
 }
@@ -268,8 +300,19 @@ pub async fn list_broker_connections(
     let context = state.context()?;
     debug!("Fetching broker connections from cloud API...");
 
-    let client = context.connect_service().get_api_client().await?;
-    let connections = client.list_connections().await.map_err(|e| e.to_string())?;
+    let snapshot = context
+        .connect_service()
+        .capture_profile_binding_snapshot()?;
+    let transport = context
+        .connect_service()
+        .get_broker_api_transport(true)
+        .await
+        .map_err(connect_control_message)?;
+    let connections = transport.list_connections().await.map_err(connect_error)?;
+    context
+        .connect_service()
+        .assert_profile_binding_unchanged(snapshot.as_ref())
+        .map_err(connect_control_message)?;
 
     Ok(connections)
 }
@@ -281,13 +324,160 @@ pub async fn list_broker_accounts(state: ConnectAccess) -> Result<Vec<BrokerAcco
     let context = state.context()?;
     debug!("Fetching broker accounts from cloud API...");
 
-    let client = context.connect_service().get_api_client().await?;
-    let accounts = client
-        .list_accounts(None)
+    let snapshot = context
+        .connect_service()
+        .capture_profile_binding_snapshot()?;
+    let transport = context
+        .connect_service()
+        .get_broker_api_transport(true)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(connect_control_message)?;
+    let accounts = transport.list_accounts(None).await.map_err(connect_error)?;
+    context
+        .connect_service()
+        .assert_profile_binding_unchanged(snapshot.as_ref())
+        .map_err(connect_control_message)?;
 
     Ok(accounts)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Device-Authorized Brokerage v2 Management Commands
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Evaluate brokerage Vault v2 readiness (non-secret metadata only; never exposes unlock keys).
+#[tauri::command]
+pub async fn get_broker_readiness(
+    allow_silent_upgrade: Option<bool>,
+    state: ConnectAccess,
+) -> Result<BrokerReadinessResponse, String> {
+    let context = state.context()?;
+    let client = context.connect_service().get_api_client().await?;
+    let (profile_id, user_id) = context.connect_service().verified_profile_user_id()?;
+    Ok(
+        wealthfolio_connect::broker::v2_service::resolve_broker_readiness(
+            &client,
+            context.secret_store.as_ref(),
+            user_id.as_deref(),
+            profile_id,
+            allow_silent_upgrade.unwrap_or(false),
+        )
+        .await,
+    )
+}
+
+/// Explicitly upgrade an existing v1 brokerage vault to device-authorized Vault v2.
+#[tauri::command]
+pub async fn upgrade_broker_vault(
+    operation_id: Option<String>,
+    state: ConnectAccess,
+) -> Result<UpgradeVaultResponse, String> {
+    let context = state.context()?;
+    let client = context.connect_service().get_api_client().await?;
+    let (profile_id, user_id) = context
+        .connect_service()
+        .require_verified_internal_user_id()
+        .await?;
+    wealthfolio_connect::broker::v2_service::upgrade_broker_vault(
+        &client,
+        context.secret_store.as_ref(),
+        &user_id,
+        profile_id,
+        operation_id,
+    )
+    .await
+    .map_err(connect_control_message)
+}
+
+/// Create a signed SnapTrade Connect or Reconnect portal URL.
+#[tauri::command]
+pub async fn create_broker_portal_url(
+    request: Option<CreateBrokerPortalRequest>,
+    state: ConnectAccess,
+) -> Result<CreateBrokerPortalResponse, String> {
+    let context = state.context()?;
+    let client = context.connect_service().get_api_client().await?;
+    let (profile_id, user_id) = context
+        .connect_service()
+        .require_verified_internal_user_id()
+        .await?;
+    let request = request.unwrap_or_default();
+    wealthfolio_connect::broker::v2_service::create_broker_portal(
+        &client,
+        context.secret_store.as_ref(),
+        &user_id,
+        profile_id,
+        &request,
+    )
+    .await
+    .map_err(connect_control_message)
+}
+
+/// Remove a single brokerage connection using device-authorized proof.
+#[tauri::command]
+pub async fn remove_broker_connection(
+    authorization_id: String,
+    operation_id: Option<String>,
+    state: ConnectAccess,
+) -> Result<RemoveBrokerConnectionResponse, String> {
+    let context = state.context()?;
+    let client = context.connect_service().get_api_client().await?;
+    let (profile_id, user_id) = context
+        .connect_service()
+        .require_verified_internal_user_id()
+        .await?;
+    wealthfolio_connect::broker::v2_service::remove_broker_connection(
+        &client,
+        context.secret_store.as_ref(),
+        &user_id,
+        profile_id,
+        &authorization_id,
+        operation_id,
+    )
+    .await
+    .map_err(connect_control_message)
+}
+
+/// Update `sync_enabled` preference for an owned brokerage account.
+#[tauri::command]
+pub async fn update_broker_account_preferences(
+    account_id: String,
+    authorization_id: String,
+    sync_enabled: bool,
+    operation_id: Option<String>,
+    state: ConnectAccess,
+) -> Result<UpdateAccountPreferencesResponse, String> {
+    let context = state.context()?;
+    let client = context.connect_service().get_api_client().await?;
+    let (profile_id, user_id) = context
+        .connect_service()
+        .require_verified_internal_user_id()
+        .await?;
+    wealthfolio_connect::broker::v2_service::update_broker_account_preferences(
+        &client,
+        context.secret_store.as_ref(),
+        &user_id,
+        profile_id,
+        &account_id,
+        &authorization_id,
+        sync_enabled,
+        operation_id,
+    )
+    .await
+    .map_err(connect_control_message)
+}
+
+/// Emergency disconnect all brokerages without requiring device trust or an active plan.
+#[tauri::command]
+pub async fn emergency_disconnect_all_brokerages(
+    operation_id: Option<String>,
+    state: ConnectAccess,
+) -> Result<EmergencyDisconnectResponse, String> {
+    let context = state.context()?;
+    let client = context.connect_service().get_api_client().await?;
+    wealthfolio_connect::broker::v2_service::emergency_disconnect_all(&client, operation_id)
+        .await
+        .map_err(connect_control_message)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -99,6 +99,7 @@ async fn run_scheduled_sync(state: &Arc<AppState>) {
                 || e.contains("Session expired")
                 || e.contains("Broker sync already running")
                 || wealthfolio_connect::is_subscription_denial(&e)
+                || wealthfolio_connect::is_quiet_broker_pause_error(&e)
             {
                 debug!("Scheduled sync skipped: {}", e);
             } else {
