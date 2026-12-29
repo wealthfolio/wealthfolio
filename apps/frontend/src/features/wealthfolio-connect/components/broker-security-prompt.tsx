@@ -1,3 +1,5 @@
+import { QueryKeys } from "@/lib/query-keys";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Icons, Spinner } from "@wealthfolio/ui";
 import {
   Dialog,
@@ -43,6 +45,7 @@ export function resetBrokerSecurityPromptLaunchState() {
 export function BrokerSecurityLaunchPrompt() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { isEnabled, isConnected, userInfo } = useWealthfolioConnect();
   const shouldCheck = isEnabled && isConnected && hasBrokerSync(userInfo);
   const readinessQuery = useBrokerReadiness({
@@ -67,8 +70,13 @@ export function BrokerSecurityLaunchPrompt() {
     if (readinessQuery.data?.silentUpgradeCompleted && !announcedSilentUpgradeForLaunch) {
       announcedSilentUpgradeForLaunch = true;
       toast.success(t("connect:security.upgradeSuccess"));
+      // Propagate the silent v1 -> v2 upgrade to the non-silent readiness cache
+      // (used by Settings / Connect) and broker inventory queries.
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS, false] });
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
     }
-  }, [readinessQuery.data?.silentUpgradeCompleted, t]);
+  }, [queryClient, readinessQuery.data?.silentUpgradeCompleted, t]);
 
   const promptState = isBrokerMigrationPromptNeeded(readinessQuery.data);
   const open = shouldCheck && promptState.needed && !dismissed;

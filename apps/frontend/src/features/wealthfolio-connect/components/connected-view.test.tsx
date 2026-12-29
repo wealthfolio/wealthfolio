@@ -337,25 +337,25 @@ describe("authenticated subscription view", () => {
           "acct-1",
           "auth-1",
           false,
-          expect.any(String),
+          undefined,
         ),
       );
 
       fireEvent.click(screen.getByRole("button", { name: "connect:connections.disconnect" }));
       await waitFor(() =>
-        expect(sync.removeBrokerConnection).toHaveBeenCalledWith("auth-1", expect.any(String)),
+        expect(sync.removeBrokerConnection).toHaveBeenCalledWith("auth-1", undefined),
       );
     },
   );
 
-  it("enrolls trust-only (portfolioSyncEnabled: false) before opening Connect portal for new v2 users", async () => {
+  it("enrolls trust-only (portfolioSyncEnabled: false) before opening Connect portal for new v2 users even when trust_required is mandatory", async () => {
     context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
     sync.listBrokerConnections.mockResolvedValue([]);
     sync.listBrokerAccounts.mockResolvedValue([]);
     sync.getBrokerReadiness.mockResolvedValue({
       readiness: {
         state: "trust_required",
-        mandatory: false,
+        mandatory: true,
         vault_schema_version: 0,
         active_connection_count: 0,
       },
@@ -395,6 +395,7 @@ describe("authenticated subscription view", () => {
     const connectButton = await screen.findByRole("button", {
       name: "connect:connections.connectBroker",
     });
+    expect(connectButton).not.toBeDisabled();
     fireEvent.click(connectButton);
 
     await waitFor(() =>
@@ -438,7 +439,7 @@ describe("authenticated subscription view", () => {
     expect(await screen.findByTestId("emergency-disconnect-card")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "connect:emergencyDisconnect.button" }));
     await waitFor(() =>
-      expect(sync.emergencyDisconnectAllBrokerages).toHaveBeenCalledWith(expect.any(String)),
+      expect(sync.emergencyDisconnectAllBrokerages).toHaveBeenCalledWith(undefined),
     );
   });
 

@@ -275,6 +275,7 @@ interface BrokerConnectionsCardProps {
   onRefresh: () => void;
   isRefreshing: boolean;
   useInAppManagement?: boolean;
+  canConnectBroker?: boolean;
   canManageConnections?: boolean;
   isCreatingPortal?: boolean;
   removingAuthorizationId?: string | null;
@@ -289,6 +290,7 @@ function BrokerConnectionsCard({
   onRefresh,
   isRefreshing,
   useInAppManagement = false,
+  canConnectBroker = true,
   canManageConnections = true,
   isCreatingPortal = false,
   removingAuthorizationId = null,
@@ -324,7 +326,7 @@ function BrokerConnectionsCard({
                   size="sm"
                   variant="outline"
                   onClick={onConnectBroker}
-                  disabled={isCreatingPortal || !canManageConnections}
+                  disabled={isCreatingPortal || !canConnectBroker}
                 >
                   {isCreatingPortal ? (
                     <Spinner className="me-1.5 h-3.5 w-3.5" />
@@ -356,7 +358,7 @@ function BrokerConnectionsCard({
                 <Button
                   className="mt-3"
                   onClick={onConnectBroker}
-                  disabled={isCreatingPortal || !canManageConnections}
+                  disabled={isCreatingPortal || !canConnectBroker}
                 >
                   {isCreatingPortal ? (
                     <Spinner className="me-2 h-4 w-4" />
@@ -509,6 +511,11 @@ export function ConnectedView() {
     brokerStatus?.deletion_status === "failed";
   const canUseSignedBrokerOps =
     !isBrokerReadinessBlocking(brokerReadiness?.readiness) && !isDeletionActive;
+  // Initial Connect broker can initiate trust-only enrollment when readiness is trust_required,
+  // even when Rust marks first-time v2 onboarding trust_required as mandatory.
+  const canConnectBroker =
+    !isDeletionActive &&
+    (canUseSignedBrokerOps || brokerReadiness?.readiness.state === "trust_required");
   const showEmergencyDisconnect = !!(
     brokerStatus &&
     (brokerStatus.active_connection_count > 0 ||
@@ -574,7 +581,7 @@ export function ConnectedView() {
         queryClient.invalidateQueries({ queryKey: ["sync"] }),
         queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] }),
       ]);
-      if (result.needsPairing) {
+      if (result.needsPairing || result.state === "ORPHANED") {
         scrollToDeviceSync();
         return false;
       }
@@ -766,6 +773,7 @@ export function ConnectedView() {
           onRefresh={() => connectionsQuery.refetch()}
           isRefreshing={connectionsQuery.isFetching}
           useInAppManagement={useInAppBrokerManagement}
+          canConnectBroker={canConnectBroker}
           canManageConnections={canUseSignedBrokerOps}
           isCreatingPortal={createBrokerPortalMutation.isPending || isSettingUpTrust}
           removingAuthorizationId={removingAuthorizationId}

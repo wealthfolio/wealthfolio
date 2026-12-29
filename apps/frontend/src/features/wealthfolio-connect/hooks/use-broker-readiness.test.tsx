@@ -1,0 +1,166 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BrokerReadinessResponse } from "../types";
+import {
+  useBrokerReadiness,
+  useEmergencyDisconnectAll,
+  useRemoveBrokerConnection,
+  useUpdateBrokerAccountPreferences,
+  useUpgradeBrokerVault,
+} from "./use-broker-readiness";
+
+const serviceMocks = vi.hoisted(() => ({
+  getBrokerReadiness: vi.fn(),
+  upgradeBrokerVault: vi.fn(),
+  createBrokerPortalUrl: vi.fn(),
+  removeBrokerConnection: vi.fn(),
+  updateBrokerAccountPreferences: vi.fn(),
+  emergencyDisconnectAllBrokerages: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
+}));
+
+vi.mock("../services/broker-service", () => ({
+  getBrokerReadiness: serviceMocks.getBrokerReadiness,
+  upgradeBrokerVault: serviceMocks.upgradeBrokerVault,
+  createBrokerPortalUrl: serviceMocks.createBrokerPortalUrl,
+  removeBrokerConnection: serviceMocks.removeBrokerConnection,
+  updateBrokerAccountPreferences: serviceMocks.updateBrokerAccountPreferences,
+  emergencyDisconnectAllBrokerages: serviceMocks.emergencyDisconnectAllBrokerages,
+}));
+
+vi.mock("@wealthfolio/ui/components/ui/use-toast", () => ({
+  toast: {
+    success: serviceMocks.toastSuccess,
+    error: serviceMocks.toastError,
+  },
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
+
+function createWrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+}
+
+describe("useBrokerReadiness", () => {
+  it("polls readiness while deletion is pending/requested and stops once terminal", async () => {
+    vi.useFakeTimers();
+    const pendingResponse: BrokerReadinessResponse = {
+      readiness: { state: "pending_deletion", status: "requested" },
+      status: {
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 0,
+        deletion_status: "requested",
+        recent_auth_valid: true,
+        device: null,
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: true,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    };
+    const confirmedResponse: BrokerReadinessResponse = {
+      ...pendingResponse,
+      readiness: { state: "unconfigured" },
+      status: {
+        ...pendingResponse.status!,
+        deletion_status: "confirmed",
+      },
+    };
+
+    serviceMocks.getBrokerReadiness
+      .mockResolvedValueOnce(pendingResponse)
+      .mockResolvedValueOnce(confirmedResponse);
+
+    const { result } = renderHook(() => useBrokerReadiness(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(serviceMocks.getBrokerReadiness).toHaveBeenCalledTimes(1);
+    expect(result.current.data?.status?.deletion_status).toBe("requested");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(serviceMocks.getBrokerReadiness).toHaveBeenCalledTimes(2);
+    expect(result.current.data?.status?.deletion_status).toBe("confirmed");
+
+    // Once terminal ("confirmed"), polling stops.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(serviceMocks.getBrokerReadiness).toHaveBeenCalledTimes(2);
+  });
+
+  it("defers operationId generation to Rust instead of emitting non-UUID fallbacks", async () => {
+    serviceMocks.upgradeBrokerVault.mockResolvedValueOnce({
+      status: "upgraded",
+      root_epoch: 1,
+      revision: 2,
+    });
+    serviceMocks.removeBrokerConnection.mockResolvedValueOnce({
+      success: true,
+      authorizationId: "auth-1",
+    });
+    serviceMocks.updateBrokerAccountPreferences.mockResolvedValueOnce({
+      accountId: "acct-1",
+      authorizationId: "auth-1",
+      syncEnabled: false,
+    });
+    serviceMocks.emergencyDisconnectAllBrokerages.mockResolvedValueOnce({
+      success: true,
+      deletionStatus: "requested",
+    });
+
+    const wrapper = createWrapper();
+    const { result: upgrade } = renderHook(() => useUpgradeBrokerVault(), { wrapper });
+    const { result: remove } = renderHook(() => useRemoveBrokerConnection(), { wrapper });
+    const { result: prefs } = renderHook(() => useUpdateBrokerAccountPreferences(), { wrapper });
+    const { result: disconnect } = renderHook(() => useEmergencyDisconnectAll(), { wrapper });
+
+    await act(async () => {
+      await upgrade.current.mutateAsync(undefined);
+      await remove.current.mutateAsync({ authorizationId: "auth-1" });
+      await prefs.current.mutateAsync({
+        accountId: "acct-1",
+        authorizationId: "auth-1",
+        syncEnabled: false,
+      });
+      await disconnect.current.mutateAsync(undefined);
+    });
+
+    expect(serviceMocks.upgradeBrokerVault).toHaveBeenCalledWith(undefined);
+    expect(serviceMocks.removeBrokerConnection).toHaveBeenCalledWith("auth-1", undefined);
+    expect(serviceMocks.updateBrokerAccountPreferences).toHaveBeenCalledWith(
+      "acct-1",
+      "auth-1",
+      false,
+      undefined,
+    );
+    expect(serviceMocks.emergencyDisconnectAllBrokerages).toHaveBeenCalledWith(undefined);
+  });
+});
