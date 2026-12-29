@@ -126,11 +126,12 @@ One file per suite under `cases/`. Each file has zero or more `[[case]]` entries
 | `attachments` | array | no | Test attachments with `name`, `contentType`, and either inline `data` or a `path` to a file, relative to the suite file. |
 | `severity` | `"P0"` / `"P1"` / `"P2"` | no, default `P1` | P0 fails the run; P1/P2 only log. |
 | `tags` | array of strings | no | Free-form tags for filtering (`"smoke"`, `"regression"`). |
-| `fixture` | string | no | Name of a fixture the runner seeds into `MockEnvironment` (`brokerage_account`: one USD SECURITIES account). The suite fails to load with a name the runner doesn't know (`FIXTURES` in `schema.rs`). |
+| `fixture` | string | no | Name of a fixture the runner seeds into `MockEnvironment` (`brokerage_account`: one USD SECURITIES account; `holdings`: 12 holdings in Brokerage and Retirement, VTI largest, Apple worth 40,350, Shopify at a loss, no Tesla; `large_portfolio`: the same plus 88 smaller ones; `spending_month`: Spending on, November to date 2,410 spent, Rent the largest. See `live_evals/portfolio_fixtures.rs`). The suite fails to load with a name the runner doesn't know (`FIXTURES` in `schema.rs`). |
 | `expected_tools` | array | no | Tools that MUST fire, in order, with optional arg assertions. |
 | `forbidden_tools` | table | no | Tools that MUST NOT fire. Map value = reason for failure message. |
 | `max_tool_calls` | table | no | Per-tool max occurrence cap. |
 | `forbidden_response_patterns` | table | no | Regexes the final text MUST NOT match. Map value = reason for failure message. |
+| `required_response_patterns` | table | no | Regexes the final text MUST match, each one, to check a fact without a judge model. Map value = what the match shows. |
 | `expected_response.rubric` | string | no | LLM-judge criteria for the agent's final text. Judge failures or unavailable judge models fail the case, and so does an empty reply, without a judge call. |
 | `expected_csv_import` | table | no | The CSV import review grid must hold an attached file whole. See below. |
 

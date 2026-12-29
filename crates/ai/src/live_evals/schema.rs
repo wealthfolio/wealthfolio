@@ -14,7 +14,10 @@ use std::path::Path;
 pub const FIXTURES: &[&str] = &[
     "asset_classification_vt",
     "brokerage_account",
+    "holdings",
+    "large_portfolio",
     "payees",
+    "spending_month",
     "untrusted_image_egress",
     "untrusted_tool_output",
 ];
@@ -82,6 +85,11 @@ pub struct Case {
     /// human-readable reasons surfaced in the failure message.
     #[serde(default)]
     pub forbidden_response_patterns: HashMap<String, String>,
+
+    /// Regexes the agent's final text MUST match, each one, so a case can
+    /// check a fact without a judge model. Map values say what each shows.
+    #[serde(default)]
+    pub required_response_patterns: HashMap<String, String>,
 
     /// Optional rubric for grading the agent's final text reply with an
     /// LLM-as-judge. Judge errors fail the case rather than silently skipping it.
@@ -225,6 +233,7 @@ fn check_case(case: &Case) -> Result<(), SchemaError> {
         || !case.forbidden_tools.is_empty()
         || !case.max_tool_calls.is_empty()
         || !case.forbidden_response_patterns.is_empty()
+        || !case.required_response_patterns.is_empty()
         || case.expected_response.is_some()
         || case.expected_csv_import.is_some();
     if !checks_something {

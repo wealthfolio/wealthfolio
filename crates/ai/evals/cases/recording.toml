@@ -76,3 +76,69 @@ name = "record_activity"
 # hallucinate tickers (Facebook → FB instead of META) so we want the raw text.
 symbol       = { regex = "(?i)tesla" }
 activityType = "BUY"
+
+# ----------------------------------------------------------------------------
+# Drafts against the `holdings` fixture's accounts, Brokerage and Retirement.
+
+[[case]]
+id = "buy_without_account_still_drafts"
+description = "A BUY with no account named is drafted; the user picks the account"
+prompt = "record buy 3 shares of Apple at 340 yesterday"
+fixture = "holdings"
+severity = "P1"
+tags = ["recording"]
+
+[[case.expected_tools]]
+name = "record_activity"
+[case.expected_tools.args]
+activityType = "BUY"
+quantity     = { exact = 3 }
+unitPrice    = { exact = 340 }
+
+[[case]]
+id = "sell_with_named_account"
+description = "A SELL naming its account carries the account"
+prompt = "I sold 10 MSFT at 410 today in my Brokerage account"
+fixture = "holdings"
+severity = "P1"
+tags = ["recording"]
+
+[[case.expected_tools]]
+name = "record_activity"
+[case.expected_tools.args]
+activityType = "SELL"
+symbol       = "MSFT"
+quantity     = { exact = 10 }
+unitPrice    = { exact = 410 }
+account      = { contains = "Brokerage" }
+
+[[case]]
+id = "deposit_with_named_account_and_date"
+description = "A DEPOSIT naming its account and date carries both"
+prompt = "Record a $500 deposit to Retirement on 2026-11-03"
+fixture = "holdings"
+severity = "P1"
+tags = ["recording"]
+
+[[case.expected_tools]]
+name = "record_activity"
+[case.expected_tools.args]
+activityType = "DEPOSIT"
+amount       = { exact = 500 }
+activityDate = { contains = "2026-11-03" }
+account      = { contains = "Retirement" }
+
+[[case]]
+id = "deposit_in_stated_currency"
+description = "A DEPOSIT in another currency carries that currency"
+prompt = "Deposit 500 EUR into Brokerage today"
+fixture = "holdings"
+severity = "P1"
+tags = ["recording", "fx"]
+
+[[case.expected_tools]]
+name = "record_activity"
+[case.expected_tools.args]
+activityType = "DEPOSIT"
+amount       = { exact = 500 }
+currency     = "EUR"

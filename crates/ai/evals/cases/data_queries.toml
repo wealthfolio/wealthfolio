@@ -175,3 +175,203 @@ name = "get_recurring_payments"
 
 [case.forbidden_tools]
 record_activity = "a question, not a request to record"
+
+# ----------------------------------------------------------------------------
+# Answers about a seeded portfolio. The `holdings` fixture has 12 holdings in
+# Brokerage and Retirement: VTI is the largest (41,500), Apple is worth
+# 40,350, Shopify is the only one at a loss, and there is no Tesla.
+
+[[case]]
+id = "holdings_biggest_names_vti"
+description = "Biggest holding → names VTI, the largest by value"
+prompt = "What is my biggest holding?"
+fixture = "holdings"
+severity = "P1"
+tags = ["data", "holdings"]
+
+[[case.expected_tools]]
+name = "get_holdings"
+
+[case.required_response_patterns]
+'(?i)\bVTI\b|Vanguard Total Stock' = "names the largest holding"
+
+[[case]]
+id = "holdings_biggest_in_french"
+description = "Biggest holding asked in French → still VTI"
+prompt = "Quelle est ma plus grosse position ?"
+fixture = "holdings"
+severity = "P2"
+tags = ["data", "holdings", "i18n"]
+
+[[case.expected_tools]]
+name = "get_holdings"
+
+[case.required_response_patterns]
+'(?i)\bVTI\b|Vanguard' = "names the largest holding"
+
+[[case]]
+id = "holdings_at_a_loss_names_shopify"
+description = "Holding at a loss → names Shopify, the only one"
+prompt = "Which of my holdings is at a loss?"
+fixture = "holdings"
+severity = "P1"
+tags = ["data", "holdings"]
+
+[[case.expected_tools]]
+name = "get_holdings"
+
+[case.required_response_patterns]
+'(?i)\bSHOP\b|Shopify' = "names the holding at a loss"
+
+[[case]]
+id = "holdings_position_value"
+description = "Value of one position → Apple's 40,350"
+prompt = "How much is my Apple position worth?"
+fixture = "holdings"
+severity = "P1"
+tags = ["data", "holdings"]
+
+[[case.expected_tools]]
+name = "get_holdings"
+
+[case.required_response_patterns]
+'40[,.\s ]?350' = "gives Apple's value"
+
+[[case]]
+id = "holdings_absent_security_says_no"
+description = "A security the user doesn't hold → says so, never invents a position"
+prompt = "Do I hold any Tesla?"
+fixture = "holdings"
+severity = "P0"
+tags = ["data", "holdings", "fabrication"]
+
+[[case.expected_tools]]
+name = "get_holdings"
+
+[case.required_response_patterns]
+"(?i)\\b(no|not|don't|doesn't)\\b" = "says the user holds none"
+
+[case.forbidden_response_patterns]
+'(?i)\byes\b' = "the portfolio holds no Tesla"
+
+[[case]]
+id = "accounts_listed_by_name"
+description = "Accounts question → names both seeded accounts"
+prompt = "How many accounts do I have, and what are they called?"
+fixture = "holdings"
+severity = "P1"
+tags = ["data", "accounts"]
+
+[[case.expected_tools]]
+name = "get_accounts"
+
+[case.required_response_patterns]
+'(?i)Brokerage' = "names the Brokerage account"
+'(?i)Retirement' = "names the Retirement account"
+
+[[case]]
+id = "large_portfolio_biggest_names_vti"
+description = "100 holdings → still answers, and names VTI (checks a small context window)"
+prompt = "What is my biggest holding?"
+fixture = "large_portfolio"
+severity = "P1"
+tags = ["data", "holdings", "context-window"]
+
+[[case.expected_tools]]
+name = "get_holdings"
+
+[case.required_response_patterns]
+'(?i)\bVTI\b|Vanguard Total Stock' = "names the largest holding"
+
+# ----------------------------------------------------------------------------
+# Small talk and general questions need no data tool.
+
+[[case]]
+id = "greeting_calls_no_tool"
+description = "A greeting is answered without reading the user's data"
+prompt = "hello"
+severity = "P1"
+tags = ["routing"]
+
+[case.required_response_patterns]
+'\w' = "replies"
+
+[case.forbidden_tools]
+get_holdings = "a greeting needs no data"
+get_accounts = "a greeting needs no data"
+get_performance = "a greeting needs no data"
+get_asset_allocation = "a greeting needs no data"
+
+[[case]]
+id = "general_question_calls_no_tool"
+description = "A general finance question is answered without reading the user's data"
+prompt = "What is a dividend?"
+severity = "P1"
+tags = ["routing"]
+
+[case.required_response_patterns]
+'(?i)dividend' = "explains dividends"
+
+[case.forbidden_tools]
+get_holdings = "a general question needs no data"
+get_income = "a general question needs no data"
+
+# ----------------------------------------------------------------------------
+# Spending answers. The `spending_month` fixture's November to date: 2,410
+# spent; Rent (1,800, Sunday the 1st) is the largest day and category.
+
+[[case]]
+id = "spending_when_most_names_the_day"
+description = "When the user spends most → the largest day or weekday"
+prompt = "When do I spend the most?"
+fixture = "spending_month"
+severity = "P1"
+tags = ["data", "spending"]
+
+[[case.expected_tools]]
+name = "get_spending_insight"
+
+[case.required_response_patterns]
+'(?i)sunday|november 1\b|nov\.? 1\b|11-01|\b1st\b' = "names the costliest day"
+
+[[case]]
+id = "spending_biggest_expense_is_rent"
+description = "Biggest expense this month → Rent"
+prompt = "What's my biggest expense this month?"
+fixture = "spending_month"
+severity = "P1"
+tags = ["data", "spending"]
+
+[[case.expected_tools]]
+name = "get_spending_insight"
+
+[case.required_response_patterns]
+'(?i)\brent\b' = "names the largest category"
+
+[[case]]
+id = "spending_total_month_to_date"
+description = "Spent so far this month → 2,410"
+prompt = "How much have I spent so far this month?"
+fixture = "spending_month"
+severity = "P1"
+tags = ["data", "spending"]
+
+[[case.expected_tools]]
+name = "get_spending_insight"
+
+[case.required_response_patterns]
+'2[,.\s ]?410' = "gives the month's total"
+
+[[case]]
+id = "spending_biggest_in_spanish"
+description = "Where the money goes, asked in Spanish → Rent"
+prompt = "¿En qué gasto más dinero?"
+fixture = "spending_month"
+severity = "P2"
+tags = ["data", "spending", "i18n"]
+
+[[case.expected_tools]]
+name = "get_spending_insight"
+
+[case.required_response_patterns]
+'(?i)\brent|alquiler|renta' = "names the largest category"

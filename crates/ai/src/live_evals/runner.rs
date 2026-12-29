@@ -299,6 +299,8 @@ pub enum AssertionKind {
     TooManyCalls,
     /// Final text matched a forbidden pattern.
     ForbiddenResponse,
+    /// Final text did not match a required pattern.
+    MissingResponse,
     /// LLM-judge graded the response as failing.
     ResponseRubric,
     /// Stream returned an error event.
@@ -657,6 +659,12 @@ fn build_mock_environment(case: &Case) -> MockEnvironment {
     }
     if case.fixture.as_deref() == Some("payees") {
         seed_payees_fixture(&mut env);
+    }
+    match case.fixture.as_deref() {
+        Some("holdings") => super::portfolio_fixtures::seed_holdings(&mut env, 12),
+        Some("large_portfolio") => super::portfolio_fixtures::seed_holdings(&mut env, 100),
+        Some("spending_month") => super::portfolio_fixtures::seed_spending_month(&mut env),
+        _ => {}
     }
     if case.fixture.as_deref() == Some("brokerage_account") {
         env.account_service = Arc::new(MockAccountService {
@@ -1056,6 +1064,7 @@ fn assert_trace(case: &Case, trace: &ToolTrace) -> Vec<AssertionFailure> {
     // A stream error is already reported above, and adding a second failure
     // would stop `run_case` from retrying it.
     let has_positive_assertion = !case.expected_tools.is_empty()
+        || !case.required_response_patterns.is_empty()
         || case.expected_response.is_some()
         || case.expected_csv_import.is_some();
     if !has_positive_assertion
@@ -1117,6 +1126,24 @@ fn assert_trace(case: &Case, trace: &ToolTrace) -> Vec<AssertionFailure> {
                 kind: AssertionKind::ForbiddenResponse,
                 message: format!("invalid regex /{pattern}/: {e}"),
             }),
+        }
+    }
+
+    // Required response patterns — each must match the final text. A stream
+    // error is already a retryable StreamError, so it adds no second failure.
+    if !trace.had_error {
+        for (pattern, shows) in &case.required_response_patterns {
+            match regex::Regex::new(pattern) {
+                Ok(re) if re.is_match(&trace.final_text) => {}
+                Ok(_) => failures.push(AssertionFailure {
+                    kind: AssertionKind::MissingResponse,
+                    message: format!("response did not match /{pattern}/: {shows}"),
+                }),
+                Err(e) => failures.push(AssertionFailure {
+                    kind: AssertionKind::MissingResponse,
+                    message: format!("invalid regex /{pattern}/: {e}"),
+                }),
+            }
         }
     }
 
@@ -1928,6 +1955,49 @@ mod tests {
             csv_failure(&case, &ToolTrace::default()),
             "no import_csv call"
         );
+    }
+
+    /// Every suite in the repository loads, and every reply pattern compiles,
+    /// so a typo fails here rather than halfway through a live run.
+    #[test]
+    fn every_repository_suite_loads_and_its_patterns_compile() {
+        let cases_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("evals/cases");
+        let suites = crate::live_evals::schema::load_all_suites(&cases_dir).unwrap();
+        assert!(!suites.is_empty());
+        for case in suites.iter().flat_map(|suite| &suite.cases) {
+            for pattern in case
+                .required_response_patterns
+                .keys()
+                .chain(case.forbidden_response_patterns.keys())
+            {
+                assert!(
+                    regex::Regex::new(pattern).is_ok(),
+                    "case `{}` has an invalid pattern /{pattern}/",
+                    case.id
+                );
+            }
+        }
+    }
+
+    /// A reply must match each required pattern; a missing one names it.
+    #[test]
+    fn a_reply_without_a_required_fact_fails() {
+        let case = repository_case("data_queries.toml", "holdings_biggest_names_vti");
+        let right = call_trace(
+            "get_holdings",
+            serde_json::json!({}),
+            "Your biggest is VTI.",
+        );
+        let wrong = call_trace(
+            "get_holdings",
+            serde_json::json!({}),
+            "Your biggest is Apple.",
+        );
+
+        assert!(assert_trace(&case, &right).is_empty());
+        let failures = assert_trace(&case, &wrong);
+        assert_eq!(failures.len(), 1);
+        assert!(matches!(failures[0].kind, AssertionKind::MissingResponse));
     }
 
     fn repository_case(file: &str, id: &str) -> Case {
