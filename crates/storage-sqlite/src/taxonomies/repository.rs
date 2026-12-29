@@ -601,20 +601,21 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
         }
 
         let mut conn = get_connection(&self.pool)?;
-        let results = asset_taxonomy_assignments::table
-            .filter(asset_taxonomy_assignments::asset_id.eq_any(asset_ids))
-            .order((
-                asset_taxonomy_assignments::asset_id.asc(),
-                asset_taxonomy_assignments::taxonomy_id.asc(),
-                asset_taxonomy_assignments::category_id.asc(),
-                asset_taxonomy_assignments::id.asc(),
-            ))
-            .load::<AssetTaxonomyAssignmentDB>(&mut conn)
-            .map_err(StorageError::from)?;
-        Ok(results
-            .into_iter()
-            .map(AssetTaxonomyAssignment::from)
-            .collect())
+        let mut results = Vec::new();
+        for chunk in crate::utils::chunk_for_sqlite(asset_ids) {
+            let chunk_rows = asset_taxonomy_assignments::table
+                .filter(asset_taxonomy_assignments::asset_id.eq_any(chunk))
+                .order((
+                    asset_taxonomy_assignments::asset_id.asc(),
+                    asset_taxonomy_assignments::taxonomy_id.asc(),
+                    asset_taxonomy_assignments::category_id.asc(),
+                    asset_taxonomy_assignments::id.asc(),
+                ))
+                .load::<AssetTaxonomyAssignmentDB>(&mut conn)
+                .map_err(StorageError::from)?;
+            results.extend(chunk_rows.into_iter().map(AssetTaxonomyAssignment::from));
+        }
+        Ok(results)
     }
 
     fn get_category_assignments(

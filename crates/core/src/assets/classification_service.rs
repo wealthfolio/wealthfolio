@@ -108,81 +108,121 @@ impl AssetClassificationService {
         Ok(classifications)
     }
 
-    /// Get classifications for multiple assets efficiently (caches taxonomies)
+    /// Get classifications for multiple assets in one batched assignment lookup.
     pub fn get_classifications_batch(
         &self,
         asset_ids: &[String],
     ) -> HashMap<String, AssetClassifications> {
         let mut result: HashMap<String, AssetClassifications> = HashMap::new();
+        if asset_ids.is_empty() {
+            return result;
+        }
 
-        // Cache taxonomies to avoid repeated fetches
-        let mut taxonomy_cache: HashMap<String, TaxonomyWithCategories> = HashMap::new();
+        let mut seen = std::collections::HashSet::with_capacity(asset_ids.len());
+        let unique_ids: Vec<String> = asset_ids
+            .iter()
+            .filter(|id| seen.insert(id.as_str()))
+            .cloned()
+            .collect();
 
-        for asset_id in asset_ids {
-            let assignments = match self.taxonomy_service.get_asset_assignments(asset_id) {
-                Ok(a) => a,
-                Err(_) => continue,
-            };
+        let assignments = match self
+            .taxonomy_service
+            .get_asset_assignments_for_assets(&unique_ids)
+        {
+            Ok(assignments) => assignments,
+            Err(_) => return result,
+        };
+        if assignments.is_empty() {
+            return result;
+        }
 
-            if assignments.is_empty() {
-                continue;
-            }
+        // Load every taxonomy once when available; fall back to lazy per-taxonomy
+        // fetches so minimal trait mocks that only populate `get_taxonomy` still work.
+        let mut taxonomy_cache: HashMap<String, TaxonomyWithCategories> = self
+            .taxonomy_service
+            .get_taxonomies_with_categories()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|twc| (twc.taxonomy.id.clone(), twc))
+            .collect();
 
-            let mut classifications = AssetClassifications::default();
-
-            for assignment in assignments {
-                // Get taxonomy from cache or fetch
-                let taxonomy = if let Some(cached) = taxonomy_cache.get(&assignment.taxonomy_id) {
-                    cached
-                } else {
-                    match self.taxonomy_service.get_taxonomy(&assignment.taxonomy_id) {
-                        Ok(Some(twc)) => &*taxonomy_cache
-                            .entry(assignment.taxonomy_id.clone())
-                            .or_insert(twc),
-                        _ => continue,
-                    }
-                };
-
-                let categories = &taxonomy.categories;
-
-                // Find the category
-                let category = match categories.iter().find(|c| c.id == assignment.category_id) {
-                    Some(c) => c.clone(),
-                    None => continue,
-                };
-
-                let weight = assignment.weight as f64 / 100.0;
-
-                // Find top-level ancestor
-                let top_level = Self::find_top_level_ancestor_static(&category, categories);
-                let top_level_ref = CategoryRef {
-                    id: top_level.id.clone(),
-                    name: top_level.name.clone(),
-                };
-
-                let cat_with_weight = CategoryWithWeight {
-                    category: category.clone(),
-                    top_level_category: top_level_ref,
-                    weight,
-                };
-
-                match assignment.taxonomy_id.as_str() {
-                    "instrument_type" => classifications.asset_type = Some(category),
-                    "risk_category" => classifications.risk_category = Some(category),
-                    "asset_classes" => classifications.asset_classes.push(cat_with_weight),
-                    "industries_gics" => classifications.sectors.push(cat_with_weight),
-                    "regions" => classifications.regions.push(cat_with_weight),
-                    _ => {
-                        // Custom taxonomies
-                        classifications.custom_groups.push(cat_with_weight);
-                    }
+        for assignment in &assignments {
+            if !taxonomy_cache.contains_key(&assignment.taxonomy_id) {
+                if let Ok(Some(twc)) = self.taxonomy_service.get_taxonomy(&assignment.taxonomy_id) {
+                    taxonomy_cache.insert(assignment.taxonomy_id.clone(), twc);
                 }
             }
+        }
 
-            result.insert(asset_id.clone(), classifications);
+        let category_maps: HashMap<&str, HashMap<&str, &Category>> = taxonomy_cache
+            .iter()
+            .map(|(tax_id, twc)| {
+                let by_id = twc
+                    .categories
+                    .iter()
+                    .map(|category| (category.id.as_str(), category))
+                    .collect();
+                (tax_id.as_str(), by_id)
+            })
+            .collect();
+
+        for assignment in assignments {
+            let Some(categories_by_id) = category_maps.get(assignment.taxonomy_id.as_str()) else {
+                continue;
+            };
+            let Some(&category) = categories_by_id.get(assignment.category_id.as_str()) else {
+                continue;
+            };
+
+            let weight = assignment.weight as f64 / 100.0;
+            let top_level = Self::find_top_level_ancestor_in_map(category, categories_by_id);
+            let top_level_ref = CategoryRef {
+                id: top_level.id.clone(),
+                name: top_level.name.clone(),
+            };
+
+            let cat_with_weight = CategoryWithWeight {
+                category: category.clone(),
+                top_level_category: top_level_ref,
+                weight,
+            };
+
+            let classifications = result.entry(assignment.asset_id).or_default();
+            match assignment.taxonomy_id.as_str() {
+                "instrument_type" => classifications.asset_type = Some(category.clone()),
+                "risk_category" => classifications.risk_category = Some(category.clone()),
+                "asset_classes" => classifications.asset_classes.push(cat_with_weight),
+                "industries_gics" => classifications.sectors.push(cat_with_weight),
+                "regions" => classifications.regions.push(cat_with_weight),
+                _ => {
+                    // Custom taxonomies
+                    classifications.custom_groups.push(cat_with_weight);
+                }
+            }
         }
 
         result
+    }
+
+    /// Walk up parent links in O(depth) using the pre-built category index.
+    fn find_top_level_ancestor_in_map<'a>(
+        category: &'a Category,
+        categories_by_id: &HashMap<&str, &'a Category>,
+    ) -> &'a Category {
+        let mut current = category;
+        let mut visited = 0usize;
+        while let Some(ref parent_id) = current.parent_id {
+            if visited >= categories_by_id.len() {
+                break;
+            }
+            if let Some(&parent) = categories_by_id.get(parent_id.as_str()) {
+                current = parent;
+                visited += 1;
+            } else {
+                break;
+            }
+        }
+        current
     }
 
     /// Find the top-level ancestor of a category (the one with no parent)

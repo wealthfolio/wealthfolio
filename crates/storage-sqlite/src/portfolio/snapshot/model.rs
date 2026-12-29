@@ -73,48 +73,81 @@ impl From<&AccountStateSnapshotDB> for SnapshotMetadata {
     }
 }
 
-impl TryFrom<AccountStateSnapshotDB> for AccountStateSnapshot {
-    type Error = StorageError;
+impl AccountStateSnapshotDB {
+    /// Converts a stored snapshot while rejecting malformed JSON payloads in a
+    /// single parse pass, rather than tolerating invalid JSON as empty maps.
+    pub(crate) fn try_into_strict(self) -> Result<AccountStateSnapshot, StorageError> {
+        let positions: HashMap<String, Position> =
+            serde_json::from_str(&self.positions).map_err(|error| {
+                StorageError::SerializationError(format!(
+                    "Invalid snapshot positions JSON for account '{}': {}",
+                    self.account_id, error
+                ))
+            })?;
+        let cash_balances: HashMap<String, Decimal> = serde_json::from_str(&self.cash_balances)
+            .map_err(|error| {
+                StorageError::SerializationError(format!(
+                    "Invalid snapshot cash_balances JSON for account '{}': {}",
+                    self.account_id, error
+                ))
+            })?;
+        self.try_into_with_parsed(positions, cash_balances)
+    }
 
-    fn try_from(db: AccountStateSnapshotDB) -> Result<Self, Self::Error> {
+    fn try_into_with_parsed(
+        self,
+        positions: HashMap<String, Position>,
+        cash_balances: HashMap<String, Decimal>,
+    ) -> Result<AccountStateSnapshot, StorageError> {
         let snapshot_date =
-            NaiveDate::parse_from_str(&db.snapshot_date, "%Y-%m-%d").map_err(|error| {
+            NaiveDate::parse_from_str(&self.snapshot_date, "%Y-%m-%d").map_err(|error| {
                 StorageError::SerializationError(format!(
                     "Invalid snapshot date '{}' for account '{}': {}",
-                    db.snapshot_date, db.account_id, error
+                    self.snapshot_date, self.account_id, error
                 ))
             })?;
 
         Ok(AccountStateSnapshot {
-            id: db.id,
-            account_id: db.account_id,
+            id: self.id,
+            account_id: self.account_id,
             snapshot_date,
-            currency: db.currency,
-            positions: serde_json::from_str(&db.positions).unwrap_or_default(),
-            cash_balances: serde_json::from_str(&db.cash_balances).unwrap_or_default(),
-            cost_basis: Decimal::from_str(&db.cost_basis).unwrap_or_default(),
-            net_contribution: Decimal::from_str(&db.net_contribution).unwrap_or_default(),
-            net_contribution_base: Decimal::from_str(&db.net_contribution_base).unwrap_or_default(),
-            cash_total_account_currency: Decimal::from_str(&db.cash_total_account_currency)
+            currency: self.currency,
+            positions,
+            cash_balances,
+            cost_basis: Decimal::from_str(&self.cost_basis).unwrap_or_default(),
+            net_contribution: Decimal::from_str(&self.net_contribution).unwrap_or_default(),
+            net_contribution_base: Decimal::from_str(&self.net_contribution_base)
                 .unwrap_or_default(),
-            cash_total_base_currency: Decimal::from_str(&db.cash_total_base_currency)
+            cash_total_account_currency: Decimal::from_str(&self.cash_total_account_currency)
+                .unwrap_or_default(),
+            cash_total_base_currency: Decimal::from_str(&self.cash_total_base_currency)
                 .unwrap_or_default(),
             calculated_at: NaiveDateTime::parse_from_str(
-                &db.calculated_at,
+                &self.calculated_at,
                 "%Y-%m-%dT%H:%M:%S%.fZ",
             )
             .unwrap_or_else(|e| {
                 log::error!(
                     "Failed to parse DB calculated_at '{}': {}",
-                    db.calculated_at,
+                    self.calculated_at,
                     e
                 );
                 Utc::now().naive_utc()
             }),
-            base_currency: db.base_currency,
-            source: serde_json::from_str(&format!("\"{}\"", db.source))
+            base_currency: self.base_currency,
+            source: serde_json::from_str(&format!("\"{}\"", self.source))
                 .unwrap_or(SnapshotSource::Calculated),
         })
+    }
+}
+
+impl TryFrom<AccountStateSnapshotDB> for AccountStateSnapshot {
+    type Error = StorageError;
+
+    fn try_from(db: AccountStateSnapshotDB) -> Result<Self, Self::Error> {
+        let positions = serde_json::from_str(&db.positions).unwrap_or_default();
+        let cash_balances = serde_json::from_str(&db.cash_balances).unwrap_or_default();
+        db.try_into_with_parsed(positions, cash_balances)
     }
 }
 

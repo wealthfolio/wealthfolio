@@ -104,6 +104,19 @@ pub trait PerformanceServiceTrait: Send + Sync {
         profile: PerformanceSummaryProfile,
     ) -> Result<PerformanceResult>;
 
+    /// Measures multiple base-currency scopes from one shared history read.
+    /// Returns `Ok(None)` when the implementation does not batch or falls back
+    /// to per-scope execution so individual scope errors stay isolated.
+    async fn calculate_performance_summaries_for_base_scopes(
+        &self,
+        _scopes: &[(String, Vec<String>)],
+        _start_date: Option<NaiveDate>,
+        _end_date: Option<NaiveDate>,
+        _profile: PerformanceSummaryProfile,
+    ) -> Result<Option<HashMap<String, Result<PerformanceResult>>>> {
+        Ok(None)
+    }
+
     /// Calculates lightweight account performance metrics (cumulative returns and portfolio weights) for multiple accounts.
     /// This method efficiently fetches the latest and previous day's valuations in bulk to minimize database queries.
     /// Can be used for a single account by passing a slice with one ID.
@@ -146,12 +159,40 @@ where
 {
     let total_scope_count = scopes.len();
     let batch_start = Instant::now();
+    // Pre-compute eligible base-currency scopes from a single shared history
+    // read when the batch contains multiple scopes; single-account native
+    // currency scopes and any shared-load failure fall back per scope below.
+    let base_scopes_to_batch: Vec<(String, Vec<String>)> = scopes
+        .iter()
+        .filter(|scope| scope.reporting_currency != Some(ReportingCurrency::Account))
+        .filter_map(|scope| {
+            let ids = performance_account_ids_from_map(&accounts_by_id, &scope.account_ids);
+            (!ids.is_empty()).then(|| (scope.key(), ids))
+        })
+        .collect();
+    let shared_base_results: Option<Arc<HashMap<String, Result<PerformanceResult>>>> =
+        if base_scopes_to_batch.len() > 1 {
+            performance_service
+                .calculate_performance_summaries_for_base_scopes(
+                    &base_scopes_to_batch,
+                    start_date,
+                    end_date,
+                    profile,
+                )
+                .await
+                .ok()
+                .flatten()
+                .map(Arc::new)
+        } else {
+            None
+        };
     let mut results = HashMap::new();
     let mut scope_results = stream::iter(scopes.into_iter().enumerate())
         .map(|(scope_index, scope)| {
             let performance_service = Arc::clone(&performance_service);
             let accounts_by_id = accounts_by_id.clone();
             let base_currency = base_currency.clone();
+            let shared_base_results = shared_base_results.clone();
             async move {
                 let key = scope.key();
                 let account_ids =
@@ -219,6 +260,14 @@ where
                         None => Err(Error::Validation(ValidationError::InvalidInput(
                             "Account currency reporting covers a single account.".to_string(),
                         ))),
+                    }
+                } else if let Some(precomputed) = shared_base_results
+                    .as_deref()
+                    .and_then(|map| map.get(&key))
+                {
+                    match precomputed {
+                        Ok(result) => Ok(result.clone()),
+                        Err(error) => Err(Error::Unexpected(error.to_string())),
                     }
                 } else {
                     performance_service
@@ -581,19 +630,30 @@ impl PerformanceService {
             }
         }
 
-        let mut valuation_rows: Vec<DailyAccountValuation> = Vec::new();
-        let mut lot_rows = Vec::new();
-        let mut disposal_rows = Vec::new();
-        for account_id in account_ids {
-            valuation_rows.extend(
-                self.valuations
-                    .get_historical_valuations(account_id, None, None)?,
-            );
-            if !native {
-                lot_rows.extend(self.lots.get_all_lots_for_account(account_id).await?);
-                disposal_rows.extend(self.lots.get_lot_disposals_for_account(account_id).await?);
-            }
-        }
+        let valuation_rows = if account_ids.len() == 1 {
+            self.valuations
+                .get_historical_valuations(&account_ids[0], None, None)?
+        } else {
+            self.valuations
+                .get_historical_valuations_for_accounts(account_ids, None, None)?
+        };
+        let (lot_rows, disposal_rows) = if native {
+            (Vec::new(), Vec::new())
+        } else if account_ids.len() == 1 {
+            (
+                self.lots.get_all_lots_for_account(&account_ids[0]).await?,
+                self.lots
+                    .get_lot_disposals_for_account(&account_ids[0])
+                    .await?,
+            )
+        } else {
+            (
+                self.lots.get_all_lots_for_accounts(account_ids).await?,
+                self.lots
+                    .get_lot_disposals_for_accounts(account_ids)
+                    .await?,
+            )
+        };
         // The setting can change before the coordinator replaces the rows.
         if settings.account_currency.is_some()
             && valuation_rows.iter().any(|row| {
@@ -1228,6 +1288,84 @@ impl PerformanceServiceTrait for PerformanceService {
             profile,
             false,
         )
+        .await
+    }
+
+    async fn calculate_performance_summaries_for_base_scopes(
+        &self,
+        scopes: &[(String, Vec<String>)],
+        start_date: Option<NaiveDate>,
+        end_date: Option<NaiveDate>,
+        profile: PerformanceSummaryProfile,
+    ) -> Result<Option<HashMap<String, Result<PerformanceResult>>>> {
+        if scopes.len() <= 1 {
+            return Ok(None);
+        }
+        Self::validate_window(start_date, end_date)?;
+        let union_accounts = unique_account_ids(
+            scopes
+                .iter()
+                .flat_map(|(_, account_ids)| account_ids.iter().cloned()),
+        );
+        if union_accounts.is_empty() {
+            return Ok(None);
+        }
+
+        let timezone = self.timezone();
+        let settings = ReadSettings {
+            account_currency: None,
+            base_currency: self.base_currency(),
+            as_of: user_today(parse_user_timezone_or_default(&timezone)),
+            timezone,
+            risk_free_rate: None,
+        };
+        let kernel_profile = match profile {
+            PerformanceSummaryProfile::Full => engine::MeasureProfile::Full,
+            PerformanceSummaryProfile::Summary => engine::MeasureProfile::Summary,
+            PerformanceSummaryProfile::Dashboard => engine::MeasureProfile::Dashboard,
+        };
+        let window = engine::Window {
+            start: start_date,
+            end: end_date,
+        };
+        let scopes = scopes.to_vec();
+        let service = self.clone();
+        let handle = tokio::runtime::Handle::current();
+        blocking(move || {
+            let mut settings = settings;
+            if profile == PerformanceSummaryProfile::Full {
+                settings.risk_free_rate = service.risk_free_rate()?;
+            }
+            handle.block_on(async {
+                let Ok(measured) = service
+                    .with_measure_inputs(&union_accounts, &settings, kernel_profile, |inputs| {
+                        let mut out = HashMap::with_capacity(scopes.len());
+                        for (key, account_ids) in &scopes {
+                            let scope: Vec<AccountId> =
+                                account_ids.iter().map(AccountId::new).collect();
+                            let result = engine::measure_scope(
+                                inputs,
+                                key,
+                                &scope,
+                                window,
+                                kernel_profile,
+                                false,
+                            )
+                            .map(from_kernel)
+                            .map_err(Error::from);
+                            out.insert(key.clone(), result);
+                        }
+                        Ok(out)
+                    })
+                    .await
+                else {
+                    // Fall back to per-scope loading so a failing account does
+                    // not take down unrelated scopes in the same batch.
+                    return Ok(None);
+                };
+                Ok(Some(measured))
+            })
+        })
         .await
     }
 
