@@ -602,5 +602,11 @@ describe("authenticated subscription view", () => {
     await waitFor(() => expect(sync.getBrokerReadiness).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("connect:connections.manage")).toBeNull();
     expect(screen.queryByText("connect:accounts.manage")).toBeNull();
+
+    // Refreshing connections also refetches broker readiness so recovery restores actions.
+    const refreshButton = screen.getByRole("button", { name: "common:refresh" });
+    await waitFor(() => expect(refreshButton).not.toBeDisabled());
+    fireEvent.click(refreshButton);
+    await waitFor(() => expect(sync.getBrokerReadiness).toHaveBeenCalledTimes(2));
   });
 });

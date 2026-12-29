@@ -349,6 +349,7 @@ export default function ConnectPage() {
                     onRetry={() => {
                       void refetchConnections();
                       void refetchBrokerAccounts();
+                      void brokerReadinessQuery.refetch();
                     }}
                     useInAppManagement={useInAppBrokerManagement}
                     showLegacyPortalLinks={showLegacyPortalLinks}

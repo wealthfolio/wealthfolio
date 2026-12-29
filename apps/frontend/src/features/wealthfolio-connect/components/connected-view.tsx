@@ -799,8 +799,11 @@ export function ConnectedView() {
         <BrokerConnectionsCard
           connections={connections}
           isLoading={isLoadingConnections}
-          onRefresh={() => connectionsQuery.refetch()}
-          isRefreshing={connectionsQuery.isFetching}
+          onRefresh={() => {
+            void connectionsQuery.refetch();
+            void brokerReadinessQuery.refetch();
+          }}
+          isRefreshing={connectionsQuery.isFetching || brokerReadinessQuery.isFetching}
           useInAppManagement={useInAppBrokerManagement}
           showLegacyPortalLinks={showLegacyPortalLinks}
           canConnectBroker={canConnectBroker}
