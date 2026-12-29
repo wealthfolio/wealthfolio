@@ -318,7 +318,7 @@ pub fn calculate_sync_window(
                     .unwrap_or(today)
             };
 
-            Some((start, end.max(start)))
+            Some((start, end))
         }
 
         SyncCategory::NeedsBackfill => {
@@ -931,5 +931,28 @@ mod tests {
         let (_, recent_end) =
             calculate_sync_window(&SyncCategory::New, &recent_inputs, today).unwrap();
         assert_eq!(recent_end, today);
+    }
+
+    #[test]
+    fn test_new_category_window_does_not_extend_end_into_future() {
+        let today = NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
+        let future_activity = today + Duration::days(QUOTE_HISTORY_BUFFER_DAYS + 15);
+
+        let inputs = create_inputs(
+            true,
+            None,
+            Some(future_activity),
+            Some(future_activity),
+            None,
+            None,
+        );
+
+        let category = determine_sync_category(&inputs, 30, today);
+        assert_eq!(category, SyncCategory::New);
+
+        let (start, end) = calculate_sync_window(&category, &inputs, today).unwrap();
+        assert_eq!(start, today + Duration::days(15));
+        assert_eq!(end, today);
+        assert!(start > end);
     }
 }
