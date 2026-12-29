@@ -565,9 +565,9 @@ impl AgentTool for CommitActivityImport {
                 drafts: Vec::new(),
                 failed,
             };
-            return Ok(AgentToolResult {
-                content: serde_json::to_value(output)?,
-            });
+            let mut content = serde_json::to_value(output)?;
+            content["committed"] = serde_json::json!(false);
+            return Ok(AgentToolResult { content });
         }
 
         let result = env
