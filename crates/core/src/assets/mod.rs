@@ -47,7 +47,9 @@ pub use assets_traits::{existing_quote_ccy_among, AssetRepositoryTrait, AssetSer
 pub use auto_classification::{
     AutoClassificationService, ClassificationInput, ClassificationResult,
 };
-pub(crate) use bond_identity::{resolve_bond_aliases, unique_xbue_bond, xbue_bond_isin};
+pub(crate) use bond_identity::{
+    resolve_bond_aliases, unique_xbue_bond, verified_xbue_bond_isin, xbue_bond_isin,
+};
 pub use classification_service::{
     AssetClassificationService, AssetClassifications, CategoryWithWeight,
 };

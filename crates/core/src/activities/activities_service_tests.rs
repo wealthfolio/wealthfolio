@@ -21066,12 +21066,70 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(preview[0].asset_id.as_deref(), Some("held"));
+        assert_eq!(preview[0].resolution_source, "xbue_settlement_listing");
         let draft = preview[0].draft.as_ref().unwrap();
         sale.asset_id = preview[0].asset_id.clone();
         sale.symbol = draft.instrument_symbol.clone().unwrap();
         sale.exchange_mic = draft.instrument_exchange_mic.clone();
         sale.quote_ccy = Some(draft.quote_ccy.clone());
         sale
+    }
+
+    #[tokio::test]
+    async fn untyped_xbue_sale_matches_the_held_bond_in_preview_check_and_apply() {
+        let bond = create_test_asset_with_instrument(
+            "held",
+            "AL30D",
+            Some("XBUE"),
+            Some(InstrumentType::Bond),
+            "USD",
+        );
+        let (service, repo, _) = qa_import_service("ARS", vec![bond]);
+        let mut sale = xbue_bond_sale();
+        sale.instrument_type = None;
+        sale.quote_ccy = None;
+        let result = service.import_activities(vec![sale.clone()]).await.unwrap();
+        assert_eq!(result.summary.imported, 1);
+        assert_eq!(
+            repo.get_activities().unwrap()[0].asset_id.as_deref(),
+            Some("held")
+        );
+        let previewed = preview_xbue_sale(&service, sale.clone()).await;
+        for row in [sale, previewed] {
+            let checked = service.check_activities_import(vec![row]).await.unwrap();
+            assert_eq!(checked[0].instrument_type.as_deref(), Some("BOND"));
+            assert_eq!(checked[0].asset_id.as_deref(), Some("held"));
+            assert!(checked[0].duplicate_of_id.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn xbue_sale_with_blank_currency_settles_in_the_account_currency() {
+        let bond = create_test_asset_with_instrument(
+            "held",
+            "AL30D",
+            Some("XBUE"),
+            Some(InstrumentType::Bond),
+            "USD",
+        );
+        let (service, repo, _) = qa_import_service("ARS", vec![bond]);
+        let mut sale = xbue_bond_sale();
+        sale.currency.clear();
+        let checked = service.check_activities_import(vec![sale]).await.unwrap();
+        assert_eq!(checked[0].currency, "ARS");
+        assert_eq!(checked[0].quote_ccy.as_deref(), Some("USD"));
+        assert_eq!(
+            service
+                .import_activities(checked)
+                .await
+                .unwrap()
+                .summary
+                .imported,
+            1
+        );
+        let stored = repo.get_activities().unwrap();
+        assert_eq!(stored[0].currency, "ARS");
+        assert_eq!(stored[0].amount, Some(dec!(9995)));
     }
 
     #[tokio::test]
@@ -21170,6 +21228,17 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn reviewed_xbue_bond_sale_preserves_the_settlement_currency_and_manual_quote() {
+        let mut qualified = xbue_bond_sale();
+        qualified.symbol = "AL30.BA".into();
+        qualified.exchange_mic = Some(" ".into());
+        for sale in [qualified, xbue_bond_sale()] {
+            for checked_first in [false, true] {
+                assert_xbue_sale_replay_after_sync(sale.clone(), checked_first).await;
+            }
+        }
+    }
+
+    async fn assert_xbue_sale_replay_after_sync(sale: ActivityImport, checked_first: bool) {
         let mut bond = create_test_asset_with_instrument(
             "held",
             "AL30D",
@@ -21209,16 +21278,17 @@ pub(crate) mod tests {
             1
         );
 
-        let mut sale = xbue_bond_sale();
-        sale.symbol = "AL30.BA".into();
-        sale.exchange_mic = Some(" ".into());
         let checked = service
             .check_activities_import(vec![sale.clone()])
             .await
             .unwrap();
         assert_eq!(checked[0].asset_id.as_deref(), Some("held"));
-        // Apply the original row, so the checked ID cannot mask a different lookup.
-        let result = service.import_activities(vec![sale.clone()]).await.unwrap();
+        let first = if checked_first {
+            checked
+        } else {
+            vec![sale.clone()]
+        };
+        let result = service.import_activities(first).await.unwrap();
         let replay = service.import_activities(vec![sale.clone()]).await.unwrap();
         assert_eq!(replay.summary.duplicates, 1);
         // A subsequent holdings sync can add the other listing.
@@ -21231,6 +21301,29 @@ pub(crate) mod tests {
         );
         pesos.instrument_key = Some("BOND:AL30@XBUE".into());
         assets.add_asset(pesos);
+        let checked = service
+            .check_activities_import(vec![sale.clone()])
+            .await
+            .unwrap();
+        assert_eq!(checked[0].asset_id.as_deref(), Some("pesos"));
+        assert!(checked[0].duplicate_of_id.is_some());
+        assert_eq!(
+            service
+                .import_activities(checked)
+                .await
+                .unwrap()
+                .summary
+                .duplicates,
+            1
+        );
+        let mut new_sale = sale.clone();
+        new_sale.date = "2024-02-02".into();
+        let fresh = service
+            .check_activities_import(vec![new_sale])
+            .await
+            .unwrap();
+        assert!(fresh[0].duplicate_of_id.is_none());
+        assert_eq!(fresh[0].asset_id.as_deref(), Some("pesos"));
         let after_sync = service.import_activities(vec![sale]).await.unwrap();
         assert_eq!(after_sync.summary.duplicates, 1);
         assert_eq!(result.summary.imported, 1);

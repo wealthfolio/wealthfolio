@@ -638,7 +638,7 @@ function importReducer(state: ImportState, action: ImportAction): ImportState {
         completed += 1;
         if (!item.draft) continue;
         if (item.status === "EXISTING_ASSET") {
-          drafts = applyAssetResolution(drafts, item.key, item.draft, { assetId: item.assetId });
+          drafts = applyAssetResolution(drafts, item.key, item.draft, item);
         } else if (item.status === "AUTO_RESOLVED_NEW_ASSET") {
           drafts = applyAssetResolution(drafts, item.key, item.draft, { importAssetKey: item.key });
           pending[item.key] = { key: item.key, draft: item.draft, source: "auto" };

@@ -95,6 +95,38 @@ describe("bond identity context", () => {
     return drafts;
   }
 
+  it("keeps the account settlement currency through cross-listing preview and validation", async () => {
+    const { context } = setup([
+      {
+        ...draft(0),
+        symbol: "AL30",
+        exchangeMic: "XBUE",
+        currency: "ARS",
+        currencySource: "default",
+      },
+    ]);
+    mocks.preview.mockImplementation(async ({ candidates }) =>
+      previews(candidates).map((item) => ({
+        ...item,
+        status: "EXISTING_ASSET",
+        assetId: "held",
+        resolutionSource: "xbue_settlement_listing",
+        draft: {
+          ...item.draft,
+          instrumentType: "BOND",
+          instrumentExchangeMic: "XBUE",
+          quoteCcy: "USD",
+        },
+      })),
+    );
+    await act(async () => context().previewAssets(context().state.draftActivities));
+    const expected = { currency: "ARS", quoteCcy: "USD", assetId: "held", symbol: "AL30" };
+    expect(context().state.draftActivities[0]).toMatchObject(expected);
+    mocks.check.mockImplementation(async ({ activities }) => activities);
+    await act(async () => context().validateDrafts(context().state.draftActivities));
+    expect(mocks.check.mock.calls[0][0].activities[0]).toMatchObject(expected);
+  });
+
   it("keeps bond claims across the five-item boundary in one request", async () => {
     mocks.preview.mockImplementation(async ({ candidates }) => previews(candidates));
     const { context } = setup(bondDrafts());

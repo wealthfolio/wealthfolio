@@ -4066,7 +4066,7 @@ impl ActivityService {
         activities: impl Iterator<Item = (usize, &'a ActivityImport, Option<&'a str>)>,
         existing: &HashMap<String, String>,
     ) -> Result<HashMap<usize, String>> {
-        let mut rows_by_other_key: HashMap<String, Vec<(usize, &'a str)>> = HashMap::new();
+        let mut rows_by_other_key: HashMap<String, Vec<_>> = HashMap::new();
         for (position, activity, asset_id) in activities {
             // A row with a source record ID is keyed by it, not by its asset.
             if activity.source_record_id().is_some() {
@@ -4089,7 +4089,7 @@ impl ActivityService {
                 // Fill a missing symbol or MIC from the asset, as the check
                 // step does.
                 if other.symbol.trim().is_empty()
-                    || (other.exchange_mic.is_none() && !Self::has_xbue_bond_listing(&other))
+                    || (other.exchange_mic.is_none() && Self::xbue_listing_isin(&other).is_none())
                 {
                     self.hydrate_import_activity_from_asset_id(&mut other);
                 }
@@ -4104,7 +4104,7 @@ impl ActivityService {
                 rows_by_other_key
                     .entry(other_key)
                     .or_default()
-                    .push((position, asset_id));
+                    .push((position, activity, asset_id));
             }
         }
         if rows_by_other_key.is_empty() {
@@ -4120,13 +4120,33 @@ impl ActivityService {
             .into_iter()
             .map(|stored| (stored.id, stored.asset_id))
             .collect();
+        let mut bond_isins = HashMap::new();
+        let mut verified_isin = |id: &str| {
+            *bond_isins.entry(id.to_owned()).or_insert_with(|| {
+                self.asset_service
+                    .get_asset_by_id(id)
+                    .ok()
+                    .as_ref()
+                    .and_then(crate::assets::verified_xbue_bond_isin)
+            })
+        };
         let mut duplicates = HashMap::new();
         for (other_key, stored_id) in candidates {
-            let stored_asset_id = stored_asset_ids.get(&stored_id).and_then(Option::as_deref);
-            // A symbol key does not pin the asset, so require the stored row to
-            // hold the same one.
-            for (position, asset_id) in rows_by_other_key.get(&other_key).into_iter().flatten() {
-                if stored_asset_id == Some(*asset_id) {
+            let Some(stored_asset_id) = stored_asset_ids.get(&stored_id).and_then(Option::as_deref)
+            else {
+                continue;
+            };
+            for (position, row, asset_id) in rows_by_other_key.get(&other_key).into_iter().flatten()
+            {
+                // A symbol-keyed sale may predate a sync that added its own
+                // listing. Require the source and both assets to agree on ISIN.
+                if stored_asset_id == *asset_id
+                    || (row.asset_id.is_some()
+                        && Self::xbue_listing_isin(row).is_some_and(|isin| {
+                            verified_isin(stored_asset_id) == Some(isin)
+                                && verified_isin(asset_id) == Some(isin)
+                        }))
+                {
                     duplicates
                         .entry(*position)
                         .or_insert_with(|| stored_id.clone());
@@ -6687,10 +6707,11 @@ impl ActivityService {
         cache: &'a mut Option<Vec<Asset>>,
         symbol: &str,
         mic: Option<&str>,
-        instrument_type: Option<&InstrumentType>,
+        instrument_type: Option<&str>,
         isin: Option<&str>,
     ) -> Result<Option<&'a Asset>> {
-        if instrument_type != Some(&InstrumentType::Bond)
+        if (instrument_type.is_some_and(|ty| !ty.trim().is_empty())
+            && Self::parse_instrument_type(instrument_type) != Some(InstrumentType::Bond))
             || isin.is_some_and(|id| !id.trim().is_empty())
         {
             return Ok(None);
@@ -6719,56 +6740,49 @@ impl ActivityService {
         )
     }
 
-    fn has_xbue_bond_listing(row: &ActivityImport) -> bool {
-        Self::parse_instrument_type(row.instrument_type.as_deref()) == Some(InstrumentType::Bond)
-            && crate::assets::xbue_bond_isin(&row.symbol, row.exchange_mic.as_deref()).is_some()
+    fn xbue_listing_isin(row: &ActivityImport) -> Option<&'static str> {
+        if Self::parse_instrument_type(row.instrument_type.as_deref()) != Some(InstrumentType::Bond)
+        {
+            return None;
+        }
+        crate::assets::xbue_bond_isin(&row.symbol, row.exchange_mic.as_deref())
     }
 
-    fn match_import_bonds(&self, rows: &mut [ActivityImport], for_write: bool) -> Result<()> {
-        let mut assets = None;
-        for row in rows {
-            if row.instrument_type.is_none()
-                || Self::classify_import_symbol_disposition(
-                    &row.activity_type,
-                    row.subtype.as_deref(),
-                    row.symbol.trim(),
-                    row.quantity,
-                    row.unit_price,
-                ) != ImportSymbolDisposition::ResolveAsset
-            {
-                continue;
-            }
-            let Some(held) = self.xbue_import_asset(
-                &mut assets,
-                &row.symbol,
-                row.exchange_mic.as_deref(),
-                Self::parse_instrument_type(row.instrument_type.as_deref()).as_ref(),
-                row.isin.as_deref(),
-            )?
-            else {
-                continue;
-            };
-            if row
-                .asset_id
-                .as_deref()
-                .is_some_and(|id| !id.trim().is_empty() && id != held.id)
-            {
-                continue;
-            }
-            // The writer verifies both ID and listing. Keep the transaction's
-            // currency and price, but submit the held listing as its identity.
-            if let Some(symbol) = &held.instrument_symbol {
-                row.asset_id = Some(held.id.clone());
-                // Check must keep the broker ticker for the alternate symbol
-                // key when a direct import was already saved without an ID.
-                if for_write {
-                    row.symbol.clone_from(symbol);
-                    row.exchange_mic.clone_from(&held.instrument_exchange_mic);
-                }
-                row.quote_ccy = Some(held.quote_ccy.clone());
-            }
+    fn match_import_bond<'a>(
+        &self,
+        row: &mut ActivityImport,
+        assets: &'a mut Option<Vec<Asset>>,
+    ) -> Result<Option<&'a Asset>> {
+        if Self::classify_import_symbol_disposition(
+            &row.activity_type,
+            row.subtype.as_deref(),
+            row.symbol.trim(),
+            row.quantity,
+            row.unit_price,
+        ) != ImportSymbolDisposition::ResolveAsset
+        {
+            return Ok(None);
         }
-        Ok(())
+        let Some(held) = self.xbue_import_asset(
+            assets,
+            &row.symbol,
+            row.exchange_mic.as_deref(),
+            row.instrument_type.as_deref(),
+            row.isin.as_deref(),
+        )?
+        else {
+            return Ok(None);
+        };
+        if row
+            .asset_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty() && id != held.id)
+        {
+            return Ok(None);
+        }
+        row.instrument_type = Some(InstrumentType::Bond.as_db_str().to_owned());
+        row.quote_ccy = Some(held.quote_ccy.clone());
+        Ok(Some(held))
     }
 
     // Review, validation and direct import must agree before conversion to
@@ -6842,11 +6856,23 @@ impl ActivityService {
     async fn check_activities_import_for_account(
         &self,
         account_id: String,
-        activities: Vec<ActivityImport>,
+        mut activities: Vec<ActivityImport>,
     ) -> Result<Vec<ActivityImport>> {
         let account: Account = self.account_service.get_account(&account_id)?;
         let base_ccy = self.account_service.get_base_currency().unwrap_or_default();
         let account_currency = resolve_currency(&[&account.currency, &base_ccy]);
+
+        let mut assets = None;
+        for row in &mut activities {
+            if let Some(held) = self.match_import_bond(row, &mut assets)? {
+                row.asset_id = Some(held.id.clone());
+                // A blank settlement currency means the account default. Do
+                // this before hydration can take the other listing's quote.
+                if row.currency.trim().is_empty() {
+                    row.currency.clone_from(&account_currency);
+                }
+            }
+        }
 
         let asset_resolution_inputs: Vec<ImportAssetResolutionInput> = activities
             .iter()
@@ -6939,9 +6965,8 @@ impl ActivityService {
             }
             // The alternate duplicate key depends on the exact source spelling,
             // including whether the venue came from a suffix or a separate field.
-            let broker_listing = (activity.asset_id.is_some()
-                && Self::has_xbue_bond_listing(&activity))
-            .then(|| activity.exchange_mic.clone());
+            let broker_listing =
+                Self::xbue_listing_isin(&activity).map(|_| activity.exchange_mic.clone());
             self.hydrate_import_activity_from_asset_id(&mut activity);
             Self::normalize_import_activity_subtype(&mut activity);
             let symbol = activity.symbol.trim().to_string();
@@ -8958,9 +8983,8 @@ impl ActivityServiceTrait for ActivityService {
 
     async fn check_activities_import(
         &self,
-        mut activities: Vec<ActivityImport>,
+        activities: Vec<ActivityImport>,
     ) -> Result<Vec<ActivityImport>> {
-        self.match_import_bonds(&mut activities, false)?;
         let mut missing_account_results: Vec<(usize, ActivityImport)> = Vec::new();
         let mut grouped: HashMap<String, Vec<(usize, ActivityImport)>> = HashMap::new();
 
@@ -9045,7 +9069,9 @@ impl ActivityServiceTrait for ActivityService {
         }
 
         let mut conflicts = HashMap::new();
-        let mut inputs: Vec<ImportAssetResolutionInput> = candidates
+        let mut assets = None;
+        let mut settlement_matches = HashMap::new();
+        let inputs: Vec<ImportAssetResolutionInput> = candidates
             .iter()
             .filter(|candidate| {
                 if let Some(error) = Self::bond_identifier_error(
@@ -9067,16 +9093,26 @@ impl ActivityServiceTrait for ActivityService {
                     .map(|account| account.currency)
                     .or_else(|| self.account_service.get_base_currency())
                     .unwrap_or_else(|| "USD".to_string());
-                ImportAssetResolutionInput {
+                let held = self.xbue_import_asset(
+                    &mut assets,
+                    &candidate.symbol,
+                    candidate.exchange_mic.as_deref(),
+                    candidate.instrument_type.as_deref(),
+                    candidate.isin.as_deref(),
+                )?;
+                if let Some(asset) = held {
+                    settlement_matches.insert(candidate.key.clone(), asset.id.clone());
+                }
+                Ok(ImportAssetResolutionInput {
                     key: candidate.key.clone(),
                     source_symbol: candidate.symbol.clone(),
                     account_currency,
                     activity_currency: candidate.currency.clone(),
                     exchange_mic: candidate.exchange_mic.clone(),
                     quote_ccy: candidate.quote_ccy.clone(),
-                    instrument_type: Self::parse_instrument_type(
-                        candidate.instrument_type.as_deref(),
-                    ),
+                    instrument_type: held.map(|_| InstrumentType::Bond).or_else(|| {
+                        Self::parse_instrument_type(candidate.instrument_type.as_deref())
+                    }),
                     quote_mode: candidate.quote_mode.as_deref().and_then(|mode| {
                         match mode.trim().to_uppercase().as_str() {
                             "MARKET" => Some(QuoteMode::Market),
@@ -9085,27 +9121,13 @@ impl ActivityServiceTrait for ActivityService {
                         }
                     }),
                     isin: candidate.isin.clone(),
-                    asset_id: None,
+                    asset_id: held.map(|asset| asset.id.clone()),
                     provider_id: candidate.provider_id.clone(),
                     provider_symbol: candidate.provider_symbol.clone(),
                     name: candidate.name.clone(),
-                }
+                })
             })
-            .collect();
-        let mut assets = None;
-        let mut settlement_matches = HashMap::new();
-        for input in &mut inputs {
-            if let Some(held) = self.xbue_import_asset(
-                &mut assets,
-                &input.source_symbol,
-                input.exchange_mic.as_deref(),
-                input.instrument_type.as_ref(),
-                input.isin.as_deref(),
-            )? {
-                input.asset_id = Some(held.id.clone());
-                settlement_matches.insert(input.key.clone(), held.id.clone());
-            }
-        }
+            .collect::<Result<_>>()?;
         let resolved_by_key: HashMap<String, crate::assets::AssetResolutionOutput> = self
             .asset_service
             .resolve_import_asset_inputs(inputs)
@@ -9145,7 +9167,8 @@ impl ActivityServiceTrait for ActivityService {
                         .map(|asset| Self::asset_to_new_asset_draft(&asset));
                     // Preview clients copy these fields back into the row.
                     // Keep its duplicate key intact until the writer switches listings.
-                    if settlement_matches.get(&candidate.key) == Some(&asset_id) {
+                    let cross_listing = settlement_matches.get(&candidate.key) == Some(&asset_id);
+                    if cross_listing {
                         if let Some(draft) = &mut draft {
                             draft.instrument_symbol = Some(candidate.symbol);
                             draft.instrument_exchange_mic = candidate.exchange_mic;
@@ -9154,7 +9177,11 @@ impl ActivityServiceTrait for ActivityService {
                     return ImportAssetPreviewItem {
                         key: candidate.key,
                         status: ImportAssetPreviewStatus::ExistingAsset,
-                        resolution_source: "existing_asset".to_string(),
+                        resolution_source: if cross_listing {
+                            "xbue_settlement_listing"
+                        } else {
+                            "existing_asset"
+                        }.to_string(),
                         review_symbol: resolved.review_symbol.clone(),
                         asset_id: Some(asset_id),
                         draft,
@@ -9296,10 +9323,13 @@ impl ActivityServiceTrait for ActivityService {
             import_activities_indexed.push((idx, activity));
         }
 
-        // ── 3.5: Lightweight pre-insert validation (no asset/FX resolution) ───
+        // ── 3.5: Pre-insert validation and settlement listing matching ───
         // Catches rows that slipped through the review step without proper resolution.
         // Use the review-grid field key so invalid dates highlight the date cell.
         let mut has_validation_errors = false;
+        let mut assets = None;
+        let mut source_slice = Vec::with_capacity(import_activities_indexed.len());
+        let mut new_activities = Vec::with_capacity(import_activities_indexed.len());
         for (_, activity) in import_activities_indexed.iter_mut() {
             let has_symbol = !activity.symbol.trim().is_empty();
             let has_asset_id = activity
@@ -9373,6 +9403,21 @@ impl ActivityServiceTrait for ActivityService {
                 has_validation_errors = true;
                 continue;
             }
+            // Key both checked and direct imports by the broker listing when
+            // bridging. The held ID can change after a sync adds that listing.
+            let held = self.match_import_bond(activity, &mut assets)?;
+            let mut source = activity.clone();
+            let mut writer = activity.clone();
+            if let Some(held) = held {
+                source.asset_id = None;
+                writer.asset_id = Some(held.id.clone());
+                writer.symbol = held.instrument_symbol.clone().unwrap_or_default();
+                writer
+                    .exchange_mic
+                    .clone_from(&held.instrument_exchange_mic);
+            }
+            source_slice.push(source);
+            new_activities.push(NewActivity::from(writer));
             // Symbol-required rows with no asset_id need quote_ccy + instrument_type
             // so the asset can be created or matched by the writer boundary in
             // step 4.5, before any row is persisted.
@@ -9437,21 +9482,7 @@ impl ActivityServiceTrait for ActivityService {
             });
         }
 
-        // ── 4. Convert to NewActivity ────────────────────────────────────────
-        // source_slice keeps the original ActivityImport values for idempotency
-        // and later transfer-pair matching using the pre-normalized data.
-        let source_slice: Vec<ActivityImport> = import_activities_indexed
-            .iter()
-            .map(|(_, a)| a.clone())
-            .collect();
-
-        // Resolve the writer's copy only. Replaying the file must still match
-        // its original key if another listing has since been added.
-        let mut writer_rows = source_slice.clone();
-        self.match_import_bonds(&mut writer_rows, true)?;
-        let mut new_activities: Vec<NewActivity> =
-            writer_rows.into_iter().map(NewActivity::from).collect();
-
+        // ── 4. Normalize writer values and key by the source row ───────────
         for (new_act, src) in new_activities.iter_mut().zip(source_slice.iter()) {
             new_act.subtype = NewActivity::canonicalize_subtype_for_activity(
                 &new_act.activity_type,
