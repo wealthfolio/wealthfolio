@@ -149,9 +149,9 @@ impl SnapshotRepository {
         let mut sql = String::from(
             "SELECT id, account_id, snapshot_date, source, cash_total_account_currency, \
              CASE WHEN json_valid(positions) AND json_type(positions) = 'object' \
-                  THEN (SELECT COUNT(*) FROM json_each(positions)) ELSE 0 END AS position_count, \
+                  THEN (SELECT COUNT(DISTINCT key) FROM json_each(positions)) ELSE 0 END AS position_count, \
              CASE WHEN json_valid(cash_balances) AND json_type(cash_balances) = 'object' \
-                  THEN (SELECT COUNT(*) FROM json_each(cash_balances)) ELSE 0 END AS cash_currency_count \
+                  THEN (SELECT COUNT(DISTINCT key) FROM json_each(cash_balances)) ELSE 0 END AS cash_currency_count \
              FROM holdings_snapshots WHERE account_id = ?",
         );
         if start_date_opt.is_some() {
@@ -1584,5 +1584,32 @@ mod tests {
         assert_eq!(before_d2.len(), 2);
         assert_eq!(before_d2["acc-1"].snapshot_date, d1);
         assert_eq!(before_d2["acc-2"].snapshot_date, d2);
+    }
+
+    #[tokio::test]
+    async fn snapshot_metadata_counts_distinct_json_keys() {
+        let (repo, pool, _temp_dir) = create_test_repository().await;
+        create_test_account(&pool, "acc-dup");
+
+        let d1 = NaiveDate::from_ymd_opt(2024, 5, 1).unwrap();
+        let snap = create_test_snapshot("acc-dup", d1, SnapshotSource::Calculated);
+        repo.save_snapshots(&[snap]).await.expect("save snapshot");
+
+        let mut conn = pool.get().expect("db conn");
+        diesel::sql_query(
+            "UPDATE holdings_snapshots \
+             SET positions = '{\"AAPL\":{},\"AAPL\":{},\"MSFT\":{}}', \
+                 cash_balances = '{\"USD\":\"1\",\"USD\":\"2\"}' \
+             WHERE account_id = 'acc-dup'",
+        )
+        .execute(&mut conn)
+        .expect("update snapshot with duplicate keys");
+
+        let metadata = repo
+            .get_snapshot_metadata_by_account("acc-dup", None, None)
+            .expect("get snapshot metadata");
+        assert_eq!(metadata.len(), 1);
+        assert_eq!(metadata[0].position_count, 2);
+        assert_eq!(metadata[0].cash_currency_count, 1);
     }
 }
