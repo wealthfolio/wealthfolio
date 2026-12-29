@@ -38,13 +38,12 @@ pub(crate) fn unique_xbue_bond<'a>(assets: &'a [Asset], isin: &str) -> Option<&'
         let symbol = asset.instrument_symbol.as_deref();
         let listing =
             symbol.and_then(|s| xbue_bond_isin(s, asset.instrument_exchange_mic.as_deref()));
-        let identifiers = BondIdentityClaims::new(symbol, asset.metadata.as_ref());
-        if identifiers.groups.is_empty() {
-            listing == Some(isin)
-        } else {
-            identifiers.unique_group().map(String::as_str) == Some(isin)
-                && listing.is_none_or(|id| id == isin)
+        if listing != Some(isin) {
+            return false;
         }
+        let identifiers = BondIdentityClaims::new(symbol, asset.metadata.as_ref());
+        identifiers.groups.is_empty()
+            || identifiers.unique_group().map(String::as_str) == Some(isin)
     });
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
@@ -285,6 +284,27 @@ mod tests {
             Some("peso-listing")
         );
         assert!(resolve(&[]).is_none());
+
+        let identified = Asset {
+            metadata: Some(serde_json::json!({"identifiers":{"isin":isin}})),
+            ..stored.clone()
+        };
+        for mic in [None, Some("XTSE".into())] {
+            assert!(resolve(&[Asset {
+                instrument_exchange_mic: mic,
+                ..identified.clone()
+            }])
+            .is_none());
+        }
+        assert_eq!(
+            resolve(&[Asset {
+                instrument_symbol: Some("AO28.BA".into()),
+                instrument_exchange_mic: None,
+                ..identified
+            }])
+            .as_deref(),
+            Some("peso-listing")
+        );
 
         for other in [
             Asset {

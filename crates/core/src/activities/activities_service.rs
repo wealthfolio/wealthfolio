@@ -4088,7 +4088,9 @@ impl ActivityService {
             if activity.asset_id.is_some() {
                 // Fill a missing symbol or MIC from the asset, as the check
                 // step does.
-                if other.symbol.trim().is_empty() || other.exchange_mic.is_none() {
+                if other.symbol.trim().is_empty()
+                    || (other.exchange_mic.is_none() && !Self::has_xbue_bond_listing(&other))
+                {
                     self.hydrate_import_activity_from_asset_id(&mut other);
                 }
                 if other.symbol.trim().is_empty() {
@@ -4723,8 +4725,16 @@ impl ActivityService {
     fn can_seed_manual_quote(asset: &Asset, currency: &str) -> bool {
         // The same bond can settle in another currency. Its trade price
         // must not replace the held listing's manual close for that day.
-        asset.quote_mode == QuoteMode::Manual
-            && (!asset.is_bond() || asset.quote_ccy.eq_ignore_ascii_case(currency))
+        if asset.quote_mode != QuoteMode::Manual {
+            return false;
+        }
+        if !asset.is_bond() {
+            return true;
+        }
+        // GBp and GBX both represent pence, while GBP represents pounds.
+        let (quoted_unit, quoted_ccy) = normalize_amount(Decimal::ONE, asset.quote_ccy.trim());
+        let (trade_unit, trade_ccy) = normalize_amount(Decimal::ONE, currency.trim());
+        quoted_unit == trade_unit && quoted_ccy.eq_ignore_ascii_case(trade_ccy)
     }
 
     /// Creates a quote from activity data to serve as a price fallback.
@@ -5614,11 +5624,15 @@ impl ActivityService {
             resolved_asset_multiplier = Some(asset.contract_multiplier());
             resolved_asset_is_crypto = asset.instrument_type == Some(InstrumentType::Crypto);
 
+            if activity.currency.trim().is_empty() {
+                activity.currency = asset.quote_ccy.clone();
+            }
+
             // Create a quote from the activity price as a fallback, but only
             // for MANUAL-mode assets. For MARKET-mode assets the unit price is
             // a cost input, not a market price, and writing it here would
             // shadow provider quotes.
-            if Self::can_seed_manual_quote(&asset, &currency)
+            if Self::can_seed_manual_quote(&asset, &activity.currency)
                 && PRICE_BEARING_ACTIVITY_TYPES.contains(&activity.activity_type.as_str())
             {
                 if let Some(unit_price) = activity.unit_price {
@@ -5626,16 +5640,12 @@ impl ActivityService {
                     self.create_quote_from_activity(
                         asset_id,
                         unit_price,
-                        &currency,
+                        &activity.currency,
                         &activity.activity_date,
                         source,
                     )
                     .await?;
                 }
-            }
-
-            if activity.currency.is_empty() {
-                activity.currency = asset.quote_ccy.clone();
             }
 
             // Register FX pair for activity currency if different from account currency
@@ -6188,11 +6198,15 @@ impl ActivityService {
             // is refused before the activity writes anything to it.
             Self::refuse_alternative_kind(Some(&asset.kind))?;
 
+            if activity.currency.trim().is_empty() {
+                activity.currency = asset.quote_ccy.clone();
+            }
+
             // Create a quote from the activity price as a fallback, but only
             // for MANUAL-mode assets. For MARKET-mode assets the unit price is
             // a cost input, not a market price, and writing it here would
             // shadow provider quotes.
-            if Self::can_seed_manual_quote(&asset, &currency)
+            if Self::can_seed_manual_quote(&asset, &activity.currency)
                 && PRICE_BEARING_ACTIVITY_TYPES.contains(&activity.activity_type.as_str())
             {
                 if let Some(Some(unit_price)) = activity.unit_price {
@@ -6200,16 +6214,12 @@ impl ActivityService {
                     self.create_quote_from_activity(
                         asset_id,
                         unit_price,
-                        &currency,
+                        &activity.currency,
                         &activity.activity_date,
                         source,
                     )
                     .await?;
                 }
-            }
-
-            if activity.currency.is_empty() {
-                activity.currency = asset.quote_ccy.clone();
             }
 
             if activity.currency != account_currency {
@@ -6709,7 +6719,12 @@ impl ActivityService {
         )
     }
 
-    fn match_import_bonds(&self, rows: &mut [ActivityImport]) -> Result<()> {
+    fn has_xbue_bond_listing(row: &ActivityImport) -> bool {
+        Self::parse_instrument_type(row.instrument_type.as_deref()) == Some(InstrumentType::Bond)
+            && crate::assets::xbue_bond_isin(&row.symbol, row.exchange_mic.as_deref()).is_some()
+    }
+
+    fn match_import_bonds(&self, rows: &mut [ActivityImport], for_write: bool) -> Result<()> {
         let mut assets = None;
         for row in rows {
             if row.instrument_type.is_none()
@@ -6744,8 +6759,12 @@ impl ActivityService {
             // currency and price, but submit the held listing as its identity.
             if let Some(symbol) = &held.instrument_symbol {
                 row.asset_id = Some(held.id.clone());
-                row.symbol.clone_from(symbol);
-                row.exchange_mic.clone_from(&held.instrument_exchange_mic);
+                // Check must keep the broker ticker for the alternate symbol
+                // key when a direct import was already saved without an ID.
+                if for_write {
+                    row.symbol.clone_from(symbol);
+                    row.exchange_mic.clone_from(&held.instrument_exchange_mic);
+                }
                 row.quote_ccy = Some(held.quote_ccy.clone());
             }
         }
@@ -6918,6 +6937,11 @@ impl ActivityService {
                     continue;
                 }
             }
+            // The alternate duplicate key depends on the exact source spelling,
+            // including whether the venue came from a suffix or a separate field.
+            let broker_listing = (activity.asset_id.is_some()
+                && Self::has_xbue_bond_listing(&activity))
+            .then(|| activity.exchange_mic.clone());
             self.hydrate_import_activity_from_asset_id(&mut activity);
             Self::normalize_import_activity_subtype(&mut activity);
             let symbol = activity.symbol.trim().to_string();
@@ -7061,8 +7085,12 @@ impl ActivityService {
                 .map(|m| m.to_uppercase() == "MANUAL")
                 .unwrap_or(false);
 
-            activity.exchange_mic = resolved_mic.clone();
-            activity.symbol = normalized_symbol.clone();
+            if let Some(original_mic) = broker_listing {
+                activity.exchange_mic = original_mic;
+            } else {
+                activity.exchange_mic = resolved_mic.clone();
+                activity.symbol = normalized_symbol.clone();
+            }
             if activity.instrument_type.is_none() {
                 activity.instrument_type = effective_instrument_type
                     .as_ref()
@@ -8932,7 +8960,7 @@ impl ActivityServiceTrait for ActivityService {
         &self,
         mut activities: Vec<ActivityImport>,
     ) -> Result<Vec<ActivityImport>> {
-        self.match_import_bonds(&mut activities)?;
+        self.match_import_bonds(&mut activities, false)?;
         let mut missing_account_results: Vec<(usize, ActivityImport)> = Vec::new();
         let mut grouped: HashMap<String, Vec<(usize, ActivityImport)>> = HashMap::new();
 
@@ -9285,7 +9313,26 @@ impl ActivityServiceTrait for ActivityService {
                     continue;
                 }
             }
-            if let Err((field, message)) = Self::validate_import_asset_fields(activity) {
+            // Fill missing identity fields for the ISIN check only. Hydrating
+            // the source row would also change the writer's inputs.
+            let mut hydrated;
+            let validation_row = if has_asset_id
+                && symbol_disposition == ImportSymbolDisposition::ResolveAsset
+                && activity
+                    .isin
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty())
+                && (!has_symbol
+                    || activity.instrument_type.is_none()
+                    || activity.exchange_mic.is_none())
+            {
+                hydrated = activity.clone();
+                self.hydrate_import_activity_from_asset_id(&mut hydrated);
+                &hydrated
+            } else {
+                &*activity
+            };
+            if let Err((field, message)) = Self::validate_import_asset_fields(validation_row) {
                 activity.is_valid = false;
                 Self::add_activity_error(activity, &field, &message);
                 has_validation_errors = true;
@@ -9391,7 +9438,7 @@ impl ActivityServiceTrait for ActivityService {
         // Resolve the writer's copy only. Replaying the file must still match
         // its original key if another listing has since been added.
         let mut writer_rows = source_slice.clone();
-        self.match_import_bonds(&mut writer_rows)?;
+        self.match_import_bonds(&mut writer_rows, true)?;
         let mut new_activities: Vec<NewActivity> =
             writer_rows.into_iter().map(NewActivity::from).collect();
 
@@ -10660,37 +10707,6 @@ impl ActivityService {
                 }
             }
 
-            // 6. Create a quote from the activity price as a fallback, but only
-            // for MANUAL-mode assets. For MARKET-mode assets the unit price is
-            // a cost input, not a market price; writing it as BROKER would
-            // misattribute user input as broker-sourced (BROKER is reserved
-            // for connect-synced activities) and can shadow provider quotes.
-            if PRICE_BEARING_ACTIVITY_TYPES.contains(&activity.activity_type.as_str()) {
-                if let Some(ref asset_id) = resolved_asset_id {
-                    if let Some(unit_price) = activity.unit_price {
-                        let currency = if !activity.currency.is_empty() {
-                            &activity.currency
-                        } else {
-                            &account_currency
-                        };
-                        if ensure_result
-                            .assets
-                            .get(asset_id)
-                            .is_some_and(|asset| Self::can_seed_manual_quote(asset, currency))
-                        {
-                            self.create_quote_from_activity(
-                                asset_id,
-                                unit_price,
-                                currency,
-                                &activity.activity_date,
-                                DATA_SOURCE_MANUAL.to_string(),
-                            )
-                            .await?;
-                        }
-                    }
-                }
-            }
-
             // Ensure currency is set for cash activities or missing currency
             if activity.currency.is_empty() {
                 if let Some(asset_id) = resolved_asset_id.as_ref() {
@@ -10701,6 +10717,30 @@ impl ActivityService {
                     }
                 } else {
                     activity.currency = account_currency.clone();
+                }
+            }
+
+            // 6. Create a quote from the activity price as a fallback, but only
+            // for MANUAL-mode assets. For MARKET-mode assets the unit price is
+            // a cost input, not a market price; writing it as BROKER would
+            // misattribute user input as broker-sourced (BROKER is reserved
+            // for connect-synced activities) and can shadow provider quotes.
+            if PRICE_BEARING_ACTIVITY_TYPES.contains(&activity.activity_type.as_str()) {
+                if let Some(ref asset_id) = resolved_asset_id {
+                    if let Some(unit_price) = activity.unit_price {
+                        if ensure_result.assets.get(asset_id).is_some_and(|asset| {
+                            Self::can_seed_manual_quote(asset, &activity.currency)
+                        }) {
+                            self.create_quote_from_activity(
+                                asset_id,
+                                unit_price,
+                                &activity.currency,
+                                &activity.activity_date,
+                                DATA_SOURCE_MANUAL.to_string(),
+                            )
+                            .await?;
+                        }
+                    }
                 }
             }
 
@@ -11177,6 +11217,31 @@ mod securities_transfer_tests {
     fn non_transfer_types_are_not_securities_transfers() {
         assert!(!is_securities_transfer("BUY", Some("AAPL")));
         assert!(!is_securities_transfer("DEPOSIT", Some("CASH:USD")));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn manual_bond_quotes_require_the_same_currency_and_unit() {
+    for (quoted, paid, allowed) in [
+        ("GBX", "GBp", true),
+        ("GBp", "GBX", true),
+        ("GBp", "GBP", false),
+        ("USD", "USX", false),
+        ("USD", "usd", true),
+        ("USD", "ARS", false),
+    ] {
+        let bond = Asset {
+            instrument_type: Some(InstrumentType::Bond),
+            quote_mode: QuoteMode::Manual,
+            quote_ccy: quoted.into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            ActivityService::can_seed_manual_quote(&bond, paid),
+            allowed,
+            "{quoted}/{paid}"
+        );
     }
 }
 

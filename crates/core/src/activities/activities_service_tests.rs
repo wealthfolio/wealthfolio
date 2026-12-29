@@ -20955,6 +20955,139 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn manual_bond_quotes_use_the_saved_currency_on_create_and_edit() {
+        let accounts = Arc::new(MockAccountService::new());
+        accounts.add_account(create_test_account("acc-final", "ARS"));
+        let assets = Arc::new(MockAssetService::new());
+        let mut bond = create_test_asset_with_instrument(
+            "FUND",
+            "AL30D",
+            Some("XBUE"),
+            Some(InstrumentType::Bond),
+            "USD",
+        );
+        bond.quote_mode = QuoteMode::Manual;
+        assets.add_asset(bond);
+        let quotes = Arc::new(RecordingQuoteService::default());
+        let service = ActivityService::new(
+            Arc::new(MockActivityRepository::new()),
+            accounts,
+            assets,
+            Arc::new(MockFxService::new()),
+            quotes.clone(),
+        );
+        let mut buy = statement_buy("buy-bond", None, dec!(0));
+        buy.currency.clear();
+        let created = service.create_activity(buy).await.unwrap();
+        assert_eq!(created.currency, "USD");
+        let updated = service
+            .update_activity(ActivityUpdate {
+                description: None,
+                unlink_transfer_pair_id: None,
+                retype: false,
+                unlink_transfer_group_id: None,
+                split_review: None,
+                id: created.id.clone(),
+                account_id: "acc-final".to_string(),
+                asset: Some(AssetResolutionInput {
+                    id: Some("FUND".to_string()),
+                    ..Default::default()
+                }),
+                activity_type: "BUY".to_string(),
+                subtype: None,
+                activity_date: "2024-01-15".to_string(),
+                quantity: Some(Some(dec!(3))),
+                unit_price: Some(Some(dec!(42))),
+                currency: String::new(),
+                fee: Some(Some(dec!(0))),
+                tax: None,
+                amount: Some(None),
+                status: None,
+                needs_review: None,
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+            })
+            .await
+            .expect("edit with a blank currency should succeed");
+
+        assert_eq!(updated.currency, "USD");
+        let writes = quotes.updated_quotes();
+        assert_eq!(writes.len(), 2);
+        assert!(writes.iter().all(|q| q.currency == "USD"));
+        assert_eq!(writes[1].close, dec!(42));
+    }
+
+    #[tokio::test]
+    async fn import_rejects_conflicting_isin_when_only_held_bond_supplies_type() {
+        let bond = create_test_asset_with_instrument(
+            "held",
+            "AL30D",
+            Some("XBUE"),
+            Some(InstrumentType::Bond),
+            "USD",
+        );
+        let (service, repo, _) = qa_import_service("USD", vec![bond]);
+        let mut row = xbue_bond_sale();
+        row.asset_id = Some("held".into());
+        row.instrument_type = None;
+        row.isin = Some("AR0550263393".into());
+        let checked = service
+            .check_activities_import(vec![row.clone()])
+            .await
+            .unwrap();
+        assert!(!checked[0].is_valid);
+        let result = service.import_activities(vec![row]).await.unwrap();
+        assert!(!result.summary.success);
+        assert!(repo.get_activities().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn checked_and_direct_xbue_sales_share_duplicate_detection() {
+        for (symbol, mic) in [
+            ("AL30", Some("XBUE")),
+            ("AL30.BA", None),
+            ("AL30.BA", Some(" ")),
+        ] {
+            let bond = create_test_asset_with_instrument(
+                "held",
+                "AL30D",
+                Some("XBUE"),
+                Some(InstrumentType::Bond),
+                "USD",
+            );
+            let mut sale = xbue_bond_sale();
+            sale.symbol = symbol.into();
+            sale.exchange_mic = mic.map(str::to_owned);
+            for checked_first in [false, true] {
+                let (service, repo, _) = qa_import_service("USD", vec![bond.clone()]);
+                let raw = vec![sale.clone()];
+                let first = if checked_first {
+                    service.check_activities_import(raw.clone()).await.unwrap()
+                } else {
+                    raw.clone()
+                };
+                assert_eq!(
+                    service
+                        .import_activities(first)
+                        .await
+                        .unwrap()
+                        .summary
+                        .imported,
+                    1
+                );
+                let checked = service.check_activities_import(raw.clone()).await.unwrap();
+                assert!(checked[0].duplicate_of_id.is_some());
+                for replay in [checked, raw] {
+                    let result = service.import_activities(replay).await.unwrap();
+                    assert_eq!(result.summary.duplicates, 1);
+                }
+                assert_eq!(repo.get_activities().unwrap().len(), 1);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn cash_fee_ignores_unrelated_bond_columns() {
         let (service, _, _) = qa_import_service("USD", vec![]);
         let mut row = qa_import_row("qa-acc", "FEE", "USD");
