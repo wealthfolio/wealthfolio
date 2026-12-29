@@ -75,7 +75,10 @@
     "dataAsOf": "Daten vom {{date}}",
     "emptyTitle": "Noch keine Konten synchronisiert",
     "emptyDescription": "Verbinden Sie einen Broker, um mit der Synchronisierung Ihrer Konten zu beginnen.",
-    "needsSetup": "Einrichtung erforderlich"
+    "needsSetup": "Einrichtung erforderlich",
+    "toggleSync": "Synchronisierung für {{name}} umschalten",
+    "syncEnabledToast": "Kontosynchronisierung aktiviert",
+    "syncDisabledToast": "Konto von der Synchronisierung ausgeschlossen"
   },
   "connections": {
     "title": "Broker-Verbindungen",
@@ -96,7 +99,12 @@
     "accountCount_one": "{{count}} Konto",
     "accountCount_other": "{{count}} Konten",
     "excludedCount_one": "{{count}} ausgeschlossen",
-    "excludedCount_other": "{{count}} ausgeschlossen"
+    "excludedCount_other": "{{count}} ausgeschlossen",
+    "disconnect": "Trennen",
+    "disconnecting": "Wird getrennt...",
+    "disconnectTitle": "{{name}} trennen?",
+    "disconnectMessage": "Dadurch wird {{name}} von Wealthfolio Connect getrennt. Dein lokaler Portfolioverlauf bleibt erhalten.",
+    "disconnectSuccess": "Broker-Verbindung getrennt"
   },
   "sync": {
     "syncNow": "Jetzt synchronisieren",
@@ -345,5 +353,63 @@
     "accountNeedsReview": "Einige Broker-Daten müssen geprüft werden. Wiederholen Sie die Synchronisierung oder verwalten Sie Ihre Broker-Verbindung.",
     "holdingsSynced": "Bestände wurden synchronisiert, aber die Aktivitätssynchronisierung erfordert Aufmerksamkeit. Wiederholen Sie die Synchronisierung oder verwalten Sie Ihre Broker-Verbindung.",
     "holdingsDeferred": "Die Bestandssynchronisierung erfordert Aufmerksamkeit. Wiederholen Sie die Synchronisierung oder verwalten Sie Ihre Broker-Verbindung."
+  },
+  "security": {
+    "upgradePromptTitle": "Sicherheit deiner Broker-Verbindungen aktualisieren",
+    "upgradePromptDescription": "Schütze deine Broker-Verbindungen mit geräteautorisierter Verschlüsselung. Deine Verbindungen bleiben bestehen, ohne erneute Anmeldung.",
+    "mandatoryTitle": "Sicherheits-Upgrade erforderlich, um Broker weiter zu synchronisieren",
+    "mandatoryDescription": "Die Broker-Synchronisierung erfordert jetzt geräteautorisierten Schutz. Aktualisiere jetzt, um weiter zu synchronisieren — dein lokales Portfolio bleibt verfügbar.",
+    "reauthRequiredDescription": "Melde dich erneut an, um das Sicherheits-Upgrade deiner Broker-Verbindungen abzuschließen. Deine Verbindungen und dein lokales Portfolio bleiben erhalten.",
+    "reauthConfirmTitle": "Erneut anmelden, um deine Identität zu bestätigen?",
+    "reauthConfirmMessage": "Du wirst abgemeldet und kannst dich direkt wieder anmelden, um das Sicherheits-Upgrade abzuschließen. Dein lokales Portfolio bleibt unverändert.",
+    "signInAgain": "Erneut anmelden",
+    "trustNeededTitle": "Diesem Gerät für Broker-Verbindungen vertrauen",
+    "trustNeededDescription": "Richte das Gerätevertrauen ein, um deine Broker-Verbindungen zu verwalten und zu synchronisieren. Die Gerätesynchronisierung bleibt aus, sofern du sie nicht aktivierst.",
+    "setUpTrust": "Gerätevertrauen einrichten",
+    "settingUpTrust": "Wird eingerichtet...",
+    "trustSetUpSuccess": "Gerätevertrauen für Broker-Verbindungen eingerichtet",
+    "continue": "Weiter",
+    "later": "Später",
+    "notNow": "Nicht jetzt",
+    "upgradeSecurity": "Sicherheit aktualisieren",
+    "upgrading": "Wird aktualisiert...",
+    "upgradeSuccess": "Broker-Schutz aktualisiert. Deine Verbindungen bleiben unverändert.",
+    "deviceRevokedTitle": "Diesem Gerät wird nicht mehr vertraut",
+    "deviceRevokedDescription": "Verbinde dieses Gerät in den Einstellungen für die Gerätesynchronisierung erneut, um Broker weiter zu synchronisieren.",
+    "epochMismatchTitle": "Gerätesicherheit muss aktualisiert werden",
+    "epochMismatchDescription": "Die Sicherheitsschlüssel wurden auf einem anderen Gerät aktualisiert. Verbinde dieses Gerät in den Einstellungen erneut.",
+    "openDeviceSettings": "Einstellungen öffnen"
+  },
+  "deletion": {
+    "pendingTitle": "Trennung ausstehend",
+    "pendingDescription": "Wir bestätigen die Trennung deiner Broker-Verbindungen beim Anbieter. Nach Abschluss kannst du wieder verbinden.",
+    "failedTitle": "Trennung erfordert Aufmerksamkeit",
+    "failedDescription": "Die automatische Bestätigung der Trennung konnte nicht abgeschlossen werden. Wiederhole die Trennung unten, bevor du Broker neu verbindest."
+  },
+  "emergencyDisconnect": {
+    "title": "Notfall-Trennung aller Broker",
+    "description": "Trenne alle Broker-Verbindungen und entferne gespeicherte Broker-Zugangsdaten aus Wealthfolio Connect. Dein lokales Portfolio bleibt erhalten.",
+    "recentAuthHint": "Erfordert eine kürzliche Anmeldung (innerhalb von 10 Minuten). Melde dich bei Bedarf ab und wieder an.",
+    "button": "Alle Broker trennen",
+    "retryButton": "Trennung wiederholen",
+    "confirmTitle": "Alle Broker trennen?",
+    "confirmMessage": "Dadurch werden alle Broker-Verbindungen deines Kontos getrennt und gespeicherte Zugangsdaten gelöscht. Deine lokalen Portfoliodaten bleiben erhalten.",
+    "confirmButton": "Alle trennen",
+    "disconnecting": "Wird getrennt...",
+    "startedToast": "Broker-Trennung gestartet"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "Sicherheits-Upgrade erforderlich, um Broker weiter zu synchronisieren.",
+    "vaultV2Disabled": "Geräteautorisierte Broker-Synchronisierung ist auf diesem Server noch nicht aktiviert.",
+    "vaultResetRequired": "Die Sicherheit der Broker-Verbindungen muss zurückgesetzt werden, bevor fortgefahren werden kann.",
+    "vaultRecoveryRequired": "Broker-Verbindungen müssen getrennt oder neu verschlüsselt werden, bevor das Gerätevertrauen zurückgesetzt wird.",
+    "deletionPending": "Die Trennung der Broker wartet noch auf Bestätigung. Bitte warte vor dem erneuten Verbinden.",
+    "deletionFailed": "Die vorherige Trennung erfordert Aufmerksamkeit. Wiederhole die Trennung vor dem erneuten Verbinden.",
+    "rootEpochMismatch": "Sicherheitsschlüssel wurden auf einem anderen Gerät geändert. Verbinde dieses Gerät erneut.",
+    "deviceRevoked": "Diesem Gerät wird nicht mehr vertraut. Verbinde es in den Einstellungen erneut.",
+    "deviceNotTrusted": "Diesem Gerät muss vertraut werden, bevor auf Broker-Verbindungen zugegriffen wird.",
+    "deviceSignatureRequired": "Diese Broker-Anfrage erfordert ein vertrauenswürdiges, signiertes Gerät.",
+    "vaultConflict": "Der Broker-Sicherheitsstatus hat sich geändert. Aktualisiere und versuche es erneut.",
+    "idempotencyConflict": "Diese Broker-Aktion stand im Konflikt mit einer anderen Anfrage. Bitte versuche es erneut."
   }
 }

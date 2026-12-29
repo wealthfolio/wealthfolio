@@ -391,5 +391,26 @@
     "uploadRetryTitle": "Flujo restablecido — se necesita una copia nueva",
     "uploadRetryDescription": "El flujo se restableció, pero falló la subida de la copia nueva. Haz clic en Subir una copia nueva para que tus otros dispositivos puedan ponerse al día.",
     "resetFailed": "No se pudo restablecer el flujo de sincronización"
+  },
+  "trustReset": {
+    "recoverableButton": "Restablecer confianza y mantener brókers",
+    "recoverableTitle": "¿Restablecer la confianza del dispositivo y mantener brókers?",
+    "recoverableDescription": "Esto genera una nueva identidad de seguridad en este dispositivo y vuelve a cifrar la protección de tus brókers sin interrupciones.",
+    "recoverableKeepsBrokers": "Tus conexiones de bróker permanecen activas (no hace falta reconectarlas).",
+    "recoverableRePairOthers": "Los demás dispositivos deberán volver a conectarse.",
+    "recoverableConfirm": "Restablecer confianza",
+    "recoverableSuccessTitle": "Confianza del dispositivo restablecida",
+    "recoverableSuccessDescription": "Este dispositivo ahora usa tu nueva identidad de seguridad y tus conexiones de bróker permanecen intactas.",
+    "recoverableFailedTitle": "Error al restablecer la confianza del dispositivo",
+    "destructiveTitle": "Restablecer confianza y desconectar brókers",
+    "destructiveDescription": "No hay ningún dispositivo de confianza disponible. Restablecer la confianza desconectará tus brókers para empezar de nuevo y reconectarlos.",
+    "destructiveButton": "Restablecer confianza y desconectar brókers",
+    "destructiveConfirmTitle": "¿Restablecer confianza y desconectar todos los brókers?",
+    "destructiveConfirmDescription": "Como no hay ningún dispositivo de confianza disponible, tus conexiones de bróker se desconectarán y eliminarán. Tu cartera local permanece intacta y podrás reconectarlos cuando finalice la desconexión.",
+    "destructiveSuccessTitle": "Confianza del dispositivo restablecida",
+    "destructiveSuccessDescription": "Se restableció la confianza del dispositivo y comenzó la desconexión de brókers.",
+    "destructiveFailedTitle": "Error al restablecer la confianza del dispositivo",
+    "recentAuthRequired": "Inicia sesión de nuevo (en los últimos 10 minutos) para confirmar este restablecimiento de seguridad.",
+    "resetting": "Restableciendo..."
   }
 }

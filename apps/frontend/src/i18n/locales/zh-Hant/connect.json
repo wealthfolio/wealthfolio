@@ -75,7 +75,10 @@
     "dataAsOf": "資料截至 {{date}}",
     "emptyTitle": "尚未同步任何帳戶",
     "emptyDescription": "連線券商後，即可開始同步帳戶。",
-    "needsSetup": "需要設定"
+    "needsSetup": "需要設定",
+    "toggleSync": "切換 {{name}} 的同步狀態",
+    "syncEnabledToast": "已啟用帳戶同步",
+    "syncDisabledToast": "已將帳戶排除於同步之外"
   },
   "connections": {
     "title": "券商連線",
@@ -96,7 +99,12 @@
     "accountCount_one": "{{count}} 個帳戶",
     "accountCount_other": "{{count}} 個帳戶",
     "excludedCount_one": "已排除 {{count}} 個",
-    "excludedCount_other": "已排除 {{count}} 個"
+    "excludedCount_other": "已排除 {{count}} 個",
+    "disconnect": "中斷連線",
+    "disconnecting": "正在中斷連線...",
+    "disconnectTitle": "中斷 {{name}}？",
+    "disconnectMessage": "這將從 Wealthfolio Connect 中斷 {{name}}。您的本機投資組合歷史紀錄將保持不變。",
+    "disconnectSuccess": "已中斷券商連線"
   },
   "sync": {
     "syncNow": "立即同步",
@@ -345,5 +353,63 @@
     "accountNeedsReview": "部分券商資料需要審核。請重試同步或管理券商連線。",
     "holdingsSynced": "持倉已同步，但交易同步需要處理。請重試同步或管理券商連線。",
     "holdingsDeferred": "持倉同步需要處理。請重試同步或管理券商連線。"
+  },
+  "security": {
+    "upgradePromptTitle": "升級您的券商連線安全保護",
+    "upgradePromptDescription": "使用裝置授權加密保護您的券商連線。現有連線保持不變，無需重新連線。",
+    "mandatoryTitle": "需要安全升級才能繼續同步券商",
+    "mandatoryDescription": "券商同步現已要求裝置授權保護。請立即升級以繼續同步 — 您的本機投資組合仍可正常使用。",
+    "reauthRequiredDescription": "請重新登入以完成券商連線安全升級。您的連線與本機投資組合保持不變。",
+    "reauthConfirmTitle": "重新登入以驗證您的身分？",
+    "reauthConfirmMessage": "您將登出並立即重新登入以完成安全升級。您的本機投資組合不會受到影響。",
+    "signInAgain": "重新登入",
+    "trustNeededTitle": "信任此裝置以使用券商連線",
+    "trustNeededDescription": "設定裝置信任即可管理並同步券商連線。除非您主動開啟，否則裝置同步將保持關閉。",
+    "setUpTrust": "設定裝置信任",
+    "settingUpTrust": "正在設定...",
+    "trustSetUpSuccess": "已為券商連線設定裝置信任",
+    "continue": "繼續",
+    "later": "稍後",
+    "notNow": "暫不",
+    "upgradeSecurity": "升級安全保護",
+    "upgrading": "正在升級...",
+    "upgradeSuccess": "券商保護已更新，您的連線保持不變。",
+    "deviceRevokedTitle": "此裝置已不再受信任",
+    "deviceRevokedDescription": "請在「裝置同步」設定中重新連線此裝置以恢復券商同步。",
+    "epochMismatchTitle": "裝置安全需要更新",
+    "epochMismatchDescription": "安全金鑰已在另一部裝置上更新。請在「裝置同步」設定中重新連線此裝置。",
+    "openDeviceSettings": "開啟設定"
+  },
+  "deletion": {
+    "pendingTitle": "正在等待中斷確認",
+    "pendingDescription": "我們正在與服務供應商確認券商中斷連線。確認完成後即可重新連線。",
+    "failedTitle": "中斷連線需要處理",
+    "failedDescription": "自動確認中斷連線未能完成。請先在下方重試中斷，再重新連線券商。"
+  },
+  "emergencyDisconnect": {
+    "title": "緊急中斷所有券商",
+    "description": "中斷所有券商連線並從 Wealthfolio Connect 中移除已儲存的券商憑證。您的本機投資組合保持不變。",
+    "recentAuthHint": "需要最近 10 分鐘內登入過。如遇提示，請登出後重新登入。",
+    "button": "中斷所有券商",
+    "retryButton": "重試中斷",
+    "confirmTitle": "中斷所有券商？",
+    "confirmMessage": "這將中斷您帳戶上的所有券商連線並清除已儲存的券商憑證。您的本機資料保持不變，中斷完成後可重新連線。",
+    "confirmButton": "全部中斷",
+    "disconnecting": "正在中斷...",
+    "startedToast": "已開始中斷券商連線"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "需要安全升級才能繼續同步券商。",
+    "vaultV2Disabled": "此伺服器尚未啟用裝置授權券商同步。",
+    "vaultResetRequired": "繼續前需要重設券商連線安全狀態。",
+    "vaultRecoveryRequired": "重設裝置信任前必須先中斷或重新加密券商連線。",
+    "deletionPending": "券商中斷連線仍在等待確認，請稍後再重新連線。",
+    "deletionFailed": "先前的中斷連線需要處理，請先重試中斷再重新連線。",
+    "rootEpochMismatch": "安全金鑰已在另一部裝置上變更，請重新連線此裝置以繼續。",
+    "deviceRevoked": "此裝置已不再受信任，請在設定中重新連線。",
+    "deviceNotTrusted": "存取券商連線前必須先信任此裝置。",
+    "deviceSignatureRequired": "此券商請求需要受信任的已簽章裝置。",
+    "vaultConflict": "券商安全狀態已變更，請重新整理後再試。",
+    "idempotencyConflict": "該券商操作與另一請求衝突，請重試。"
   }
 }

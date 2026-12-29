@@ -76,7 +76,10 @@
     "dataAsOf": "Données au {{date}}",
     "emptyTitle": "Aucun compte synchronisé pour le moment",
     "emptyDescription": "Connectez un courtier pour commencer à synchroniser vos comptes.",
-    "needsSetup": "À configurer"
+    "needsSetup": "À configurer",
+    "toggleSync": "Activer ou désactiver la synchronisation pour {{name}}",
+    "syncEnabledToast": "Synchronisation du compte activée",
+    "syncDisabledToast": "Compte exclu de la synchronisation"
   },
   "connections": {
     "title": "Connexions de courtiers",
@@ -101,7 +104,12 @@
     "accountCount_other": "{{count}} comptes",
     "excludedCount_one": "{{count}} exclu",
     "excludedCount_many": "{{count}} exclus",
-    "excludedCount_other": "{{count}} exclus"
+    "excludedCount_other": "{{count}} exclus",
+    "disconnect": "Déconnecter",
+    "disconnecting": "Déconnexion...",
+    "disconnectTitle": "Déconnecter {{name}} ?",
+    "disconnectMessage": "Cela déconnecte {{name}} de Wealthfolio Connect. Votre historique local reste intact.",
+    "disconnectSuccess": "Connexion courtier déconnectée"
   },
   "sync": {
     "syncNow": "Synchroniser maintenant",
@@ -368,5 +376,63 @@
     "accountNeedsReview": "Certaines données du courtier doivent être vérifiées. Relancez la synchronisation ou gérez votre connexion au courtier.",
     "holdingsSynced": "Les positions sont synchronisées, mais la synchronisation des activités nécessite votre attention. Relancez-la ou gérez votre connexion au courtier.",
     "holdingsDeferred": "La synchronisation des positions nécessite votre attention. Relancez-la ou gérez votre connexion au courtier."
+  },
+  "security": {
+    "upgradePromptTitle": "Renforcez la sécurité de vos connexions courtier",
+    "upgradePromptDescription": "Protégez vos connexions courtier par un chiffrement autorisé par appareil. Vos connexions restent intactes sans reconnexion.",
+    "mandatoryTitle": "Mise à niveau de sécurité requise pour continuer à synchroniser vos courtiers",
+    "mandatoryDescription": "La synchronisation des courtiers nécessite désormais la protection autorisée par appareil. Mettez à niveau pour continuer — votre portefeuille local reste accessible.",
+    "reauthRequiredDescription": "Reconnectez-vous pour terminer la mise à niveau de sécurité de vos connexions courtier. Vos connexions et votre portefeuille local restent intacts.",
+    "reauthConfirmTitle": "Vous reconnecter pour vérifier votre identité ?",
+    "reauthConfirmMessage": "Vous allez vous déconnecter puis vous reconnecter pour terminer la mise à niveau de sécurité. Votre portefeuille local reste intact.",
+    "signInAgain": "Se reconnecter",
+    "trustNeededTitle": "Approuver cet appareil pour les connexions courtier",
+    "trustNeededDescription": "Configurez la confiance de cet appareil pour gérer et synchroniser vos courtiers. La synchronisation d'appareils reste désactivée tant que vous ne l'activez pas.",
+    "setUpTrust": "Configurer la confiance",
+    "settingUpTrust": "Configuration...",
+    "trustSetUpSuccess": "Appareil approuvé pour les connexions courtier",
+    "continue": "Continuer",
+    "later": "Plus tard",
+    "notNow": "Pas maintenant",
+    "upgradeSecurity": "Mettre à niveau la sécurité",
+    "upgrading": "Mise à niveau...",
+    "upgradeSuccess": "Protection courtier mise à jour. Vos connexions sont inchangées.",
+    "deviceRevokedTitle": "Cet appareil n'est plus approuvé",
+    "deviceRevokedDescription": "Reconnectez cet appareil dans les paramètres de synchronisation d'appareils pour reprendre la synchronisation des courtiers.",
+    "epochMismatchTitle": "La sécurité de l'appareil doit être mise à jour",
+    "epochMismatchDescription": "Les clés de sécurité ont été mises à jour sur un autre appareil. Reconnectez cet appareil dans les paramètres pour reprendre la synchronisation.",
+    "openDeviceSettings": "Ouvrir les paramètres"
+  },
+  "deletion": {
+    "pendingTitle": "Déconnexion en cours",
+    "pendingDescription": "Nous confirmons la déconnexion auprès du fournisseur. Vous pourrez vous reconnecter une fois la confirmation terminée.",
+    "failedTitle": "La déconnexion nécessite votre attention",
+    "failedDescription": "La confirmation automatique de déconnexion n'a pas pu aboutir. Réessayez la déconnexion ci-dessous avant de reconnecter vos courtiers."
+  },
+  "emergencyDisconnect": {
+    "title": "Déconnexion d'urgence de tous les courtiers",
+    "description": "Déconnectez toutes vos connexions courtier et supprimez les identifiants stockés dans Wealthfolio Connect. Votre portefeuille local reste intact.",
+    "recentAuthHint": "Nécessite une connexion récente (moins de 10 minutes). Déconnectez-vous puis reconnectez-vous si nécessaire.",
+    "button": "Déconnecter tous les courtiers",
+    "retryButton": "Réessayer la déconnexion",
+    "confirmTitle": "Déconnecter tous les courtiers ?",
+    "confirmMessage": "Toutes les connexions courtier de votre compte seront déconnectées et leurs identifiants supprimés. Vos données locales restent intactes. Vous pourrez reconnecter vos courtiers après confirmation.",
+    "confirmButton": "Tout déconnecter",
+    "disconnecting": "Déconnexion...",
+    "startedToast": "Déconnexion des courtiers lancée"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "Mise à niveau de sécurité requise pour continuer à synchroniser vos courtiers.",
+    "vaultV2Disabled": "La synchronisation courtier autorisée par appareil n'est pas encore activée sur ce serveur.",
+    "vaultResetRequired": "La sécurité des connexions courtier doit être réinitialisée avant de continuer.",
+    "vaultRecoveryRequired": "Les connexions courtier doivent être déconnectées ou rechiffrées avant de réinitialiser la confiance.",
+    "deletionPending": "La déconnexion des courtiers est toujours en attente de confirmation. Veuillez patienter avant de vous reconnecter.",
+    "deletionFailed": "La déconnexion précédente nécessite votre attention. Réessayez la déconnexion avant de vous reconnecter.",
+    "rootEpochMismatch": "Les clés de sécurité ont changé sur un autre appareil. Reconnectez cet appareil pour continuer.",
+    "deviceRevoked": "Cet appareil n'est plus approuvé. Reconnectez-le dans les paramètres pour continuer.",
+    "deviceNotTrusted": "Cet appareil doit être approuvé avant d'accéder aux connexions courtier.",
+    "deviceSignatureRequired": "Cette requête courtier nécessite un appareil approuvé et signé.",
+    "vaultConflict": "L'état de sécurité des courtiers a changé. Actualisez et réessayez.",
+    "idempotencyConflict": "Cette action courtier est entrée en conflit avec une autre requête. Veuillez réessayer."
   }
 }

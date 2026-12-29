@@ -384,5 +384,26 @@
     "uploadRetryTitle": "同步串流已重設 — 需要上傳新副本",
     "uploadRetryDescription": "同步串流已重設，但上傳新副本失敗。請按一下上傳新副本，讓其他裝置能夠同步更新。",
     "resetFailed": "重設同步串流失敗"
+  },
+  "trustReset": {
+    "recoverableButton": "重設信任並保留券商",
+    "recoverableTitle": "重設裝置信任並保留券商連線？",
+    "recoverableDescription": "這會在此裝置上產生新的安全身分，並原地重新加密您的券商保護。",
+    "recoverableKeepsBrokers": "您的券商連線保持不變（無需重新連線）。",
+    "recoverableRePairOthers": "其他裝置需要重新連線。",
+    "recoverableConfirm": "重設信任",
+    "recoverableSuccessTitle": "已重設裝置信任",
+    "recoverableSuccessDescription": "此裝置現已使用更新後的安全身分，您的券商連線保持完好。",
+    "recoverableFailedTitle": "重設裝置信任失敗",
+    "destructiveTitle": "重設信任並中斷券商",
+    "destructiveDescription": "沒有可用的受信任裝置。重設信任將中斷您的券商連線，以便您重新開始並再次連線。",
+    "destructiveButton": "重設信任並中斷券商",
+    "destructiveConfirmTitle": "重設信任並中斷所有券商？",
+    "destructiveConfirmDescription": "由於沒有可用的受信任裝置，您的券商連線將被中斷並清除。您的本機投資組合保持不變，中斷完成後即可重新連線券商。",
+    "destructiveSuccessTitle": "已重設裝置信任",
+    "destructiveSuccessDescription": "已重設裝置信任，並開始中斷券商連線。",
+    "destructiveFailedTitle": "重設裝置信任失敗",
+    "recentAuthRequired": "請重新登入（最近 10 分鐘內）以確認此安全重設。",
+    "resetting": "正在重設..."
   }
 }

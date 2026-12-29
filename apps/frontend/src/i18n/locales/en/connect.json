@@ -75,7 +75,10 @@
     "dataAsOf": "Data as of {{date}}",
     "emptyTitle": "No accounts synced yet",
     "emptyDescription": "Connect a broker to start syncing your accounts.",
-    "needsSetup": "Needs Setup"
+    "needsSetup": "Needs Setup",
+    "toggleSync": "Toggle sync for {{name}}",
+    "syncEnabledToast": "Account syncing enabled",
+    "syncDisabledToast": "Account excluded from syncing"
   },
   "connections": {
     "title": "Broker connections",
@@ -96,7 +99,12 @@
     "accountCount_one": "{{count}} account",
     "accountCount_other": "{{count}} accounts",
     "excludedCount_one": "{{count}} excluded",
-    "excludedCount_other": "{{count}} excluded"
+    "excludedCount_other": "{{count}} excluded",
+    "disconnect": "Disconnect",
+    "disconnecting": "Disconnecting...",
+    "disconnectTitle": "Disconnect {{name}}?",
+    "disconnectMessage": "This disconnects {{name}} from Wealthfolio Connect. Your local portfolio history stays intact.",
+    "disconnectSuccess": "Broker connection disconnected"
   },
   "sync": {
     "syncNow": "Sync now",
@@ -345,5 +353,63 @@
     "accountNeedsReview": "Some broker data needs review. Please retry sync or manage your broker connection.",
     "holdingsSynced": "Holdings synced, but activity sync needs attention. Please retry sync or manage your broker connection.",
     "holdingsDeferred": "Holdings sync needs attention. Please retry sync or manage your broker connection."
+  },
+  "security": {
+    "upgradePromptTitle": "Upgrade your broker connection security",
+    "upgradePromptDescription": "Protect your brokerage connections with device-authorized encryption. Your connections stay intact and no reconnect is needed.",
+    "mandatoryTitle": "Security upgrade required to continue syncing brokerages",
+    "mandatoryDescription": "Brokerage syncing now requires device-authorized protection. Upgrade now to continue syncing — your local portfolio remains available.",
+    "reauthRequiredDescription": "Sign in again to finish upgrading your broker connection security. Your connections and local portfolio stay intact.",
+    "reauthConfirmTitle": "Sign in again to verify your identity?",
+    "reauthConfirmMessage": "You'll sign out and sign right back in to finish upgrading your broker connection security. Your local portfolio stays untouched.",
+    "signInAgain": "Sign in again",
+    "trustNeededTitle": "Trust this device for broker connections",
+    "trustNeededDescription": "Set up device trust to manage and sync your brokerage connections. Device Sync stays off unless you enable it.",
+    "setUpTrust": "Set up device trust",
+    "settingUpTrust": "Setting up...",
+    "trustSetUpSuccess": "Device trust set up for broker connections",
+    "continue": "Continue",
+    "later": "Later",
+    "notNow": "Not now",
+    "upgradeSecurity": "Upgrade security",
+    "upgrading": "Upgrading...",
+    "upgradeSuccess": "Broker protection updated. Your connections are unchanged.",
+    "deviceRevokedTitle": "This device is no longer trusted",
+    "deviceRevokedDescription": "Reconnect this device in Device Sync settings to resume brokerage syncing.",
+    "epochMismatchTitle": "Device security needs updating",
+    "epochMismatchDescription": "Security keys were updated on another device. Reconnect this device in Device Sync settings to resume brokerage syncing.",
+    "openDeviceSettings": "Open settings"
+  },
+  "deletion": {
+    "pendingTitle": "Disconnection pending",
+    "pendingDescription": "We're confirming your brokerage disconnection with the provider. You'll be able to reconnect once confirmation finishes.",
+    "failedTitle": "Disconnection needs attention",
+    "failedDescription": "Automatic disconnection confirmation could not finish. Retry disconnection below before reconnecting brokerages."
+  },
+  "emergencyDisconnect": {
+    "title": "Emergency disconnect all brokerages",
+    "description": "Disconnect all brokerage connections and remove stored brokerage credentials from Wealthfolio Connect. Your local portfolio stays intact.",
+    "recentAuthHint": "Requires a recent sign-in (within 10 minutes). Sign out and sign back in if prompted.",
+    "button": "Disconnect all brokerages",
+    "retryButton": "Retry disconnection",
+    "confirmTitle": "Disconnect all brokerages?",
+    "confirmMessage": "This disconnects every brokerage connection on your account and clears stored brokerage credentials. Your local portfolio data stays intact. You can reconnect later once disconnection completes.",
+    "confirmButton": "Disconnect all",
+    "disconnecting": "Disconnecting...",
+    "startedToast": "Brokerage disconnection started"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "Security upgrade required to continue syncing brokerages.",
+    "vaultV2Disabled": "Device-authorized broker sync is not enabled on this server yet.",
+    "vaultResetRequired": "Broker connection security needs to be reset before continuing.",
+    "vaultRecoveryRequired": "Broker connections must be disconnected or re-encrypted before resetting device trust.",
+    "deletionPending": "Brokerage disconnection is still pending confirmation. Please wait before reconnecting.",
+    "deletionFailed": "Previous brokerage disconnection needs attention. Retry disconnection before reconnecting.",
+    "rootEpochMismatch": "Security keys changed on another device. Reconnect this device to continue.",
+    "deviceRevoked": "This device is no longer trusted. Reconnect it in settings to continue.",
+    "deviceNotTrusted": "This device must be trusted before accessing brokerage connections.",
+    "deviceSignatureRequired": "This brokerage request requires a trusted, signed device.",
+    "vaultConflict": "Brokerage security state changed. Refresh and try again.",
+    "idempotencyConflict": "That brokerage action conflicted with another request. Please try again."
   }
 }

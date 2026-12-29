@@ -391,5 +391,26 @@
     "uploadRetryTitle": "Flux réinitialisé — nouvelle copie requise",
     "uploadRetryDescription": "Le flux a été réinitialisé, mais l'envoi de la nouvelle copie a échoué. Cliquez sur Envoyer une nouvelle copie pour que vos autres appareils puissent se synchroniser.",
     "resetFailed": "Échec de la réinitialisation du flux de synchronisation"
+  },
+  "trustReset": {
+    "recoverableButton": "Réinitialiser la confiance et garder les courtiers",
+    "recoverableTitle": "Réinitialiser la confiance et conserver vos courtiers ?",
+    "recoverableDescription": "Cela génère une nouvelle identité de sécurité sur cet appareil et rechiffre la protection de vos courtiers sur place.",
+    "recoverableKeepsBrokers": "Vos connexions courtier restent actives (aucune reconnexion nécessaire).",
+    "recoverableRePairOthers": "Les autres appareils devront être reconnectés.",
+    "recoverableConfirm": "Réinitialiser la confiance",
+    "recoverableSuccessTitle": "Confiance de l'appareil réinitialisée",
+    "recoverableSuccessDescription": "Cet appareil utilise désormais votre nouvelle identité de sécurité et vos connexions courtier restent intactes.",
+    "recoverableFailedTitle": "Échec de la réinitialisation de la confiance",
+    "destructiveTitle": "Réinitialiser la confiance et déconnecter les courtiers",
+    "destructiveDescription": "Aucun appareil approuvé n'est disponible. La réinitialisation déconnectera vos courtiers afin de repartir à zéro et de les reconnecter.",
+    "destructiveButton": "Réinitialiser et déconnecter les courtiers",
+    "destructiveConfirmTitle": "Réinitialiser la confiance et déconnecter tous les courtiers ?",
+    "destructiveConfirmDescription": "Comme aucun appareil approuvé n'est disponible, vos connexions courtier seront déconnectées et effacées. Votre portefeuille local reste intact et vous pourrez reconnecter vos courtiers après confirmation.",
+    "destructiveSuccessTitle": "Confiance de l'appareil réinitialisée",
+    "destructiveSuccessDescription": "La confiance a été réinitialisée et la déconnexion des courtiers a commencé.",
+    "destructiveFailedTitle": "Échec de la réinitialisation de la confiance",
+    "recentAuthRequired": "Reconnectez-vous (moins de 10 minutes) pour confirmer cette réinitialisation de sécurité.",
+    "resetting": "Réinitialisation..."
   }
 }

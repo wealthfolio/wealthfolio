@@ -75,7 +75,10 @@
     "dataAsOf": "{{date}}時点のデータ",
     "emptyTitle": "同期済みの口座はまだありません",
     "emptyDescription": "証券会社を連携すると、口座の同期を開始できます。",
-    "needsSetup": "要設定"
+    "needsSetup": "要設定",
+    "toggleSync": "{{name}}の同期を切り替え",
+    "syncEnabledToast": "口座の同期を有効にしました",
+    "syncDisabledToast": "口座を同期から除外しました"
   },
   "connections": {
     "title": "証券会社の連携",
@@ -96,7 +99,12 @@
     "accountCount_one": "{{count}}件の口座",
     "accountCount_other": "{{count}}件の口座",
     "excludedCount_one": "{{count}}件を除外",
-    "excludedCount_other": "{{count}}件を除外"
+    "excludedCount_other": "{{count}}件を除外",
+    "disconnect": "接続解除",
+    "disconnecting": "解除中...",
+    "disconnectTitle": "{{name}}の接続を解除しますか？",
+    "disconnectMessage": "{{name}}をWealthfolio Connectから解除します。ローカルのポートフォリオ履歴はそのまま残ります。",
+    "disconnectSuccess": "証券会社の接続を解除しました"
   },
   "sync": {
     "syncNow": "今すぐ同期",
@@ -343,5 +351,63 @@
     "accountNeedsReview": "証券会社の一部データに確認が必要です。同期を再試行するか、証券会社への接続を管理してください。",
     "holdingsSynced": "保有資産は同期されましたが、取引の同期に確認が必要です。再試行するか、証券会社への接続を管理してください。",
     "holdingsDeferred": "保有資産の同期に確認が必要です。再試行するか、証券会社への接続を管理してください。"
+  },
+  "security": {
+    "upgradePromptTitle": "証券会社接続のセキュリティをアップグレード",
+    "upgradePromptDescription": "デバイス認証暗号化で証券会社接続を保護します。既存の接続はそのまま維持され、再接続は不要です。",
+    "mandatoryTitle": "証券会社の同期を続けるにはセキュリティのアップグレードが必要です",
+    "mandatoryDescription": "証券会社の同期にはデバイス認証保護が必要になりました。同期を続けるにはアップグレードしてください。ローカルのポートフォリオは引き続き利用できます。",
+    "reauthRequiredDescription": "証券会社接続のセキュリティアップグレードを完了するには再サインインしてください。接続とローカルデータは保持されます。",
+    "reauthConfirmTitle": "本人確認のため再サインインしますか？",
+    "reauthConfirmMessage": "セキュリティアップグレードを完了するため一度サインアウトして再サインインします。ローカルのポートフォリオには影響しません。",
+    "signInAgain": "再サインイン",
+    "trustNeededTitle": "証券会社接続のためにこのデバイスを信頼",
+    "trustNeededDescription": "証券会社接続を管理・同期するにはデバイス信頼を設定してください。デバイス同期は有効にしない限りオフのままです。",
+    "setUpTrust": "デバイス信頼を設定",
+    "settingUpTrust": "設定中...",
+    "trustSetUpSuccess": "証券会社接続用のデバイス信頼を設定しました",
+    "continue": "続行",
+    "later": "あとで",
+    "notNow": "今はしない",
+    "upgradeSecurity": "セキュリティをアップグレード",
+    "upgrading": "アップグレード中...",
+    "upgradeSuccess": "証券会社保護を更新しました。接続に変更はありません。",
+    "deviceRevokedTitle": "このデバイスは信頼されていません",
+    "deviceRevokedDescription": "証券会社の同期を再開するには、デバイス同期設定でこのデバイスを再接続してください。",
+    "epochMismatchTitle": "デバイスセキュリティの更新が必要です",
+    "epochMismatchDescription": "別のデバイスでセキュリティキーが更新されました。デバイス同期設定でこのデバイスを再接続してください。",
+    "openDeviceSettings": "設定を開く"
+  },
+  "deletion": {
+    "pendingTitle": "接続解除を確認中",
+    "pendingDescription": "プロバイダー側で証券会社の接続解除を確認しています。完了後に再接続できます。",
+    "failedTitle": "接続解除の確認に問題があります",
+    "failedDescription": "接続解除の自動確認を完了できませんでした。証券会社を再接続する前に下のボタンから再試行してください。"
+  },
+  "emergencyDisconnect": {
+    "title": "すべての証券会社を緊急解除",
+    "description": "すべての証券会社接続を解除し、Wealthfolio Connectに保存された認証情報を削除します。ローカルのポートフォリオは保持されます。",
+    "recentAuthHint": "直近10分以内のサインインが必要です。求められた場合はサインアウトして再サインインしてください。",
+    "button": "すべての証券会社を解除",
+    "retryButton": "解除を再試行",
+    "confirmTitle": "すべての証券会社を解除しますか？",
+    "confirmMessage": "アカウント上のすべての証券会社接続が解除され、保存された認証情報が削除されます。ローカルデータは保持され、完了後に再接続できます。",
+    "confirmButton": "すべて解除",
+    "disconnecting": "解除中...",
+    "startedToast": "証券会社の接続解除を開始しました"
+  },
+  "vaultErrors": {
+    "vaultV2Required": "証券会社の同期を続けるにはセキュリティのアップグレードが必要です。",
+    "vaultV2Disabled": "デバイス認証の証券会社同期はこのサーバーでまだ有効になっていません。",
+    "vaultResetRequired": "続行する前に証券会社接続のセキュリティをリセットする必要があります。",
+    "vaultRecoveryRequired": "デバイス信頼をリセットする前に、証券会社接続を解除または再暗号化する必要があります。",
+    "deletionPending": "証券会社の接続解除の確認が進行中です。完了までお待ちください。",
+    "deletionFailed": "前回の接続解除に問題があります。再接続する前に解除を再試行してください。",
+    "rootEpochMismatch": "別のデバイスでセキュリティキーが変更されました。続行するにはこのデバイスを再接続してください。",
+    "deviceRevoked": "このデバイスは信頼されていません。続行するには設定で再接続してください。",
+    "deviceNotTrusted": "証券会社接続にアクセスする前にこのデバイスを信頼する必要があります。",
+    "deviceSignatureRequired": "この証券会社リクエストには信頼された署名済みデバイスが必要です。",
+    "vaultConflict": "証券会社セキュリティの状態が変更されました。更新して再試行してください。",
+    "idempotencyConflict": "別のリクエストと競合しました。もう一度お試しください。"
   }
 }
