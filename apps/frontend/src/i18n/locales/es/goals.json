@@ -219,7 +219,6 @@
       "projection_unavailable": "La proyección de cobertura no está disponible para este plan.",
       "age_range": "Edad {{start}} → {{end}}",
       "starts_at": "Comienza a los {{age}}",
-      "ended_at": "Terminó a los {{age}}",
       "not_active": "No activo"
     },
     "disclaimer": {
@@ -252,6 +251,8 @@
     "at_age": "A la edad",
     "once_at_age": "Una vez a los {{age}}",
     "last_paid_age": "Último pago a los {{age}}",
+    "before_retirement": "Antes de la jubilación, no se cuenta",
+    "from_retirement_age": "A partir de los {{age}}, cuando empieza la jubilación",
     "warnings": {
       "high_inflation": "Suposición de inflación alta. Las necesidades de gasto a largo plazo se vuelven más sensibles a esta tasa.",
       "high_fee": "Suposición de comisiones altas. El lastre de las comisiones reduce notablemente la rentabilidad a largo plazo.",

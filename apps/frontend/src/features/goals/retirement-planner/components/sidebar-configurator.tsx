@@ -42,6 +42,7 @@ import {
 } from "../lib/dashboard-math";
 import {
   createExpenseItem,
+  endsBeforeRetirement,
   expenseAgeRangeLabel,
   expenseItems,
   isOneTime,
@@ -487,6 +488,9 @@ export function SidebarConfigurator({
   );
   // Savings goals plan their own monthly amounts; say so where the retirement
   // contribution is entered, so the same money isn't counted twice.
+  // The age the saved plan actually retires at, which a FIRE plan can reach late.
+  const retirementStartsAt =
+    retirementOverview?.retirementStartAge ?? draft.personal.targetRetirementAge;
   const goalsMonthly = retirementOverview?.savingsGoalsMonthlyContribution ?? 0;
   const goalsMonthlyAmount =
     goalsMonthly > 0 ? amountFormatting.formatAmount(goalsMonthly, currency) : null;
@@ -976,6 +980,9 @@ export function SidebarConfigurator({
                           pct: numberFormatting.formatPercent(it.inflationRate, { digits: 1 }),
                         })
                       : undefined,
+                    endsBeforeRetirement(it, retirementStartsAt)
+                      ? t("goals:sidebar.before_retirement")
+                      : undefined,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -1001,6 +1008,7 @@ export function SidebarConfigurator({
               const expanded = expandedExpenseId === item.id;
               const once = isOneTime(item);
               const factor = once ? 12 : periodFactor;
+              const toAgeMin = (item.startAge ?? draft.personal.currentAge) + 2;
               const meta = [
                 expenseAgeRangeLabel(item, draft.personal.planningHorizonAge),
                 item.inflationRate !== undefined
@@ -1069,7 +1077,11 @@ export function SidebarConfigurator({
                         className="bg-muted/70 h-8 px-2 text-sm font-semibold shadow-none"
                       />
                       {frequencyToggle(once, (next) => {
-                        const at = item.startAge ?? draft.personal.targetRetirementAge;
+                        // A one-time amount before retirement would not be counted.
+                        const at = Math.max(
+                          item.startAge ?? draft.personal.targetRetirementAge,
+                          draft.personal.targetRetirementAge,
+                        );
                         updateExpenseItem(
                           item.id,
                           next ? { startAge: at, endAge: at + 1 } : { endAge: undefined },
@@ -1102,8 +1114,11 @@ export function SidebarConfigurator({
                             updateExpenseItem(item.id, { startAge: at, endAge: at + 1 });
                           }}
                           placeholder={`${draft.personal.targetRetirementAge}`}
-                          min={draft.personal.currentAge}
+                          min={draft.personal.targetRetirementAge}
                           max={draft.personal.planningHorizonAge}
+                          hint={t("goals:sidebar.from_retirement_age", {
+                            age: draft.personal.targetRetirementAge,
+                          })}
                         />
                       ) : (
                         <div className="grid grid-cols-2 gap-3">
@@ -1113,15 +1128,21 @@ export function SidebarConfigurator({
                             onChange={(v) => updateExpenseItem(item.id, { startAge: v })}
                             placeholder={t("goals:sidebar.spending.from_age_placeholder")}
                             min={draft.personal.currentAge}
-                            max={draft.personal.planningHorizonAge}
+                            // Spending that repeats covers two years or more. One year is
+                            // a one-time amount, which has its own switch and age rule.
+                            max={
+                              item.endAge === undefined
+                                ? draft.personal.planningHorizonAge
+                                : Math.max(draft.personal.currentAge, item.endAge - 2)
+                            }
                           />
                           <AgeBoundInput
                             label={t("goals:sidebar.spending.to_age")}
                             value={item.endAge}
                             onChange={(v) => updateExpenseItem(item.id, { endAge: v })}
                             placeholder={`${draft.personal.planningHorizonAge}`}
-                            min={draft.personal.currentAge + 1}
-                            max={draft.personal.planningHorizonAge}
+                            min={toAgeMin}
+                            max={Math.max(draft.personal.planningHorizonAge, toAgeMin)}
                             hint={
                               item.endAge === undefined
                                 ? undefined
@@ -1223,7 +1244,7 @@ export function SidebarConfigurator({
                     <SidebarMonthlyRow
                       key={s.id}
                       label={s.label || t("goals:sidebar.income.stream_fallback")}
-                      meta={
+                      meta={[
                         once
                           ? incomeAgeRangeLabel(s, draft.personal.planningHorizonAge, t)
                           : t("goals:sidebar.income.read_meta", {
@@ -1233,8 +1254,13 @@ export function SidebarConfigurator({
                                   : t("goals:sidebar.income.income"),
                               start: s.startAge,
                               end: incomeEndAge(s) ?? draft.personal.planningHorizonAge,
-                            })
-                      }
+                            }),
+                        endsBeforeRetirement({ endAge: incomeEndAge(s) }, retirementStartsAt)
+                          ? t("goals:sidebar.before_retirement")
+                          : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                       amount={incomeStreamMonthlyAmount(draft, s) * (once ? 12 : periodFactor)}
                       currency={currency}
                       suffix={once ? "" : periodSuffix}
@@ -1273,7 +1299,8 @@ export function SidebarConfigurator({
             {draft.incomeStreams.map((s) => {
               const expanded = expandedIncomeId === s.id;
               const amount = incomeStreamMonthlyAmount(draft, s);
-              const once = isOneTime({ startAge: s.startAge, endAge: incomeEndAge(s) });
+              const untilAge = incomeEndAge(s);
+              const once = isOneTime({ startAge: s.startAge, endAge: untilAge });
               const factor = once ? 12 : periodFactor;
               // Once a fund pays out, nothing more goes into it, and an entered payout
               // replaces the estimate. Only a drawdown fund still needs its balance then.
@@ -1393,9 +1420,14 @@ export function SidebarConfigurator({
                         />
                       </div>
                       {s.streamType !== "dc" &&
-                        frequencyToggle(once, (next) =>
-                          updateStream(s.id, { endAge: next ? s.startAge + 1 : undefined }),
-                        )}
+                        frequencyToggle(once, (next) => {
+                          // A one-time amount before retirement would not be counted.
+                          const at = Math.max(s.startAge, draft.personal.targetRetirementAge);
+                          updateStream(
+                            s.id,
+                            next ? { startAge: at, endAge: at + 1 } : { endAge: undefined },
+                          );
+                        })}
                       <div className="divide-border divide-y">
                         {s.streamType !== "dc" && (
                           <LeverRow
@@ -1571,20 +1603,30 @@ export function SidebarConfigurator({
                             once ? t("goals:sidebar.at_age") : t("goals:sidebar.income.start_age")
                           }
                           value={s.startAge}
+                          hint={
+                            once
+                              ? t("goals:sidebar.from_retirement_age", {
+                                  age: draft.personal.targetRetirementAge,
+                                })
+                              : undefined
+                          }
                           onChange={(v) => {
                             const startAge = Math.round(v);
                             updateStream(
                               s.id,
-                              once
-                                ? { startAge, endAge: startAge + 1 }
-                                : // An end at or before the new start would never pay.
-                                  s.endAge !== undefined && s.endAge <= startAge
-                                  ? { startAge, endAge: undefined }
-                                  : { startAge },
+                              once ? { startAge, endAge: startAge + 1 } : { startAge },
                             );
                           }}
-                          min={draft.personal.currentAge}
-                          max={draft.personal.planningHorizonAge}
+                          min={
+                            once ? draft.personal.targetRetirementAge : draft.personal.currentAge
+                          }
+                          // Income that repeats keeps two paid years, so moving its start
+                          // never turns it into a one-time amount or drops its end.
+                          max={
+                            once || untilAge === undefined
+                              ? draft.personal.planningHorizonAge
+                              : Math.max(s.startAge, untilAge - 2)
+                          }
                           step={1}
                           format={(v) => String(Math.round(v))}
                         />
@@ -1595,8 +1637,9 @@ export function SidebarConfigurator({
                           value={s.endAge}
                           onChange={(v) => updateStream(s.id, { endAge: v })}
                           placeholder={t("goals:sidebar.income.until_age_placeholder")}
-                          min={s.startAge + 1}
-                          max={draft.personal.planningHorizonAge}
+                          // Two paid years or more: one year is a one-time amount.
+                          min={s.startAge + 2}
+                          max={Math.max(draft.personal.planningHorizonAge, s.startAge + 2)}
                           hint={
                             s.endAge === undefined
                               ? undefined

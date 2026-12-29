@@ -43,6 +43,7 @@ import {
   isIncomeActiveAtAge,
   modeLabel,
   projectedAnnualExpenseNominalAtAge,
+  projectedAnnualIncomeNominalAtAge,
   resolveCoverageAnnualNominalValues,
   resolveFundedProgress,
   resolvePortfolioDrawRate,
@@ -278,6 +279,23 @@ export default function DashboardPage({
   const coverageSnapshot = retirementOverview?.trajectory?.find(
     (pt) => pt.age === fireAgeForBudget,
   );
+  // A one-time amount landing in that year is listed on its own row. The card then
+  // shows the recurring budget instead of the year's totals, which include it. A year
+  // that is not paid in full keeps the engine's figures, so the gap stays visible.
+  const oneTimeInSnapshotYear =
+    coverageExpenseItems.some(
+      (item) => isOneTime(item) && isExpenseActiveAtAge(item, fireAgeForBudget),
+    ) ||
+    coverageIncomeStreams.some(
+      (stream) =>
+        isOneTime({ startAge: stream.startAge, endAge: incomeEndAge(stream) }) &&
+        isIncomeActiveAtAge(stream, fireAgeForBudget),
+    );
+  const restateCoverageYear =
+    oneTimeInSnapshotYear &&
+    coverageSnapshot?.phase === "fire" &&
+    !((coverageSnapshot.annualShortfall ?? 0) > 0);
+  const coverageYear = restateCoverageYear ? undefined : coverageSnapshot;
   const {
     annualSpendingNominal: coverageAnnualSpendingNominal,
     annualIncomeNominal: coverageAnnualIncomeNominal,
@@ -285,7 +303,7 @@ export default function DashboardPage({
     annualGrossWithdrawalNominal: coverageAnnualGrossWithdrawalNominal,
     annualEstimatedTaxesNominal: coverageAnnualEstimatedTaxesNominal,
   } = resolveCoverageAnnualNominalValues({
-    snapshot: coverageSnapshot,
+    snapshot: coverageYear,
     totalMonthlyBudget: totalBudget,
     fallbackMonthlyIncome,
     effectiveTaxRate,
@@ -319,6 +337,10 @@ export default function DashboardPage({
       ? coverageAnnualEstimatedTaxesNominal
       : coverageAnnualEstimatedTaxesToday;
   const coverageSpendingMonthly = coverageAnnualSpending / 12;
+  // An income's share of the spending the card shows, which is the year's own total
+  // when the card keeps a short year.
+  const coverageIncomeShare = (monthlyNominal: number) =>
+    coverageAnnualSpendingNominal > 0 ? (monthlyNominal * 12) / coverageAnnualSpendingNominal : 0;
   const coverageEstimatedTaxesMonthly = coverageAnnualEstimatedTaxes / 12;
   const coverageIncomeAppliedAnnual = Math.min(coverageAnnualSpending, coverageAnnualIncome);
   const coveragePortfolioAppliedAnnual = Math.min(
@@ -332,7 +354,7 @@ export default function DashboardPage({
     coverageAnnualIncomeNominal,
   );
   const coverageUnfundedNominal =
-    coverageSnapshot?.annualShortfall ??
+    coverageYear?.annualShortfall ??
     Math.round(
       (coverageAnnualSpendingNominal -
         coverageIncomeAppliedNominal -
@@ -1270,7 +1292,10 @@ export default function DashboardPage({
                   {/* Split bar — income streams + portfolio + shortfall */}
                   <div className="bg-muted/60 relative flex h-2.5 w-full overflow-hidden rounded-full border">
                     {budgetStreams.map((s, i) => {
-                      const pct = Math.min(100, Math.max(0, s.percentageOfBudget * 100));
+                      const pct = Math.min(
+                        100,
+                        Math.max(0, coverageIncomeShare(s.monthlyAmount) * 100),
+                      );
                       if (pct <= 0) return null;
                       return (
                         <div
@@ -1424,13 +1449,27 @@ export default function DashboardPage({
                           const matchedBudgetStream = budgetStreams.find(
                             (stream) => stream.streamId === s.id,
                           );
+                          const once = isOneTime({
+                            startAge: s.startAge,
+                            endAge: incomeEndAge(s),
+                          });
                           const monthlyAmount =
                             isActive && matchedBudgetStream
                               ? scaleForModeAtAge(
                                   matchedBudgetStream.monthlyAmount,
                                   fireAgeForBudget,
                                 )
-                              : incomeStreamMonthlyAmount(plan, s);
+                              : isActive && once
+                                ? // Not part of the recurring budget, so its year is worked out here.
+                                  scaleForModeAtAge(
+                                    projectedAnnualIncomeNominalAtAge(
+                                      { ...plan, incomeStreams: [s] },
+                                      fireAgeForBudget,
+                                      fireAgeForBudget,
+                                    ) / 12,
+                                    fireAgeForBudget,
+                                  )
+                                : incomeStreamMonthlyAmount(plan, s);
                           const status = coverageTimingLabel(
                             isActive,
                             s.startAge,
@@ -1462,7 +1501,7 @@ export default function DashboardPage({
                                 </span>
                               </span>
                               <span className="text-foreground shrink-0 tabular-nums">
-                                {isOneTime({ startAge: s.startAge, endAge: incomeEndAge(s) })
+                                {once
                                   ? formatting.formatCompactAmount(monthlyAmount * 12, currency)
                                   : t("goals:dashboard.coverage.amount_per_mo", {
                                       amount: formatting.formatCompactAmount(
@@ -1473,7 +1512,7 @@ export default function DashboardPage({
                                 {isActive && matchedBudgetStream ? (
                                   <span className="text-muted-foreground text-2xs ms-1">
                                     {numberFormatting.formatPercent(
-                                      matchedBudgetStream.percentageOfBudget,
+                                      coverageIncomeShare(matchedBudgetStream.monthlyAmount),
                                       { digits: 0 },
                                     )}
                                   </span>

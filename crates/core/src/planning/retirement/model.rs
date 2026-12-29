@@ -36,6 +36,18 @@ pub struct RetirementPlan {
     pub currency: String,
 }
 
+impl RetirementPlan {
+    /// The plan without its one-time amounts, for figures that describe the
+    /// recurring budget. The projection itself always uses the whole plan.
+    pub fn recurring_only(&self) -> RetirementPlan {
+        let mut plan = self.clone();
+        plan.expenses.items.retain(|item| !item.is_single_year());
+        plan.income_streams
+            .retain(|stream| !stream.is_single_year());
+        plan
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonalProfile {
@@ -293,6 +305,13 @@ pub struct ExpenseBucket {
     pub essential: Option<bool>,
 }
 
+impl ExpenseBucket {
+    /// Paid in a single year: a one-time amount, not part of the recurring budget.
+    pub fn is_single_year(&self) -> bool {
+        matches!((self.start_age, self.end_age), (Some(start), Some(end)) if end == start + 1)
+    }
+}
+
 impl ExpenseBudget {
     pub fn all_buckets(&self) -> Vec<(&ExpenseBucket, bool)> {
         self.items
@@ -337,6 +356,12 @@ impl RetirementIncomeStream {
         age >= self.start_age
             && (self.stream_type == StreamKind::DefinedContribution
                 || self.end_age.is_none_or(|end| age < end))
+    }
+
+    /// Paid in a single year: a one-time receipt, not part of the recurring income.
+    pub fn is_single_year(&self) -> bool {
+        self.stream_type != StreamKind::DefinedContribution
+            && self.end_age == Some(self.start_age + 1)
     }
 
     /// A fund that keeps its balance through the payout phase, and can therefore

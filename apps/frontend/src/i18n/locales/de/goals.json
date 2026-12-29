@@ -215,7 +215,6 @@
       "projection_unavailable": "Die Deckungsprognose ist für diesen Plan nicht verfügbar.",
       "age_range": "Alter {{start}} → {{end}}",
       "starts_at": "Ab Alter {{age}}",
-      "ended_at": "Endete mit {{age}}",
       "not_active": "Nicht aktiv"
     },
     "disclaimer": {
@@ -247,6 +246,8 @@
     "at_age": "Im Alter",
     "once_at_age": "Einmalig mit {{age}}",
     "last_paid_age": "Letzte Zahlung mit {{age}}",
+    "before_retirement": "Vor dem Ruhestand, nicht berücksichtigt",
+    "from_retirement_age": "Ab {{age}} Jahren, wenn der Ruhestand beginnt",
     "warnings": {
       "high_inflation": "Hohe Inflationsannahme. Langfristige Ausgabenbedarfe reagieren bei diesem Satz empfindlicher.",
       "high_fee": "Hohe Gebührenannahme. Der Gebühreneffekt verringert die langfristigen Renditen erheblich.",

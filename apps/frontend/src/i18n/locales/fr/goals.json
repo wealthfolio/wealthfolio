@@ -219,7 +219,6 @@
       "projection_unavailable": "La projection de couverture n’est pas disponible pour ce plan.",
       "age_range": "Âge {{start}} → {{end}}",
       "starts_at": "Débute à {{age}} ans",
-      "ended_at": "Terminé à {{age}} ans",
       "not_active": "Inactif"
     },
     "disclaimer": {
@@ -252,6 +251,8 @@
     "at_age": "À l’âge",
     "once_at_age": "Une fois à {{age}} ans",
     "last_paid_age": "Dernier versement à {{age}} ans",
+    "before_retirement": "Avant la retraite, non pris en compte",
+    "from_retirement_age": "À partir de {{age}} ans, au début de la retraite",
     "warnings": {
       "high_inflation": "Hypothèse d’inflation élevée. Les besoins de dépenses à long terme deviennent plus sensibles à ce taux.",
       "high_fee": "Hypothèse de frais élevés. Les frais réduisent sensiblement les rendements à long terme.",
