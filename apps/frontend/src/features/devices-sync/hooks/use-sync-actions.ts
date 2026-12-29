@@ -4,6 +4,8 @@
 // Replaces: OPERATION_START/END, all useCallback wrappers for operations.
 // ========================================================================
 
+import { QueryKeys } from "@/lib/query-keys";
+import type { DestructiveTrustResetRequest } from "@/features/wealthfolio-connect/types";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { syncService } from "../services/sync-service";
 import { RESTORE_OPERATION_QUERY_KEY } from "./use-restore-operation";
@@ -13,6 +15,13 @@ export function useSyncActions() {
 
   const invalidateSync = () => {
     queryClient.invalidateQueries({ queryKey: ["sync"] });
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
+  };
+
+  const invalidateSyncAndBroker = () => {
+    invalidateSync();
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+    queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
   };
 
   const enableSync = useMutation({
@@ -24,7 +33,18 @@ export function useSyncActions() {
     mutationFn: async () => {
       await syncService.resetSync();
     },
-    onSuccess: invalidateSync,
+    onSuccess: invalidateSyncAndBroker,
+  });
+
+  const resetTrustRecoverable = useMutation({
+    mutationFn: (reason?: string) => syncService.resetTrustRecoverable(reason),
+    onSuccess: invalidateSyncAndBroker,
+  });
+
+  const resetTrustDestructive = useMutation({
+    mutationFn: (request: DestructiveTrustResetRequest) =>
+      syncService.resetTrustDestructive(request),
+    onSuccess: invalidateSyncAndBroker,
   });
 
   const resetPortfolioSync = useMutation({
@@ -95,6 +115,8 @@ export function useSyncActions() {
   return {
     enableSync,
     resetSync,
+    resetTrustRecoverable,
+    resetTrustDestructive,
     resetPortfolioSync,
     reinitializeSync,
     handleRecovery,

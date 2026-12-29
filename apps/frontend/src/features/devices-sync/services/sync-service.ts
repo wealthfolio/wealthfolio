@@ -28,6 +28,8 @@ import {
   pollPairingKeys as pollPairingKeysApi,
   pollPairingSession as pollPairingSessionApi,
   reinitializeDeviceSync as reinitializeDeviceSyncApi,
+  resetDeviceTrustDestructive as resetDeviceTrustDestructiveApi,
+  resetDeviceTrustRecoverable as resetDeviceTrustRecoverableApi,
   resetPortfolioSyncData as resetPortfolioSyncDataApi,
   resetTeamSync as resetTeamSyncApi,
   dismissDeviceSyncUnresolved as dismissDeviceSyncUnresolvedApi,
@@ -44,6 +46,10 @@ import type {
   BackendSyncEngineStatusResult,
   BackendSyncUnresolvedActionResult,
 } from "@/adapters/types";
+import type {
+  DestructiveTrustResetRequest,
+  DeviceTrustResetResponse,
+} from "@/features/wealthfolio-connect/types";
 import type {
   ClaimerSession,
   Device,
@@ -461,6 +467,24 @@ class SyncService {
   async resetSync(reason?: string): Promise<{ keyVersion: number }> {
     const result = await resetTeamSyncApi(reason);
     return { keyVersion: result.keyVersion };
+  }
+
+  /**
+   * Recoverable trust reset from a trusted device: rotates root & signing identity
+   * while keeping Vault v2 brokerage connections intact (no brokerage reconnect needed).
+   */
+  async resetTrustRecoverable(reason?: string): Promise<DeviceTrustResetResponse> {
+    return resetDeviceTrustRecoverableApi(reason);
+  }
+
+  /**
+   * Destructive trust reset when no trusted device remains: confirms vault identity,
+   * disconnects remote brokerage credentials, and resets device trust.
+   */
+  async resetTrustDestructive(
+    request: DestructiveTrustResetRequest,
+  ): Promise<DeviceTrustResetResponse> {
+    return resetDeviceTrustDestructiveApi(request);
   }
 
   /**
