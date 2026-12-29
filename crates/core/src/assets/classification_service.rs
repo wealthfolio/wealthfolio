@@ -130,26 +130,38 @@ impl AssetClassificationService {
             .get_asset_assignments_for_assets(&unique_ids)
         {
             Ok(assignments) => assignments,
-            Err(_) => return result,
+            Err(_) => {
+                let mut recovered = Vec::new();
+                for asset_id in &unique_ids {
+                    if let Ok(asset_assignments) =
+                        self.taxonomy_service.get_asset_assignments(asset_id)
+                    {
+                        recovered.extend(asset_assignments);
+                    }
+                }
+                recovered
+            }
         };
         if assignments.is_empty() {
             return result;
         }
 
-        // Load every taxonomy once when available; fall back to lazy per-taxonomy
-        // fetches so minimal trait mocks that only populate `get_taxonomy` still work.
-        let mut taxonomy_cache: HashMap<String, TaxonomyWithCategories> = self
-            .taxonomy_service
-            .get_taxonomies_with_categories()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|twc| (twc.taxonomy.id.clone(), twc))
-            .collect();
-
+        // Load only the taxonomies referenced by the returned assignments so
+        // unrelated taxonomies (such as spending categories) are never queried.
+        let mut taxonomy_cache: HashMap<String, TaxonomyWithCategories> = HashMap::new();
+        let mut failed_taxonomies = std::collections::HashSet::new();
         for assignment in &assignments {
-            if !taxonomy_cache.contains_key(&assignment.taxonomy_id) {
-                if let Ok(Some(twc)) = self.taxonomy_service.get_taxonomy(&assignment.taxonomy_id) {
+            if taxonomy_cache.contains_key(&assignment.taxonomy_id)
+                || failed_taxonomies.contains(assignment.taxonomy_id.as_str())
+            {
+                continue;
+            }
+            match self.taxonomy_service.get_taxonomy(&assignment.taxonomy_id) {
+                Ok(Some(twc)) => {
                     taxonomy_cache.insert(assignment.taxonomy_id.clone(), twc);
+                }
+                _ => {
+                    failed_taxonomies.insert(assignment.taxonomy_id.clone());
                 }
             }
         }

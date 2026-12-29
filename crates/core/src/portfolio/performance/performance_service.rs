@@ -1339,22 +1339,25 @@ impl PerformanceServiceTrait for PerformanceService {
             handle.block_on(async {
                 let Ok(measured) = service
                     .with_measure_inputs(&union_accounts, &settings, kernel_profile, |inputs| {
-                        let mut out = HashMap::with_capacity(scopes.len());
-                        for (key, account_ids) in &scopes {
-                            let scope: Vec<AccountId> =
-                                account_ids.iter().map(AccountId::new).collect();
-                            let result = engine::measure_scope(
-                                inputs,
-                                key,
-                                &scope,
-                                window,
-                                kernel_profile,
-                                false,
-                            )
-                            .map(from_kernel)
-                            .map_err(Error::from);
-                            out.insert(key.clone(), result);
-                        }
+                        let scope_inputs: Vec<(String, Vec<AccountId>)> = scopes
+                            .iter()
+                            .map(|(key, account_ids)| {
+                                (
+                                    key.clone(),
+                                    account_ids.iter().map(AccountId::new).collect(),
+                                )
+                            })
+                            .collect();
+                        let out = engine::measure_scopes(
+                            inputs,
+                            &scope_inputs,
+                            window,
+                            kernel_profile,
+                            false,
+                        )
+                        .into_iter()
+                        .map(|(key, result)| (key, result.map(from_kernel).map_err(Error::from)))
+                        .collect();
                         Ok(out)
                     })
                     .await
