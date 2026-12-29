@@ -375,6 +375,25 @@ describe("mobile option premium", () => {
     await waitFor(() => expectCurrency("CAD", "GBP"));
   });
 
+  it("keeps a running lookup when the listing is picked again after Back and Next", async () => {
+    const second = pendingQuote();
+    quote.mockResolvedValueOnce({ currency: "USD" }).mockReturnValueOnce(second.promise);
+    render(optionForm());
+    await openOption();
+    await waitFor(() => expectCurrency("USD", "USD"));
+    click("Back");
+    await next();
+    await waitFor(() => expect(quote).toHaveBeenCalledTimes(2));
+    act(() => click("Select option contract"));
+    expectCurrency("CAD", "CAD");
+    await act(async () => {
+      second.resolve({ currency: "USD" });
+      await second.promise;
+    });
+    expectCurrency("USD", "USD");
+    expect(quote).toHaveBeenCalledTimes(2);
+  });
+
   it("clears an armed mobile currency choice from the picker", async () => {
     const put = pendingQuote();
     quote.mockResolvedValueOnce({ currency: "CAD" }).mockReturnValueOnce(put.promise);
@@ -407,6 +426,7 @@ describe("mobile option premium", () => {
     quote
       .mockReturnValueOnce(pendingQuote().promise)
       .mockResolvedValueOnce({ currency: "USD" })
+      .mockReturnValueOnce(pendingQuote().promise)
       .mockResolvedValueOnce({ currency: "EUR" });
     render(optionForm(ActivityType.SELL));
     await openOption();
