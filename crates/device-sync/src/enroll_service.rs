@@ -568,6 +568,7 @@ impl DeviceEnrollService {
         }
         let preserved_nonce = existing_identity.device_nonce;
         signing::clear_device_signing_key(self.secret_store.as_ref())?;
+        crate::trust_reset::clear_staged_trust_reset(self.secret_store.as_ref())?;
         self.save_identity(&SyncIdentity {
             version: 2,
             device_nonce: preserved_nonce,

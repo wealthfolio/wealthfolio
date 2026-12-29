@@ -24,6 +24,12 @@ pub const SYNC_IDENTITY_KEY: &str = "sync_identity";
 /// Never synced, never backed up, and never exposed across IPC/HTTP boundaries.
 pub const DEVICE_SIGNING_KEY: &str = "sync_device_signing_key";
 
+/// Staged replacement secrets written durably before a recoverable device trust
+/// reset commits remotely. Never exposed across IPC/HTTP boundaries.
+pub const STAGED_TRUST_RESET_ROOT_KEY: &str = "sync_staged_trust_reset_root_key";
+pub const STAGED_TRUST_RESET_SIGNING_KEY: &str = "sync_staged_trust_reset_signing_key";
+pub const STAGED_TRUST_RESET_META_KEY: &str = "sync_staged_trust_reset_meta";
+
 /// Retired device ID entry; used only to clean up older installations.
 pub const LEGACY_SYNC_DEVICE_ID_KEY: &str = "sync_device_id";
 
@@ -118,6 +124,9 @@ pub fn validate_unscoped_secret_service_id(service: &str) -> std::result::Result
             CLOUD_ACCESS_TOKEN_KEY,
             SYNC_IDENTITY_KEY,
             DEVICE_SIGNING_KEY,
+            STAGED_TRUST_RESET_ROOT_KEY,
+            STAGED_TRUST_RESET_SIGNING_KEY,
+            STAGED_TRUST_RESET_META_KEY,
             CLOUD_BACKUP_CONSENT_KEY,
             LEGACY_SYNC_DEVICE_ID_KEY,
         ]
@@ -263,6 +272,9 @@ mod tests {
             CLOUD_REFRESH_TOKEN_KEY,
             SYNC_IDENTITY_KEY,
             DEVICE_SIGNING_KEY,
+            STAGED_TRUST_RESET_ROOT_KEY,
+            STAGED_TRUST_RESET_SIGNING_KEY,
+            STAGED_TRUST_RESET_META_KEY,
             CLOUD_BACKUP_CONSENT_KEY,
         ] {
             assert!(validate_unscoped_secret_service_id(key).is_err(), "{key}");

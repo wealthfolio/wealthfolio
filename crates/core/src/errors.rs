@@ -191,6 +191,74 @@ impl PublicError {
                 "PLAN_UPGRADE_REQUIRED",
                 "Upgrade your plan to use this feature.",
             )),
+            "BROKER_VAULT_V2_REQUIRED" => Some(Self::new(
+                "BROKER_VAULT_V2_REQUIRED",
+                "Upgrade your broker connection security to continue syncing.",
+            )),
+            "BROKER_VAULT_V2_DISABLED" => Some(Self::new(
+                "BROKER_VAULT_V2_DISABLED",
+                "Broker vault v2 is not yet enabled.",
+            )),
+            "BROKER_VAULT_RESET_REQUIRED" => Some(Self::new(
+                "BROKER_VAULT_RESET_REQUIRED",
+                "Confirm resetting your broker vault before resetting device trust.",
+            )),
+            "BROKER_VAULT_RECOVERY_REQUIRED" => Some(Self::new(
+                "BROKER_VAULT_RECOVERY_REQUIRED",
+                "Your broker vault requires recovery before setting up a new device.",
+            )),
+            "BROKER_DELETION_PENDING" => Some(Self::new(
+                "BROKER_DELETION_PENDING",
+                "Your previous brokerage disconnection is still completing. Try again shortly.",
+            )),
+            "BROKER_DELETION_FAILED" => Some(Self::new(
+                "BROKER_DELETION_FAILED",
+                "A previous brokerage disconnection needs attention before reconnecting.",
+            )),
+            "ROOT_EPOCH_MISMATCH" => Some(Self::new(
+                "ROOT_EPOCH_MISMATCH",
+                "This device's encryption keys are out of date. Re-pair or reset device trust.",
+            )),
+            "DEVICE_REVOKED" => Some(Self::new(
+                "DEVICE_REVOKED",
+                "This device was revoked and can no longer access broker connections.",
+            )),
+            "DEVICE_NOT_TRUSTED" => Some(Self::new(
+                "DEVICE_NOT_TRUSTED",
+                "This device must be trusted before accessing broker connections.",
+            )),
+            "DEVICE_SIGNATURE_REQUIRED" => Some(Self::new(
+                "DEVICE_SIGNATURE_REQUIRED",
+                "A signed trusted device is required for this brokerage operation.",
+            )),
+            "DEVICE_SIGNATURE_INVALID" => Some(Self::new(
+                "DEVICE_SIGNATURE_INVALID",
+                "Device signature verification failed.",
+            )),
+            "DEVICE_SIGNATURE_REPLAYED" => Some(Self::new(
+                "DEVICE_SIGNATURE_REPLAYED",
+                "This signed request was already used. Please retry.",
+            )),
+            "VAULT_UNLOCK_KEY_REQUIRED" => Some(Self::new(
+                "VAULT_UNLOCK_KEY_REQUIRED",
+                "A device-derived broker unlock key is required.",
+            )),
+            "VAULT_UNLOCK_KEY_INVALID" => Some(Self::new(
+                "VAULT_UNLOCK_KEY_INVALID",
+                "The broker unlock key is invalid.",
+            )),
+            "VAULT_DECRYPT_FAILED" => Some(Self::new(
+                "VAULT_DECRYPT_FAILED",
+                "Unable to unlock your broker credentials with this device's key.",
+            )),
+            "VAULT_CONFLICT" => Some(Self::new(
+                "VAULT_CONFLICT",
+                "Your broker vault changed concurrently. Refresh and try again.",
+            )),
+            "IDEMPOTENCY_KEY_CONFLICT" => Some(Self::new(
+                "IDEMPOTENCY_KEY_CONFLICT",
+                "A conflicting brokerage operation is already recorded. Refresh and try again.",
+            )),
             _ if status == Some("429") => Some(Self::new(
                 "RATE_LIMITED",
                 "Too many requests. Wait a minute and try again.",

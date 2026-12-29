@@ -47,6 +47,7 @@ pub mod signing;
 pub mod snapshot;
 mod time;
 pub mod transfer;
+pub mod trust_reset;
 mod types;
 
 pub use client::DeviceSyncClient;
@@ -60,4 +61,10 @@ pub use pairing::{
     ClaimedPairingSession, PolledPairingKeys, PolledPairingSession, StartedPairingSession,
 };
 pub use time::{normalize_sync_datetime, parse_sync_datetime_to_utc};
+pub use trust_reset::{
+    clear_staged_trust_reset, has_staged_trust_reset, load_staged_trust_reset,
+    promote_staged_trust_reset, reconcile_staged_trust_reset, stage_recoverable_trust_reset,
+    StagedRecoverableResetBundle, StagedResetReconciliation, StagedTrustReset,
+    StagedTrustResetMeta,
+};
 pub use types::*;

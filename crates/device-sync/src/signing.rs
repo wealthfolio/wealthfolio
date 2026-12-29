@@ -26,6 +26,11 @@ const ED25519_SIG_BYTES: usize = 64;
 const REQUIRED_SIG_COMPONENTS: &str =
     "(\"@method\" \"@path\" \"@query\" \"x-wf-device-id\" \"x-wf-content-digest\")";
 
+/// Strict 7-component RFC 9421 signing profile required by `/api/v1/brokerage/*`
+/// and recoverable `POST /api/v1/sync/team/keys/reset`.
+/// Must match Cloud `BROKERAGE_REQUIRED_SIG_COMPONENTS` byte-for-byte.
+pub const BROKERAGE_REQUIRED_SIG_COMPONENTS: &str = "(\"@method\" \"@authority\" \"@path\" \"@query\" \"authorization\" \"x-wf-device-id\" \"x-wf-content-digest\")";
+
 /// Per-device Ed25519 signing key pair.
 ///
 /// `ed25519_dalek::SigningKey` zeroes its secret scalar on drop (`zeroize` feature).
@@ -390,6 +395,125 @@ pub fn sign_http_request(
     sign_http_request_with_params(keypair, method, url, device_id, body, created, &nonce)
 }
 
+/// Extract the RFC 9421 `@authority` value matching JS `new URL(url).host.toLowerCase()`.
+/// Default scheme ports (80 for http, 443 for https) are omitted by `reqwest::Url::port()`.
+pub fn url_authority(url: &reqwest::Url) -> Result<String, String> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| "URL is missing authority host".to_string())?
+        .to_ascii_lowercase();
+    match url.port() {
+        Some(port) => Ok(format!("{host}:{port}")),
+        None => Ok(host),
+    }
+}
+
+/// Format the brokerage 7-component `x-wf-sig-input` header value.
+pub fn format_brokerage_sig_input_header(
+    created_unix_sec: u64,
+    keyid: &str,
+    nonce: &str,
+) -> String {
+    format!(
+        "sig1={BROKERAGE_REQUIRED_SIG_COMPONENTS};created={created_unix_sec};keyid=\"{keyid}\";nonce=\"{nonce}\";alg=\"ed25519\""
+    )
+}
+
+/// Build the canonical 7-component RFC 9421 brokerage HTTP signature base.
+/// Must match Cloud `buildBrokerageRequestSignatureBase` in `device-signing.ts` byte-for-byte.
+#[allow(clippy::too_many_arguments)]
+pub fn build_brokerage_request_signature_base(
+    method: &str,
+    authority: &str,
+    path: &str,
+    query: &str,
+    authorization: &str,
+    device_id: &str,
+    content_digest: &str,
+    signature_params: &str,
+) -> Vec<u8> {
+    let normalized_query = if query.is_empty() { "?" } else { query };
+    format!(
+        "\"@method\": {}\n\"@authority\": {}\n\"@path\": {}\n\"@query\": {}\n\"authorization\": {}\n\"x-wf-device-id\": {}\n\"x-wf-content-digest\": {}\n\"@signature-params\": {}",
+        method.to_ascii_uppercase(),
+        authority.trim().to_ascii_lowercase(),
+        path,
+        normalized_query,
+        authorization.trim(),
+        device_id.to_ascii_lowercase(),
+        content_digest,
+        signature_params,
+    )
+    .into_bytes()
+}
+
+/// Produce strict 7-component brokerage signed HTTP headers using explicit timestamp & nonce.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_broker_http_request_with_params(
+    keypair: &DeviceSigningKeyPair,
+    method: &str,
+    url: &reqwest::Url,
+    authorization: &str,
+    device_id: &str,
+    body: &[u8],
+    created_unix_sec: u64,
+    nonce: &str,
+) -> Result<SignedRequestHeaders, String> {
+    let authority = url_authority(url)?;
+    let content_digest = compute_content_digest_header(body);
+    let keyid = keypair.key_id();
+    let signature_params = format!(
+        "{BROKERAGE_REQUIRED_SIG_COMPONENTS};created={created_unix_sec};keyid=\"{keyid}\";nonce=\"{nonce}\";alg=\"ed25519\""
+    );
+    let normalized_query = match url.query() {
+        Some(q) if !q.is_empty() => format!("?{q}"),
+        _ => "?".to_string(),
+    };
+    let base = build_brokerage_request_signature_base(
+        method,
+        &authority,
+        url.path(),
+        &normalized_query,
+        authorization,
+        device_id,
+        &content_digest,
+        &signature_params,
+    );
+    let sig_b64 = keypair.sign_b64(&base);
+    Ok(SignedRequestHeaders {
+        content_digest,
+        sig_input: format!("sig1={signature_params}"),
+        sig: format!("sig1=:{sig_b64}:"),
+    })
+}
+
+/// Produce strict 7-component brokerage signed HTTP headers using the current wall-clock
+/// timestamp and a fresh UUID v4 single-use nonce.
+pub fn sign_broker_http_request(
+    keypair: &DeviceSigningKeyPair,
+    method: &str,
+    url: &reqwest::Url,
+    authorization: &str,
+    device_id: &str,
+    body: &[u8],
+) -> Result<SignedRequestHeaders, String> {
+    let created = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let nonce = uuid::Uuid::new_v4().to_string();
+    sign_broker_http_request_with_params(
+        keypair,
+        method,
+        url,
+        authorization,
+        device_id,
+        body,
+        created,
+        &nonce,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,5 +789,135 @@ mod tests {
         let confirm_msg = build_pairing_v2_claimer_confirm_message(&transcript);
         let confirm_sig = kp.sign_b64(&confirm_msg);
         verify_ed25519_signature(&kp.public_key_b64(), &confirm_msg, &confirm_sig).unwrap();
+    }
+
+    #[test]
+    fn brokerage_7_component_golden_vector_matches_cloud_byte_for_byte() {
+        // Must match Cloud `apps/api/src/device-sync/device-signing.brokerage.test.ts` byte-for-byte.
+        let body = br#"{"broker_unlock_key":"AAAA"}"#;
+        let content_digest = compute_content_digest_header(body);
+        let sig_input = format_brokerage_sig_input_header(
+            1_767_000_000,
+            "abcdefghijklmnopqrstuv",
+            "nonce_12345678",
+        );
+        let sig_params = sig_input.strip_prefix("sig1=").unwrap();
+
+        let base_bytes = build_brokerage_request_signature_base(
+            "post",
+            "API.Wealthfolio.App:443",
+            "/api/v1/brokerage/connections",
+            "",
+            "Bearer jwt_token_sample",
+            "019B606A-E90B-76A3-94EF-F719B67FAA90",
+            &content_digest,
+            sig_params,
+        );
+        let base_text = String::from_utf8(base_bytes).unwrap();
+        let expected = [
+            "\"@method\": POST".to_string(),
+            "\"@authority\": api.wealthfolio.app:443".to_string(),
+            "\"@path\": /api/v1/brokerage/connections".to_string(),
+            "\"@query\": ?".to_string(),
+            "\"authorization\": Bearer jwt_token_sample".to_string(),
+            "\"x-wf-device-id\": 019b606a-e90b-76a3-94ef-f719b67faa90".to_string(),
+            format!("\"x-wf-content-digest\": {content_digest}"),
+            format!(
+                "\"@signature-params\": {BROKERAGE_REQUIRED_SIG_COMPONENTS};created=1767000000;keyid=\"abcdefghijklmnopqrstuv\";nonce=\"nonce_12345678\";alg=\"ed25519\""
+            ),
+        ]
+        .join("\n");
+        assert_eq!(base_text, expected);
+    }
+
+    #[test]
+    fn brokerage_signed_request_binds_authority_authorization_and_rejects_tampering() {
+        let mut seed = [0u8; 32];
+        for (i, byte) in seed.iter_mut().enumerate() {
+            *byte = i as u8;
+        }
+        let kp = DeviceSigningKeyPair::from_seed_bytes(&seed);
+        let url = reqwest::Url::parse("https://api.wealthfolio.app/api/v1/brokerage/connections")
+            .unwrap();
+        let body = br#"{"broker_unlock_key":"AAAA"}"#;
+        let device_id = "019b606a-e90b-76a3-94ef-f719b67faa90";
+        let auth = "Bearer jwt_token_sample";
+
+        let headers = sign_broker_http_request_with_params(
+            &kp,
+            "POST",
+            &url,
+            auth,
+            device_id,
+            body,
+            1_767_000_000,
+            "nonce_12345678",
+        )
+        .unwrap();
+
+        assert_eq!(
+            headers.sig_input,
+            format!(
+                "sig1={BROKERAGE_REQUIRED_SIG_COMPONENTS};created=1767000000;keyid=\"{}\";nonce=\"nonce_12345678\";alg=\"ed25519\"",
+                kp.key_id()
+            )
+        );
+
+        let sig_params = headers.sig_input.strip_prefix("sig1=").unwrap();
+        let sig_b64 = headers
+            .sig
+            .strip_prefix("sig1=:")
+            .unwrap()
+            .strip_suffix(':')
+            .unwrap();
+
+        let valid_base = build_brokerage_request_signature_base(
+            "POST",
+            "api.wealthfolio.app",
+            "/api/v1/brokerage/connections",
+            "?",
+            auth,
+            device_id,
+            &headers.content_digest,
+            sig_params,
+        );
+        verify_ed25519_signature(&kp.public_key_b64(), &valid_base, sig_b64).unwrap();
+
+        // Cross-origin authority tampering must fail verification.
+        let wrong_authority_base = build_brokerage_request_signature_base(
+            "POST",
+            "evil.example.com",
+            "/api/v1/brokerage/connections",
+            "?",
+            auth,
+            device_id,
+            &headers.content_digest,
+            sig_params,
+        );
+        assert!(
+            verify_ed25519_signature(&kp.public_key_b64(), &wrong_authority_base, sig_b64).is_err()
+        );
+
+        // Swapped bearer token must fail verification.
+        let wrong_auth_base = build_brokerage_request_signature_base(
+            "POST",
+            "api.wealthfolio.app",
+            "/api/v1/brokerage/connections",
+            "?",
+            "Bearer other_jwt_token",
+            device_id,
+            &headers.content_digest,
+            sig_params,
+        );
+        assert!(verify_ed25519_signature(&kp.public_key_b64(), &wrong_auth_base, sig_b64).is_err());
+
+        // Explicit non-default port is preserved in `@authority`, default port omitted.
+        let non_default_port =
+            reqwest::Url::parse("http://127.0.0.1:8787/api/v1/brokerage/connections").unwrap();
+        assert_eq!(url_authority(&non_default_port).unwrap(), "127.0.0.1:8787");
+        let default_port =
+            reqwest::Url::parse("https://API.Wealthfolio.App:443/api/v1/brokerage/connections")
+                .unwrap();
+        assert_eq!(url_authority(&default_port).unwrap(), "api.wealthfolio.app");
     }
 }
