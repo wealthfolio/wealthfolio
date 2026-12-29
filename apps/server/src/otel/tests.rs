@@ -43,6 +43,45 @@ fn export_needs_an_endpoint() {
     }
 }
 
+#[test]
+fn the_send_timeout_follows_the_standard_variables() {
+    let all = ("OTEL_EXPORTER_OTLP_TIMEOUT", "2000");
+    let traces = ("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "500");
+    let invalid = ("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "soon");
+    for (vars, expected) in [
+        (vec![], 10_000),
+        (vec![all], 2000),
+        (vec![all, traces], 500),
+        (vec![all, invalid], 2000),
+    ] {
+        let timeout = send_timeout(|name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        });
+        assert_eq!(timeout, Duration::from_millis(expected), "{vars:?}");
+    }
+}
+
+#[test]
+fn flushing_does_not_wait_for_a_busy_blocking_pool() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    let (release, busy) = std::sync::mpsc::channel::<()>();
+    runtime.spawn_blocking(move || busy.recv());
+    let provider = SdkTracerProvider::builder()
+        .with_batch_exporter(InMemorySpanExporter::default())
+        .build();
+    let flushed = runtime
+        .block_on(async { tokio::time::timeout(FLUSH_TIMEOUT / 2, flush(provider.clone())).await });
+    drop(release);
+    assert!(flushed.is_ok());
+    assert!(provider.shutdown().is_err(), "already shut down");
+}
+
 /// The spans exported for one request to a small router.
 async fn exported(request: Request) -> Vec<SpanData> {
     let exporter = InMemorySpanExporter::default();
@@ -122,6 +161,7 @@ async fn a_request_joins_the_callers_trace() {
                 "traceparent",
                 "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
             )
+            .header("tracestate", "vendor=secret-value")
             .body(Body::empty())
             .unwrap(),
     )
@@ -132,6 +172,7 @@ async fn a_request_joins_the_callers_trace() {
         "0af7651916cd43dd8448eb211c80319c"
     );
     assert_eq!(http.parent_span_id.to_string(), "b7ad6b7169203331");
+    assert!(!format!("{spans:?}").contains("secret-value"));
 }
 
 #[tokio::test]

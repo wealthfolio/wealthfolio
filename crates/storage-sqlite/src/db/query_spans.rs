@@ -181,10 +181,11 @@ fn is_identifier(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '`'
 }
 
-/// A short name such as `SELECT quotes`: the operation and its first table.
+/// A short name such as `SELECT quotes`: the operation and its first table,
+/// unless that name was masked.
 fn summary(sql: &str) -> String {
     let mut words = sql
-        .split(|c: char| !is_identifier(c))
+        .split(|c: char| !is_identifier(c) && c != '?')
         .filter(|word| !word.is_empty());
     let operation = words.next().unwrap_or("SQL").to_ascii_uppercase();
     let before_table = match operation.as_str() {
@@ -192,8 +193,8 @@ fn summary(sql: &str) -> String {
         "INSERT" | "REPLACE" => "INTO",
         "UPDATE" => {
             return match words.next() {
+                Some("?") | None => operation,
                 Some(table) => format!("{operation} {}", table.trim_matches('`')),
-                None => operation,
             }
         }
         _ => return operation,
@@ -202,8 +203,8 @@ fn summary(sql: &str) -> String {
         .skip_while(|word| !word.eq_ignore_ascii_case(before_table))
         .nth(1)
     {
+        Some("?") | None => operation,
         Some(table) => format!("{operation} {}", table.trim_matches('`')),
-        None => operation,
     }
 }
 
@@ -269,6 +270,8 @@ mod tests {
             ),
             ("UPDATE `quotes` SET a = ?", "UPDATE quotes"),
             ("DELETE FROM quotes", "DELETE quotes"),
+            ("DELETE FROM ? WHERE ? = ?", "DELETE"),
+            ("UPDATE ? SET a = ?", "UPDATE"),
             ("SELECT ?", "SELECT"),
             ("", "SQL"),
         ] {

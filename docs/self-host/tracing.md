@@ -27,6 +27,7 @@ starts.
 | `OTEL_EXPORTER_OTLP_ENDPOINT`                           | Turns tracing on. Traces go to `<endpoint>/v1/traces`                      |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`                    | The same, with the full URL                                                |
 | `OTEL_EXPORTER_OTLP_HEADERS`                            | Headers for the collector, such as `authorization=...`                     |
+| `OTEL_EXPORTER_OTLP_TIMEOUT`                            | Longest wait for the collector to answer, in ms (default 10000)            |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`         | Describe this server. The default name is `wealthfolio-server`             |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`        | Keep only some traces, for example `parentbased_traceidratio` and `0.1`    |
 | `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_SCHEDULE_DELAY`    | Spans waiting to be sent (default 2048), and the delay between sends in ms |
@@ -34,7 +35,7 @@ starts.
 
 Only the `http/protobuf` protocol is supported, usually on port 4318. With
 another protocol or an invalid endpoint the server logs a warning and runs
-without tracing.
+without tracing. Redirects are not followed, so set the collector's final address.
 
 ## What a trace contains
 

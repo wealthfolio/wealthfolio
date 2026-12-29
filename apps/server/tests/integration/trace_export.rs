@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{body::Bytes, extract::State, routing::post, Router};
+use axum::{body::Bytes, extract::State, response::Redirect, routing::post, Router};
 use opentelemetry_proto::tonic::{
     collector::trace::v1::ExportTraceServiceRequest, trace::v1::Span,
 };
@@ -18,8 +18,18 @@ use tempfile::TempDir;
 
 type Exports = Arc<Mutex<Vec<Bytes>>>;
 
+/// Stops the server also when a test fails.
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 struct Server {
-    process: Child,
+    process: Process,
     url: String,
     _data: TempDir,
 }
@@ -41,8 +51,8 @@ impl Server {
         if let Some(collector) = collector {
             command.env("OTEL_EXPORTER_OTLP_ENDPOINT", collector);
         }
-        let mut process = command.spawn().unwrap();
-        let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
+        let mut process = Process(command.spawn().unwrap());
+        let mut lines = BufReader::new(process.0.stdout.take().unwrap()).lines();
         let address = lines
             .find_map(|line| Some(line.unwrap().split_once("Listening on ")?.1.to_string()))
             .expect("the server must start");
@@ -73,13 +83,34 @@ impl Server {
     /// Sends SIGTERM and returns the exit code and how long stopping took.
     async fn stop(mut self) -> (Option<i32>, Duration) {
         let started = Instant::now();
-        let id = self.process.id().to_string();
+        let id = self.process.0.id().to_string();
         assert!(Command::new("kill").arg(id).status().unwrap().success());
-        let status = tokio::task::spawn_blocking(move || self.process.wait().unwrap())
+        let status = tokio::task::spawn_blocking(move || self.process.0.wait().unwrap())
             .await
             .unwrap();
         (status.code(), started.elapsed())
     }
+}
+
+/// A collector that keeps what it receives.
+async fn collector() -> (String, Exports) {
+    let exports = Exports::default();
+    let router = Router::new()
+        .route(
+            "/v1/traces",
+            post(|State(exports): State<Exports>, body: Bytes| async move {
+                exports.lock().unwrap().push(body);
+            }),
+        )
+        .with_state(exports.clone());
+    (serve(router).await, exports)
+}
+
+async fn serve(router: Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
 }
 
 fn account(name: &str) -> Value {
@@ -92,19 +123,7 @@ fn account(name: &str) -> Value {
 
 #[tokio::test]
 async fn stopping_sends_the_spans_of_requests_without_their_data() {
-    let exports = Exports::default();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let collector = format!("http://{}", listener.local_addr().unwrap());
-    let router = Router::new()
-        .route(
-            "/v1/traces",
-            post(|State(exports): State<Exports>, body: Bytes| async move {
-                exports.lock().unwrap().push(body);
-            }),
-        )
-        .with_state(exports.clone());
-    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-
+    let (collector, exports) = collector().await;
     let server = Server::start(Some(&collector)).await;
     let created = server.post("/accounts", account("Secret Savings")).await;
     let id = created["id"].as_str().unwrap().to_string();
@@ -158,6 +177,28 @@ async fn stopping_sends_the_spans_of_requests_without_their_data() {
             assert!(!text.contains(value), "{value} was exported");
         }
     }
+}
+
+#[tokio::test]
+async fn traces_do_not_follow_a_redirect_to_another_host() {
+    let (elsewhere, exports) = collector().await;
+    let asked = Arc::new(Mutex::new(0));
+    let redirect = Router::new().route(
+        "/v1/traces",
+        post({
+            let asked = asked.clone();
+            move || async move {
+                *asked.lock().unwrap() += 1;
+                Redirect::temporary(&format!("{elsewhere}/v1/traces"))
+            }
+        }),
+    );
+    let server = Server::start(Some(&serve(redirect).await)).await;
+    server.post("/accounts", account("Plain")).await;
+    let (code, _) = server.stop().await;
+    assert_eq!(code, Some(143));
+    assert!(*asked.lock().unwrap() > 0, "the collector was not asked");
+    assert!(exports.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

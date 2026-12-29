@@ -14,10 +14,11 @@ use axum::{
 };
 use opentelemetry::{
     propagation::TextMapPropagator,
-    trace::{TraceContextExt, TracerProvider},
+    trace::{SpanContext, TraceContextExt, TraceState, TracerProvider},
     Context, Key,
 };
 use opentelemetry_http::HeaderExtractor;
+use opentelemetry_otlp::WithHttpConfig;
 use opentelemetry_sdk::{
     propagation::TraceContextPropagator,
     trace::{SdkTracerProvider, Tracer},
@@ -45,7 +46,7 @@ pub(crate) enum Export {
 }
 
 /// Reads the standard `OTEL_*` variables. The SDK reads the rest itself:
-/// headers, timeout, sampler, batch and resource settings.
+/// headers, sampler, batch and resource settings.
 pub(crate) fn export_from_env() -> Export {
     if let Some(reason) = match requested(|name| std::env::var(name).ok()) {
         Ok(true) => None,
@@ -54,8 +55,13 @@ pub(crate) fn export_from_env() -> Export {
     } {
         return Export::Invalid(reason);
     }
+    let client = match http_client(send_timeout(|name| std::env::var(name).ok())) {
+        Ok(client) => client,
+        Err(reason) => return Export::Invalid(reason),
+    };
     match opentelemetry_otlp::SpanExporter::builder()
         .with_http()
+        .with_http_client(client)
         .build()
     {
         Ok(exporter) => Export::On(
@@ -66,6 +72,35 @@ pub(crate) fn export_from_env() -> Export {
         ),
         Err(error) => Export::Invalid(error.to_string()),
     }
+}
+
+/// The exporter's own client would follow redirects, and so send traces to hosts
+/// the operator didn't name.
+fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
+    // A blocking client can't be created on a thread that runs async tasks.
+    std::thread::spawn(move || {
+        reqwest::blocking::Client::builder()
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+    })
+    .join()
+    .map_err(|_| "the HTTP client could not be created".to_string())?
+    .map_err(|error| error.to_string())
+}
+
+/// The exporter applies its timeout only to a client it creates itself.
+fn send_timeout(var: impl Fn(&str) -> Option<String>) -> Duration {
+    [
+        "OTEL_EXPORTER_OTLP_TRACES_TIMEOUT",
+        "OTEL_EXPORTER_OTLP_TIMEOUT",
+    ]
+    .into_iter()
+    .find_map(|name| var(name)?.parse().ok())
+    .map_or(
+        opentelemetry_otlp::OTEL_EXPORTER_OTLP_TIMEOUT_DEFAULT,
+        Duration::from_millis,
+    )
 }
 
 fn requested(var: impl Fn(&str) -> Option<String>) -> Result<bool, String> {
@@ -190,12 +225,22 @@ fn method_name(method: &Method) -> &'static str {
     }
 }
 
-/// The caller's span, from a W3C `traceparent` header.
+/// The caller's span, from a W3C `traceparent` header. `tracestate` is left out:
+/// it is free text from the caller and would be exported with every span.
 fn remote_parent(headers: &HeaderMap) -> Option<Context> {
     let context = TraceContextPropagator::new()
         .extract_with_context(&Context::new(), &HeaderExtractor(headers));
-    let valid = context.span().span_context().is_valid();
-    valid.then_some(context)
+    let span = context.span();
+    let caller = span.span_context();
+    caller.is_valid().then(|| {
+        Context::new().with_remote_span_context(SpanContext::new(
+            caller.trace_id(),
+            caller.span_id(),
+            caller.trace_flags(),
+            true,
+            TraceState::default(),
+        ))
+    })
 }
 
 /// Resolves when the process is asked to stop, with the exit code to use.
@@ -219,9 +264,13 @@ pub(crate) async fn stop_signal() -> i32 {
 
 /// Sends the spans still queued, waiting at most [`FLUSH_TIMEOUT`].
 pub(crate) async fn flush(provider: SdkTracerProvider) {
-    let stopped =
-        tokio::task::spawn_blocking(move || provider.shutdown_with_timeout(FLUSH_TIMEOUT)).await;
-    if !matches!(stopped, Ok(Ok(()))) {
+    let (done, stopped) = tokio::sync::oneshot::channel();
+    // Not on the blocking pool, where running requests could hold it up.
+    let thread = std::thread::Builder::new().spawn(move || {
+        let _ = done.send(provider.shutdown_with_timeout(FLUSH_TIMEOUT));
+    });
+    let stopped = tokio::time::timeout(FLUSH_TIMEOUT, stopped).await;
+    if thread.is_err() || !matches!(stopped, Ok(Ok(Ok(())))) {
         tracing::warn!("Some traces were not sent before stopping");
     }
 }

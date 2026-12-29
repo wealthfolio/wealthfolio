@@ -76,6 +76,7 @@ otel = [
     "dep:opentelemetry-otlp",
     "dep:opentelemetry-http",
     "dep:tracing-opentelemetry",
+    "reqwest/blocking",
     "dep:signal-hook",
 ]
 connect-sync = []
