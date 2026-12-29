@@ -12,6 +12,7 @@ use crate::activities::{
 use crate::assets::{
     Asset, AssetClassificationService, AssetKind, AssetServiceTrait, InstrumentType,
 };
+use crate::child_span;
 use crate::constants::DECIMAL_PRECISION;
 #[cfg(test)]
 use crate::errors::CalculatorError;
@@ -28,6 +29,7 @@ use crate::portfolio::holdings::holdings_model::{
 };
 use crate::portfolio::projection::ProjectionStoreTrait;
 use crate::portfolio::snapshot::{self, SnapshotServiceTrait};
+use crate::trace::tracing::Instrument as _;
 use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
 use async_trait::async_trait;
 use chrono::NaiveDate;
@@ -320,7 +322,9 @@ impl HoldingsService {
         let base = base_currency.to_string();
         let scoped_asset = asset_id.clone();
         let (read, converter, mut scope) = blocking(move || {
-            let mut read = store.holdings_read(&ids, day, detail_asset.as_deref())?;
+            let mut read = child_span!("holdings.load")
+                .in_scope(|| store.holdings_read(&ids, day, detail_asset.as_deref()))?;
+            let _prepare = child_span!("holdings.prepare").entered();
             if live_accounts_only {
                 ids.retain(|id| {
                     read.accounts.iter().any(|account| {
@@ -385,11 +389,13 @@ impl HoldingsService {
         })
         .await?;
         self.value_holdings_best_effort(scope_id, &mut scope.holdings, converter.clone(), read.day)
+            .instrument(child_span!("holdings.value"))
             .await;
         let service = self.clone();
         let ids = account_ids.to_vec();
         let scope_id = scope_id.to_string();
         blocking(move || {
+            let _finish = child_span!("holdings.finish").entered();
             let mut holdings = Vec::new();
             for id in &ids {
                 let rows = scope

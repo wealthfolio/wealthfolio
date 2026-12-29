@@ -1,4 +1,5 @@
 use super::*;
+use diesel::connection::{Instrumentation, InstrumentationEvent};
 use std::sync::{mpsc, Mutex, Weak};
 
 fn wait_for_release(lifetime: &Weak<DatabaseOwner>) {
@@ -113,7 +114,7 @@ fn failed_pool_build_retains_owner_until_internal_connector_finishes() {
     maintenance::check_sqlite_locks(&DbAccess::plaintext(&path)).unwrap();
 }
 
-/// Pins the diesel behavior `ConnectionOwnership` relies on: a connection's
+/// Pins the diesel behavior `PooledInstrumentation` relies on: a connection's
 /// instrumentation is dropped only after its SQLite handle is closed.
 #[test]
 fn connection_instrumentation_is_dropped_after_the_connection_closes() {

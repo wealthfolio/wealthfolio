@@ -36,7 +36,8 @@ chrono = { workspace = true }
 reqwest = { workspace = true }
 
 # Additional dependencies
-tracing = "0.1"
+tracing = { workspace = true }
+log = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "json"] }
 dotenvy = "0.15"
 utoipa = { version = "4", features = ["axum_extras", "uuid", "chrono"] }
@@ -59,14 +60,36 @@ rmcp = { workspace = true }
 subtle = "2"
 tempfile = "3"
 
+# Trace export (the `otel` feature)
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "internal-logs"], optional = true }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "internal-logs"], optional = true }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client", "internal-logs"], optional = true }
+opentelemetry-http = { version = "0.33", default-features = false, optional = true }
+tracing-opentelemetry = { version = "0.34", default-features = false, optional = true }
+
 [features]
-default = ["connect-sync", "device-sync"]
+default = ["connect-sync", "device-sync", "otel"]
+# Compiles in opt-in trace export. It stays off until an OTLP endpoint is set.
+otel = [
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry-http",
+    "dep:tracing-opentelemetry",
+    "dep:signal-hook",
+]
 connect-sync = []
 device-sync = []
 
 [dev-dependencies]
 reqwest = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "testing"] }
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["trace", "gen-tonic-messages"] }
+prost = "0.14"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.4", default-features = false, optional = true }
 
 [lints]
 workspace = true

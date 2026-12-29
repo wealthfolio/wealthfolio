@@ -1,6 +1,6 @@
 use wealthfolio_server::{
-    api, config::Config, database_restore, init_tracing, run_profile_database_maintenance,
-    static_files,
+    api, config::Config, database_restore, init_tracing, init_tracing_with_export,
+    run_profile_database_maintenance, static_files,
 };
 
 /// Offline database maintenance, run with the server stopped.
@@ -107,7 +107,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let config = Config::from_env()?;
-    init_tracing();
+    let trace_export = init_tracing_with_export();
     // Bind before starting database workers so a port conflict cannot strand them.
     let listener = tokio::net::TcpListener::bind(config.listen_addr).await?;
 
@@ -128,12 +128,11 @@ async fn main() -> anyhow::Result<()> {
         .fallback_service(static_files::router(&static_dir))
         .layer(axum::middleware::from_fn(api::security_headers));
     tracing::info!("Listening on {}", listener.local_addr()?);
-    let result = axum::serve(
+    let server = axum::serve(
         listener,
         router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .await;
-    result?;
+    );
+    trace_export.serve(server).await?;
     Ok(())
 }
 

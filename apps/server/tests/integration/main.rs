@@ -15,5 +15,7 @@ mod manual_holdings_api;
 mod profiles;
 mod spending_rule_delete_api;
 mod storage_paths;
+#[cfg(all(unix, feature = "otel"))]
+mod trace_export;
 mod validation_refusal_codes;
 mod valuations_api;

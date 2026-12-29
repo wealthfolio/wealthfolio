@@ -285,22 +285,26 @@ fn app_router_with_profiles(
         );
     }
 
-    Ok(router
+    let router = router
         .layer(cors)
         .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-        .layer(PropagateRequestIdLayer::x_request_id())
-        .layer(
-            TraceLayer::new_for_http()
-                .make_span_with(|request: &axum::http::Request<_>| {
-                    tracing::info_span!(
-                        "http_request",
-                        method = %request.method(),
-                        path = %request.uri().path(),
-                    )
-                })
-                .on_request(DefaultOnRequest::new().level(Level::INFO))
-                .on_response(DefaultOnResponse::new().level(Level::INFO)),
-        ))
+        .layer(PropagateRequestIdLayer::x_request_id());
+    // Inside the log span: steps look for the exported span right around them.
+    #[cfg(feature = "otel")]
+    let router = router.layer(middleware::from_fn(crate::otel::trace_request));
+    let router = router.layer(
+        TraceLayer::new_for_http()
+            .make_span_with(|request: &axum::http::Request<_>| {
+                tracing::info_span!(
+                    "http_request",
+                    method = %request.method(),
+                    path = %request.uri().path(),
+                )
+            })
+            .on_request(DefaultOnRequest::new().level(Level::INFO))
+            .on_response(DefaultOnResponse::new().level(Level::INFO)),
+    );
+    Ok(router)
 }
 
 async fn with_request_timeout(

@@ -9,12 +9,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use diesel::connection::{Connection, Instrumentation, InstrumentationEvent, SimpleConnection};
+use diesel::connection::{Connection, SimpleConnection};
 use diesel::r2d2;
 use diesel::r2d2::{ConnectionManager, Pool, PooledConnection};
 use diesel::sqlite::SqliteConnection;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
+use wealthfolio_core::child_span;
 use wealthfolio_core::errors::{DatabaseError, Error, Result};
 
 use crate::errors::StorageError;
@@ -44,6 +45,7 @@ pub mod imports;
 pub mod maintenance;
 mod ownership;
 pub mod portable;
+mod query_spans;
 pub mod recovery;
 pub mod snapshots;
 mod space;
@@ -56,6 +58,7 @@ pub use ownership::DatabaseOwner;
 pub use write_actor::{WriteHandle, WriterTask};
 
 use encryption::{apply_key, apply_key_rusqlite};
+use query_spans::PooledInstrumentation;
 
 /// How a database that does not exist yet should be created.
 ///
@@ -2305,6 +2308,10 @@ pub fn backup_database(access: &DbAccess, app_data_dir: &str) -> Result<String> 
 
 /// Gets a connection from the pool
 pub fn get_connection(pool: &Pool<ConnectionManager<SqliteConnection>>) -> Result<DbConnection> {
+    if let Some(conn) = pool.try_get() {
+        return Ok(conn);
+    }
+    let _wait = child_span!("db.pool.wait").entered();
     Ok(pool.get().map_err(StorageError::from)?)
 }
 
@@ -2314,32 +2321,12 @@ struct ConnectionCustomizer {
     owner: Option<Arc<DatabaseOwner>>,
 }
 
-/// Database ownership held by one pooled connection until it is closed.
-///
-/// r2d2 drops the customizer, and its ownership, before the pool's idle
-/// connections, and can do so on one of its own workers. diesel drops a
-/// connection's instrumentation only after closing its SQLite handle, so this
-/// releases ownership after the close, on whichever thread performs it.
-/// Without it, deletion, maintenance or process exit could proceed while a
-/// connection is still closing; at exit that races SQLCipher's cleanup.
-struct ConnectionOwnership {
-    _owner: Arc<DatabaseOwner>,
-}
-
-impl Instrumentation for ConnectionOwnership {
-    fn on_connection_event(&mut self, _event: InstrumentationEvent<'_>) {}
-}
-
 impl r2d2::CustomizeConnection<SqliteConnection, diesel::r2d2::Error> for ConnectionCustomizer {
     fn on_acquire(
         &self,
         conn: &mut SqliteConnection,
     ) -> std::result::Result<(), diesel::r2d2::Error> {
-        if let Some(owner) = &self.owner {
-            conn.set_instrumentation(ConnectionOwnership {
-                _owner: Arc::clone(owner),
-            });
-        }
+        conn.set_instrumentation(PooledInstrumentation::during_setup(self.owner.clone()));
         // SQLCipher requires `PRAGMA key` before any other statement, so it
         // cannot join the batch below. This covers the write actor too: its
         // dedicated connection is drawn from this pool.
@@ -2358,6 +2345,7 @@ impl r2d2::CustomizeConnection<SqliteConnection, diesel::r2d2::Error> for Connec
         )
         .map_err(diesel::r2d2::Error::QueryError)?;
 
+        conn.set_instrumentation(PooledInstrumentation::ready(self.owner.clone()));
         Ok(())
     }
 }

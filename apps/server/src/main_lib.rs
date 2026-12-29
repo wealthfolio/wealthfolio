@@ -198,19 +198,104 @@ impl AppState {
     }
 }
 
+/// Logs to standard output.
 pub fn init_tracing() {
+    init_subscriber(None::<tracing_subscriber::layer::Identity>);
+}
+
+/// Logs to standard output and, when the operator configured an OTLP collector,
+/// exports traces to it.
+pub fn init_tracing_with_export() -> TraceExport {
+    #[cfg(feature = "otel")]
+    {
+        use crate::otel::{export_from_env, layer, Export};
+        match export_from_env() {
+            Export::Off => init_tracing(),
+            Export::Invalid(reason) => {
+                init_tracing();
+                warn!("Trace export is off: {reason}");
+            }
+            Export::On(provider) => {
+                init_subscriber(Some(layer(&provider)));
+                tracing::info!("Trace export to the configured OTLP collector is on");
+                return TraceExport(Some(provider));
+            }
+        }
+        TraceExport(None)
+    }
+    #[cfg(not(feature = "otel"))]
+    {
+        init_tracing();
+        TraceExport()
+    }
+}
+
+fn init_subscriber<L>(export: Option<L>)
+where
+    L: tracing_subscriber::Layer<tracing_subscriber::Registry> + Send + Sync,
+{
     let log_format = std::env::var("WF_LOG_FORMAT").unwrap_or_else(|_| "text".to_string());
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let registry = tracing_subscriber::registry().with(filter);
+    let log_level = filter.max_level_hint();
+    let exporting = export.is_some();
+    // The filter belongs to the log output alone, so that exported spans don't
+    // depend on the log level.
+    let registry = tracing_subscriber::registry().with(export);
 
     if log_format.eq_ignore_ascii_case("json") {
         registry
-            .with(fmt::layer().json().with_current_span(false))
+            .with(
+                fmt::layer()
+                    .json()
+                    .with_current_span(false)
+                    .with_filter(filter),
+            )
             .init();
     } else {
         registry
-            .with(fmt::layer().with_target(true).with_line_number(true))
+            .with(
+                fmt::layer()
+                    .with_target(true)
+                    .with_line_number(true)
+                    .with_filter(filter),
+            )
             .init();
+    }
+
+    // Exported spans raise the overall level. `log` records are never exported,
+    // so keep skipping those the log output doesn't want.
+    if let (true, Some(level)) = (
+        exporting,
+        log_level.and_then(|level| level.to_string().parse().ok()),
+    ) {
+        log::set_max_level(level);
+    }
+}
+
+/// The running trace export, if any.
+#[cfg(feature = "otel")]
+pub struct TraceExport(Option<opentelemetry_sdk::trace::SdkTracerProvider>);
+#[cfg(not(feature = "otel"))]
+pub struct TraceExport();
+
+impl TraceExport {
+    /// Runs the server. While exporting, a stop signal first sends the spans
+    /// still queued. Otherwise signals keep their default effect.
+    pub async fn serve<T>(self, server: impl std::future::IntoFuture<Output = T>) -> T {
+        #[cfg(feature = "otel")]
+        if let Some(provider) = self.0 {
+            return tokio::select! {
+                result = server.into_future() => {
+                    crate::otel::flush(provider).await;
+                    result
+                }
+                code = crate::otel::stop_signal() => {
+                    crate::otel::flush(provider).await;
+                    crate::otel::exit(code)
+                }
+            };
+        }
+        server.await
     }
 }
 

@@ -8,8 +8,10 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
+use wealthfolio_core::child_span;
 use wealthfolio_core::errors::{DatabaseError, Error, Result};
 use wealthfolio_core::sync::SyncOperation;
+use wealthfolio_core::trace::tracing::Span;
 
 struct WriteJobResult {
     value: Box<dyn Any + Send + 'static>,
@@ -31,7 +33,12 @@ pub type OutboxObserver = Arc<dyn Fn() + Send + Sync + 'static>;
 /// with no `select!` and no risk of dropping committed-but-unsent work.
 #[allow(clippy::type_complexity)]
 enum WriteMessage {
-    Job(Job, oneshot::Sender<Result<Box<dyn Any + Send + 'static>>>),
+    /// The span covers the caller's wait: time queued, then the transaction.
+    Job(
+        Job,
+        Span,
+        oneshot::Sender<Result<Box<dyn Any + Send + 'static>>>,
+    ),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -100,7 +107,11 @@ impl WriteHandle {
         // The actor stops during database maintenance, so a closed channel is a
         // normal outcome that callers must be able to surface — not a panic.
         self.tx
-            .send(WriteMessage::Job(Box::new(job), ret_tx))
+            .send(WriteMessage::Job(
+                Box::new(job),
+                child_span!("db.write"),
+                ret_tx,
+            ))
             .await
             .map_err(|_| writer_stopped())?;
 
@@ -350,8 +361,8 @@ fn spawn_writer_inner(
 
         // Loop to receive and process jobs.
         while let Some(message) = rx.recv().await {
-            let (job, reply_tx) = match message {
-                WriteMessage::Job(job, reply_tx) => (job, reply_tx),
+            let (job, span, reply_tx) = match message {
+                WriteMessage::Job(job, span, reply_tx) => (job, span, reply_tx),
                 WriteMessage::Shutdown(ack) => {
                     shutdown_ack = Some(ack);
                     break;
@@ -361,12 +372,16 @@ fn spawn_writer_inner(
             // Execute the job within an immediate database transaction.
             // We wrap the job to return StorageError which implements From<diesel::result::Error>.
             // Then convert back to core::Error at the boundary.
-            let result: Result<WriteJobResult> = conn
-                .immediate_transaction::<_, StorageError, _>(|c| {
-                    // Call the job and convert its error to StorageError if needed
-                    job(c).map_err(StorageError::from)
+            let result: Result<WriteJobResult> = span
+                .in_scope(|| {
+                    conn.immediate_transaction::<_, StorageError, _>(|c| {
+                        // Call the job and convert its error to StorageError if needed
+                        job(c).map_err(StorageError::from)
+                    })
                 })
                 .map_err(|e: StorageError| e.into());
+            // Closed before the reply, so the caller's span outlives it.
+            drop(span);
 
             let result = result.map(|job_result| {
                 if job_result.outbox_writes > 0 {

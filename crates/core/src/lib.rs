@@ -29,6 +29,7 @@ pub mod secrets;
 pub mod settings;
 pub mod sync;
 pub mod taxonomies;
+pub mod trace;
 pub mod utils;
 
 #[cfg(test)]
