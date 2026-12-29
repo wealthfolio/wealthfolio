@@ -356,15 +356,17 @@ it.each([
           portfolioEnd: 0,
           annualContribution: 0,
           annualIncome: 0,
-          annualExpenses: 168_000,
-          plannedExpenses: 168_000,
+          // A saving year carries no spending figures; the card reads the budget.
+          annualExpenses: year.phase === "fire" ? 168_000 : 0,
+          plannedExpenses: year.phase === "fire" ? 168_000 : undefined,
           netWithdrawalFromPortfolio: year.phase === "fire" ? 10_000 : 0,
           annualShortfall: year.phase === "fire" ? 158_000 : undefined,
         },
       ],
+      // A year the card keeps whole comes with its one-time amounts in the budget.
       budgetBreakdown: {
-        totalMonthlyBudget: 4_000,
-        monthlyPortfolioWithdrawal: 4_000,
+        totalMonthlyBudget: 14_000,
+        monthlyPortfolioWithdrawal: 14_000,
         incomeStreams: [],
       },
     },
@@ -557,4 +559,111 @@ describe("hidden balances", () => {
     expect(document.body.textContent).not.toMatch(/\$\s?\d/);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("age 50");
   });
+});
+
+it("shows the unfunded bill at the desired age when FIRE never starts", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  // Accumulation points omit plannedExpenses and annualShortfall. The recurring
+  // budget starts the next year, so only the one-time bill is due at this age, and
+  // the budget of a plan that never retires keeps it.
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: null,
+      fiAge: null,
+      portfolioNow: 0,
+      status: "off_track",
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "accumulation",
+          portfolioStart: 0,
+          portfolioEnd: 0,
+          annualContribution: 0,
+          annualIncome: 0,
+          annualExpenses: 0,
+          netWithdrawalFromPortfolio: 0,
+        },
+      ],
+      budgetBreakdown: {
+        totalMonthlyBudget: 10_000,
+        monthlyPortfolioWithdrawal: 10_000,
+        incomeStreams: [],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: {
+        ...DEFAULT_RETIREMENT_PLAN.investment,
+        inflationRate: 0,
+        monthlyContribution: 0,
+      },
+      expenses: {
+        items: [
+          { id: "roof", label: "Roof", monthlyAmount: 10000, startAge: age, endAge: age + 1 },
+          { id: "living", label: "Living", startAge: age + 1, monthlyAmount: 1000 },
+        ],
+      },
+      incomeStreams: [],
+    },
+  );
+  expect(screen.queryByText("Unfunded 100%")).toBeVisible();
+});
+
+it("includes one-time income in the funding legend for a short year", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  renderOverview(
+    null,
+    null,
+    {
+      analysisMode: "traditional",
+      retirementStartAge: age,
+      portfolioNow: 0,
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "fire",
+          portfolioStart: 0,
+          portfolioEnd: 0,
+          annualContribution: 0,
+          annualIncome: 12000,
+          annualExpenses: 24000,
+          plannedExpenses: 24000,
+          annualShortfall: 12000,
+          netWithdrawalFromPortfolio: 0,
+        },
+      ],
+      // A short year is kept whole, so its budget lists the one-time receipt.
+      budgetBreakdown: {
+        totalMonthlyBudget: 2000,
+        monthlyPortfolioWithdrawal: 1000,
+        incomeStreams: [{ streamId: "gift", label: "Gift", monthlyAmount: 1000 }],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: {
+        ...DEFAULT_RETIREMENT_PLAN.investment,
+        inflationRate: 0,
+        monthlyContribution: 0,
+      },
+      expenses: { items: [{ id: "living", label: "Living", monthlyAmount: 2000 }] },
+      incomeStreams: [
+        {
+          id: "gift",
+          label: "Gift",
+          streamType: "db",
+          monthlyAmount: 1000,
+          startAge: age,
+          endAge: age + 1,
+          adjustForInflation: false,
+        },
+      ],
+    },
+  );
+  expect(screen.queryByText("Unfunded 50%")).toBeVisible();
+  expect(screen.queryByText("Income 50%")).toBeVisible();
 });
