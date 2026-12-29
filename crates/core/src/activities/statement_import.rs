@@ -172,14 +172,11 @@ pub fn interpret_statement(
     } else {
         interpret_table(content, request, timezone)?
     };
-    let mut statement = to_interpreted_statement(interpretation, timezone);
-    // A built-in importer knows its export, so a price it leaves out stays out.
-    if uses_column_mapping {
-        for activity in &mut statement.activities {
-            activity.unit_price = activity.unit_price.or_else(|| trade_price(activity));
-        }
-    }
-    Ok(statement)
+    Ok(to_interpreted_statement(
+        interpretation,
+        timezone,
+        uses_column_mapping,
+    ))
 }
 
 /// The price of a BUY or SELL whose row gives none: its amount divided by its
@@ -252,6 +249,7 @@ fn interpret_table(
 fn to_interpreted_statement(
     interpretation: Interpretation,
     timezone: Option<Tz>,
+    uses_column_mapping: bool,
 ) -> InterpretedStatement {
     let mut diagnostics: Vec<InterpretDiagnostic> = interpretation
         .diagnostics
@@ -264,10 +262,17 @@ fn to_interpreted_statement(
         .map(|row| {
             let source_row = row.source_row;
             let (activity, invalid) = to_activity_import(row, timezone);
+            // A built-in importer knows its export, so a price it leaves out
+            // stays out. So does one that is there but doesn't fit.
+            let infer_price = uses_column_mapping && !invalid.contains(&"unitPrice");
             diagnostics.extend(invalid.into_iter().map(|field| {
                 InterpretDiagnostic::Value(ValueDiagnostic::InvalidNumber { source_row, field })
             }));
-            InterpretedActivity::new(source_row, activity)
+            let mut activity = InterpretedActivity::new(source_row, activity);
+            if infer_price && activity.unit_price.is_none() {
+                activity.unit_price = trade_price(&activity);
+            }
+            activity
         })
         .collect();
 
@@ -483,6 +488,7 @@ impl InterpretedActivity {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+    use rust_decimal_macros::dec;
     use serde_json::json;
 
     fn local(y: i32, m: u32, d: u32, h: u32, min: u32) -> NaiveDateTime {
@@ -642,6 +648,7 @@ mod tests {
                        2025-12-23,SELL,AAPL,,-4,,\"1,000.00\"\n\
                        2025-12-23,BUY,AAPL,,4,200,1000\n\
                        2025-12-23,BUY,AAPL,,4,0,1000\n\
+                       2025-12-23,BUY,AAPL,,4,10000000000000000000000000000000000000000,1000\n\
                        2025-12-23,BUY,AAPL,,0,,1000\n\
                        2025-12-23,BUY,AAPL,,4,,\n\
                        2025-12-23,BUY,AAPL,,4,,0\n\
@@ -685,6 +692,8 @@ mod tests {
                 // A price in the file is kept, a zero one too.
                 Some("200"),
                 Some("0"),
+                // A price that doesn't fit is reported, not replaced.
+                None,
                 // Nothing to divide.
                 None,
                 None,
@@ -697,6 +706,38 @@ mod tests {
             ]
             .map(|price| price.map(str::to_string))
         );
+    }
+
+    #[test]
+    fn prices_a_delta_export_that_has_no_price_column() {
+        let content = r#""Date","Way","Base amount","Base currency (name)","Base type","Quote amount","Quote currency","Exchange","Sent/Received from","Sent to","Fee amount","Fee currency (name)","Broker","Notes","Sync Base Holding","Leverage Metadata"
+"2025-12-23T17:57:00.000Z","BUY",0.3,"SOL* (Solana)","CRYPTO",30.46895,"USD","DGA",,,0.4,"USD",,,false,"#;
+        let request: InterpretStatementRequest = serde_json::from_value(json!({
+            "mapping": {
+                "fieldMappings": {
+                    "date": "Date",
+                    "activityType": "Way",
+                    "symbol": "Base currency (name)",
+                    "instrumentType": "Base type",
+                    "quantity": "Base amount",
+                    "amount": "Quote amount",
+                    "currency": "Quote currency",
+                    "fee": "Fee amount"
+                },
+                "activityMappings": { "BUY": ["BUY"] },
+                "symbolMappings": { "SOL* (Solana)": "SOL" }
+            }
+        }))
+        .expect("request deserializes");
+
+        let result = interpret_statement(content.as_bytes(), request).expect("interprets");
+        let trade = &result.activities[0];
+        assert_eq!(trade.symbol.as_deref(), Some("SOL"));
+        assert_eq!(trade.quantity, Some(dec!(0.3)));
+        assert_eq!(trade.amount, Some(dec!(30.46895)));
+        assert_eq!(trade.fee, Some(dec!(0.4)));
+        let price = trade.unit_price.expect("priced");
+        assert_eq!(price.round_dp(8), dec!(101.56316667));
     }
 
     fn ofx_fixture(name: &str) -> Vec<u8> {

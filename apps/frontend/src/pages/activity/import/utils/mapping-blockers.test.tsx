@@ -168,6 +168,18 @@ const cases: Case[] = [
     expected: { missingRequiredFields: [ImportFormat.QUANTITY] },
   },
   {
+    name: "neither a price nor an amount column",
+    rows: [row()],
+    fieldMappings: { [ImportFormat.UNIT_PRICE]: "" },
+    expected: { missingRequiredFields: [ImportFormat.UNIT_PRICE] },
+  },
+  {
+    name: "no price column but an amount column",
+    rows: [row()],
+    fieldMappings: { [ImportFormat.UNIT_PRICE]: "", [ImportFormat.AMOUNT]: "price" },
+    expected: {},
+  },
+  {
     name: "an activity type value without a type",
     rows: [row(), row({ type: "bonus units" })],
     expected: { unmappedActivityTypes: ["bonus units"] },

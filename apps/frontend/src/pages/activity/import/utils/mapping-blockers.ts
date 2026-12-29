@@ -62,6 +62,18 @@ function firstValue(row: string[], indexes: number[]) {
   return undefined;
 }
 
+/** The fields that need a column: a price only without an amount to work it out from. */
+export function getRequiredMappingFields(
+  importProfile: ActivityImportProfile,
+  fieldMappings: ImportMappingData["fieldMappings"],
+  headers: string[],
+): readonly ImportFormat[] {
+  if (!isFieldMapped(fieldMappings[ImportFormat.AMOUNT], headers)) {
+    return importProfile.requiredMappingFields;
+  }
+  return importProfile.requiredMappingFields.filter((field) => field !== ImportFormat.UNIT_PRICE);
+}
+
 /**
  * Everything that keeps the mapping step of a CSV or Excel file from going on: the
  * wizard can go on when none is left. Columns are found with lastIndexOf: when two
@@ -143,9 +155,11 @@ export function getMappingBlockers({
     return blockers;
   }
 
-  blockers.missingRequiredFields = importProfile.requiredMappingFields.filter(
-    (field) => !isFieldMapped(mapping.fieldMappings[field], headers),
-  );
+  blockers.missingRequiredFields = getRequiredMappingFields(
+    importProfile,
+    mapping.fieldMappings,
+    headers,
+  ).filter((field) => !isFieldMapped(mapping.fieldMappings[field], headers));
 
   // Every activity type value needs a type
   if (activityTypeIndexes.length > 0) {

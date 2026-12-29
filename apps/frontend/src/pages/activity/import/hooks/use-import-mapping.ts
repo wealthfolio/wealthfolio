@@ -316,7 +316,15 @@ function headerMatchesAliases(header: string, aliases: readonly string[]): boole
 /** Words that name the other party, whose account is never the user's own. */
 const OTHER_PARTY_WORDS = /\b(payee|payer|recipient|beneficiary|counterparty)\b/;
 
-function headerIsBlockedForField(header: string, field: ImportFormat): boolean {
+function headerIsBlockedForField(
+  header: string,
+  field: ImportFormat,
+  headerRow: string[],
+): boolean {
+  // A base amount is the traded quantity only beside its quote amount.
+  if (field === ImportFormat.QUANTITY && normalizeHeader(header) === "base amount") {
+    return !headerRow.some((other) => normalizeHeader(other) === "quote amount");
+  }
   if (field === ImportFormat.ACCOUNT) {
     return OTHER_PARTY_WORDS.test(normalizeHeader(header));
   }
@@ -393,7 +401,7 @@ export function initializeColumnMapping(
 
     const match = headerRow.find((header) => {
       if (usedHeaders.has(header)) return false;
-      if (headerIsBlockedForField(header, field)) return false;
+      if (headerIsBlockedForField(header, field, headerRow)) return false;
       const nh = normalizeHeader(header);
       return aliases.some((alias) => nh === normalizeHeader(alias));
     });
@@ -419,7 +427,7 @@ export function initializeColumnMapping(
 
     const match = headerRow.find((header) => {
       if (usedHeaders.has(header)) return false;
-      if (headerIsBlockedForField(header, field)) return false;
+      if (headerIsBlockedForField(header, field, headerRow)) return false;
       const nh = normalizeHeader(header);
       return aliases.some((alias) => {
         const na = normalizeHeader(alias);
@@ -444,7 +452,7 @@ export function initializeColumnMapping(
 
     const match = headerRow.find((header) => {
       if (usedHeaders.has(header)) return false;
-      if (headerIsBlockedForField(header, field)) return false;
+      if (headerIsBlockedForField(header, field, headerRow)) return false;
       const nh = normalizeHeader(header).replace(/\s/g, "");
       return aliases.some((alias) => {
         const na = normalizeHeader(alias).replace(/\s/g, "");
@@ -547,7 +555,7 @@ export function computeFieldMappings(
     const amountHeaders = headers.filter(
       (header) =>
         !claimedHeaders.has(header) &&
-        !headerIsBlockedForField(header, ImportFormat.AMOUNT) &&
+        !headerIsBlockedForField(header, ImportFormat.AMOUNT, headers) &&
         headerMatchesAliases(header, amountAliases),
     );
     if (amountHeaders.length > 1) {

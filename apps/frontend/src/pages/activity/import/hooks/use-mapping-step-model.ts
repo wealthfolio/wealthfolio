@@ -38,7 +38,7 @@ import {
   prependDefaultActivityTemplate,
 } from "../utils/default-activity-template";
 import { mergeDetectedParseConfig } from "../utils/import-flow-utils";
-import { getMappingBlockers } from "../utils/mapping-blockers";
+import { getMappingBlockers, getRequiredMappingFields } from "../utils/mapping-blockers";
 import { asImporterTemplate, importerForTemplate } from "../utils/statement-importers";
 import {
   activityTypeAllowedForImportProfile,
@@ -241,7 +241,12 @@ export function useMappingStepModel() {
   );
 
   // Check if all required fields are mapped
-  const requiredFieldsMapped = importProfile.requiredMappingFields.every((field) =>
+  const requiredFields = getRequiredMappingFields(
+    importProfile,
+    localMapping.fieldMappings,
+    headers,
+  );
+  const requiredFieldsMapped = requiredFields.every((field) =>
     isFieldMapped(localMapping.fieldMappings[field], headers),
   );
 
@@ -1020,6 +1025,7 @@ export function useMappingStepModel() {
     headerFields,
     blockers,
     // Summary
+    requiredFields,
     requiredFieldsMapped,
     mappedFieldsCount,
     totalFields,

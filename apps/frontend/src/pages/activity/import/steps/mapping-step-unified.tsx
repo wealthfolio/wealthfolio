@@ -83,6 +83,7 @@ function MappingStepDesktop({ model }: { model: MappingStepModel }) {
     handleSaveTemplate,
     handleSaveAsNewTemplate,
     handleDeleteTemplate,
+    requiredFields,
     requiredFieldsMapped,
     mappedFieldsCount,
     totalFields,
@@ -388,7 +389,7 @@ function MappingStepDesktop({ model }: { model: MappingStepModel }) {
                 invalidSymbols={invalidSymbols}
                 invalidAccounts={invalidAccounts}
                 visibleFields={importProfile.visibleMappingFields}
-                requiredFields={importProfile.requiredMappingFields}
+                requiredFields={requiredFields}
                 allowedActivityTypes={importProfile.allowedActivityTypes}
                 getActivityTypeLabel={getActivityTypeLabel}
                 className="min-h-0 flex-1"
