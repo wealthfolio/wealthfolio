@@ -215,7 +215,6 @@
       "projection_unavailable": "이 계획에서는 자금 충당 예측을 사용할 수 없습니다.",
       "age_range": "{{start}}세 → {{end}}세",
       "starts_at": "{{age}}세부터 시작",
-      "ended_at": "{{age}}세에 종료",
       "not_active": "비활성"
     },
     "disclaimer": {
@@ -247,6 +246,8 @@
     "at_age": "연령",
     "once_at_age": "{{age}}세에 한 번",
     "last_paid_age": "마지막 지급 {{age}}세",
+    "before_retirement": "은퇴 전이라 반영되지 않음",
+    "from_retirement_age": "은퇴가 시작되는 {{age}}세부터",
     "warnings": {
       "high_inflation": "높은 인플레이션 가정입니다. 이 비율에서는 장기 지출 필요액이 더 민감하게 반응합니다.",
       "high_fee": "높은 수수료 가정입니다. 수수료 부담이 장기 수익률을 크게 낮춥니다.",

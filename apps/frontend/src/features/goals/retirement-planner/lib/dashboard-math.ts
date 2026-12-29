@@ -199,8 +199,8 @@ export function coverageTimingLabel(
   if (isActive) return null;
   if (startAge !== undefined && age < startAge)
     return t("goals:dashboard.coverage.starts_at", { age: startAge });
-  if (endAge !== undefined && age >= endAge)
-    return t("goals:dashboard.coverage.ended_at", { age: endAge });
+  // The snapshot is the year retirement starts, so an item already over is never read.
+  if (endAge !== undefined && age >= endAge) return t("goals:sidebar.before_retirement");
   return t("goals:dashboard.coverage.not_active");
 }
 

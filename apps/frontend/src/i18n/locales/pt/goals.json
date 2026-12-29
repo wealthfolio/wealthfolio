@@ -219,7 +219,6 @@
       "projection_unavailable": "A projeção de cobertura não está disponível para este plano.",
       "age_range": "Idade {{start}} → {{end}}",
       "starts_at": "Começa aos {{age}}",
-      "ended_at": "Terminou aos {{age}}",
       "not_active": "Não ativo"
     },
     "disclaimer": {
@@ -252,6 +251,8 @@
     "at_age": "Na idade",
     "once_at_age": "Uma vez aos {{age}}",
     "last_paid_age": "Último pagamento aos {{age}}",
+    "before_retirement": "Antes da aposentadoria, não contado",
+    "from_retirement_age": "A partir dos {{age}}, quando começa a aposentadoria",
     "warnings": {
       "high_inflation": "Premissa de inflação alta. As necessidades de gastos de longo prazo tornam-se mais sensíveis a esta taxa.",
       "high_fee": "Premissa de taxas altas. O peso das taxas reduz significativamente o retorno a longo prazo.",

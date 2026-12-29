@@ -215,7 +215,6 @@
       "projection_unavailable": "此計畫無法產生資金涵蓋預測。",
       "age_range": "{{start}}歲 → {{end}}歲",
       "starts_at": "{{age}}歲開始",
-      "ended_at": "{{age}}歲結束",
       "not_active": "未生效"
     },
     "disclaimer": {
@@ -247,6 +246,8 @@
     "at_age": "年齡",
     "once_at_age": "{{age}} 歲時一次",
     "last_paid_age": "最後一次支付在 {{age}} 歲",
+    "before_retirement": "退休前，不計入",
+    "from_retirement_age": "{{age}} 歲及以後，即退休開始時",
     "warnings": {
       "high_inflation": "通膨假設偏高。這個比率會讓長期支出需求更敏感。",
       "high_fee": "費用假設偏高，會明顯拉低長期報酬。",

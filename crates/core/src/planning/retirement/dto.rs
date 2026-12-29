@@ -876,9 +876,11 @@ pub fn compute_retirement_overview_with_mode(
     };
 
     let fire_age_for_budget = retirement_start_age.unwrap_or(plan.personal.target_retirement_age);
-    let budget = compute_budget_breakdown(plan, fire_age_for_budget);
+    // What a year of retirement costs and pays, without amounts that land once.
+    let recurring = plan.recurring_only();
+    let budget = compute_budget_breakdown(&recurring, fire_age_for_budget);
     let target_reconciliation = compute_target_reconciliation(
-        plan,
+        &recurring,
         plan.personal.target_retirement_age,
         required_capital,
         portfolio_at_goal,
@@ -1381,6 +1383,13 @@ mod tests {
         assert_eq!(bridged.required_capital_at_goal_age.round(), 24_000.0);
         assert!(bridged.trajectory.last().unwrap().portfolio_end.abs() < 0.01);
 
+        // Retiring at 66, after the job ended and before the pension starts, counts neither.
+        let mut later = p.clone();
+        later.personal.target_retirement_age = 66;
+        let at_66 = compute_retirement_overview(&later, 0.0, "traditional", AS_OF);
+        assert!(at_66.budget_breakdown.income_streams.is_empty());
+        assert_eq!(at_66.target_reconciliation.annual_income_nominal, 0.0);
+
         // A plan saved before end ages existed keeps paying through the last age.
         let saved: RetirementIncomeStream = serde_json::from_value(serde_json::json!({
             "id": "job", "label": "Job", "streamType": "db", "startAge": 60,
@@ -1416,6 +1425,35 @@ mod tests {
             .collect();
 
         assert_eq!(draws, vec![8_000.0, 12_000.0, 12_000.0]);
+
+        // The recurring figures leave both out: 1,000 a month, covered by the portfolio.
+        assert_eq!(overview.budget_breakdown.total_monthly_budget, 1_000.0);
+        assert!(overview.budget_breakdown.income_streams.is_empty());
+        let target = &overview.target_reconciliation;
+        assert_eq!(target.planned_annual_expenses_today_value, 12_000.0);
+        assert_eq!(target.annual_income_nominal, 0.0);
+    }
+
+    #[test]
+    fn only_a_one_year_item_counts_as_one_time() {
+        // The editor's `isOneTime` is tested against the same table.
+        let bucket = |start_age, end_age| ExpenseBucket {
+            start_age,
+            end_age,
+            ..flat_plan(67).expenses.items[0].clone()
+        };
+        assert!(bucket(Some(65), Some(66)).is_single_year());
+        assert!(!bucket(Some(65), Some(67)).is_single_year());
+        assert!(!bucket(None, Some(66)).is_single_year());
+        assert!(!bucket(Some(65), None).is_single_year());
+
+        assert!(income("once", 65, Some(66), 1.0).is_single_year());
+        assert!(!income("two years", 65, Some(67), 1.0).is_single_year());
+        assert!(!income("open", 65, None, 1.0).is_single_year());
+        // A fund stops by its own rules, whatever end age it carries.
+        let mut fund = income("fund", 65, Some(66), 1.0);
+        fund.stream_type = StreamKind::DefinedContribution;
+        assert!(!fund.is_single_year());
     }
 
     #[test]

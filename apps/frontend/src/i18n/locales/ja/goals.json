@@ -215,7 +215,6 @@
       "projection_unavailable": "このプランではカバレッジ予測を利用できません。",
       "age_range": "{{start}}歳 → {{end}}歳",
       "starts_at": "{{age}}歳から開始",
-      "ended_at": "{{age}}歳で終了",
       "not_active": "対象期間外"
     },
     "disclaimer": {
@@ -247,6 +246,8 @@
     "at_age": "年齢",
     "once_at_age": "{{age}}歳に1回",
     "last_paid_age": "最後の支払いは{{age}}歳",
+    "before_retirement": "退職前のため対象外",
+    "from_retirement_age": "退職が始まる{{age}}歳以降",
     "warnings": {
       "high_inflation": "インフレ率の前提が高めです。この水準では長期の支出必要額の感応度が高くなります。",
       "high_fee": "手数料の前提が高めです。手数料負担は長期リターンを大きく押し下げます。",

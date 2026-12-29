@@ -215,7 +215,6 @@
       "projection_unavailable": "Coverage projection is unavailable for this plan.",
       "age_range": "Age {{start}} → {{end}}",
       "starts_at": "Starts at {{age}}",
-      "ended_at": "Ended at {{age}}",
       "not_active": "Not active"
     },
     "disclaimer": {
@@ -247,6 +246,8 @@
     "at_age": "At age",
     "once_at_age": "Once at age {{age}}",
     "last_paid_age": "Last paid at age {{age}}",
+    "before_retirement": "Before retirement, not counted",
+    "from_retirement_age": "Age {{age}} or later, when retirement starts",
     "warnings": {
       "high_inflation": "High inflation assumption. Long-range spending needs become more sensitive at this rate.",
       "high_fee": "High fee assumption. Fee drag materially reduces long-term returns.",

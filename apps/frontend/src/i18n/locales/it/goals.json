@@ -219,7 +219,6 @@
       "projection_unavailable": "La proiezione di copertura non è disponibile per questo piano.",
       "age_range": "Età {{start}} → {{end}}",
       "starts_at": "Inizia a {{age}} anni",
-      "ended_at": "Terminato a {{age}} anni",
       "not_active": "Non attivo"
     },
     "disclaimer": {
@@ -252,6 +251,8 @@
     "at_age": "All'età",
     "once_at_age": "Una tantum a {{age}} anni",
     "last_paid_age": "Ultimo pagamento a {{age}} anni",
+    "before_retirement": "Prima della pensione, non conteggiato",
+    "from_retirement_age": "Da {{age}} anni in poi, quando inizia la pensione",
     "warnings": {
       "high_inflation": "Ipotesi di inflazione elevata. Le esigenze di spesa a lungo termine diventano più sensibili a questo tasso.",
       "high_fee": "Ipotesi di commissioni elevate. Il costo delle commissioni riduce sensibilmente i rendimenti a lungo termine.",

@@ -19,6 +19,7 @@ function renderConfigurator(
   onSavePlan: (plan: RetirementPlan) => Promise<unknown> | void,
   locale = "en-US",
   direction: "ltr" | "rtl" = "ltr",
+  retirementOverview?: RetirementOverview,
 ) {
   render(
     <DirectionProvider direction={direction}>
@@ -29,6 +30,7 @@ function renderConfigurator(
             currency="USD"
             plannerMode="traditional"
             onSavePlan={onSavePlan}
+            retirementOverview={retirementOverview}
           />
         </TooltipProvider>
       </FormattingProvider>
@@ -371,6 +373,218 @@ describe("SidebarConfigurator income and spending timing", () => {
     expect(living.monthlyAmount).toBe(2_000);
     expect(healthcare).toMatchObject({ startAge: retireAge, endAge: retireAge + 1 });
     expect(healthcare.monthlyAmount).toBeCloseTo(2_000 / 12, 10);
+  });
+
+  const retireAge = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  const horizonAge = DEFAULT_RETIREMENT_PLAN.personal.planningHorizonAge;
+  const fromRetirement = `Age ${retireAge} or later, when retirement starts`;
+
+  it("snaps a one-time bill typed before retirement to the retirement age", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderConfigurator(structuredClone(DEFAULT_RETIREMENT_PLAN), onSavePlan);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByText("Healthcare").closest("button")!);
+
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    expect(screen.getByText(fromRetirement)).toBeVisible();
+    typeInto(screen.getByLabelText(/^At age/), String(retireAge - 10));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+    expect(onSavePlan.mock.calls[0][0].expenses.items[1]).toMatchObject({
+      startAge: retireAge,
+      endAge: retireAge + 1,
+    });
+  });
+
+  it("moves income that becomes one time to the retirement age", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund(
+      { streamType: "db", monthlyAmount: 1_000, currentValue: undefined, startAge: retireAge - 5 },
+      onSavePlan,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    expect(screen.getByText(fromRetirement)).toBeVisible();
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({
+      startAge: retireAge,
+      endAge: retireAge + 1,
+    });
+  });
+
+  it("does not take a one-time income age before retirement", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund(
+      { streamType: "db", monthlyAmount: 1_000, currentValue: undefined, startAge: retireAge + 2 },
+      onSavePlan,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    typeInto(amountInput("At age"), String(retireAge - 3));
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({
+      startAge: retireAge,
+      endAge: retireAge + 1,
+    });
+  });
+
+  it("moves spending that becomes one time to the retirement age", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderConfigurator(
+      {
+        ...structuredClone(DEFAULT_RETIREMENT_PLAN),
+        expenses: {
+          items: [{ id: "car", label: "Car", monthlyAmount: 500, startAge: retireAge - 10 }],
+        },
+      },
+      onSavePlan,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByText("Car").closest("button")!);
+
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+    expect(onSavePlan.mock.calls[0][0].expenses.items[0]).toMatchObject({
+      startAge: retireAge,
+      endAge: retireAge + 1,
+    });
+  });
+
+  it("keeps amounts that repeat to two years or more", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderConfigurator(
+      {
+        ...structuredClone(DEFAULT_RETIREMENT_PLAN),
+        incomeStreams: [
+          {
+            id: "job",
+            label: "Job",
+            streamType: "db",
+            startAge: 40,
+            adjustForInflation: false,
+            monthlyAmount: 1_000,
+          },
+        ],
+      },
+      onSavePlan,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Income" }));
+    fireEvent.click(screen.getByText("Job").closest("button")!);
+    // One year would make it a one-time amount dated before retirement.
+    typeInto(screen.getByLabelText("Until age"), "41");
+    saveIncomeSection();
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({
+      startAge: 40,
+      endAge: 42,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByText("Healthcare").closest("button")!);
+    typeInto(screen.getByLabelText("From age"), "40");
+    typeInto(screen.getByLabelText(/^To age/), "41");
+    typeInto(screen.getByLabelText("From age"), "45");
+    // The same gap holds from the current age when no start is set.
+    const currentAge = DEFAULT_RETIREMENT_PLAN.personal.currentAge;
+    fireEvent.click(screen.getByText("Healthcare").closest("button")!);
+    fireEvent.click(screen.getByText("Living").closest("button")!);
+    typeInto(screen.getByLabelText(/^To age/), String(currentAge + 1));
+    typeInto(screen.getByLabelText("From age"), String(currentAge));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+    const [living, healthcare] = onSavePlan.mock.calls[1][0].expenses.items;
+    expect(healthcare).toMatchObject({ startAge: 40, endAge: 42 });
+    expect(living).toMatchObject({ startAge: currentAge, endAge: currentAge + 2 });
+  });
+
+  it("keeps ending income repeating when its start is moved", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund(
+      { streamType: "db", monthlyAmount: 1_000, currentValue: undefined, startAge: 60, endAge: 65 },
+      onSavePlan,
+    );
+
+    // Past the end: it stops two years short, and the end stays.
+    typeInto(amountInput("Start age"), "70");
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({
+      startAge: 63,
+      endAge: 65,
+    });
+  });
+
+  it("takes an end age for income that starts at the plan's last age", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund(
+      { streamType: "db", monthlyAmount: 1_000, currentValue: undefined, startAge: horizonAge },
+      onSavePlan,
+    );
+
+    typeInto(screen.getByLabelText("Until age"), String(horizonAge));
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0].endAge).toBe(horizonAge + 2);
+  });
+
+  it("says which items are over before retirement starts", () => {
+    const job = (id: string, endAge: number) => ({
+      id,
+      label: id,
+      streamType: "db" as const,
+      startAge: retireAge - 5,
+      endAge,
+      adjustForInflation: false,
+      monthlyAmount: 1_000,
+    });
+    const plan: RetirementPlan = {
+      ...structuredClone(DEFAULT_RETIREMENT_PLAN),
+      expenses: {
+        items: [
+          { id: "living", label: "Living", monthlyAmount: 3_000 },
+          {
+            id: "car",
+            label: "Car",
+            monthlyAmount: 500,
+            startAge: retireAge - 5,
+            endAge: retireAge,
+          },
+        ],
+      },
+      incomeStreams: [job("Job", retireAge), job("Bridge", retireAge + 2)],
+    };
+    const note = "Before retirement, not counted";
+    const meta = (label: string) => screen.getByText(label).nextElementSibling?.textContent;
+    renderConfigurator(plan, vi.fn());
+
+    expect(meta("Car")).toContain(note);
+    expect(meta("Job")).toContain(note);
+    expect(meta("Living")).not.toContain(note);
+    expect(meta("Bridge")).not.toContain(note);
+  });
+
+  it("counts from the age a late FIRE plan really retires at", () => {
+    const plan: RetirementPlan = {
+      ...structuredClone(DEFAULT_RETIREMENT_PLAN),
+      expenses: {
+        items: [
+          {
+            id: "trip",
+            label: "Trip",
+            monthlyAmount: 500,
+            startAge: retireAge,
+            endAge: retireAge + 1,
+          },
+        ],
+      },
+    };
+    renderConfigurator(plan, vi.fn(), "en-US", "ltr", {
+      retirementStartAge: retireAge + 3,
+    } as unknown as RetirementOverview);
+
+    expect(screen.getByText(/Before retirement, not counted/)).toBeVisible();
   });
 });
 
