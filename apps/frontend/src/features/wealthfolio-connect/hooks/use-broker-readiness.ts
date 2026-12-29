@@ -17,8 +17,24 @@ import type {
   BrokerAccount,
   BrokerReadiness,
   BrokerReadinessResponse,
+  BrokerageStatusResponse,
   CreateBrokerPortalRequest,
 } from "../types";
+
+/**
+ * Mirrors Rust's `should_use_signed_broker_api`: once a user is on Vault v2,
+ * onboarding onto v2 (schema 0 with v2 enabled), or under mandatory v2 cutoff
+ * (`vault_v2_required`), legacy portal links are disabled in favor of gated
+ * in-app management.
+ */
+export function shouldUseInAppBrokerManagement(status?: BrokerageStatusResponse | null): boolean {
+  if (!status) return false;
+  return (
+    status.vault_schema_version >= 2 ||
+    status.vault_v2_required ||
+    (status.vault_v2_enabled && status.vault_schema_version === 0)
+  );
+}
 
 export function isBrokerReadinessBlocking(readiness?: BrokerReadiness | null): boolean {
   if (!readiness) return false;
@@ -90,14 +106,33 @@ function isPendingDeletionStatus(data?: BrokerReadinessResponse): boolean {
 
 export function useBrokerReadiness(options?: { enabled?: boolean; allowSilentUpgrade?: boolean }) {
   const allowSilentUpgrade = options?.allowSilentUpgrade ?? false;
-  return useQuery<BrokerReadinessResponse, Error>({
+  const queryClient = useQueryClient();
+  const query = useQuery<BrokerReadinessResponse, Error>({
     queryKey: [QueryKeys.BROKER_READINESS, allowSilentUpgrade],
     queryFn: () => getBrokerReadiness({ allowSilentUpgrade }),
     enabled: options?.enabled ?? true,
     staleTime: 30_000,
     retry: false,
-    refetchInterval: (query) => (isPendingDeletionStatus(query.state.data) ? 5_000 : false),
+    refetchInterval: (q) => (isPendingDeletionStatus(q.state.data) ? 5_000 : false),
   });
+
+  const wasPendingDeletionRef = useRef(false);
+  const isPendingDeletion = isPendingDeletionStatus(query.data);
+  const deletionStatus = query.data?.status?.deletion_status;
+  useEffect(() => {
+    if (
+      wasPendingDeletionRef.current &&
+      !isPendingDeletion &&
+      (deletionStatus === "confirmed" || deletionStatus === "none")
+    ) {
+      // Deletion finished: clear/refresh remote broker inventory (local accounts stay untouched).
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+    }
+    wasPendingDeletionRef.current = isPendingDeletion;
+  }, [deletionStatus, isPendingDeletion, queryClient]);
+
+  return query;
 }
 
 export function useUpgradeBrokerVault() {

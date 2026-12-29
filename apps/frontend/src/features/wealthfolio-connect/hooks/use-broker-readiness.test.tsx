@@ -1,3 +1,4 @@
+import { QueryKeys } from "@/lib/query-keys";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -92,13 +93,21 @@ describe("useBrokerReadiness", () => {
       .mockResolvedValueOnce(pendingResponse)
       .mockResolvedValueOnce(confirmedResponse);
 
-    const { result } = renderHook(() => useBrokerReadiness(), { wrapper: createWrapper() });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData([QueryKeys.BROKER_CONNECTIONS], [{ id: "stale-conn" }]);
+    client.setQueryData([QueryKeys.BROKER_ACCOUNTS], [{ id: "stale-acct" }]);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    const { result } = renderHook(() => useBrokerReadiness(), { wrapper });
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(serviceMocks.getBrokerReadiness).toHaveBeenCalledTimes(1);
     expect(result.current.data?.status?.deletion_status).toBe("requested");
+    expect(client.getQueryState([QueryKeys.BROKER_CONNECTIONS])?.isInvalidated).toBe(false);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_000);
@@ -108,6 +117,8 @@ describe("useBrokerReadiness", () => {
     });
     expect(serviceMocks.getBrokerReadiness).toHaveBeenCalledTimes(2);
     expect(result.current.data?.status?.deletion_status).toBe("confirmed");
+    expect(client.getQueryState([QueryKeys.BROKER_CONNECTIONS])?.isInvalidated).toBe(true);
+    expect(client.getQueryState([QueryKeys.BROKER_ACCOUNTS])?.isInvalidated).toBe(true);
 
     // Once terminal ("confirmed"), polling stops.
     await act(async () => {
