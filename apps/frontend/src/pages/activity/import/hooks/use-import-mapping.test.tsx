@@ -201,6 +201,25 @@ describe("CSV column auto-mapping", () => {
 });
 
 describe("useImportMapping activity type mappings", () => {
+  it("maps the base and quote columns of a crypto trade export", () => {
+    // Delta by eToro (#562).
+    expect(
+      initializeColumnMapping([
+        "Date",
+        "Way",
+        "Base amount",
+        "Base currency (name)",
+        "Base type",
+        "Quote amount",
+        "Quote currency",
+      ]),
+    ).toMatchObject({
+      quantity: "Base amount",
+      amount: "Quote amount",
+      currency: "Quote currency",
+    });
+  });
+
   it("does not auto-map market value into generic amount", () => {
     const mapping = initializeColumnMapping(["Date", "Market Value", "Amount"]);
 

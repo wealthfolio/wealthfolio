@@ -106,6 +106,7 @@ const COLUMN_ALIASES: Record<string, string[]> = {
     "num shares",
     "numshares",
     "volume",
+    "base amount",
   ],
   [ImportFormat.UNIT_PRICE]: [
     "unitprice",
@@ -154,6 +155,7 @@ const COLUMN_ALIASES: Record<string, string[]> = {
     "cost",
     "split ratio",
     "splitratio",
+    "quote amount",
   ],
   [ImportFormat.CURRENCY]: [
     "currency",
@@ -165,6 +167,7 @@ const COLUMN_ALIASES: Record<string, string[]> = {
     "tradecurrency",
     "trade currency",
     "trade_currency",
+    "quote currency",
   ],
   [ImportFormat.FEE]: [
     "fee",
