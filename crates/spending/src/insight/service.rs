@@ -162,11 +162,8 @@ impl InsightService {
         // dropping them from `top_categories` removes their rows and budget
         // fanout, and `exclusions` filters their spend out of the aggregates
         // below so the reconciliation invariants keep holding.
-        let exclusions = ExclusionIndex::for_report(
-            &settings.excluded_category_ids,
-            &spending_meta,
-            self.taxonomy_service.as_ref(),
-        )?;
+        let exclusions =
+            ExclusionIndex::for_report(&settings, &spending_meta, self.taxonomy_service.as_ref())?;
         let top_categories: Vec<_> = top_level_categories(&spending_categories)
             .into_iter()
             .filter(|c| !exclusions.is_excluded(&c.id))

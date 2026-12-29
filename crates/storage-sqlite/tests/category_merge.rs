@@ -988,6 +988,67 @@ async fn merging_savings_ignores_expense_group_rollover_and_preserves_other_goal
 }
 
 #[tokio::test]
+async fn income_merges_check_and_normalize_only_income_exclusions() {
+    use wealthfolio_spending::settings::{
+        SpendingSettingsRepositoryTrait, SETTING_KEY_EXCLUDED_INCOME_CATEGORY_IDS as KEY,
+    };
+    let f = Fixture::new().await;
+    for id in [SOURCE, DESTINATION] {
+        f.taxonomy
+            .create_category(NewCategory {
+                id: Some(id.into()),
+                taxonomy_id: "income_sources".into(),
+                name: id.into(),
+                key: id.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    let settings = wealthfolio_storage_sqlite::spending::settings::SpendingSettingsRepository::new(
+        f.pool.clone(),
+        f.writer.clone(),
+    );
+    let request = || CategoryMergeRequest {
+        taxonomy_id: "income_sources".into(),
+        category_id: SOURCE.into(),
+        destination_id: Some(DESTINATION.into()),
+    };
+    let source_only = serde_json::to_string(&[SOURCE]).unwrap();
+    settings
+        .save(vec![(KEY.into(), source_only.clone())], None)
+        .await
+        .unwrap();
+    assert!(f.service.review(request()).await.is_err());
+    let both = serde_json::to_string(&[SOURCE, DESTINATION]).unwrap();
+    settings
+        .save(vec![(KEY.into(), both.clone())], None)
+        .await
+        .unwrap();
+    let review = f.service.review(request()).await.unwrap();
+    f.service
+        .commit(CategoryMergeCommit {
+            taxonomy_id: "income_sources".into(),
+            category_id: SOURCE.into(),
+            destination_id: DESTINATION.into(),
+            revision: review.revision,
+        })
+        .await
+        .unwrap();
+    let expected = serde_json::to_string(&[DESTINATION]).unwrap();
+    assert_eq!(
+        settings.get_setting(KEY).await.unwrap().as_deref(),
+        Some(expected.as_str())
+    );
+    assert!(settings
+        .save(vec![(KEY.into(), source_only)], None)
+        .await
+        .is_err());
+    settings.save(vec![(KEY.into(), both)], None).await.unwrap();
+    assert_eq!(settings.get_setting(KEY).await.unwrap(), Some(expected));
+}
+
+#[tokio::test]
 async fn income_targets_merge_without_touching_same_id_expense_records_or_exclusions() {
     let f = Fixture::new().await;
     f.references();

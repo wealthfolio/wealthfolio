@@ -37,7 +37,8 @@ vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => ({
     isEnabled: true,
     isLoading: false,
-    excludedCategoryIds: [],
+    excludedCategoryIds: ["income_sources"],
+    excludedIncomeCategoryIds: ["food"],
   }),
   useSpendingSettingsMutation: () => ({
     mutateAsync: mocks.saveSettings,
@@ -298,15 +299,13 @@ it.each([
 });
 
 it.each([
-  ["income", "income_sources", "income_sources"],
-  ["expense", "Food", "food"],
-])("allows %s exclusions", async (tab, name, id) => {
+  ["income", "income_sources", { excludedIncomeCategoryIds: ["food", "income_sources"] }],
+  ["expense", "Food", { excludedCategoryIds: ["income_sources", "food"] }],
+])("allows %s exclusions", async (tab, name, expected) => {
   renderKept("/?tab=" + tab);
   fireEvent.click(screen.getByRole("button", { name: "Edit " + name }));
   fireEvent.click(screen.getByRole("button", { name: "Exclude" }));
-  await waitFor(() =>
-    expect(mocks.saveSettings).toHaveBeenCalledWith({ excludedCategoryIds: [id] }),
-  );
+  await waitFor(() => expect(mocks.saveSettings).toHaveBeenCalledWith(expected));
 });
 
 it("keeps savings outside category exclusions", () => {

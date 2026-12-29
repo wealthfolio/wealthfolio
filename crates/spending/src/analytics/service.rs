@@ -251,11 +251,8 @@ impl AnalyticsService {
         let spending_taxonomy = self.taxonomy_service.get_taxonomy(SPENDING_TAXONOMY)?;
         let spending_categories = spending_taxonomy.map(|t| t.categories).unwrap_or_default();
         let spending_meta = category_meta(&spending_categories);
-        let exclusions = ExclusionIndex::for_report(
-            &s.excluded_category_ids,
-            &spending_meta,
-            self.taxonomy_service.as_ref(),
-        )?;
+        let exclusions =
+            ExclusionIndex::for_report(&s, &spending_meta, self.taxonomy_service.as_ref())?;
         let no_exclusions = ExclusionIndex::empty();
         // FX as-of: end of the active window for current, end of the prior
         // window for prior. Matches insight's per-window snapshot convention.
@@ -2079,7 +2076,7 @@ mod tests {
             &within_spending_transfer_groups(&acts),
             &assignments,
             &splits,
-            &excluded,
+            &ExclusionIndex::empty().with_income(excluded),
             &PassthroughFx,
             "USD",
             salary.activity_date.date_naive(),

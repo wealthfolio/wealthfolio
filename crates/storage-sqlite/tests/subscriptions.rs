@@ -122,6 +122,7 @@ impl Fixture {
             .update(SpendingSettingsUpdate {
                 enabled: Some(enabled),
                 account_ids: Some(vec!["checking".into(), "savings".into()]),
+                excluded_income_category_ids: None,
                 excluded_category_ids: None,
             })
             .await
@@ -1145,6 +1146,7 @@ async fn a_series_in_an_excluded_category_is_hidden() {
         fixture.settings.update(SpendingSettingsUpdate {
             enabled: None,
             account_ids: None,
+            excluded_income_category_ids: None,
             excluded_category_ids: Some(ids),
         })
     };

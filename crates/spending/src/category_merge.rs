@@ -312,11 +312,16 @@ pub fn merge_block_reason(
     if has_targets && (source.parent_id.is_some() || destination.parent_id.is_some()) {
         return Some(MergeBlockReason::BudgetDestination);
     }
-    if source.taxonomy_id == "spending_categories" {
+    if matches!(
+        source.taxonomy_id.as_str(),
+        "spending_categories" | "income_sources"
+    ) {
         let exclusions = ExclusionIndex::new(&state.excluded_category_ids, &meta);
         if exclusions.is_excluded(&source.id) != exclusions.is_excluded(&destination.id) {
             return Some(MergeBlockReason::Exclusions);
         }
+    }
+    if source.taxonomy_id == "spending_categories" {
         // Same-group regrouping preserves its total actuals/targets and carry.
         // Savings goals never participate in expense-group rollover.
         let group_of = crate::budget::service::group_assignment_map(

@@ -436,11 +436,12 @@ impl CashActivityService {
     /// any is left out.
     pub async fn payee_usage(&self, base: &str, timezone: &str) -> Result<Vec<PayeeUsage>> {
         let timezone = parse_user_timezone_or_default(timezone);
-        let accounts = self
-            .settings
-            .get()
-            .await
-            .and_then(|s| self.resolve_target_accounts(None, &s.account_ids))?;
+        let settings = self.settings.get().await?;
+        let accounts = self.resolve_target_accounts(None, &settings.account_ids)?;
+        let income_exclusions = ExclusionIndex::income_categories(
+            &settings.excluded_income_category_ids,
+            self.taxonomy_service.as_ref(),
+        )?;
         let mut usage: HashMap<String, PayeeUsage> = HashMap::new();
         let mut names: HashMap<String, HashMap<String, usize>> = HashMap::new();
         // Newest first, so a payee's first row has its newest date.
@@ -451,7 +452,7 @@ impl CashActivityService {
             if row.cash_flow_bucket == CashFlowBucket::Neutral {
                 continue;
             }
-            let Some(payee) = row.payee else {
+            let Some(ref payee) = row.payee else {
                 continue;
             };
             let entry = usage.entry(payee.id.clone()).or_insert_with(|| PayeeUsage {
@@ -460,13 +461,14 @@ impl CashActivityService {
                 ..PayeeUsage::default()
             });
             entry.transaction_count += 1;
+            let income = visible_income_amount(&row, &income_exclusions);
             if let Some(name) = row.imported_payee {
-                *names.entry(payee.id).or_default().entry(name).or_default() += 1;
+                *names
+                    .entry(payee.id.clone())
+                    .or_default()
+                    .entry(name)
+                    .or_default() += 1;
             }
-            let income = match row.cash_flow_bucket {
-                CashFlowBucket::Income => row.net_amount,
-                _ => 0.0,
-            };
             for (amount, total) in [
                 (row.visible_spending_amount, &mut entry.spent),
                 (income, &mut entry.income),
@@ -519,6 +521,10 @@ impl CashActivityService {
         let payees = self
             .payees_of(rows.iter().map(|row| &row.activity.id))
             .await?;
+        let income_exclusions = ExclusionIndex::income_categories(
+            &settings.excluded_income_category_ids,
+            self.taxonomy_service.as_ref(),
+        )?;
         let mut found = RecurringPayments::default();
         for row in rows {
             let date = activity_date_in_tz(row.activity.activity_date, timezone);
@@ -543,6 +549,10 @@ impl CashActivityService {
             if payee.is_none() && subscription_id.is_none() {
                 continue;
             }
+            let excluded = match direction {
+                PaymentDirection::Inflow => visible_income_amount(&row, &income_exclusions) == 0.0,
+                PaymentDirection::Outflow => row.visible_spending_amount == 0.0,
+            };
             let category_id = row
                 .effective_allocations()
                 .into_iter()
@@ -557,9 +567,7 @@ impl CashActivityService {
                     account_id: row.activity.account_id,
                     date,
                     amount: amount.abs(),
-                    // Only spending can be excluded. In part, it still shows.
-                    excluded: direction == PaymentDirection::Outflow
-                        && row.visible_spending_amount == 0.0,
+                    excluded,
                     category_id,
                     subscription_id: subscription_id.map(str::to_string),
                 },
@@ -1923,6 +1931,23 @@ fn cash_flow_bucket_for(
             ))
         })
         .unwrap_or(CashFlowBucket::Neutral)
+}
+
+/// Preserve the ledger amount. Only visible income contributes to payee totals.
+fn visible_income_amount(row: &CashActivity, exclusions: &ExclusionIndex) -> f64 {
+    if row.cash_flow_bucket != CashFlowBucket::Income {
+        return 0.0;
+    }
+    if exclusions.is_empty() {
+        return row.net_amount;
+    }
+    let excluded: Decimal = row
+        .effective_allocations()
+        .iter()
+        .filter(|line| exclusions.is_excluded(&line.category_id))
+        .map(|line| line.amount)
+        .sum();
+    decimal_to_f64(activity_abs_amount(&row.activity) - excluded)
 }
 
 /// `CashActivity::visible_spending_amount`: the spending bucket less the

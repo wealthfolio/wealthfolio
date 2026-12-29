@@ -60,7 +60,12 @@ function buildTree(categories: TaxonomyCategory[]): CategoryNode[] {
 
 export default function SpendingCategoriesPage() {
   const { t } = useTranslation();
-  const { isEnabled, isLoading: settingsLoading, excludedCategoryIds } = useSpendingSettings();
+  const {
+    isEnabled,
+    isLoading: settingsLoading,
+    excludedCategoryIds,
+    excludedIncomeCategoryIds,
+  } = useSpendingSettings();
   const settingsMutation = useSpendingSettingsMutation({ silent: true });
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -72,7 +77,8 @@ export default function SpendingCategoriesPage() {
   const updateCategory = useUpdateCategory();
   const [deletingCategory, setDeletingCategory] = useState<CategoryNode>();
 
-  const excludedIds = useMemo(() => new Set(excludedCategoryIds), [excludedCategoryIds]);
+  const expenseIds = useMemo(() => new Set(excludedCategoryIds), [excludedCategoryIds]);
+  const incomeIds = useMemo(() => new Set(excludedIncomeCategoryIds), [excludedIncomeCategoryIds]);
 
   // URL is the source of truth for the active tab — no mirrored state, no sync effect.
   const activeTab: "expense" | "income" | "savings" =
@@ -96,6 +102,8 @@ export default function SpendingCategoriesPage() {
 
   const [visibleModal, setVisibleModal] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<CategoryNode | undefined>();
+  const editingIncome = selectedCategory?.taxonomyId === INCOME_TAXONOMY;
+  const excludedIds = editingIncome ? incomeIds : expenseIds;
   // Inherited exclusion of the row being edited, reported by the tree so the
   // dialog needs no ancestor walk of its own.
   const [selectedParentExcluded, setSelectedParentExcluded] = useState(false);
@@ -187,10 +195,14 @@ export default function SpendingCategoriesPage() {
         values.excluded !== excludedIds.has(selectedCategory.id);
       try {
         if (exclusionChanged) {
-          const nextIds = values.excluded
-            ? Array.from(new Set([...excludedCategoryIds, selectedCategory.id]))
-            : excludedCategoryIds.filter((id) => id !== selectedCategory.id);
-          await settingsMutation.mutateAsync({ excludedCategoryIds: nextIds });
+          const next = new Set(excludedIds);
+          if (values.excluded) next.add(selectedCategory.id);
+          else next.delete(selectedCategory.id);
+          await settingsMutation.mutateAsync(
+            editingIncome
+              ? { excludedIncomeCategoryIds: [...next] }
+              : { excludedCategoryIds: [...next] },
+          );
         }
         const parentId =
           values.parentId === undefined ? (selectedCategory.parentId ?? null) : values.parentId;
@@ -251,7 +263,7 @@ export default function SpendingCategoriesPage() {
     }
   };
 
-  const renderCategoryList = (categoryList: CategoryNode[], allowExclusion = true) => {
+  const renderCategoryList = (categoryList: CategoryNode[], exclusions?: Set<string>) => {
     if (categoryList.length === 0) {
       return (
         <div className="text-muted-foreground py-8 text-center text-sm">
@@ -270,7 +282,7 @@ export default function SpendingCategoriesPage() {
             onEdit={handleEditCategory}
             onDelete={setDeletingCategory}
             onAddSubcategory={handleAddSubcategory}
-            excludedIds={allowExclusion ? excludedIds : undefined}
+            excludedIds={exclusions}
           />
         ))}
       </div>
@@ -339,13 +351,13 @@ export default function SpendingCategoriesPage() {
               </TabsTrigger>
             </TabsList>
             <TabsContent value="expense" className="mt-6">
-              {renderCategoryList(expenseTree)}
+              {renderCategoryList(expenseTree, expenseIds)}
             </TabsContent>
             <TabsContent value="income" className="mt-6">
-              {renderCategoryList(incomeTree)}
+              {renderCategoryList(incomeTree, incomeIds)}
             </TabsContent>
             <TabsContent value="savings" className="mt-6">
-              {renderCategoryList(savingsTree, false)}
+              {renderCategoryList(savingsTree)}
             </TabsContent>
           </Tabs>
         )}

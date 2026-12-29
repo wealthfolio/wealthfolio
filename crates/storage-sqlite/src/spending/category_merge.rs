@@ -12,7 +12,7 @@ use wealthfolio_spending::{
         CategoryMergeRepositoryTrait, CategoryMergeRequest, CategoryMergeReview,
         CategoryMergeState, MergeDestination,
     },
-    settings::SETTING_KEY_EXCLUDED_CATEGORY_IDS,
+    settings::{SETTING_KEY_EXCLUDED_CATEGORY_IDS, SETTING_KEY_EXCLUDED_INCOME_CATEGORY_IDS},
 };
 
 use super::{
@@ -56,6 +56,26 @@ struct MergeSnapshot {
     revision: String,
 }
 
+// Category IDs are unique only within a taxonomy.
+const EXCLUSIONS: [(&str, &str); 2] = [
+    ("spending_categories", SETTING_KEY_EXCLUDED_CATEGORY_IDS),
+    ("income_sources", SETTING_KEY_EXCLUDED_INCOME_CATEGORY_IDS),
+];
+
+pub(super) fn exclusion_taxonomy(key: &str) -> Option<&'static str> {
+    EXCLUSIONS
+        .into_iter()
+        .find(|(_, k)| *k == key)
+        .map(|(t, _)| t)
+}
+
+fn exclusion_key(taxonomy: &str) -> Option<&'static str> {
+    EXCLUSIONS
+        .into_iter()
+        .find(|(t, _)| *t == taxonomy)
+        .map(|(_, k)| k)
+}
+
 fn snapshot(conn: &mut SqliteConnection, request: &CategoryMergeRequest) -> Result<MergeSnapshot> {
     let category_rows = categories::table
         .filter(categories::taxonomy_id.eq(&request.taxonomy_id))
@@ -68,12 +88,16 @@ fn snapshot(conn: &mut SqliteConnection, request: &CategoryMergeRequest) -> Resu
     budget.group_assignments.sort_by(|a, b| a.id.cmp(&b.id));
     budget.targets.sort_by(|a, b| a.id.cmp(&b.id));
     budget.rollover_settings.sort_by(|a, b| a.id.cmp(&b.id));
-    let exclusion_value = app_settings::table
-        .find(SETTING_KEY_EXCLUDED_CATEGORY_IDS)
-        .select(app_settings::setting_value)
-        .first::<String>(conn)
-        .optional()
-        .map_err(StorageError::from)?;
+    let exclusion_value = if let Some(key) = exclusion_key(&request.taxonomy_id) {
+        app_settings::table
+            .find(key)
+            .select(app_settings::setting_value)
+            .first::<String>(conn)
+            .optional()
+            .map_err(StorageError::from)?
+    } else {
+        None
+    };
     let excluded_category_ids = exclusion_value
         .as_deref()
         .map(serde_json::from_str::<Vec<String>>)
@@ -646,9 +670,9 @@ fn retarget_source(
             SyncOperation::Delete,
         )?;
     }
-    if taxonomy == "spending_categories" {
+    if let Some(key) = exclusion_key(taxonomy) {
         if let Some(raw) = app_settings::table
-            .find(SETTING_KEY_EXCLUDED_CATEGORY_IDS)
+            .find(key)
             .select(app_settings::setting_value)
             .first::<String>(conn)
             .optional()
@@ -659,7 +683,7 @@ fn retarget_source(
             if ids.iter().any(|id| id == source) {
                 ids.retain(|id| id != source);
                 let row = AppSettingDB {
-                    setting_key: SETTING_KEY_EXCLUDED_CATEGORY_IDS.into(),
+                    setting_key: key.into(),
                     setting_value: serde_json::to_string(&ids)
                         .map_err(|e| invalid(e.to_string()))?,
                 };
@@ -729,12 +753,12 @@ pub(crate) fn normalize_synced_reference(
             .iter()
             .find(|(k, _)| k == "setting_key")
             .and_then(|(_, v)| v.as_str());
-        if key == Some(SETTING_KEY_EXCLUDED_CATEGORY_IDS) {
+        if let Some(taxonomy) = key.and_then(exclusion_taxonomy) {
             if let Some((_, value)) = fields.iter_mut().find(|(k, _)| k == "setting_value") {
                 let raw = value
                     .as_str()
                     .ok_or_else(|| invalid("Invalid category exclusions"))?;
-                let Some(normalized) = normalized_exclusions(conn, raw)? else {
+                let Some(normalized) = normalized_exclusions(conn, taxonomy, raw)? else {
                     // The author still has the source identity. Its pending
                     // semantic merge will fail policy validation until the
                     // exclusion is explicitly resolved there. Do not turn an
@@ -874,23 +898,31 @@ pub(crate) fn budget_write_context_applies(
     Ok(expected == observed)
 }
 
-pub(crate) fn normalize_exclusions(conn: &mut SqliteConnection, value: &str) -> Result<String> {
-    normalized_exclusions(conn,value)?.ok_or_else(||invalid("Category merge changed these exclusions; refresh and review the destination category before saving"))
+pub(crate) fn normalize_exclusions(
+    conn: &mut SqliteConnection,
+    taxonomy: &str,
+    value: &str,
+) -> Result<String> {
+    normalized_exclusions(conn,taxonomy,value)?.ok_or_else(||invalid("Category merge changed these exclusions; refresh and review the destination category before saving"))
 }
 
-fn normalized_exclusions(conn: &mut SqliteConnection, value: &str) -> Result<Option<String>> {
+fn normalized_exclusions(
+    conn: &mut SqliteConnection,
+    taxonomy: &str,
+    value: &str,
+) -> Result<Option<String>> {
     let ids: Vec<String> =
         serde_json::from_str(value).map_err(|_| invalid("Invalid category exclusions"))?;
     let redirects = sync::category_merge_redirects(conn)?;
     let categories = categories::table
-        .filter(categories::taxonomy_id.eq("spending_categories"))
+        .filter(categories::taxonomy_id.eq(taxonomy))
         .load::<CategoryDB>(conn)
         .map_err(StorageError::from)?
         .into_iter()
         .map(Into::into)
         .collect::<Vec<_>>();
     for id in &ids {
-        let destination = redirected_category(&redirects, "spending_categories", id)?;
+        let destination = redirected_category(&redirects, taxonomy, id)?;
         if destination != id
             && !wealthfolio_spending::category_merge::category_is_excluded(
                 &ids,
@@ -903,7 +935,7 @@ fn normalized_exclusions(conn: &mut SqliteConnection, value: &str) -> Result<Opt
     }
     let mut normalized = ids
         .iter()
-        .map(|id| redirected_category(&redirects, "spending_categories", id).map(str::to_string))
+        .map(|id| redirected_category(&redirects, taxonomy, id).map(str::to_string))
         .collect::<Result<Vec<_>>>()?;
     normalized.sort();
     normalized.dedup();

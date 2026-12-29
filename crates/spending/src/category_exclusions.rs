@@ -1,6 +1,7 @@
 //! Category exclusion filtering for spending aggregates.
 //!
-//! `spending.excluded_category_ids` holds raw category ids from settings; an
+//! Expense and income exclusions use separate sets because category IDs are
+//! scoped to their taxonomy. An
 //! activity's income or spend is excluded when its allocation lands on one of those ids
 //! or any of their descendants. Every aggregation surface (insight, monthly
 //! report, budget, event summaries) must derive included/excluded portions
@@ -19,6 +20,7 @@ use crate::activity_allocations::{
 #[derive(Debug, Default)]
 pub(crate) struct ExclusionIndex {
     excluded: HashSet<String>,
+    income: HashSet<String>,
 }
 
 impl ExclusionIndex {
@@ -34,27 +36,37 @@ impl ExclusionIndex {
         Self::from_parent_map(raw, &parents)
     }
 
-    /// Category IDs are global. Only load the income tree when an exclusion
-    /// isn't in the spending tree, to leave expense-only reports unchanged.
     pub(crate) fn for_report(
-        raw: &[String],
+        settings: &crate::settings::SpendingSettings,
         spending: &HashMap<String, Category>,
         service: &dyn wealthfolio_core::taxonomies::TaxonomyServiceTrait,
     ) -> anyhow::Result<Self> {
-        let mut index = Self::new(raw, spending);
-        if raw.iter().any(|id| !spending.contains_key(id)) {
-            if let Some(income) = service.get_taxonomy("income_sources")? {
-                let income = Self::from_parent_pairs(
-                    raw,
-                    income
-                        .categories
-                        .iter()
-                        .map(|c| (c.id.as_str(), c.parent_id.as_deref())),
-                );
-                index.excluded.extend(income.excluded);
-            }
+        let income = Self::income_categories(&settings.excluded_income_category_ids, service)?;
+        Ok(Self::new(&settings.excluded_category_ids, spending).with_income(income))
+    }
+
+    pub(crate) fn income_categories(
+        ids: &[String],
+        service: &dyn wealthfolio_core::taxonomies::TaxonomyServiceTrait,
+    ) -> anyhow::Result<Self> {
+        if ids.is_empty() {
+            return Ok(Self::empty());
         }
-        Ok(index)
+        let categories = service
+            .get_taxonomy("income_sources")?
+            .map(|t| t.categories)
+            .unwrap_or_default();
+        Ok(Self::from_parent_pairs(
+            ids,
+            categories
+                .iter()
+                .map(|c| (c.id.as_str(), c.parent_id.as_deref())),
+        ))
+    }
+
+    pub(crate) fn with_income(mut self, income: Self) -> Self {
+        self.income = income.excluded;
+        self
     }
 
     pub(crate) fn included_income(
@@ -80,7 +92,10 @@ impl ExclusionIndex {
         // assignments to a deleted-but-excluded category still filter out.
         let mut excluded: HashSet<String> = raw.iter().cloned().collect();
         if excluded.is_empty() {
-            return Self { excluded };
+            return Self {
+                excluded,
+                ..Self::default()
+            };
         }
         let roots: HashSet<&str> = raw.iter().map(String::as_str).collect();
 
@@ -109,11 +124,14 @@ impl ExclusionIndex {
                 }
             }
         }
-        Self { excluded }
+        Self {
+            excluded,
+            ..Self::default()
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.excluded.is_empty()
+        self.excluded.is_empty() && self.income.is_empty()
     }
 
     pub(crate) fn is_excluded(&self, category_id: &str) -> bool {
@@ -147,11 +165,16 @@ pub(crate) fn split_spending_allocations(
     if exclusions.is_empty() {
         return (allocations, Decimal::ZERO);
     }
+    let ids = if taxonomy_id == "income_sources" {
+        &exclusions.income
+    } else {
+        &exclusions.excluded
+    };
     let mut excluded_native = Decimal::ZERO;
     let included = allocations
         .into_iter()
         .filter(|allocation| {
-            if exclusions.is_excluded(&allocation.category_id) {
+            if ids.contains(&allocation.category_id) {
                 excluded_native += allocation.amount;
                 false
             } else {
