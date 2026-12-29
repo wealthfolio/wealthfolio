@@ -855,6 +855,8 @@ export interface CashActivity extends Activity {
   netAmountBase?: number | null;
   /** Signed spending in the activity's own currency, after excluded portions are removed. */
   visibleSpendingAmount?: number;
+  /** Posted income in the activity's own currency, after excluded portions are removed. */
+  visibleIncomeAmount?: number;
 }
 
 export interface CurrencyNet {

@@ -582,7 +582,7 @@ export interface SpendingAPI {
 
   /**
    * Search activities from accounts enabled for Spending, including their
-   * cash-flow bucket, category assignments, splits, and spending amounts.
+   * cash-flow bucket, category assignments, splits, and included spending and income.
    * Requires the high-risk `activities.searchCashActivities` permission.
    * @param request Search filters, sort, and pagination
    * @returns Promise resolving to a page of enriched cash activities
