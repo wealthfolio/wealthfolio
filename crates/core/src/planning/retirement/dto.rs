@@ -878,7 +878,18 @@ pub fn compute_retirement_overview_with_mode(
     let fire_age_for_budget = retirement_start_age.unwrap_or(plan.personal.target_retirement_age);
     // What a year of retirement costs and pays, without amounts that land once.
     let recurring = plan.recurring_only();
-    let budget = compute_budget_breakdown(&recurring, fire_age_for_budget);
+    // The budget is the recurring one when the first retirement year is paid in full:
+    // the page lists that year's one-time amounts beside it. A year that is short, or
+    // a plan that never retires, is shown whole, so its budget keeps them.
+    let first_year_paid = projection.year_by_year.iter().any(|year| {
+        year.age == fire_age_for_budget
+            && year.phase == "fire"
+            && year.annual_shortfall.is_none_or(|unpaid| unpaid <= 0.0)
+    });
+    let budget = compute_budget_breakdown(
+        if first_year_paid { &recurring } else { plan },
+        fire_age_for_budget,
+    );
     let target_reconciliation = compute_target_reconciliation(
         &recurring,
         plan.personal.target_retirement_age,
@@ -1432,6 +1443,43 @@ mod tests {
         let target = &overview.target_reconciliation;
         assert_eq!(target.planned_annual_expenses_today_value, 12_000.0);
         assert_eq!(target.annual_income_nominal, 0.0);
+    }
+
+    #[test]
+    fn a_year_shown_whole_keeps_its_one_time_amounts_in_the_budget() {
+        // 12,000 a year, plus a 6,000 receipt and a 2,000 bill at 65.
+        let mut p = flat_plan(67);
+        p.income_streams = vec![income("inheritance", 65, Some(66), 500.0)];
+        p.expenses.items.push(ExpenseBucket {
+            monthly_amount: 2_000.0 / 12.0,
+            start_age: Some(65),
+            end_age: Some(66),
+            ..p.expenses.items[0].clone()
+        });
+        let with_one_time = |overview: &RetirementOverview| {
+            let budget = &overview.budget_breakdown;
+            (
+                (budget.total_monthly_budget * 12.0).round(),
+                budget.income_streams.len(),
+            )
+        };
+
+        // Paid in full: the recurring budget, with the one-time amounts listed apart.
+        let paid = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+        assert_eq!(with_one_time(&paid), (12_000.0, 0));
+        // A first year that is short is shown whole.
+        let short = compute_retirement_overview(&p, 1_000.0, "traditional", AS_OF);
+        assert_eq!(short.spending_shortfall_age, Some(65));
+        assert_eq!(with_one_time(&short), (14_000.0, 1));
+        // So is the desired age of a FIRE plan that never retires.
+        let never = compute_retirement_overview(&p, 1_000.0, "fire", AS_OF);
+        assert_eq!(never.retirement_start_age, None);
+        assert_eq!(with_one_time(&never), (14_000.0, 1));
+        // The headline's yearly spending stays the recurring one in every case.
+        for overview in [&paid, &short, &never] {
+            let target = &overview.target_reconciliation;
+            assert_eq!(target.planned_annual_expenses_today_value, 12_000.0);
+        }
     }
 
     #[test]

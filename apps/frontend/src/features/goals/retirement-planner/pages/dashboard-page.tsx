@@ -282,6 +282,8 @@ export default function DashboardPage({
   // A one-time amount landing in that year is listed on its own row. The card then
   // shows the recurring budget instead of the year's totals, which include it. A year
   // that is not paid in full keeps the engine's figures, so the gap stays visible.
+  // The budget the overview sends follows the same rule (`first_year_paid` in dto.rs):
+  // recurring only for a year paid in full, the whole year otherwise.
   const oneTimeInSnapshotYear =
     coverageExpenseItems.some(
       (item) => isOneTime(item) && isExpenseActiveAtAge(item, fireAgeForBudget),
