@@ -3708,7 +3708,12 @@ impl AppSyncRepository {
         self.writer
             .exec(move |conn| {
                 let now = Utc::now().to_rfc3339();
+                // Materialize inferred pre-B1 consent before clearing cursors/bootstrap rows.
+                let effective_consent = Self::resolve_portfolio_sync_enabled_tx(conn)?;
                 Self::reset_sync_session_in_tx(conn, false, true, &now, None)?;
+                if effective_consent {
+                    upsert_device_setting(conn, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY, "true")?;
+                }
                 sync_state.broker_activity_patches.clear();
 
                 diesel::insert_into(sync_device_config::table)
@@ -8842,6 +8847,35 @@ mod tests {
         assert_eq!(cfg.key_version, Some(3));
         assert_eq!(cfg.trust_state, "trusted");
         assert!(cfg.last_bootstrap_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn reset_local_sync_session_for_trusted_epoch_preserves_inferred_legacy_consent() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+
+        // Simulate a pre-B1 installation: no explicit portfolio_sync_enabled row,
+        // consent is inferred from existing bootstrap/cursor progress.
+        repo.reset_and_mark_bootstrap_complete("device-legacy".to_string(), Some(1))
+            .await
+            .expect("complete bootstrap");
+        repo.set_cursor(12).await.expect("set cursor");
+        assert!(repo
+            .is_portfolio_sync_enabled()
+            .expect("legacy consent inferred"));
+
+        repo.reset_local_sync_session_for_trusted_epoch("device-legacy".to_string(), 2)
+            .await
+            .expect("reset preserving inferred consent");
+
+        assert!(
+            repo.is_portfolio_sync_enabled()
+                .expect("inferred consent preserved"),
+            "recoverable trust reset must preserve inferred consent on upgraded installations"
+        );
+        assert!(repo
+            .needs_bootstrap("device-legacy")
+            .expect("bootstrap pending"));
     }
 
     #[tokio::test]

@@ -262,23 +262,28 @@ pub async fn resolve_broker_readiness(
     }
 }
 
-/// Resolved broker transport plus any staged trust reset epoch that was reconciled
-/// and promoted during readiness evaluation so runtimes can run local sync cleanup.
+/// Resolved broker transport outcome plus any staged trust reset epoch that was
+/// reconciled and promoted during readiness evaluation.
+///
+/// Keeping `promoted_reset_epoch` outside the `Result` guarantees callers always run
+/// local SQLite sync cleanup even when brokerage transport itself is denied (e.g.
+/// `SUBSCRIPTION_REQUIRED` or `BROKER_DELETION_PENDING`).
 #[derive(Debug, Clone)]
 pub struct ResolvedBrokerTransport {
-    pub transport: BrokerClientTransport,
+    pub transport: std::result::Result<BrokerClientTransport, String>,
     pub promoted_reset_epoch: Option<i32>,
 }
 
 /// Resolve the broker API transport (Legacy v1 vs Signed v2) for sync/list operations,
-/// returning any reconciled trust-reset epoch alongside the transport.
+/// always preserving `promoted_reset_epoch` so runtimes finalize local sync cleanup
+/// even when brokerage access is refused.
 pub async fn resolve_broker_api_transport_with_reconciliation(
     client: ConnectApiClient,
     store: &dyn SecretStore,
     internal_user_id: Option<&str>,
     profile_id: Option<uuid::Uuid>,
     allow_silent_upgrade: bool,
-) -> std::result::Result<ResolvedBrokerTransport, String> {
+) -> ResolvedBrokerTransport {
     let resolved = resolve_broker_readiness(
         &client,
         store,
@@ -289,48 +294,48 @@ pub async fn resolve_broker_api_transport_with_reconciliation(
     .await;
     let promoted_reset_epoch = resolved.promoted_reset_epoch;
 
-    let Some(status) = resolved.status else {
-        return Err(readiness_error_message(&resolved.readiness));
-    };
-
-    // Always block on active/failed durable provider deletion or missing brokerage plan.
-    if status.deletion_status.is_blocking() {
-        return Err(deletion_error_code(status.deletion_status).to_string());
-    }
-    if !status.broker_plan_active {
-        return Err("SUBSCRIPTION_REQUIRED".to_string());
-    }
-
-    // Check if signed v2 API is mandatory for this user.
-    if should_use_signed_broker_api(&status) {
-        match &resolved.readiness {
-            BrokerReadiness::Ready { .. } | BrokerReadiness::Unconfigured => {
-                let uid = internal_user_id.ok_or_else(|| {
-                    "CONNECT_IDENTITY_MISMATCH: Verified internal Connect user ID unavailable"
-                        .to_string()
-                })?;
-                let unlock_ctx =
-                    BrokerUnlockContext::derive_from_secret_store(store, uid, profile_id)
-                        .map_err(|e| e.to_string())?;
-                return Ok(ResolvedBrokerTransport {
-                    transport: BrokerClientTransport::Signed(Box::new(SignedBrokerApiClient::new(
-                        client, unlock_ctx,
-                    ))),
-                    promoted_reset_epoch,
-                });
-            }
-            other => {
-                // Fail closed: NEVER fall back to legacy unsigned endpoints.
-                return Err(readiness_error_message(other));
+    let transport = match resolved.status {
+        None => Err(readiness_error_message(&resolved.readiness)),
+        Some(status) => {
+            if status.deletion_status.is_blocking() {
+                Err(deletion_error_code(status.deletion_status).to_string())
+            } else if !status.broker_plan_active {
+                Err("SUBSCRIPTION_REQUIRED".to_string())
+            } else if should_use_signed_broker_api(&status) {
+                match &resolved.readiness {
+                    BrokerReadiness::Ready { .. } | BrokerReadiness::Unconfigured => {
+                        match internal_user_id {
+                            Some(uid) => BrokerUnlockContext::derive_from_secret_store(
+                                store, uid, profile_id,
+                            )
+                            .map(|unlock_ctx| {
+                                BrokerClientTransport::Signed(Box::new(SignedBrokerApiClient::new(
+                                    client, unlock_ctx,
+                                )))
+                            })
+                            .map_err(|e| e.to_string()),
+                            None => Err(
+                                "CONNECT_IDENTITY_MISMATCH: Verified internal Connect user ID unavailable"
+                                    .to_string(),
+                            ),
+                        }
+                    }
+                    other => {
+                        // Fail closed: NEVER fall back to legacy unsigned endpoints.
+                        Err(readiness_error_message(other))
+                    }
+                }
+            } else {
+                // Legacy v1 coexistence path (`vault_schema_version <= 1 && !vault_v2_required`).
+                Ok(BrokerClientTransport::Legacy(client))
             }
         }
-    }
+    };
 
-    // Legacy v1 coexistence path (`vault_schema_version <= 1 && !vault_v2_required` and not yet upgraded).
-    Ok(ResolvedBrokerTransport {
-        transport: BrokerClientTransport::Legacy(client),
+    ResolvedBrokerTransport {
+        transport,
         promoted_reset_epoch,
-    })
+    }
 }
 
 /// Resolve the broker API transport (Legacy v1 vs Signed v2) for sync/list operations.
@@ -349,7 +354,7 @@ pub async fn resolve_broker_api_transport(
         allow_silent_upgrade,
     )
     .await
-    .map(|resolved| resolved.transport)
+    .transport
 }
 
 fn deletion_error_code(status: BrokerDeletionStatus) -> &'static str {
@@ -1024,6 +1029,59 @@ mod tests {
             .await
             .expect_err("403 must return error");
         assert!(err.contains("RECENT_AUTH_REQUIRED"));
+        assert!(!wealthfolio_device_sync::has_staged_trust_reset(&store));
+        handle.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn reconciliation_preserves_promoted_epoch_even_when_broker_plan_inactive() {
+        let store = MemorySecretStore::default();
+        let (user_id, _device_id, _old_kp) = seed_trusted_device(&store, 2);
+
+        let bundle =
+            wealthfolio_device_sync::stage_recoverable_trust_reset(&store, &user_id, 2).unwrap();
+        let pending_key_id = bundle.staged.meta.pending_signing_key_id.clone();
+
+        // Cloud committed the recoverable reset to epoch 3, but brokerage plan is inactive.
+        let committed_no_plan = serde_json::json!({
+            "vault_schema_version": 2,
+            "vault_v2_enabled": true,
+            "vault_v2_required": false,
+            "upgrade_eligible": false,
+            "current_root_epoch": 3,
+            "e2ee_enabled": true,
+            "trusted_device_count": 1,
+            "broker_plan_active": false,
+            "active_connection_count": 0,
+            "deletion_status": "none",
+            "recent_auth_valid": true,
+            "device": {
+                "trusted": true,
+                "signing_key_bound": true,
+                "signing_key_id": pending_key_id,
+                "trusted_key_version": 3
+            },
+            "destructive_reset_confirmation": null
+        })
+        .to_string();
+
+        let (base_url, _, handle) = start_sequence_server(vec![(200, committed_no_plan)]);
+        let client = ConnectApiClient::new(&base_url, "jwt_sample").unwrap();
+
+        let resolved = resolve_broker_api_transport_with_reconciliation(
+            client,
+            &store,
+            Some(&user_id),
+            None,
+            true,
+        )
+        .await;
+
+        assert_eq!(resolved.promoted_reset_epoch, Some(3));
+        assert_eq!(
+            resolved.transport.unwrap_err(),
+            "SUBSCRIPTION_REQUIRED".to_string()
+        );
         assert!(!wealthfolio_device_sync::has_staged_trust_reset(&store));
         handle.join().unwrap();
     }

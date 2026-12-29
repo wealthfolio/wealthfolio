@@ -204,8 +204,11 @@ async fn create_broker_transport(
     let (resolved, snapshot) = ConnectTokenSource::from_state(state)
         .broker_transport_with_snapshot(allow_silent_upgrade)
         .await?;
+    // Always finalize local sync cleanup when reconciliation promoted a staged reset,
+    // even if brokerage transport itself is denied (e.g. SUBSCRIPTION_REQUIRED).
     finalize_promoted_reset_if_needed(state, resolved.promoted_reset_epoch).await?;
-    Ok((resolved.transport, snapshot))
+    let transport = resolved.transport.map_err(connect_control_error)?;
+    Ok((transport, snapshot))
 }
 
 pub(super) fn verified_profile_user_id(
@@ -838,8 +841,7 @@ impl ConnectTokenSource {
                 profile_id,
                 allow_silent_upgrade,
             )
-            .await
-            .map_err(connect_control_error)?;
+            .await;
         Ok((resolved, snapshot))
     }
 
@@ -855,9 +857,10 @@ impl ConnectTokenSource {
                 "ROOT_EPOCH_MISMATCH: Pending staged trust reset awaits reconciliation.".into(),
             ));
         }
-        self.broker_transport_with_snapshot(allow_silent_upgrade)
-            .await
-            .map(|(resolved, _)| resolved.transport)
+        let (resolved, _) = self
+            .broker_transport_with_snapshot(allow_silent_upgrade)
+            .await?;
+        resolved.transport.map_err(connect_control_error)
     }
 }
 

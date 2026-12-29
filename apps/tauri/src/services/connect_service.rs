@@ -301,7 +301,7 @@ impl ConnectService {
                 profile_id,
                 allow_silent_upgrade,
             )
-            .await?;
+            .await;
         Ok((resolved, snapshot))
     }
 }

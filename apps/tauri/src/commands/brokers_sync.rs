@@ -153,8 +153,11 @@ pub(crate) async fn resolve_broker_transport_for_context(
         .connect_service()
         .get_broker_api_transport(allow_silent_upgrade)
         .await?;
+    // Always finalize local sync cleanup when reconciliation promoted a staged reset,
+    // even if brokerage transport itself is denied (e.g. SUBSCRIPTION_REQUIRED).
     finalize_promoted_reset_if_needed(context, resolved.promoted_reset_epoch).await?;
-    Ok((resolved.transport, snapshot))
+    let transport = resolved.transport?;
+    Ok((transport, snapshot))
 }
 
 /// Sync broker data from the cloud API (non-blocking with SSE events).
