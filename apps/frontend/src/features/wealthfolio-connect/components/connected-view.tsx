@@ -1,4 +1,4 @@
-import { enableDeviceSync, openUrlInBrowser } from "@/adapters";
+import { bindDeviceSigningKey, enableDeviceSync, openUrlInBrowser } from "@/adapters";
 import { CloudBackupSummary } from "@/pages/settings/exports/cloud-backup-card";
 import { ExternalLink } from "@/components/external-link";
 import { BankIcon } from "@phosphor-icons/react/dist/csr/Bank";
@@ -24,6 +24,7 @@ import { useCallback, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
   isBrokerReadinessBlocking,
+  shouldShowLegacyBrokerPortalLinks,
   shouldUseInAppBrokerManagement,
   useBrokerReadiness,
   useCreateBrokerPortal,
@@ -276,6 +277,7 @@ interface BrokerConnectionsCardProps {
   onRefresh: () => void;
   isRefreshing: boolean;
   useInAppManagement?: boolean;
+  showLegacyPortalLinks?: boolean;
   canConnectBroker?: boolean;
   canManageConnections?: boolean;
   isCreatingPortal?: boolean;
@@ -291,6 +293,7 @@ function BrokerConnectionsCard({
   onRefresh,
   isRefreshing,
   useInAppManagement = false,
+  showLegacyPortalLinks = false,
   canConnectBroker = true,
   canManageConnections = true,
   isCreatingPortal = false,
@@ -337,12 +340,12 @@ function BrokerConnectionsCard({
                   {t("connect:connections.connectBroker")}
                 </Button>
               )
-            ) : (
+            ) : showLegacyPortalLinks ? (
               <PortalLink
                 href={`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`}
                 label={t("connect:connections.manage")}
               />
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -368,7 +371,7 @@ function BrokerConnectionsCard({
                   )}
                   {t("connect:connections.connectBroker")}
                 </Button>
-              ) : (
+              ) : showLegacyPortalLinks ? (
                 <Button
                   className="mt-3"
                   onClick={() => openUrlInBrowser(`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`)}
@@ -378,7 +381,7 @@ function BrokerConnectionsCard({
                   {t("connect:connections.connectBroker")}
                   <Icons.ExternalLink className="size-4" aria-hidden="true" />
                 </Button>
-              )}
+              ) : null}
             </div>
           ) : (
             connections.map((connection) => {
@@ -504,6 +507,7 @@ export function ConnectedView() {
   const brokerReadiness = brokerReadinessQuery.data;
   const brokerStatus = brokerReadiness?.status ?? null;
   const useInAppBrokerManagement = shouldUseInAppBrokerManagement(brokerStatus);
+  const showLegacyPortalLinks = shouldShowLegacyBrokerPortalLinks(brokerStatus);
   const isDeletionActive =
     brokerStatus?.deletion_status === "pending" ||
     brokerStatus?.deletion_status === "requested" ||
@@ -571,6 +575,30 @@ export function ConnectedView() {
    * Returns true if this device is now trusted and ready for signed broker requests.
    */
   const handleSetUpDeviceTrust = useCallback(async (): Promise<boolean> => {
+    if (brokerStatus?.device?.trusted && !brokerStatus.device.signing_key_bound) {
+      setIsSettingUpTrust(true);
+      try {
+        await bindDeviceSigningKey();
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["sync"] }),
+          queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] }),
+        ]);
+        toast.success(t("connect:security.trustSetUpSuccess"));
+        return true;
+      } catch (err) {
+        const normalized = backendError(err);
+        toast.error(
+          normalized
+            ? backendErrorText(normalized, t)
+            : err instanceof Error
+              ? err.message
+              : t("connect:errors.unknown"),
+        );
+        return false;
+      } finally {
+        setIsSettingUpTrust(false);
+      }
+    }
     if (brokerStatus && brokerStatus.trusted_device_count > 0) {
       scrollToDeviceSync();
       return false;
@@ -774,6 +802,7 @@ export function ConnectedView() {
           onRefresh={() => connectionsQuery.refetch()}
           isRefreshing={connectionsQuery.isFetching}
           useInAppManagement={useInAppBrokerManagement}
+          showLegacyPortalLinks={showLegacyPortalLinks}
           canConnectBroker={canConnectBroker}
           canManageConnections={canUseSignedBrokerOps}
           isCreatingPortal={createBrokerPortalMutation.isPending || isSettingUpTrust}
@@ -805,7 +834,7 @@ export function ConnectedView() {
                   <Icons.CloudSync2 className={`h-4 w-4 ${isSyncing ? "animate-pulse" : ""}`} />
                   {t("connect:sync.syncNow")}
                 </Button>
-                {!useInAppBrokerManagement && (
+                {showLegacyPortalLinks && (
                   <PortalLink
                     href={`${WEALTHFOLIO_CONNECT_PORTAL_URL}/accounts`}
                     label={t("connect:accounts.manage")}

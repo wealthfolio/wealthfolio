@@ -8,6 +8,7 @@ export {
   doesBrokerReadinessNeedAttention,
   isBrokerMigrationPromptNeeded,
   isBrokerReadinessBlocking,
+  shouldShowLegacyBrokerPortalLinks,
   shouldUseInAppBrokerManagement,
   useBrokerReadiness,
   useCreateBrokerPortal,

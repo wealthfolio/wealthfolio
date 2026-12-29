@@ -889,3 +889,24 @@ it("replaces an invalidated pending refresh when translation changes", async () 
     mocks.t = previousTranslation;
   }
 });
+
+it("clears broker readiness on sign-out and invalidates it on interactive sign-in", async () => {
+  const { result } = await setup();
+  queryClient.setQueryData([QueryKeys.BROKER_READINESS, false], {
+    status: { recent_auth_valid: false },
+  });
+
+  mocks.signIn.mockResolvedValueOnce({ data: { session: session("A") }, error: null });
+  mocks.getUserInfo.mockResolvedValue(info("A"));
+  await act(() => result.current.signInWithEmail("A", "password"));
+
+  expect(queryClient.getQueryState([QueryKeys.BROKER_READINESS, false])?.isInvalidated).toBe(true);
+
+  queryClient.setQueryData([QueryKeys.BROKER_READINESS, false], {
+    status: { recent_auth_valid: true },
+  });
+  mocks.signOut.mockResolvedValueOnce({ error: null });
+  await act(() => result.current.signOut());
+
+  expect(queryClient.getQueryData([QueryKeys.BROKER_READINESS, false])).toBeUndefined();
+});
