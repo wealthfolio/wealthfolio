@@ -4,6 +4,11 @@
 // ==================================================================
 
 import { PortalLink } from "@/features/wealthfolio-connect/components/portal-link";
+import { useBrokerReadiness } from "@/features/wealthfolio-connect/hooks/use-broker-readiness";
+import type {
+  BrokerageStatusResponse,
+  DestructiveTrustResetRequest,
+} from "@/features/wealthfolio-connect/types";
 import { formatDistanceToNow } from "@/lib/utils";
 import { DesktopIcon } from "@phosphor-icons/react/dist/csr/Desktop";
 import { DeviceMobileIcon } from "@phosphor-icons/react/dist/csr/DeviceMobile";
@@ -122,12 +127,17 @@ export function DeviceSyncSection() {
   const status = useSyncStatus();
   const actions = useSyncActions();
   const queryClient = useQueryClient();
+  const brokerReadinessQuery = useBrokerReadiness({ enabled: true });
+  const brokerStatus = brokerReadinessQuery.data?.status ?? null;
+  const hasBrokerVaultV2 = (brokerStatus?.vault_schema_version ?? 0) >= 2;
 
   // Chosen when pairing opens and kept for the whole flow, even if the device's
   // trust changes underneath it (keys arrive while joining).
   const [pairingMode, setPairingMode] = useState<"add" | "join" | null>(null);
   const isPairingOpen = pairingMode !== null;
   const [showResetPortfolioDialog, setShowResetPortfolioDialog] = useState(false);
+  const [showRecoverableTrustResetDialog, setShowRecoverableTrustResetDialog] = useState(false);
+  const [isResettingTrustRecoverable, setIsResettingTrustRecoverable] = useState(false);
   const [portfolioResetPhase, setPortfolioResetPhase] = useState<
     "idle" | "resetting" | "uploading"
   >("idle");
@@ -379,6 +389,25 @@ export function DeviceSyncSection() {
     }
   }, [actions.generateSnapshot, actions.resetPortfolioSync, t]);
 
+  const handleRecoverableTrustResetConfirm = useCallback(async () => {
+    if (!actions.resetTrustRecoverable || isResettingTrustRecoverable) return;
+    setIsResettingTrustRecoverable(true);
+    try {
+      await actions.resetTrustRecoverable.mutateAsync("user_request");
+      setShowRecoverableTrustResetDialog(false);
+      toast.success(t("sync:trustReset.recoverableSuccessTitle"), {
+        description: t("sync:trustReset.recoverableSuccessDescription"),
+      });
+    } catch (err) {
+      logSyncError("Recoverable trust reset failed", err);
+      toast.error(t("sync:trustReset.recoverableFailedTitle"), {
+        description: userFacingSyncErrorMessage(err),
+      });
+    } finally {
+      setIsResettingTrustRecoverable(false);
+    }
+  }, [actions.resetTrustRecoverable, isResettingTrustRecoverable, t]);
+
   // Keep recovery dialog strictly in sync with RECOVERY state.
   useEffect(() => {
     setShowRecoveryDialog(status.syncState === SyncStates.RECOVERY);
@@ -602,9 +631,17 @@ export function DeviceSyncSection() {
               <h3 className="text-base font-semibold">{t("sync:section.deviceSync")}</h3>
             </div>
             <OrphanedKeysPrompt
+              brokerStatus={brokerStatus}
               onReinitialize={async () => {
                 await actions.reinitializeSync.mutateAsync();
               }}
+              onDestructiveReset={
+                actions.resetTrustDestructive
+                  ? async (request) => {
+                      await actions.resetTrustDestructive.mutateAsync(request);
+                    }
+                  : undefined
+              }
             />
           </CardContent>
         </Card>
@@ -1108,6 +1145,19 @@ export function DeviceSyncSection() {
                               {t("sync:troubleshooting.resetSyncStream")}
                             </Button>
                           )}
+                          {hasBrokerVaultV2 && actions.resetTrustRecoverable && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setShowRecoverableTrustResetDialog(true)}
+                              disabled={
+                                isResettingTrustRecoverable || portfolioResetPhase !== "idle"
+                              }
+                            >
+                              <Icons.ShieldCheck className="me-2 h-3.5 w-3.5" />
+                              {t("sync:trustReset.recoverableButton")}
+                            </Button>
+                          )}
                         </div>
                       </div>
                     )}
@@ -1116,6 +1166,57 @@ export function DeviceSyncSection() {
               )}
             </div>
           </CardContent>
+
+          <AlertDialog
+            open={showRecoverableTrustResetDialog}
+            onOpenChange={(open) => {
+              if (!open && isResettingTrustRecoverable) return;
+              setShowRecoverableTrustResetDialog(open);
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{t("sync:trustReset.recoverableTitle")}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {t("sync:trustReset.recoverableDescription")}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <ul className="text-muted-foreground space-y-2 text-start text-xs leading-relaxed">
+                <li className="flex items-start gap-2">
+                  <Icons.Check className="text-success mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{t("sync:trustReset.recoverableKeepsBrokers")}</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Icons.AlertTriangle className="text-warning mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{t("sync:trustReset.recoverableRePairOthers")}</span>
+                </li>
+                {brokerStatus && !brokerStatus.recent_auth_valid && (
+                  <li className="text-warning flex items-start gap-2">
+                    <Icons.ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{t("sync:trustReset.recentAuthRequired")}</span>
+                  </li>
+                )}
+              </ul>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={isResettingTrustRecoverable}>
+                  {t("common:cancel")}
+                </AlertDialogCancel>
+                <Button
+                  onClick={() => void handleRecoverableTrustResetConfirm()}
+                  disabled={isResettingTrustRecoverable}
+                >
+                  {isResettingTrustRecoverable ? (
+                    <>
+                      <Spinner className="me-2 h-4 w-4" />
+                      {t("sync:trustReset.resetting")}
+                    </>
+                  ) : (
+                    t("sync:trustReset.recoverableConfirm")
+                  )}
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
 
           <AlertDialog
             open={showResetPortfolioDialog}
@@ -1279,19 +1380,51 @@ function UntrustedDevicePrompt({
 }
 
 // Prompt for orphaned state (keys exist but no trusted devices)
-function OrphanedKeysPrompt({ onReinitialize }: { onReinitialize: () => Promise<void> }) {
+function OrphanedKeysPrompt({
+  brokerStatus,
+  onReinitialize,
+  onDestructiveReset,
+}: {
+  brokerStatus?: BrokerageStatusResponse | null;
+  onReinitialize: () => Promise<void>;
+  onDestructiveReset?: (request: DestructiveTrustResetRequest) => Promise<void>;
+}) {
   const { t } = useTranslation();
   const [isReinitializing, setIsReinitializing] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
 
-  const handleReinitialize = async () => {
+  const hasBrokerVaultV2 = (brokerStatus?.vault_schema_version ?? 0) >= 2;
+  const destructiveConfirmation = brokerStatus?.destructive_reset_confirmation ?? null;
+
+  const handleConfirm = async () => {
     setIsReinitializing(true);
     try {
-      await onReinitialize();
+      if (hasBrokerVaultV2 && onDestructiveReset) {
+        if (!destructiveConfirmation) {
+          toast.error(t("sync:trustReset.recentAuthRequired"));
+          return;
+        }
+        await onDestructiveReset({
+          expectedVaultId: destructiveConfirmation.expected_vault_id,
+          expectedRootEpoch: destructiveConfirmation.expected_root_epoch,
+          expectedVaultRevision: destructiveConfirmation.expected_vault_revision,
+          reason: "all_devices_lost",
+        });
+        toast.success(t("sync:trustReset.destructiveSuccessTitle"), {
+          description: t("sync:trustReset.destructiveSuccessDescription"),
+        });
+      } else {
+        await onReinitialize();
+      }
       setShowConfirmDialog(false);
     } catch (err) {
       logSyncError("Reinitialize sync failed", err);
-      toast.error(t("sync:toasts.reinitFailed"), { description: userFacingSyncErrorMessage(err) });
+      toast.error(
+        hasBrokerVaultV2
+          ? t("sync:trustReset.destructiveFailedTitle")
+          : t("sync:toasts.reinitFailed"),
+        { description: userFacingSyncErrorMessage(err) },
+      );
     } finally {
       setIsReinitializing(false);
     }
@@ -1303,35 +1436,64 @@ function OrphanedKeysPrompt({ onReinitialize }: { onReinitialize: () => Promise<
         <div className="bg-warning-subtle mb-3 rounded-full p-2.5 sm:mb-4 sm:p-3">
           <Icons.AlertTriangle className="text-warning h-5 w-5 sm:h-6 sm:w-6" />
         </div>
-        <p className="text-foreground text-sm font-medium">{t("sync:orphaned.restoreTitle")}</p>
-        <p className="text-muted-foreground mt-1 max-w-xs text-xs">
-          {t("sync:orphaned.restoreDescription")}
+        <p className="text-foreground text-sm font-medium">
+          {hasBrokerVaultV2
+            ? t("sync:trustReset.destructiveTitle")
+            : t("sync:orphaned.restoreTitle")}
         </p>
+        <p className="text-muted-foreground mt-1 max-w-xs text-xs">
+          {hasBrokerVaultV2
+            ? t("sync:trustReset.destructiveDescription")
+            : t("sync:orphaned.restoreDescription")}
+        </p>
+        {hasBrokerVaultV2 && !destructiveConfirmation && (
+          <p className="text-warning mt-2 max-w-xs text-xs">
+            {t("sync:trustReset.recentAuthRequired")}
+          </p>
+        )}
         <Button
           className="mt-3 sm:mt-4"
-          variant="outline"
+          variant={hasBrokerVaultV2 ? "destructive" : "outline"}
           onClick={() => setShowConfirmDialog(true)}
-          disabled={isReinitializing}
+          disabled={isReinitializing || (hasBrokerVaultV2 && !destructiveConfirmation)}
         >
           <Icons.RefreshCw className="me-2 h-4 w-4" />
-          {t("sync:orphaned.restoreTitle")}
+          {hasBrokerVaultV2
+            ? t("sync:trustReset.destructiveButton")
+            : t("sync:orphaned.restoreTitle")}
         </Button>
       </div>
 
       <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t("sync:orphaned.restoreTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("sync:orphaned.confirmDescription")}</AlertDialogDescription>
+            <AlertDialogTitle>
+              {hasBrokerVaultV2
+                ? t("sync:trustReset.destructiveConfirmTitle")
+                : t("sync:orphaned.restoreTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {hasBrokerVaultV2
+                ? t("sync:trustReset.destructiveConfirmDescription")
+                : t("sync:orphaned.confirmDescription")}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isReinitializing}>{t("common:cancel")}</AlertDialogCancel>
-            <Button onClick={handleReinitialize} disabled={isReinitializing}>
+            <Button
+              variant={hasBrokerVaultV2 ? "destructive" : "default"}
+              onClick={() => void handleConfirm()}
+              disabled={isReinitializing}
+            >
               {isReinitializing ? (
                 <>
                   <Spinner className="me-2 h-4 w-4" />
-                  {t("sync:orphaned.restarting")}
+                  {hasBrokerVaultV2
+                    ? t("sync:trustReset.resetting")
+                    : t("sync:orphaned.restarting")}
                 </>
+              ) : hasBrokerVaultV2 ? (
+                t("sync:trustReset.destructiveButton")
               ) : (
                 t("sync:orphaned.restoreTitle")
               )}
