@@ -720,3 +720,58 @@ it.each([
     expect(onSavePlan.mock.calls[0][0].expenses.items[0].inflationRate).toBe(expected);
   },
 );
+
+describe("Retirement editor draft preservation", () => {
+  function editLiving(
+    onSave: (plan: RetirementPlan) => void,
+    plan = structuredClone(DEFAULT_RETIREMENT_PLAN),
+  ) {
+    renderConfigurator(plan, onSave);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByText("Living").closest("button")!);
+  }
+
+  it("preserves the age of an excluded bill when tabbing through it to rename it", () => {
+    const saved = vi.fn<(plan: RetirementPlan) => void>();
+    const plan = structuredClone(DEFAULT_RETIREMENT_PLAN);
+    const startAge = plan.personal.targetRetirementAge - 3;
+    const dates = { startAge, endAge: startAge + 1 };
+    Object.assign(plan.expenses.items[0], dates);
+    editLiving(saved, plan);
+    const age = screen.getByDisplayValue(String(startAge));
+    fireEvent.focus(age);
+    fireEvent.blur(age);
+    fireEvent.change(screen.getByDisplayValue("Living"), { target: { value: "Roof" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    expect(saved.mock.calls[0][0].expenses.items[0]).toMatchObject({ ...dates, label: "Roof" });
+  });
+
+  it.each(["income", "spending"])(
+    "keeps a yearly %s draft in its original unit across a storage event",
+    (kind) => {
+      const saved = vi.fn<(plan: RetirementPlan) => void>();
+      if (kind === "income") {
+        renderFund({ streamType: "db", monthlyAmount: 1000, currentValue: undefined }, saved);
+      } else {
+        editLiving(saved);
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Year" }));
+      const input = screen.getByLabelText(
+        kind === "income" ? "Yearly income after tax" : "Yearly spending",
+        { selector: "input[type=text]" },
+      );
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "24000" } });
+      const key = Object.keys(localStorage).find((k) =>
+        k.endsWith("retirement-planner-amount-period"),
+      );
+      expect(key).toBeTruthy();
+      fireEvent(window, new StorageEvent("storage", { key, newValue: '"month"' }));
+      fireEvent.blur(input);
+      fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+      const plan = saved.mock.calls[0][0];
+      const item = kind === "income" ? plan.incomeStreams[0] : plan.expenses.items[0];
+      expect(item.monthlyAmount).toBe(2000);
+    },
+  );
+});
