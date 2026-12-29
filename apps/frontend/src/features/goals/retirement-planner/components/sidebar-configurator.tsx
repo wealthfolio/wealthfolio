@@ -1103,10 +1103,11 @@ export function SidebarConfigurator({
                           item.startAge ?? draft.personal.targetRetirementAge,
                           draft.personal.targetRetirementAge,
                         );
-                        updateExpenseItem(
-                          item.id,
-                          next ? { startAge: at, endAge: at + 1 } : { endAge: undefined },
-                        );
+                        updateExpenseItem(item.id, {
+                          ...(next ? { startAge: at, endAge: at + 1 } : { endAge: undefined }),
+                          // The number in the box stays the one that was typed.
+                          monthlyAmount: (item.monthlyAmount * factor) / (next ? 12 : periodFactor),
+                        });
                       })}
                       <LeverRow
                         label={
@@ -1443,10 +1444,14 @@ export function SidebarConfigurator({
                         frequencyToggle(once, (next) => {
                           // A one-time amount before retirement would not be counted.
                           const at = Math.max(s.startAge, draft.personal.targetRetirementAge);
-                          updateStream(
-                            s.id,
-                            next ? { startAge: at, endAge: at + 1 } : { endAge: undefined },
-                          );
+                          updateStream(s.id, {
+                            ...(next ? { startAge: at, endAge: at + 1 } : { endAge: undefined }),
+                            // The number in the box stays the one that was typed.
+                            ...(s.monthlyAmount != null && {
+                              monthlyAmount:
+                                (s.monthlyAmount * factor) / (next ? 12 : periodFactor),
+                            }),
+                          });
                         })}
                       <div className="divide-border divide-y">
                         {s.streamType !== "dc" && (

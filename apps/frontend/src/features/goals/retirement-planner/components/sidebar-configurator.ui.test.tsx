@@ -322,7 +322,7 @@ describe("SidebarConfigurator income and spending timing", () => {
     renderJob(onSavePlan);
 
     fireEvent.click(screen.getByRole("button", { name: "One time" }));
-    expect(amountInput("Amount after tax")).toHaveValue("12,000");
+    expect(amountInput("Amount after tax")).toHaveValue("1,000");
     expect(screen.queryByLabelText("Until age")).toBeNull();
     expect(screen.getByText(/Once at age 65/)).toBeVisible();
     typeInto(amountInput("Amount after tax"), "6000");
@@ -334,6 +334,29 @@ describe("SidebarConfigurator income and spending timing", () => {
       monthlyAmount: 500,
     });
   });
+
+  it.each(["Month", "Year"])(
+    "keeps the amount typed per %s when the row becomes one time and back",
+    (unit) => {
+      const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+      renderConfigurator(structuredClone(DEFAULT_RETIREMENT_PLAN), onSavePlan);
+      fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+      fireEvent.click(screen.getByText("Living").closest("button")!);
+      fireEvent.click(screen.getByRole("button", { name: unit }));
+      const recurring = unit === "Year" ? "Yearly spending" : "Monthly spending";
+      typeInto(amountInput(recurring), "20000");
+
+      fireEvent.click(screen.getByRole("button", { name: "One time" }));
+      expect(amountInput("Amount")).toHaveValue("20,000");
+      fireEvent.click(screen.getByRole("button", { name: "Repeats" }));
+      expect(amountInput(recurring)).toHaveValue("20,000");
+      fireEvent.click(screen.getByRole("button", { name: "One time" }));
+      fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+      const saved = onSavePlan.mock.calls[0][0].expenses.items[0];
+      expect(saved.monthlyAmount * 12).toBeCloseTo(20_000, 6);
+    },
+  );
 
   it("types amounts per year and saves them per month", () => {
     const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
