@@ -3,9 +3,23 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedView } from "./connected-view";
 
-const sync = vi.hoisted(() => ({ trigger: vi.fn(), error: vi.fn(), loading: vi.fn() }));
+const sync = vi.hoisted(() => ({
+  trigger: vi.fn(),
+  error: vi.fn(),
+  success: vi.fn(),
+  loading: vi.fn(),
+  enableDeviceSync: vi.fn(),
+  openUrlInBrowser: vi.fn(),
+  getBrokerReadiness: vi.fn(),
+  createBrokerPortalUrl: vi.fn(),
+  removeBrokerConnection: vi.fn(),
+  updateBrokerAccountPreferences: vi.fn(),
+  emergencyDisconnectAllBrokerages: vi.fn(),
+  listBrokerAccounts: vi.fn(),
+  listBrokerConnections: vi.fn(),
+}));
 vi.mock("@wealthfolio/ui/components/ui/use-toast", () => ({
-  toast: { error: sync.error, loading: sync.loading },
+  toast: { error: sync.error, success: sync.success, loading: sync.loading },
 }));
 vi.mock("i18next", () => ({ default: { t: (key: string) => key } }));
 
@@ -37,17 +51,38 @@ vi.mock("./subscription-plans", () => ({
 vi.mock("@/features/devices-sync", () => ({
   DeviceSyncSection: () => <div data-testid="device-sync" />,
 }));
-vi.mock("@/adapters", () => ({ openUrlInBrowser: vi.fn() }));
+vi.mock("@/adapters", () => ({
+  openUrlInBrowser: sync.openUrlInBrowser,
+  enableDeviceSync: sync.enableDeviceSync,
+}));
 vi.mock("../services/broker-service", () => ({
-  listBrokerAccounts: vi.fn().mockResolvedValue([]),
-  listBrokerConnections: vi.fn().mockResolvedValue([]),
+  listBrokerAccounts: sync.listBrokerAccounts,
+  listBrokerConnections: sync.listBrokerConnections,
   syncBrokerData: sync.trigger,
+  getBrokerReadiness: sync.getBrokerReadiness,
+  upgradeBrokerVault: vi.fn(),
+  createBrokerPortalUrl: sync.createBrokerPortalUrl,
+  removeBrokerConnection: sync.removeBrokerConnection,
+  updateBrokerAccountPreferences: sync.updateBrokerAccountPreferences,
+  emergencyDisconnectAllBrokerages: sync.emergencyDisconnectAllBrokerages,
 }));
 vi.mock("@wealthfolio/ui", () => ({
   buttonVariants: () => "",
   useDateFormatting: () => ({ dateFormat: "yyyy-MM-dd" }),
   Spinner: () => <span data-testid="spinner" />,
-  ActionConfirm: ({ button }: { button: React.ReactNode }) => button,
+  Icons: {
+    ShieldCheck: () => null,
+    ShieldAlert: () => null,
+    AlertCircle: () => null,
+    AlertTriangle: () => null,
+  },
+  ActionConfirm: ({
+    button,
+    handleConfirm,
+  }: {
+    button: React.ReactNode;
+    handleConfirm?: () => void;
+  }) => <span onClick={() => handleConfirm?.()}>{button}</span>,
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -65,7 +100,41 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+function setDefaultBrokerMocks() {
+  sync.listBrokerAccounts.mockResolvedValue([]);
+  sync.listBrokerConnections.mockResolvedValue([]);
+  sync.getBrokerReadiness.mockResolvedValue({
+    readiness: {
+      state: "ready",
+      vault_schema_version: 1,
+      current_root_epoch: 0,
+      active_connection_count: 0,
+    },
+    status: {
+      vault_schema_version: 1,
+      vault_v2_enabled: false,
+      vault_v2_required: false,
+      upgrade_eligible: false,
+      current_root_epoch: 0,
+      e2ee_enabled: false,
+      trusted_device_count: 0,
+      broker_plan_active: true,
+      active_connection_count: 0,
+      deletion_status: "none",
+      recent_auth_valid: true,
+      device: null,
+      destructive_reset_confirmation: null,
+    },
+    hasLocalDeviceTrust: false,
+    hasStagedTrustReset: false,
+    silentUpgradeCompleted: false,
+  });
+}
+
 function renderView(direction: "ltr" | "rtl" = "ltr") {
+  if (!sync.listBrokerAccounts.getMockImplementation()) {
+    setDefaultBrokerMocks();
+  }
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -177,4 +246,243 @@ describe("authenticated subscription view", () => {
       expect(screen.queryByTestId("pricing")).toBeNull();
     },
   );
+
+  it.each(["ltr", "rtl"] as const)(
+    "supports in-app Connect, Reconnect, Disconnect, and sync_enabled toggle when Vault v2 is active (%s)",
+    async (direction) => {
+      context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+      sync.listBrokerConnections.mockResolvedValue([
+        {
+          id: "auth-1",
+          status: "connected",
+          disabled: false,
+          brokerage: { display_name: "Questrade" },
+        },
+      ]);
+      sync.listBrokerAccounts.mockResolvedValue([
+        {
+          id: "acct-1",
+          name: "TFSA",
+          institution_name: "Questrade",
+          brokerage_authorization: "auth-1",
+          is_paper: false,
+          sync_enabled: true,
+          shared_with_household: false,
+          owner: { is_own_account: true },
+        },
+      ]);
+      sync.getBrokerReadiness.mockResolvedValue({
+        readiness: {
+          state: "ready",
+          vault_schema_version: 2,
+          current_root_epoch: 1,
+          active_connection_count: 1,
+        },
+        status: {
+          vault_schema_version: 2,
+          vault_v2_enabled: true,
+          vault_v2_required: false,
+          upgrade_eligible: false,
+          current_root_epoch: 1,
+          e2ee_enabled: true,
+          trusted_device_count: 1,
+          broker_plan_active: true,
+          active_connection_count: 1,
+          deletion_status: "none",
+          recent_auth_valid: true,
+          device: {
+            trusted: true,
+            signing_key_bound: true,
+            signing_key_id: "key-1",
+            trusted_key_version: 1,
+          },
+          destructive_reset_confirmation: null,
+        },
+        hasLocalDeviceTrust: true,
+        hasStagedTrustReset: false,
+        silentUpgradeCompleted: false,
+      });
+      sync.createBrokerPortalUrl.mockResolvedValue({
+        redirectUrl: "https://app.snaptrade.com/portal/session",
+      });
+      sync.removeBrokerConnection.mockResolvedValue({
+        success: true,
+        authorizationId: "auth-1",
+      });
+      sync.updateBrokerAccountPreferences.mockResolvedValue({
+        accountId: "acct-1",
+        authorizationId: "auth-1",
+        syncEnabled: false,
+      });
+
+      renderView(direction);
+
+      const reconnectButton = await screen.findByRole("button", {
+        name: "connect:connections.reconnect",
+      });
+      fireEvent.click(reconnectButton);
+      await waitFor(() =>
+        expect(sync.createBrokerPortalUrl).toHaveBeenCalledWith({
+          reconnectAuthorizationId: "auth-1",
+        }),
+      );
+      expect(sync.openUrlInBrowser).toHaveBeenCalledWith(
+        "https://app.snaptrade.com/portal/session",
+      );
+
+      const toggle = await screen.findByRole("switch", { name: "connect:accounts.toggleSync" });
+      fireEvent.click(toggle);
+      await waitFor(() =>
+        expect(sync.updateBrokerAccountPreferences).toHaveBeenCalledWith(
+          "acct-1",
+          "auth-1",
+          false,
+          expect.any(String),
+        ),
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "connect:connections.disconnect" }));
+      await waitFor(() =>
+        expect(sync.removeBrokerConnection).toHaveBeenCalledWith("auth-1", expect.any(String)),
+      );
+    },
+  );
+
+  it("enrolls trust-only (portfolioSyncEnabled: false) before opening Connect portal for new v2 users", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.listBrokerConnections.mockResolvedValue([]);
+    sync.listBrokerAccounts.mockResolvedValue([]);
+    sync.getBrokerReadiness.mockResolvedValue({
+      readiness: {
+        state: "trust_required",
+        mandatory: false,
+        vault_schema_version: 0,
+        active_connection_count: 0,
+      },
+      status: {
+        vault_schema_version: 0,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 0,
+        e2ee_enabled: false,
+        trusted_device_count: 0,
+        broker_plan_active: true,
+        active_connection_count: 0,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: null,
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+    sync.enableDeviceSync.mockResolvedValue({
+      deviceId: "dev-1",
+      state: "READY",
+      keyVersion: 1,
+      serverKeyVersion: 1,
+      needsPairing: false,
+      trustedDevices: [],
+    });
+    sync.createBrokerPortalUrl.mockResolvedValue({
+      redirectUrl: "https://app.snaptrade.com/portal/new",
+    });
+
+    renderView();
+
+    const connectButton = await screen.findByRole("button", {
+      name: "connect:connections.connectBroker",
+    });
+    fireEvent.click(connectButton);
+
+    await waitFor(() =>
+      expect(sync.enableDeviceSync).toHaveBeenCalledWith({ portfolioSyncEnabled: false }),
+    );
+    await waitFor(() => expect(sync.createBrokerPortalUrl).toHaveBeenCalledWith(undefined));
+  });
+
+  it("keeps Emergency Disconnect accessible even when subscription has expired", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "canceled" } };
+    sync.listBrokerConnections.mockResolvedValue([]);
+    sync.listBrokerAccounts.mockResolvedValue([]);
+    sync.getBrokerReadiness.mockResolvedValue({
+      readiness: { state: "plan_unavailable" },
+      status: {
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: false,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: null,
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: true,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+    sync.emergencyDisconnectAllBrokerages.mockResolvedValue({
+      success: true,
+      deletionStatus: "requested",
+    });
+
+    renderView();
+
+    expect(await screen.findByTestId("emergency-disconnect-card")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "connect:emergencyDisconnect.button" }));
+    await waitFor(() =>
+      expect(sync.emergencyDisconnectAllBrokerages).toHaveBeenCalledWith(expect.any(String)),
+    );
+  });
+
+  it("keeps legacy portal links for un-upgraded v1 users during soft rollout while showing upgrade banner", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.listBrokerConnections.mockResolvedValue([
+      {
+        id: "auth-v1",
+        status: "connected",
+        disabled: false,
+        brokerage: { display_name: "Questrade" },
+      },
+    ]);
+    sync.listBrokerAccounts.mockResolvedValue([]);
+    sync.getBrokerReadiness.mockResolvedValue({
+      readiness: {
+        state: "upgrade_available",
+        mandatory: false,
+        active_connection_count: 1,
+      },
+      status: {
+        vault_schema_version: 1,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: true,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: null,
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: true,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderView();
+
+    expect(await screen.findByTestId("broker-upgrade-soft-banner")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "connect:connections.disconnect" })).toBeNull();
+    expect(screen.getByText("connect:connections.manage")).toBeInTheDocument();
+  });
 });

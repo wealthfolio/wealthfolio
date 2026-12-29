@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BrokerReadinessResponse } from "../types";
 import { useAggregatedSyncStatus } from "./use-aggregated-sync-status";
 
 const context = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const context = vi.hoisted(() => ({
   isSessionUnavailable: false,
   error: null as string | null,
   userInfo: null as unknown,
+  brokerReadiness: undefined as BrokerReadinessResponse | undefined,
 }));
 vi.mock("../providers/wealthfolio-connect-provider", () => ({
   useWealthfolioConnect: () => context,
@@ -18,6 +20,14 @@ vi.mock("../providers/wealthfolio-connect-provider", () => ({
 vi.mock("./use-sync-states", () => ({
   useSyncStates: () => ({ data: [], isLoading: false }),
 }));
+vi.mock("./use-broker-readiness", async () => {
+  const actual =
+    await vi.importActual<typeof import("./use-broker-readiness")>("./use-broker-readiness");
+  return {
+    ...actual,
+    useBrokerReadiness: () => ({ data: context.brokerReadiness, isLoading: false }),
+  };
+});
 afterEach(() => {
   cleanup();
   context.isConnected = true;
@@ -27,6 +37,7 @@ afterEach(() => {
   context.isLoadingUserInfo = false;
   context.isSessionUnavailable = false;
   context.error = null;
+  context.brokerReadiness = undefined;
 });
 
 describe("subscription navigation status", () => {
@@ -85,4 +96,23 @@ describe("subscription navigation status", () => {
       expect(result.current.status).toBe("not_connected");
     },
   );
+
+  it("elevates idle broker sync to needs_review when broker readiness needs attention", () => {
+    context.userInfo = { team: { subscription_status: "active", plan: "essentials" } };
+    context.brokerReadiness = {
+      readiness: {
+        state: "upgrade_available",
+        mandatory: false,
+        active_connection_count: 1,
+      },
+      status: null,
+      hasLocalDeviceTrust: true,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    };
+    const { result } = renderHook(useAggregatedSyncStatus);
+    expect(result.current.status).toBe("needs_review");
+    expect(result.current.hasIssues).toBe(true);
+    expect(result.current.issueCount).toBe(0);
+  });
 });
