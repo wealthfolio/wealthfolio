@@ -452,6 +452,11 @@
   /* Field height; a container can set it for compact fields */
   --input-height: var(--control-size);
 
+  /* Full-screen shells use 100dvh in browsers so mobile toolbars do not clip
+     the bottom edge; Tauri builds stay on 100vh to avoid the iOS 18 WKWebView
+     bottom viewport gap (#1170, #2780). */
+  --app-viewport-height: 100vh;
+
   /* The native bridge supplies edges that older Android WebViews omit from env(). */
   --inset-top: max(env(safe-area-inset-top, 0px), var(--android-inset-top, 0px));
   --inset-right: max(env(safe-area-inset-right, 0px), var(--android-inset-right, 0px));
@@ -468,6 +473,12 @@
 
 .dark {
   --connect-brand: #9ca88a;
+}
+
+@supports (height: 100dvh) {
+  :root:not([data-runtime="tauri"]) {
+    --app-viewport-height: 100dvh;
+  }
 }
 
 /* Gains and losses of a price or value (holdings, performance, accounts, net worth,

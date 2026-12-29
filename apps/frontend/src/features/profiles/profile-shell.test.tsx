@@ -1538,3 +1538,36 @@ it("does not send state requests when going offline or receiving an offline stre
     vi.restoreAllMocks();
   }
 });
+
+it("uses the shared viewport height variable on lock screens and docks mobile editor actions below the scroll region", async () => {
+  const originalInnerWidth = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 393 });
+  try {
+    mocks.command.mockResolvedValue({
+      profiles: [profile],
+      session: null,
+      starting: false,
+    });
+    const { container } = mount();
+    await screen.findByRole("button", { name: "Personal" });
+    const lockMain = container.querySelector("main");
+    expect(lockMain).toHaveClass("min-h-[var(--app-viewport-height)]");
+    expect(lockMain).not.toHaveClass("min-h-dvh");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add profile" }));
+    const saveButton = await screen.findByRole("button", { name: "Save" });
+    const editorMain = container.querySelector("main");
+    const scrollRegion = editorMain?.querySelector(".profile-settings-scroll");
+    expect(editorMain).toHaveClass("profile-settings-screen");
+    expect(scrollRegion).toBeInTheDocument();
+    const actionBar = saveButton.parentElement;
+    expect(saveButton).toHaveAttribute("form", "profile-editor-form");
+    expect(actionBar?.parentElement).toBe(editorMain);
+    expect(scrollRegion?.contains(actionBar)).toBe(false);
+    expect(actionBar).toHaveClass("shrink-0");
+    expect(actionBar).not.toHaveClass("fixed");
+    expect(actionBar).not.toHaveClass("absolute");
+  } finally {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth });
+  }
+});

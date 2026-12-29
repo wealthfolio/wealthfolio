@@ -164,9 +164,19 @@ body {
 }
 
 /* Simulate a Splash screen before react app mount */
+html:has(#root:empty),
 body {
   margin: 0;
   background-color: #100f0f;
+}
+
+html:has(#root:empty),
+body:has(#root:empty) {
+  min-height: var(--app-viewport-height, 100vh);
+}
+
+html.profile-opening:not(.dark):has(#root:empty) {
+  background-color: #fffcf0;
 }
 
 html:not(.profile-opening) #root:empty::before {
@@ -227,8 +237,9 @@ body:has(#root:not(:empty)) {
   display: none;
 }
 .profile-opening #root:empty + #profile-splash {
-  position: fixed;
-  inset: 0;
+  min-height: var(--app-viewport-height, 100vh);
+  width: 100%;
+  box-sizing: border-box;
   padding: 0;
   display: flex;
   align-items: center;

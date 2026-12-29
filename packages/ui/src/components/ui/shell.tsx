@@ -7,7 +7,7 @@ export function ApplicationShell({ className, children, ...props }: ApplicationS
   return (
     <div
       className={cn(
-        "bg-background text-foreground relative flex min-h-[100dvh] w-full max-w-full",
+        "bg-background text-foreground relative flex min-h-[var(--app-viewport-height,100dvh)] w-full max-w-full",
         "safe-area-inset-x prevent-horizontal-scroll",
         className,
       )}

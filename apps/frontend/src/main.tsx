@@ -25,6 +25,7 @@ if (isAddonDevModeEnabled) {
 }
 
 if (isTauri) {
+  document.documentElement.dataset.runtime = "tauri";
   void getPlatform().then((platform) => {
     if (platform.os === "linux") installLinuxUndoRedo();
   });
