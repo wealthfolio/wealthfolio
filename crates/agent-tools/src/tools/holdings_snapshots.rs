@@ -7,7 +7,8 @@
 //! `commit_holdings_snapshot` checks it again and saves it through the same
 //! core function as the app's holdings form. A snapshot replaces whatever is
 //! stored for its date. Cash left out is carried forward from the snapshot it
-//! replaces or the latest earlier one, never zeroed.
+//! replaces or the latest earlier one, never zeroed. With `remove`, the same
+//! two tools delete the date's snapshot, where the app allows deleting it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -23,7 +24,7 @@ use wealthfolio_core::assets::{
 use wealthfolio_core::portfolio::snapshot::{
     validate_holdings_import_snapshot, AccountStateSnapshot, HoldingsImportPositionValidationInput,
     HoldingsImportSnapshotValidationInput, ManualHoldingEntry, ManualHoldingInput,
-    ManualHoldingsEntry, ManualSnapshotService, SnapshotServiceTrait,
+    ManualHoldingsEntry, ManualSnapshotService, SnapshotServiceTrait, SnapshotSource,
 };
 use wealthfolio_core::quotes::constants::DATA_SOURCE_MANUAL;
 use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_today};
@@ -322,10 +323,15 @@ pub struct CashInput {
 pub struct HoldingsSnapshotArgs {
     pub account_id: String,
     pub date: String,
-    pub positions: Vec<SnapshotPositionInput>,
+    /// Required unless `remove` is set.
+    #[serde(default)]
+    pub positions: Option<Vec<SnapshotPositionInput>>,
     /// Left out or null: carry the cash forward. An empty list: no cash.
     #[serde(default)]
     pub cash: Option<Vec<CashInput>>,
+    /// Delete the date's snapshot instead of saving one.
+    #[serde(default)]
+    pub remove: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -427,7 +433,7 @@ fn account_errors(account: &Account) -> Vec<String> {
     let mut errors = Vec::new();
     if account.tracking_mode != TrackingMode::Holdings {
         errors.push(format!(
-            "Holdings snapshots can be saved only for HOLDINGS-mode accounts; this account tracks {}. Its holdings come from activities.",
+            "Holdings snapshots can be saved or removed only for HOLDINGS-mode accounts; this account tracks {}. Its holdings come from activities.",
             serde_json::to_value(account.tracking_mode)
                 .ok()
                 .and_then(|mode| mode.as_str().map(str::to_string))
@@ -648,14 +654,96 @@ fn entered_cash(entered: &[CashInput], errors: &mut Vec<String>) -> HashMap<Stri
     cash
 }
 
+/// A checked removal: what the preview shows, and the snapshot to delete when
+/// it is allowed.
+struct RemovalPlan {
+    content: serde_json::Value,
+    snapshot_id: Option<String>,
+}
+
+/// Check deleting the snapshot of a date, by the rules of the app's delete:
+/// only a saved (not calculated) snapshot of a HOLDINGS-mode account that is
+/// not connected to a broker.
+async fn plan_removal(
+    env: &dyn AgentEnvironment,
+    args: &HoldingsSnapshotArgs,
+) -> Result<RemovalPlan, AgentToolError> {
+    if args.positions.is_some() || args.cash.is_some() {
+        return Err(AgentToolError::InvalidInput(
+            "remove deletes the whole snapshot of the date; give no positions or cash with it"
+                .to_string(),
+        ));
+    }
+    let account = get_account(env, &args.account_id)?;
+    let date = parse_date(&args.date)?;
+    let snapshots = snapshot_service(env)?;
+    let mut errors = account_errors(&account);
+    let latest_on_or_before = |day: NaiveDate| {
+        snapshots
+            .get_latest_holdings_keyframe(&account.id, day)
+            .map_err(failed)
+    };
+
+    let snapshot = latest_on_or_before(date)?.filter(|snapshot| {
+        snapshot.snapshot_date == date && snapshot.source != SnapshotSource::Calculated
+    });
+    if snapshot.is_none() && errors.is_empty() {
+        errors.push(format!(
+            "No saved snapshot on {date}; get_holdings_snapshots lists the account's dates"
+        ));
+    }
+    let earlier = match date.pred_opt() {
+        Some(day) => latest_on_or_before(day)?.map(|snapshot| snapshot.snapshot_date.to_string()),
+        None => None,
+    };
+    let mut warnings = Vec::new();
+    if snapshot.is_some() {
+        warnings.push(match &earlier {
+            Some(earlier) => format!(
+                "The snapshot of {date} is deleted. From that date until the next snapshot, holdings follow the one of {earlier}."
+            ),
+            None => format!(
+                "The snapshot of {date} is deleted. There is no earlier one: the account has no holdings until its next snapshot, or none at all if this is its only one."
+            ),
+        });
+    }
+
+    let positions = match &snapshot {
+        Some(snapshot) => position_dtos(env, snapshot).await?,
+        None => Vec::new(),
+    };
+    Ok(RemovalPlan {
+        content: json!({
+            "account": SnapshotAccountDto::from(&account),
+            "date": date.to_string(),
+            "remove": true,
+            "source": snapshot.as_ref().map(|snapshot| snapshot.source.as_str()),
+            "positions": positions,
+            "cash": snapshot.as_ref().map(|snapshot| cash_dtos(&snapshot.cash_balances)),
+            "earlierSnapshot": earlier,
+            "warnings": warnings,
+            "errors": errors,
+        }),
+        snapshot_id: snapshot
+            .filter(|_| errors.is_empty())
+            .map(|snapshot| snapshot.id),
+    })
+}
+
 async fn plan_snapshot(
     env: &dyn AgentEnvironment,
     args: &HoldingsSnapshotArgs,
 ) -> Result<SnapshotPlan, AgentToolError> {
-    if args.positions.len() > MAX_POSITIONS {
+    let Some(entered) = args.positions.as_deref() else {
+        return Err(AgentToolError::InvalidInput(
+            "positions is required, unless remove is set; an empty list means nothing is held"
+                .to_string(),
+        ));
+    };
+    if entered.len() > MAX_POSITIONS {
         return Err(AgentToolError::InvalidInput(format!(
             "A snapshot is limited to {MAX_POSITIONS} positions, got {}",
-            args.positions.len()
+            entered.len()
         )));
     }
     let account = get_account(env, &args.account_id)?;
@@ -702,8 +790,7 @@ async fn plan_snapshot(
         None => BTreeMap::new(),
     };
 
-    let asset_ids: Vec<String> = args
-        .positions
+    let asset_ids: Vec<String> = entered
         .iter()
         .filter_map(|position| trimmed(&position.asset_id))
         .collect();
@@ -724,7 +811,7 @@ async fn plan_snapshot(
         asset_service.find_asset_by_listing(metadata, Some(currency))
     };
     let mut planned = Vec::new();
-    for (index, position) in args.positions.iter().enumerate() {
+    for (index, position) in entered.iter().enumerate() {
         if let Some(position) = plan_position(
             position,
             index,
@@ -938,11 +1025,11 @@ fn snapshot_schema() -> serde_json::Value {
         "additionalProperties": false,
         "properties": {
             "accountId": { "type": "string", "description": "A HOLDINGS-mode account that is not connected to a broker." },
-            "date": { "type": "string", "description": "Snapshot date, YYYY-MM-DD, today or earlier. A snapshot already stored on this date is replaced." },
+            "date": { "type": "string", "description": "Snapshot date, such as 2026-06-30 (YYYY-MM-DD). Not a word such as 'today', and not in the future. A snapshot already stored on this date is replaced." },
             "positions": {
                 "type": "array",
                 "maxItems": MAX_POSITIONS,
-                "description": "Every position held on the date. Positions left out are not held on that date.",
+                "description": "Every position held on the date. Positions left out are not held on that date. Required unless remove is set.",
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
@@ -972,9 +1059,10 @@ fn snapshot_schema() -> serde_json::Value {
                     },
                     "required": ["currency", "amount"]
                 }
-            }
+            },
+            "remove": { "type": "boolean", "description": "Delete the snapshot saved on this date, such as one saved on the wrong date, instead of saving one. Give no positions or cash. Set it only when the user approved the removal." }
         },
-        "required": ["accountId", "date", "positions"]
+        "required": ["accountId", "date"]
     })
 }
 
@@ -999,6 +1087,7 @@ fn snapshot_for_audit(args: &serde_json::Value) -> serde_json::Value {
             .collect::<Vec<_>>(),
         "positionCount": positions.len(),
         "cashCount": args.get("cash").and_then(|cash| cash.as_array()).map(Vec::len),
+        "remove": args.get("remove").and_then(|value| value.as_bool()).unwrap_or(false),
     })
 }
 
@@ -1052,7 +1141,7 @@ impl AgentTool for PrepareHoldingsSnapshot {
     }
 
     fn description(&self) -> &'static str {
-        "Preview saving a holdings snapshot (every position held on one date, and cash) for a HOLDINGS-mode account that is not connected to a broker, WITHOUT saving. A snapshot replaces whatever is stored on its date: positions left out are not held on that date. Each position names an existing asset by assetId (from get_holdings_snapshots or get_holdings), or a reviewed listing: symbol, quoteCcy, instrumentType and, for an equity, exchangeMic; listings are never looked up with a market data provider. Cash left out is carried forward from the snapshot this replaces or the latest earlier one, never zeroed; an empty cash list means no cash. Returns, against that compared snapshot, each position as added, changed, unchanged or removed, cash before and after, warnings and errors. Prices are not part of a snapshot, with one exception the preview lists in firstPrices: as in the app, a hand-priced (MANUAL) asset with no price on or before the date gets its average cost as its first price. Save other prices with commit_quote_import. Show the preview to the user, then pass the same arguments to commit_holdings_snapshot. Up to 200 positions."
+        "Preview saving a holdings snapshot (every position held on one date, and cash) for a HOLDINGS-mode account that is not connected to a broker, WITHOUT saving. A snapshot replaces whatever is stored on its date: positions left out are not held on that date. Each position names an existing asset by assetId (from get_holdings_snapshots or get_holdings), or a reviewed listing: symbol, quoteCcy, instrumentType and, for an equity, exchangeMic; listings are never looked up with a market data provider. Cash left out is carried forward from the snapshot this replaces or the latest earlier one, never zeroed; an empty cash list means no cash. Returns, against that compared snapshot, each position as added, changed, unchanged or removed, cash before and after, warnings and errors. Prices are not part of a snapshot, with one exception the preview lists in firstPrices: as in the app, a hand-priced (MANUAL) asset with no price on or before the date gets its average cost as its first price. Save other prices with commit_quote_import. With remove and no positions, it previews deleting the snapshot of the date instead: the positions and cash that would be deleted, and the earlier snapshot holdings then follow. Show the preview to the user, then pass the same arguments to commit_holdings_snapshot. Up to 200 positions."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -1077,6 +1166,13 @@ impl AgentTool for PrepareHoldingsSnapshot {
         args: serde_json::Value,
     ) -> Result<AgentToolResult, AgentToolError> {
         let args: HoldingsSnapshotArgs = serde_json::from_value(args)?;
+        if args.remove {
+            let mut plan = plan_removal(env.as_ref(), &args).await?;
+            plan.content["ready"] = json!(plan.snapshot_id.is_some());
+            return Ok(AgentToolResult {
+                content: plan.content,
+            });
+        }
         let plan = plan_snapshot(env.as_ref(), &args).await?;
         let mut content = plan_content(&plan);
         content["ready"] = json!(plan.entry.is_some());
@@ -1094,7 +1190,7 @@ impl AgentTool for CommitHoldingsSnapshot {
     }
 
     fn description(&self) -> &'static str {
-        "Save a holdings snapshot. This MUTATES data: only call it after prepare_holdings_snapshot and the user's confirmation, with the same arguments. The snapshot is checked again; if it has errors, nothing is saved and committed is false. It replaces whatever is stored on its date, and cash left out is carried forward, as the preview showed. Saving can create assets for new listings, register the currency pairs they need, and write the first prices the preview listed in firstPrices. Holdings and valuations recalculate in the background; check them with get_holdings or get_valuation_history in a few seconds."
+        "Save a holdings snapshot, or with remove delete the one saved on a date. This MUTATES data: only call it after prepare_holdings_snapshot and the user's confirmation, with the same arguments. The snapshot is checked again; if it has errors, nothing is saved or deleted and committed is false. It replaces whatever is stored on its date, and cash left out is carried forward, as the preview showed. Saving can create assets for new listings, register the currency pairs they need, and write the first prices the preview listed in firstPrices. Holdings and valuations recalculate in the background; check them with get_holdings or get_valuation_history in a few seconds."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -1119,6 +1215,26 @@ impl AgentTool for CommitHoldingsSnapshot {
         args: serde_json::Value,
     ) -> Result<AgentToolResult, AgentToolError> {
         let args: HoldingsSnapshotArgs = serde_json::from_value(args)?;
+        if args.remove {
+            let RemovalPlan {
+                mut content,
+                snapshot_id,
+            } = plan_removal(env.as_ref(), &args).await?;
+            content["committed"] = json!(snapshot_id.is_some());
+            content["message"] = json!(if snapshot_id.is_some() {
+                "Snapshot deleted. Holdings and valuations recalculate in the background: check them with get_holdings or get_valuation_history in a few seconds."
+            } else {
+                "Nothing was deleted; see errors."
+            });
+            if let Some(snapshot_id) = snapshot_id {
+                snapshot_service(env.as_ref())?
+                    .delete_snapshot_for_account_by_id(args.account_id.trim(), &snapshot_id)
+                    .await
+                    .map_err(failed)?;
+                super::recalculate_after_removal(env.as_ref()).await;
+            }
+            return Ok(AgentToolResult { content });
+        }
         let plan = plan_snapshot(env.as_ref(), &args).await?;
         let mut content = plan_content(&plan);
         let Some(entry) = plan.entry else {
@@ -1444,14 +1560,14 @@ mod tests {
             json!({
                 "accountId": "acc", "date": "2026-01-31",
                 "positions": [{ "assetId": "a", "symbol": null }],
-                "positionCount": 1, "cashCount": 1
+                "positionCount": 1, "cashCount": 1, "remove": false
             })
         );
         assert_eq!(
             PrepareHoldingsSnapshot.sanitize_args_for_audit(&json!({})),
             json!({
                 "accountId": null, "date": null, "positions": [],
-                "positionCount": 0, "cashCount": null
+                "positionCount": 0, "cashCount": null, "remove": false
             })
         );
     }

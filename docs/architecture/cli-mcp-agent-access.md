@@ -609,8 +609,8 @@ get these tools.
 ### MCP-only Quote Import Tools
 
 ```text
-prepare_quote_import               -- preview reviewed closing prices
-commit_quote_import                -- save them as manual quotes (batch)
+prepare_quote_import               -- preview reviewed closing prices, or removals
+commit_quote_import                -- save or remove manual quotes (batch)
 ```
 
 These save the closing prices a statement reports for existing assets, so the
@@ -621,8 +621,10 @@ activities, quantities or cost basis. Each row names an asset by `assetId`
 currency, that `currency`, and an optional `overwrite` flag. Investment assets
 are accepted, and so are manually priced alternative assets and liabilities,
 whose values are stored as manual quotes (a gold coin's price, a house's value,
-a mortgage balance). FX rates and market-priced alternative assets keep their
-own paths.
+a mortgage balance). Such a value can be zero (a paid-off loan,
+`Asset::has_manual_values`); the price of an investment must be above zero, and
+the quote CSV import's check keeps that rule for every asset. FX rates and
+market-priced alternative assets keep their own paths.
 
 `prepare_quote_import` (`QuoteServiceTrait::preview_quote_import`) reports per
 row the asset, the quote valuations use for that day (a manual quote before a
@@ -632,11 +634,20 @@ manual quote so a later refetch cannot change the day), `skip` (a manual quote
 with the same price and currency is stored), `update` (a different price is
 stored and the row sets `overwrite`), `conflict` (a different price without
 `overwrite`) or `invalid` (unknown asset, an FX or market-priced alternative
-asset, bad or future date, non-positive price, a currency other than the asset's
-quote currency, or a second row for the same asset and date).
+asset, bad or future date, a price that is not above zero where zero is not
+allowed, a currency other than the asset's quote currency, or a second row for
+the same asset and date).
 
-`commit_quote_import` runs the preview again and saves nothing if any row is
-invalid or a conflict. Otherwise it passes the create and update rows to
+A row with `remove` instead of a price deletes the manual quote of its day, such
+as one saved on the wrong date. Its outcome is `remove`, with the stored price
+in `existing`, or `invalid` when that day has no price or a provider's. Removals
+go through `QuoteServiceTrait::delete_quote`, as in the app, and the batch then
+clears the health cache and queues one portfolio job without a market sync
+(`AgentEnvironment::request_portfolio_job`); the storage trigger on the quote
+has already marked the valuations to rebuild.
+
+`commit_quote_import` runs the preview again and saves or removes nothing if any
+row is invalid or a conflict. Otherwise it passes the create and update rows to
 `QuoteServiceTrait::import_quotes`, the pipeline behind the quote CSV import,
 which saves them as `MANUAL` quotes. A manual quote takes precedence over the
 provider quote of its day, and provider syncs skip days that have one. Creating
@@ -933,7 +944,7 @@ prepare_account_change             -- preview creating or updating one account
 commit_account_change              -- save it
 get_holdings_snapshots             -- list an account's snapshot dates, or read one
 prepare_holdings_snapshot          -- preview one date's positions and cash
-commit_holdings_snapshot           -- save it
+commit_holdings_snapshot           -- save it, or delete the date's snapshot
 get_exchange_rates                 -- read stored exchange rates
 prepare_alternative_asset          -- preview creating an alternative asset or liability
 commit_alternative_asset           -- create it
@@ -1006,12 +1017,20 @@ app's holdings form, so new assets, FX pair registration and the
 `HoldingsChanged` event (and the recalculation it plans) are the same. That
 includes the form's one price write: a hand-priced asset with no price on or
 before the date gets its average cost as its first price; the preview lists
-these in `firstPrices`. Other prices go through `commit_quote_import`. Up to 200
-positions per snapshot; the audit log keeps the account, date, asset ids,
-symbols and counts, never quantities, costs or cash. The tools reach the
-snapshot and FX services through `AgentEnvironment::snapshot_service` and
-`fx_service`, whose default bodies return `None`, so test environments need no
-change.
+these in `firstPrices`. Other prices go through `commit_quote_import`.
+
+With `remove` and no positions or cash, the same two tools delete the snapshot
+of a date, by the rules of the app's delete: only a saved snapshot, not a
+calculated one, and only in a HOLDINGS-mode account that is not connected to a
+broker. The preview lists the positions and cash that go, and the earlier
+snapshot holdings then follow. The commit deletes it by id through
+`SnapshotServiceTrait::delete_snapshot_for_account_by_id` and queues the same
+job as a quote removal. Dates Health Center reports as invalid in other accounts
+are still deleted only in the app. Up to 200 positions per snapshot; the audit
+log keeps the account, date, asset ids, symbols and counts, never quantities,
+costs or cash. The tools reach the snapshot and FX services through
+`AgentEnvironment::snapshot_service` and `fx_service`, whose default bodies
+return `None`, so test environments need no change.
 
 `get_exchange_rates` (`holdings:read`) reads the stored rates valuations use,
 through `FxServiceTrait`; it never fetches from a provider. Without dates it

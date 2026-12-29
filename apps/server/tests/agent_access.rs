@@ -1195,6 +1195,17 @@ async fn mcp_creates_and_updates_accounts_after_a_preview() {
 async fn mcp_saves_holdings_snapshots_after_a_preview() {
     let server = spawn_server(true, false).await;
     let cookie = login(&server).await;
+    // Valuations are checked at the end: no provider calls, one currency.
+    disable_market_data_providers(&server, &cookie).await;
+    let response = server
+        .client
+        .put(format!("{}/api/v1/settings", server.base))
+        .header(header::COOKIE, format!("wf_session={cookie}"))
+        .json(&serde_json::json!({ "baseCurrency": "USD" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success(), "{}", response.status());
     let account = api_post(
         &server,
         &cookie,
@@ -1368,6 +1379,144 @@ async fn mcp_saves_holdings_snapshots_after_a_preview() {
         refused["errors"][0].as_str().unwrap().contains("HOLDINGS"),
         "{refused}"
     );
+
+    // A future date is refused and names the latest accepted one (#3214).
+    let future = chrono::Utc::now().date_naive() + chrono::Duration::days(3);
+    let refused = mcp_call_tool_refused(
+        &server,
+        &pat,
+        &session,
+        "commit_holdings_snapshot",
+        serde_json::json!({ "accountId": id, "date": future.to_string(), "positions": [] }),
+    )
+    .await;
+    assert!(
+        refused["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("Use a date from"),
+        "{refused}"
+    );
+
+    // Removing a date's snapshot: what goes is shown first, and holdings then
+    // follow the earlier one (10 x 12.5 and 250.5 cash).
+    let removal = serde_json::json!({ "accountId": id, "date": "2026-02-28", "remove": true });
+    let preview = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "prepare_holdings_snapshot",
+        removal.clone(),
+    )
+    .await;
+    assert_eq!(preview["ready"], true, "{preview}");
+    assert_eq!(preview["earlierSnapshot"], "2026-01-31", "{preview}");
+    let removed = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "commit_holdings_snapshot",
+        removal.clone(),
+    )
+    .await;
+    assert_eq!(removed["committed"], true, "{removed}");
+    await_valuation(&server, &pat, &session, &account, "2026-03-31", 375.5).await;
+    let dates = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "get_holdings_snapshots",
+        serde_json::json!({ "accountId": id }),
+    )
+    .await;
+    assert_eq!(dates["count"], 1, "{dates}");
+
+    // Nothing on the date, or an account whose holdings come from activities.
+    for (account_id, expected) in [
+        (serde_json::json!(id), "No saved snapshot"),
+        (transactions["id"].clone(), "HOLDINGS"),
+    ] {
+        let refused = mcp_call_tool_refused(
+            &server,
+            &pat,
+            &session,
+            "commit_holdings_snapshot",
+            serde_json::json!({ "accountId": account_id, "date": "2026-02-28", "remove": true }),
+        )
+        .await;
+        assert!(
+            refused["errors"].to_string().contains(expected),
+            "{refused}"
+        );
+    }
+}
+
+/// #3213: clients send tool calls in parallel. Every save answers 200 and is
+/// stored; none is lost to a busy database or a token that could not be read.
+#[tokio::test]
+async fn mcp_parallel_snapshot_saves_are_all_stored() {
+    const SAVES: i64 = 50;
+    let server = spawn_server(true, true).await;
+    let cookie = login(&server).await;
+    let account = api_post(
+        &server,
+        &cookie,
+        "accounts",
+        serde_json::json!({
+            "name": "Pension", "accountType": "SECURITIES", "currency": "USD",
+            "isDefault": false, "isActive": true, "trackingMode": "HOLDINGS"
+        }),
+    )
+    .await;
+    let (status, token) = create_pat(
+        &server,
+        &cookie,
+        serde_json::json!({
+            "name": "snapshot writer", "scopes": ["holdings:read", "holdings:write"]
+        }),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let pat = token["token"].as_str().unwrap();
+    let session = mcp_initialize(&server, pat).await;
+
+    let first = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+    // Each call has its own id, as the protocol requires of calls in flight.
+    let saves = (0..SAVES).map(|day| {
+        mcp_post(
+            &server,
+            Some(pat),
+            Some(&session),
+            serde_json::json!({
+                "jsonrpc": "2.0", "id": 100 + day, "method": "tools/call",
+                "params": {
+                    "name": "commit_holdings_snapshot",
+                    "arguments": {
+                        "accountId": account["id"], "positions": [],
+                        "date": (first + chrono::Duration::days(day)).to_string(),
+                        "cash": [{ "currency": "USD", "amount": 100 + day }]
+                    }
+                }
+            }),
+        )
+    });
+    for response in futures::future::join_all(saves).await {
+        assert_eq!(response.status(), 200);
+        let saved = parse_sse_data(&response.text().await.unwrap());
+        assert_eq!(
+            saved["result"]["structuredContent"]["committed"], true,
+            "{saved}"
+        );
+    }
+    let dates = mcp_call_tool(
+        &server,
+        pat,
+        &session,
+        "get_holdings_snapshots",
+        serde_json::json!({ "accountId": account["id"] }),
+    )
+    .await;
+    assert_eq!(dates["count"], SAVES, "{dates}");
 }
 
 /// An agent reads stored exchange rates: the latest ones, and a currency's
@@ -3034,6 +3183,50 @@ async fn mcp_quote_import_saves_reviewed_prices_and_revalues() {
         assert_eq!(effective["dataSource"], "MANUAL", "{effective}");
         assert_eq!(effective["close"], close, "{effective}");
     }
+
+    // A zero price is refused for a fund, as before.
+    let zero = mcp_call_tool_refused(
+        &server,
+        &pat,
+        &session,
+        "commit_quote_import",
+        serde_json::json!({ "quotes": [
+            { "assetId": asset_id, "date": "2026-08-30", "price": 0, "currency": "EUR" }
+        ] }),
+    )
+    .await;
+    assert!(zero.to_string().contains("greater than 0"), "{zero}");
+
+    // Removing the manual price shows it first, then values the day at the
+    // provider price beneath it. The provider price itself cannot be removed.
+    let removal = serde_json::json!({ "quotes": [
+        { "assetId": asset_id, "date": "2026-08-31", "remove": true }
+    ] });
+    let preview = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "prepare_quote_import",
+        removal.clone(),
+    )
+    .await;
+    assert_eq!(preview["rows"][0]["outcome"], "remove", "{preview}");
+    assert_eq!(preview["rows"][0]["existing"]["price"], 12.5, "{preview}");
+    let removed = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "commit_quote_import",
+        removal.clone(),
+    )
+    .await;
+    assert_eq!(removed["committed"], true, "{removed}");
+    assert_eq!(removed["removed"], 1, "{removed}");
+    assert_eq!(removed["recalculation"], "queued", "{removed}");
+    await_valuation(&server, &pat, &session, &account, "2026-08-31", 198.0).await;
+    let again =
+        mcp_call_tool_refused(&server, &pat, &session, "commit_quote_import", removal).await;
+    assert!(again.to_string().contains("comes from YAHOO"), "{again}");
 }
 
 /// Track 2 reads: an agent finds an asset by symbol, sees its quote mode,

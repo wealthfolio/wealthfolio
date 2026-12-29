@@ -696,6 +696,15 @@ pub struct QuoteValidator;
 impl QuoteValidator {
     /// Validate a QuoteImport and return the validation status.
     pub fn validate(quote: &QuoteImport) -> ImportValidationStatus {
+        Self::validate_close(quote, false)
+    }
+
+    /// [`Self::validate`], also accepting a zero close when `zero_allowed`:
+    /// see [`crate::assets::Asset::has_manual_values`].
+    pub(crate) fn validate_close(
+        quote: &QuoteImport,
+        zero_allowed: bool,
+    ) -> ImportValidationStatus {
         // Validate symbol
         if quote.symbol.trim().is_empty() {
             return ImportValidationStatus::Error("Symbol is required".to_string());
@@ -709,7 +718,7 @@ impl QuoteValidator {
         }
 
         // Validate close price (required)
-        if quote.close <= Decimal::ZERO {
+        if quote.close < Decimal::ZERO || (quote.close.is_zero() && !zero_allowed) {
             return ImportValidationStatus::Error("Close price must be greater than 0".to_string());
         }
 
@@ -733,13 +742,6 @@ impl QuoteValidator {
         }
 
         ImportValidationStatus::Valid
-    }
-
-    /// Validate a batch of quotes and update their validation status.
-    pub fn validate_batch(quotes: &mut [QuoteImport]) {
-        for quote in quotes.iter_mut() {
-            quote.validation_status = Self::validate(quote);
-        }
     }
 }
 
@@ -788,12 +790,17 @@ pub struct QuoteImportRow {
     pub asset_id: String,
     /// Date in ISO format (YYYY-MM-DD).
     pub date: String,
+    /// Above zero, or zero for an asset with manual values. Not read when
+    /// `remove` is set, like `currency` and `overwrite`.
     pub close: Decimal,
     /// Must be the asset's quote currency.
     pub currency: String,
     /// Replace a stored quote of that day that has a different value.
     #[serde(default)]
     pub overwrite: bool,
+    /// Remove the manual quote stored for that day instead of saving one.
+    #[serde(default)]
+    pub remove: bool,
 }
 
 impl QuoteImportRow {
@@ -822,6 +829,8 @@ pub enum QuoteImportOutcome {
     Skip,
     /// A different value is stored and the row does not allow overwriting it.
     Conflict,
+    /// The row removes the stored manual quote (`existing`).
+    Remove,
     /// The row cannot be imported; see its errors.
     Invalid,
 }

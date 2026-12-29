@@ -470,6 +470,20 @@ pub(crate) fn batch_result(
     Ok(crate::tool::AgentToolResult { content })
 }
 
+/// After a stored price or snapshot is removed, do what the app's delete
+/// actions do: drop cached health results and queue a recalculation from the
+/// stored prices. The rows it affects are already marked for a revalue by the
+/// removal itself, so a job that cannot start only delays the new valuations.
+pub(crate) async fn recalculate_after_removal(env: &dyn crate::env::AgentEnvironment) {
+    env.health_service().clear_cache().await;
+    if let Err(error) = env
+        .request_portfolio_job(wealthfolio_core::quotes::MarketSyncMode::None)
+        .await
+    {
+        log::warn!("Could not queue a recalculation after a removal: {error}");
+    }
+}
+
 /// Nullable destructive choices must be explicit: missing is not an instruction
 /// to delete or clear, even when a client bypasses JSON Schema validation.
 pub(crate) fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
