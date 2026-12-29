@@ -1,3 +1,4 @@
+import { QueryKeys } from "@/lib/query-keys";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -134,7 +135,7 @@ describe("BrokerSecurityLaunchPrompt", () => {
     await waitFor(() => expect(mocks.upgradeBrokerVault).toHaveBeenCalledTimes(1));
   });
 
-  it("announces silent in-place upgrade once with a calm toast and no modal", async () => {
+  it("announces silent in-place upgrade once with a calm toast, invalidates management caches, and shows no modal", async () => {
     mocks.getBrokerReadiness.mockResolvedValue({
       readiness: {
         state: "ready",
@@ -148,11 +149,27 @@ describe("BrokerSecurityLaunchPrompt", () => {
       silentUpgradeCompleted: true,
     });
 
-    renderPrompt();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData([QueryKeys.BROKER_READINESS, false], {
+      readiness: { state: "upgrade_available", mandatory: false, active_connection_count: 1 },
+    });
+    client.setQueryData([QueryKeys.BROKER_CONNECTIONS], []);
+    client.setQueryData([QueryKeys.BROKER_ACCOUNTS], []);
+
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <BrokerSecurityLaunchPrompt />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
 
     await waitFor(() =>
       expect(mocks.toastSuccess).toHaveBeenCalledWith("connect:security.upgradeSuccess"),
     );
+    expect(client.getQueryState([QueryKeys.BROKER_READINESS, false])?.isInvalidated).toBe(true);
+    expect(client.getQueryState([QueryKeys.BROKER_CONNECTIONS])?.isInvalidated).toBe(true);
+    expect(client.getQueryState([QueryKeys.BROKER_ACCOUNTS])?.isInvalidated).toBe(true);
     expect(screen.queryByTestId("broker-security-launch-prompt")).not.toBeInTheDocument();
   });
 });

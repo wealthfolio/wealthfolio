@@ -101,6 +101,9 @@ export default function ConnectPage() {
     brokerStatus?.deletion_status === "failed";
   const canUseSignedBrokerOps =
     !isBrokerReadinessBlocking(brokerReadinessQuery.data?.readiness) && !isDeletionActive;
+  const canConnectBroker =
+    !isDeletionActive &&
+    (canUseSignedBrokerOps || brokerReadinessQuery.data?.readiness.state === "trust_required");
   const {
     data: brokerAccounts = [],
     isLoading: isLoadingBrokerAccounts,
@@ -344,7 +347,7 @@ export default function ConnectPage() {
                       void refetchBrokerAccounts();
                     }}
                     useInAppManagement={useInAppBrokerManagement}
-                    canManageConnections={canUseSignedBrokerOps}
+                    canConnectBroker={canConnectBroker}
                     isCreatingPortal={createBrokerPortalMutation.isPending}
                     onConnectBroker={() => {
                       if (brokerReadinessQuery.data?.readiness.state === "trust_required") {
@@ -680,7 +683,7 @@ function BrokeragesCard({
   isUnavailable,
   onRetry,
   useInAppManagement = false,
-  canManageConnections = true,
+  canConnectBroker = true,
   isCreatingPortal = false,
   onConnectBroker,
 }: {
@@ -689,7 +692,7 @@ function BrokeragesCard({
   isUnavailable: boolean;
   onRetry: () => void;
   useInAppManagement?: boolean;
-  canManageConnections?: boolean;
+  canConnectBroker?: boolean;
   isCreatingPortal?: boolean;
   onConnectBroker?: () => void;
 }) {
@@ -751,7 +754,7 @@ function BrokeragesCard({
                 size="sm"
                 variant="outline"
                 className="mt-4 pointer-coarse:h-11"
-                disabled={isCreatingPortal || !canManageConnections}
+                disabled={isCreatingPortal || !canConnectBroker}
                 onClick={onConnectBroker}
               >
                 {isCreatingPortal ? <Spinner className="me-1.5 size-3.5" /> : null}

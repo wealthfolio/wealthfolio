@@ -76,11 +76,16 @@ export function isBrokerMigrationPromptNeeded(response?: BrokerReadinessResponse
   return { needed: false, mandatory: false };
 }
 
-function generateOperationId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
+function isPendingDeletionStatus(data?: BrokerReadinessResponse): boolean {
+  const statusDeletion = data?.status?.deletion_status;
+  if (statusDeletion === "pending" || statusDeletion === "requested") {
+    return true;
   }
-  return `op-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const readiness = data?.readiness;
+  return (
+    readiness?.state === "pending_deletion" &&
+    (readiness.status === "pending" || readiness.status === "requested")
+  );
 }
 
 export function useBrokerReadiness(options?: { enabled?: boolean; allowSilentUpgrade?: boolean }) {
@@ -91,6 +96,7 @@ export function useBrokerReadiness(options?: { enabled?: boolean; allowSilentUpg
     enabled: options?.enabled ?? true,
     staleTime: 30_000,
     retry: false,
+    refetchInterval: (query) => (isPendingDeletionStatus(query.state.data) ? 5_000 : false),
   });
 }
 
@@ -99,7 +105,7 @@ export function useUpgradeBrokerVault() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (operationId?: string) => upgradeBrokerVault(operationId ?? generateOperationId()),
+    mutationFn: (operationId?: string) => upgradeBrokerVault(operationId),
     onSuccess: () => {
       toast.success(t("connect:security.upgradeSuccess"));
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
@@ -179,7 +185,7 @@ export function useRemoveBrokerConnection() {
     }: {
       authorizationId: string;
       operationId?: string;
-    }) => removeBrokerConnection(authorizationId, operationId ?? generateOperationId()),
+    }) => removeBrokerConnection(authorizationId, operationId),
     onSuccess: () => {
       toast.success(t("connect:connections.disconnectSuccess"));
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
@@ -215,13 +221,7 @@ export function useUpdateBrokerAccountPreferences() {
       authorizationId: string;
       syncEnabled: boolean;
       operationId?: string;
-    }) =>
-      updateBrokerAccountPreferences(
-        accountId,
-        authorizationId,
-        syncEnabled,
-        operationId ?? generateOperationId(),
-      ),
+    }) => updateBrokerAccountPreferences(accountId, authorizationId, syncEnabled, operationId),
     onSuccess: (updated) => {
       queryClient.setQueryData<BrokerAccount[]>([QueryKeys.BROKER_ACCOUNTS], (prev) =>
         prev?.map((account) =>
@@ -255,8 +255,7 @@ export function useEmergencyDisconnectAll() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (operationId?: string) =>
-      emergencyDisconnectAllBrokerages(operationId ?? generateOperationId()),
+    mutationFn: (operationId?: string) => emergencyDisconnectAllBrokerages(operationId),
     onSuccess: (response) => {
       if (response.deletionStatus === "failed") {
         toast.error(t("connect:deletion.failedTitle"));

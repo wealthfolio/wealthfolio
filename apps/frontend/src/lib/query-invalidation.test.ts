@@ -30,6 +30,8 @@ describe("device sync settings refresh", () => {
   it("refetches settings after the portfolio update triggered by a device sync pull", () => {
     expect(shouldInvalidateAfterPortfolioUpdate([QueryKeys.SETTINGS])).toBe(true);
     expect(shouldInvalidateAfterPortfolioUpdate([QueryKeys.BROKER_CONNECTIONS])).toBe(false);
+    expect(shouldInvalidateAfterPortfolioUpdate([QueryKeys.BROKER_READINESS, true])).toBe(false);
+    expect(shouldInvalidateAfterPortfolioUpdate([QueryKeys.BROKER_READINESS, false])).toBe(false);
     expect(shouldInvalidateAfterPortfolioUpdate(["sync", "status"])).toBe(false);
   });
 
