@@ -517,9 +517,27 @@ impl ActivityRepositoryTrait for InMemoryActivityRepository {
     #[allow(clippy::type_complexity)]
     fn get_activity_bounds_for_assets(
         &self,
-        _asset_ids: &[String],
+        asset_ids: &[String],
     ) -> Result<HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>> {
-        not_needed!("ActivityRepositoryTrait::get_activity_bounds_for_assets")
+        let wanted: HashSet<&str> = asset_ids.iter().map(String::as_str).collect();
+        let mut bounds: HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)> = HashMap::new();
+        for activity in self.all() {
+            let Some(asset_id) = activity.asset_id.as_deref() else {
+                continue;
+            };
+            if !wanted.contains(asset_id) {
+                continue;
+            }
+            let day = activity.activity_date.date_naive();
+            bounds
+                .entry(asset_id.to_string())
+                .and_modify(|(min, max)| {
+                    *min = Some(min.map_or(day, |current| current.min(day)));
+                    *max = Some(max.map_or(day, |current| current.max(day)));
+                })
+                .or_insert((Some(day), Some(day)));
+        }
+        Ok(bounds)
     }
 
     #[allow(clippy::type_complexity)]
@@ -527,7 +545,7 @@ impl ActivityRepositoryTrait for InMemoryActivityRepository {
         &self,
         _asset_ids: &[String],
     ) -> Result<HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>> {
-        not_needed!("ActivityRepositoryTrait::get_holdings_snapshot_bounds_for_assets")
+        Ok(HashMap::new())
     }
 
     fn check_existing_duplicates(

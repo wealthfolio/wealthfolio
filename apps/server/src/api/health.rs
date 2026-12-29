@@ -22,21 +22,13 @@ use wealthfolio_core::{
     quotes::MarketSyncMode,
 };
 
-/// Get current health status (cached or fresh check).
+/// Get current health status (cached or coalesced fresh check).
 async fn get_health_status(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<HealthStatus>> {
-    // Try to get cached status first
-    if let Some(status) = state.health_service.get_cached_status().await {
-        if !status.is_stale {
-            return Ok(Json(status));
-        }
-    }
-
-    // Run fresh checks
     let client_timezone = extract_client_timezone(&headers);
-    let status = run_health_checks_internal(&state, client_timezone.as_deref()).await?;
+    let status = get_or_run_health_checks_internal(&state, client_timezone.as_deref()).await?;
     Ok(Json(status))
 }
 
@@ -48,6 +40,43 @@ async fn run_health_checks(
     let client_timezone = extract_client_timezone(&headers);
     let status = run_health_checks_internal(&state, client_timezone.as_deref()).await?;
     Ok(Json(status))
+}
+
+/// Coalesces concurrent cold-cache status reads through `HealthService`.
+async fn get_or_run_health_checks_internal(
+    state: &Arc<AppState>,
+    client_timezone: Option<&str>,
+) -> Result<HealthStatus, anyhow::Error> {
+    let read_settings = || {
+        let base_currency = state
+            .base_currency
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let timezone = state
+            .timezone
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        (base_currency, Some(timezone))
+    };
+    state
+        .health_service
+        .get_or_run_full_checks(
+            &read_settings,
+            state.account_service.clone(),
+            state.holdings_service.clone(),
+            state.quote_service.clone(),
+            state.asset_service.clone(),
+            state.taxonomy_service.clone(),
+            state.valuation_service.clone(),
+            state.snapshot_service.clone(),
+            state.activity_service.clone(),
+            state.lots_repository.clone(),
+            client_timezone,
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!(e.to_string()))
 }
 
 /// Internal function to run health checks.

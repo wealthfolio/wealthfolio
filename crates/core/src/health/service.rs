@@ -14,7 +14,7 @@ use wealthfolio_portfolio_engine::{activity_same_instant_rank, is_usable_close};
 
 use crate::portfolio::coordinator::{blocking, ProjectionFreshnessTrait};
 use crate::portfolio::projection::{ActivityIssue, ActivityIssueKind};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::accounts::{
     account_types, is_liability_account_type, Account, AccountServiceTrait, TrackingMode,
@@ -75,6 +75,9 @@ pub struct HealthService {
     /// Cached health status
     cache: RwLock<HealthCache>,
 
+    /// Serializes cold-cache checks so concurrent readers share one scan.
+    check_lock: Mutex<()>,
+
     /// Individual check implementations
     price_check: PriceStalenessCheck,
     quote_sync_check: QuoteSyncCheck,
@@ -121,22 +124,7 @@ fn fx_pair_info(
 impl HealthService {
     /// Creates a new health service.
     pub fn new(dismissal_store: Arc<dyn HealthDismissalStore>) -> Self {
-        Self {
-            dismissal_store,
-            config: RwLock::new(HealthConfig::default()),
-            cache: RwLock::default(),
-            price_check: PriceStalenessCheck::new(),
-            quote_sync_check: QuoteSyncCheck::new(),
-            fx_check: FxIntegrityCheck::new(),
-            classification_check: ClassificationCheck::new(),
-            consistency_check: DataConsistencyCheck::new(),
-            account_config_check: AccountConfigurationCheck::new(),
-            transfer_integrity_check: TransferIntegrityCheck::new(),
-            option_expiry_check: OptionExpiryCheck::new(),
-            projection_freshness: None,
-            net_worth: None,
-            fx: None,
-        }
+        Self::with_config(dismissal_store, HealthConfig::default())
     }
 
     /// Reports accounts whose projected history is behind their facts.
@@ -169,6 +157,7 @@ impl HealthService {
             dismissal_store,
             config: RwLock::new(config),
             cache: RwLock::default(),
+            check_lock: Mutex::new(()),
             price_check: PriceStalenessCheck::new(),
             quote_sync_check: QuoteSyncCheck::new(),
             fx_check: FxIntegrityCheck::new(),
@@ -2749,6 +2738,48 @@ impl HealthServiceTrait for HealthService {
         lot_repository: Arc<dyn LotRepositoryTrait>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus> {
+        HealthService::run_full_checks(
+            self,
+            read_settings,
+            account_service,
+            holdings_service,
+            quote_service,
+            asset_service,
+            taxonomy_service,
+            valuation_service,
+            snapshot_service,
+            activity_service,
+            lot_repository,
+            client_timezone,
+        )
+        .await
+    }
+
+    async fn get_or_run_full_checks(
+        &self,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
+        account_service: Arc<dyn AccountServiceTrait>,
+        holdings_service: Arc<dyn HoldingsServiceTrait>,
+        quote_service: Arc<dyn QuoteServiceTrait>,
+        asset_service: Arc<dyn AssetServiceTrait>,
+        taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
+        valuation_service: Arc<dyn ValuationServiceTrait>,
+        snapshot_service: Arc<dyn SnapshotServiceTrait>,
+        activity_service: Arc<dyn ActivityServiceTrait>,
+        lot_repository: Arc<dyn LotRepositoryTrait>,
+        client_timezone: Option<&str>,
+    ) -> Result<HealthStatus> {
+        if let Some(status) = self.get_cached_status().await {
+            if !status.is_stale {
+                return Ok(status);
+            }
+        }
+        let _guard = self.check_lock.lock().await;
+        if let Some(status) = self.get_cached_status().await {
+            if !status.is_stale {
+                return Ok(status);
+            }
+        }
         HealthService::run_full_checks(
             self,
             read_settings,

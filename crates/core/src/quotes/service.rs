@@ -2474,9 +2474,40 @@ where
         }
 
         if !lifecycle_states_to_mark_inactive.is_empty() {
-            self.sync_state_store
-                .mark_inactive_batch(&lifecycle_states_to_mark_inactive, today)
-                .await?;
+            // Use each closed asset's last recorded activity or snapshot date
+            // (capped at today) so historically closed positions imported later
+            // do not enter the 30-day RecentlyClosed sync grace window.
+            let activity_bounds = self
+                .activity_repo
+                .get_activity_bounds_for_assets(&lifecycle_states_to_mark_inactive)
+                .unwrap_or_default();
+            let holdings_bounds = self
+                .activity_repo
+                .get_holdings_snapshot_bounds_for_assets(&lifecycle_states_to_mark_inactive)
+                .unwrap_or_default();
+
+            let mut by_closed_date: std::collections::BTreeMap<NaiveDate, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for asset_id in &lifecycle_states_to_mark_inactive {
+                let activity_max = activity_bounds.get(asset_id).and_then(|(_, max)| *max);
+                let holdings_max = holdings_bounds.get(asset_id).and_then(|(_, max)| *max);
+                let last_seen = match (activity_max, holdings_max) {
+                    (Some(a), Some(h)) => Some(a.max(h)),
+                    (Some(d), None) | (None, Some(d)) => Some(d),
+                    (None, None) => None,
+                };
+                let closed_date = last_seen.map(|d| d.min(today)).unwrap_or(today);
+                by_closed_date
+                    .entry(closed_date)
+                    .or_default()
+                    .push(asset_id.clone());
+            }
+
+            for (closed_date, asset_ids) in by_closed_date {
+                self.sync_state_store
+                    .mark_inactive_batch(&asset_ids, closed_date)
+                    .await?;
+            }
         }
 
         if marked_active > 0 || marked_inactive > 0 {
@@ -5168,6 +5199,104 @@ mod tests {
         assert!(!stored.is_active);
         assert!(stored.position_closed_date.is_some());
         assert!(deactivated.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn update_position_status_uses_historical_activity_date_when_closing_asset() {
+        let now = Utc::now();
+        let asset_id = "HISTORICAL_CLOSED:XNAS".to_string();
+        let last_trade = NaiveDate::from_ymd_opt(2024, 3, 15).unwrap();
+        let asset = Asset {
+            id: asset_id.clone(),
+            kind: AssetKind::Investment,
+            quote_mode: QuoteMode::Market,
+            is_active: true,
+            ..Default::default()
+        };
+        let active_state = QuoteSyncState {
+            asset_id: asset_id.clone(),
+            is_active: true,
+            position_closed_date: None,
+            last_synced_at: Some(now),
+            data_source: "YAHOO".to_string(),
+            sync_priority: SyncCategory::Active.default_priority(),
+            error_count: 0,
+            last_error: None,
+            profile_enriched_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let states = Arc::new(Mutex::new(HashMap::from([(
+            asset_id.clone(),
+            active_state,
+        )])));
+        let asset_repo = PositionStatusAssetRepository {
+            assets: HashMap::from([(asset_id.clone(), asset)]),
+            reactivated: Arc::new(Mutex::new(Vec::new())),
+            deactivated: Arc::new(Mutex::new(Vec::new())),
+            list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+        };
+        let sell_ts = last_trade.and_hms_opt(12, 0, 0).unwrap().and_utc();
+        let sell = crate::activities::Activity {
+            id: "sell-1".to_string(),
+            account_id: "acc-1".to_string(),
+            asset_id: Some(asset_id.clone()),
+            activity_type: "SELL".to_string(),
+            activity_type_override: None,
+            source_type: None,
+            subtype: None,
+            status: crate::activities::ActivityStatus::Posted,
+            activity_date: sell_ts,
+            settlement_date: None,
+            quantity: Some(rust_decimal::Decimal::from(1)),
+            unit_price: Some(rust_decimal::Decimal::from(10)),
+            amount: Some(rust_decimal::Decimal::from(10)),
+            fee: None,
+            tax: None,
+            currency: "USD".to_string(),
+            fx_rate: None,
+            notes: None,
+            description: None,
+            metadata: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+            is_user_modified: false,
+            needs_review: false,
+            created_at: sell_ts,
+            updated_at: sell_ts,
+        };
+        let activity_repo = crate::test_support::in_memory::InMemoryActivityRepository::new(
+            vec![sell],
+            HashSet::new(),
+        );
+
+        let service = QuoteService::new(
+            Arc::new(NoopQuoteStore),
+            Arc::new(MockSyncStateStore {
+                provider_sync_stats: vec![],
+                with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
+                states: Arc::clone(&states),
+            }),
+            Arc::new(MockProviderSettingsStore { providers: vec![] }),
+            Arc::new(asset_repo),
+            Arc::new(activity_repo),
+            Arc::new(MockSecretStore),
+        )
+        .await
+        .unwrap();
+
+        service
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+
+        let stored = states.lock().unwrap().get(&asset_id).cloned().unwrap();
+        assert!(!stored.is_active);
+        assert_eq!(stored.position_closed_date, Some(last_trade));
     }
 
     #[tokio::test]
