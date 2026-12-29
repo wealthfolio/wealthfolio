@@ -29,7 +29,7 @@ interface CategoryItemProps {
   onAddSubcategory: (parentCategory: CategoryNode) => void;
   isSubcategory?: boolean;
   activityCounts?: Record<string, number>;
-  /** Raw `spending.excludedCategoryIds` from settings (expense and income categories). */
+  /** Explicit exclusions for the current taxonomy. */
   excludedIds?: Set<string>;
   /** Set on child rows when an ancestor is excluded — exclusion is inherited. */
   parentExcluded?: boolean;

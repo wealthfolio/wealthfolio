@@ -40,27 +40,21 @@ impl ExclusionIndex {
         spending: &HashMap<String, Category>,
         service: &dyn wealthfolio_core::taxonomies::TaxonomyServiceTrait,
     ) -> anyhow::Result<Self> {
-        let income = Self::income_categories(&settings.excluded_income_category_ids, service)?;
-        Ok(Self::new(&settings.excluded_category_ids, spending).with_income(income))
-    }
-
-    pub(crate) fn income_categories(
-        ids: &[String],
-        service: &dyn wealthfolio_core::taxonomies::TaxonomyServiceTrait,
-    ) -> anyhow::Result<Self> {
-        if ids.is_empty() {
-            return Ok(Self::empty());
+        let mut index = Self::new(&settings.excluded_category_ids, spending);
+        let ids = &settings.excluded_income_category_ids;
+        if !ids.is_empty() {
+            let categories = service
+                .get_taxonomy("income_sources")?
+                .map(|t| t.categories)
+                .unwrap_or_default();
+            index = index.with_income(Self::from_parent_pairs(
+                ids,
+                categories
+                    .iter()
+                    .map(|c| (c.id.as_str(), c.parent_id.as_deref())),
+            ));
         }
-        let categories = service
-            .get_taxonomy("income_sources")?
-            .map(|t| t.categories)
-            .unwrap_or_default();
-        Ok(Self::from_parent_pairs(
-            ids,
-            categories
-                .iter()
-                .map(|c| (c.id.as_str(), c.parent_id.as_deref())),
-        ))
+        Ok(index)
     }
 
     pub(crate) fn with_income(mut self, income: Self) -> Self {
@@ -164,10 +158,10 @@ pub(crate) fn split_spending_allocations(
     if exclusions.is_empty() {
         return (allocations, Decimal::ZERO);
     }
-    let ids = if taxonomy_id == "income_sources" {
-        &exclusions.income
-    } else {
-        &exclusions.excluded
+    let ids = match taxonomy_id {
+        "income_sources" => &exclusions.income,
+        "spending_categories" => &exclusions.excluded,
+        _ => return (allocations, Decimal::ZERO),
     };
     let mut excluded_native = Decimal::ZERO;
     let included = allocations
@@ -292,6 +286,23 @@ mod tests {
         assert!(!idx.is_excluded("a"));
         assert!(!idx.is_excluded("b"));
         assert!(idx.is_excluded("travel"));
+    }
+
+    #[test]
+    fn savings_ignore_exclusions_even_when_the_category_id_matches() {
+        let mut line = assignment("travel");
+        line.taxonomy_id = "savings_categories".into();
+        let idx = index(&["travel"], &[]).with_income(index(&["travel"], &[]));
+        let (included, excluded) = split_spending_allocations(
+            "activity-1",
+            "savings_categories",
+            Decimal::ONE,
+            &group_assignments(vec![line]),
+            &SplitsByActivity::new(),
+            &idx,
+        );
+        assert_eq!(included.len(), 1);
+        assert_eq!(excluded, Decimal::ZERO);
     }
 
     #[test]

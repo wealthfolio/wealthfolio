@@ -1248,7 +1248,7 @@
           "asset_references": "Rimuovi prima le classificazioni degli asset e i riferimenti agli obiettivi di allocazione.",
           "category_rollover": "Rimuovi prima le impostazioni di riporto salvate di entrambe le categorie, anche quelle disattivate.",
           "group_rollover": "Disattiva il riporto dei gruppi di spesa interessati prima di cambiare gruppo. È consentito unire all’interno dello stesso gruppo.",
-          "exclusions": "Origine e destinazione devono avere la stessa impostazione effettiva «Escludi dalle spese», comprese le esclusioni ereditate.",
+          "exclusions": "Origine e destinazione devono avere lo stesso stato di esclusione, incluse le esclusioni ereditate.",
           "budget_destination": "Questa categoria ha obiettivi di budget. Entrambe le categorie devono essere di primo livello affinché restino efficaci."
         },
         "period": "Mese",

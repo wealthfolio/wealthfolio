@@ -1248,7 +1248,7 @@
           "asset_references": "Remova primeiro as classificações de ativos e as referências a objetivos de alocação.",
           "category_rollover": "Remova primeiro as definições de transição guardadas de ambas as categorias, incluindo as desativadas.",
           "group_rollover": "Desative a transição dos grupos de despesas afetados antes de mudar de grupo. É permitido combinar dentro do mesmo grupo.",
-          "exclusions": "A origem e o destino devem ter a mesma definição efetiva de «Excluir das despesas», incluindo exclusões herdadas.",
+          "exclusions": "A origem e o destino devem ter o mesmo estado de exclusão, incluindo as exclusões herdadas.",
           "budget_destination": "Esta categoria tem objetivos orçamentais. Ambas as categorias devem estar no nível superior para que continuem efetivos."
         },
         "period": "Mês",

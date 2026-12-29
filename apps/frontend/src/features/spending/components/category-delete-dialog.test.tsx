@@ -125,7 +125,7 @@ it.each(["ltr", "rtl"] as const)(
     const confirm = await screen.findByRole("button", { name: "Move and delete" });
     expect(confirm).toBeDisabled();
     expect(screen.getByText(/Past reports/)).toBeInTheDocument();
-    expect(screen.queryByText(/Exclude from spending/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/same exclusion status/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("combobox", { name: "Move into…" }));
     expect(screen.queryByRole("option", { name: "Source" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Excluded category" })).not.toBeInTheDocument();
@@ -248,6 +248,6 @@ it("explains restrictions when no eligible destination is available", async () =
   });
   setup();
   expect(await screen.findByText(/No eligible destination/)).toBeVisible();
-  expect(screen.getByText(/Exclude from spending/)).toBeVisible();
+  expect(screen.getByText(/same exclusion status/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Move and delete" })).toBeDisabled();
 });
