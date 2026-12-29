@@ -121,6 +121,8 @@ where
             );
             let reason = if is_subscription_denial(&err) {
                 PostLoginBootstrapReason::NotEntitled
+            } else if crate::broker::is_quiet_broker_pause_error(&err) {
+                PostLoginBootstrapReason::NotReady
             } else {
                 PostLoginBootstrapReason::Error
             };

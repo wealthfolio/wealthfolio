@@ -8912,6 +8912,7 @@ dependencies = [
  "tokio",
  "uuid",
  "wealthfolio-core",
+ "wealthfolio-device-sync",
  "wealthfolio-http",
  "workspace-hack",
  "zeroize",
