@@ -28,6 +28,7 @@ const adapterMocks = vi.hoisted(() => ({
   retryDeviceSyncRestore: vi.fn(),
   cancelDeviceSyncRestore: vi.fn(),
   listenDeviceSyncRestore: vi.fn(),
+  getBrokerReadiness: vi.fn().mockResolvedValue(null),
   handlers: [] as RestoreHandler[],
 }));
 
@@ -48,6 +49,8 @@ interface SyncActionsMock {
   reinitializeSync: MutationMock;
   resetSync: MutationMock;
   resetPortfolioSync: MutationMock;
+  resetTrustRecoverable?: MutationMock;
+  resetTrustDestructive?: MutationMock;
 }
 
 // The section uses the real restore controller; only transport is mocked.
@@ -184,6 +187,7 @@ describe("DeviceSyncSection", () => {
       });
     });
     adapterMocks.getDeviceSyncRestore.mockResolvedValue(null);
+    adapterMocks.getBrokerReadiness.mockResolvedValue(null);
 
     hookMocks.useRenameDevice.mockReturnValue({
       mutateAsync: vi.fn(),
@@ -942,9 +946,169 @@ function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
       }),
       isPending: false,
     },
+    resetTrustRecoverable: {
+      mutateAsync: vi.fn().mockResolvedValue({ success: true, keyVersion: 2 }),
+      isPending: false,
+    },
+    resetTrustDestructive: {
+      mutateAsync: vi.fn().mockResolvedValue({
+        success: true,
+        keyVersion: 2,
+        brokerDeletionStatus: "requested",
+      }),
+      isPending: false,
+    },
     ...overrides,
   };
 }
+
+describe("DeviceSyncSection broker v2 trust reset flows", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    adapterMocks.handlers = [];
+    adapterMocks.listenDeviceSyncRestore.mockResolvedValue(() => Promise.resolve());
+    adapterMocks.getDeviceSyncRestore.mockResolvedValue(null);
+    hookMocks.useRenameDevice.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
+    hookMocks.useRevokeDevice.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
+    hookMocks.useDevices.mockReturnValue({
+      data: [{ id: "dev-1", displayName: "MacBook", trustState: "trusted", isCurrent: true }],
+      isLoading: false,
+      error: null,
+    });
+  });
+
+  it("exposes recoverable trust reset under troubleshooting for Vault v2 users", async () => {
+    const resetTrustRecoverable = {
+      mutateAsync: vi.fn().mockResolvedValue({ success: true, keyVersion: 2 }),
+      isPending: false,
+    };
+    adapterMocks.getBrokerReadiness.mockResolvedValue({
+      readiness: {
+        state: "ready",
+        vault_schema_version: 2,
+        current_root_epoch: 1,
+        active_connection_count: 1,
+      },
+      status: {
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: null,
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: true,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          lastCycleStatus: "ok",
+          bootstrapRequired: false,
+          backgroundRunning: true,
+          paused: false,
+          portfolioSyncEnabled: false,
+        },
+      }),
+    );
+    hookMocks.useSyncActions.mockReturnValue(createActions({ resetTrustRecoverable }));
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    fireEvent.click(screen.getByRole("button", { name: "If sync can't be fixed" }));
+    const resetBtn = await screen.findByRole("button", {
+      name: "Reset trust & keep brokerages",
+    });
+    fireEvent.click(resetBtn);
+
+    const confirmBtn = await screen.findByRole("button", { name: "Reset trust" });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() =>
+      expect(resetTrustRecoverable.mutateAsync).toHaveBeenCalledWith("user_request"),
+    );
+  });
+
+  it("uses destructive trust reset confirmation in ORPHANED state when Vault v2 exists", async () => {
+    const resetTrustDestructive = {
+      mutateAsync: vi.fn().mockResolvedValue({
+        success: true,
+        keyVersion: 2,
+        brokerDeletionStatus: "requested",
+      }),
+      isPending: false,
+    };
+    adapterMocks.getBrokerReadiness.mockResolvedValue({
+      readiness: {
+        state: "trust_required",
+        mandatory: true,
+        vault_schema_version: 2,
+        active_connection_count: 1,
+      },
+      status: {
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: true,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 0,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: null,
+        destructive_reset_confirmation: {
+          expected_vault_id: "vault-abc",
+          expected_root_epoch: 1,
+          expected_vault_revision: 3,
+        },
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+    hookMocks.useSyncStatus.mockReturnValue({
+      isLoading: false,
+      error: null,
+      syncState: "ORPHANED",
+      trustedDevices: [],
+      device: null,
+      engineStatus: null,
+      refetch: vi.fn(),
+    });
+    hookMocks.useSyncActions.mockReturnValue(createActions({ resetTrustDestructive }));
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    const openBtn = await screen.findByRole("button", {
+      name: "Reset trust & disconnect brokerages",
+    });
+    fireEvent.click(openBtn);
+
+    const dialogButtons = await screen.findAllByRole("button", {
+      name: "Reset trust & disconnect brokerages",
+    });
+    fireEvent.click(dialogButtons[dialogButtons.length - 1]);
+
+    await waitFor(() =>
+      expect(resetTrustDestructive.mutateAsync).toHaveBeenCalledWith({
+        expectedVaultId: "vault-abc",
+        expectedRootEpoch: 1,
+        expectedVaultRevision: 3,
+        reason: "all_devices_lost",
+      }),
+    );
+  });
+});
 
 function renderWithQueryClient(ui: ReactElement) {
   const queryClient = new QueryClient({

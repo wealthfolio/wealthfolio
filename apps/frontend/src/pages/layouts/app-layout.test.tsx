@@ -50,6 +50,9 @@ vi.mock("@/features/devices-sync/hooks", () => ({
 vi.mock("@/features/devices-sync/components", () => ({
   MobileSyncAttentionBanner: () => null,
 }));
+vi.mock("@/features/wealthfolio-connect/components/broker-security-prompt", () => ({
+  BrokerSecurityLaunchPrompt: () => null,
+}));
 vi.mock("@/features/wealthfolio-connect/hooks", () => ({
   usePostLoginConnectSync: () => undefined,
 }));
