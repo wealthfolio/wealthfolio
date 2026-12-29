@@ -304,6 +304,15 @@ pub fn evaluate_broker_readiness(
                 }
 
                 if !local.has_root_key || !local.has_signing_key || !dev.signing_key_bound {
+                    // Existing v3.14 trusted device (has root key) whose signing key is not bound yet:
+                    // if interactive auth is stale, guide directly to re-authentication instead of
+                    // telling the user to set up an already-trusted device.
+                    if local.has_root_key && !status.recent_auth_valid {
+                        return Some(BrokerReadiness::RecentAuthRequired {
+                            reason: BrokerRecentAuthReason::VaultUpgrade,
+                            mandatory: mandatory_flag,
+                        });
+                    }
                     return Some(BrokerReadiness::TrustRequired {
                         mandatory: mandatory_flag,
                         vault_schema_version: status.vault_schema_version,
@@ -614,6 +623,40 @@ mod tests {
                 mandatory: true,
                 vault_schema_version: 1,
                 active_connection_count: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn existing_trusted_device_without_signing_key_and_stale_auth_requests_reauth() {
+        let mut status = base_status();
+        status.vault_schema_version = 1;
+        status.upgrade_eligible = true;
+        status.recent_auth_valid = false;
+        status.device = Some(BrokerStatusDevice {
+            trusted: true,
+            signing_key_bound: false,
+            signing_key_id: None,
+            trusted_key_version: Some(2),
+        });
+
+        let mut local = trusted_local(2);
+        local.has_signing_key = false;
+
+        assert_eq!(
+            evaluate_broker_readiness(&status, &local),
+            BrokerReadiness::RecentAuthRequired {
+                reason: BrokerRecentAuthReason::VaultUpgrade,
+                mandatory: false,
+            }
+        );
+
+        status.vault_v2_required = true;
+        assert_eq!(
+            evaluate_broker_readiness(&status, &local),
+            BrokerReadiness::RecentAuthRequired {
+                reason: BrokerRecentAuthReason::VaultUpgrade,
+                mandatory: true,
             }
         );
     }
