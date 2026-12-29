@@ -40,15 +40,16 @@ pub(super) fn read(
             )
         };
         let mut closure: HashSet<String> = requested.iter().cloned().collect();
-        let activity_rows = loop {
-            let rows: Vec<ActivityDB> = activities::table
+        // Resolve the counterparties from the group ids alone, then load the
+        // activities once.
+        loop {
+            let groups: Vec<Option<String>> = activities::table
                 .filter(activities::account_id.eq_any(&closure))
+                .filter(activities::source_group_id.is_not_null())
+                .select(activities::source_group_id)
+                .distinct()
                 .load(conn)
                 .map_err(StorageError::from)?;
-            let groups: Vec<String> = rows
-                .iter()
-                .filter_map(|a| a.source_group_id.clone())
-                .collect();
             let partners: Vec<String> = activities::table
                 .filter(activities::source_group_id.eq_any(groups))
                 .select(activities::account_id)
@@ -58,9 +59,13 @@ pub(super) fn read(
             let before = closure.len();
             closure.extend(partners);
             if closure.len() == before {
-                break rows;
+                break;
             }
-        };
+        }
+        let activity_rows: Vec<ActivityDB> = activities::table
+            .filter(activities::account_id.eq_any(&closure))
+            .load(conn)
+            .map_err(StorageError::from)?;
         let mut activity_rows: Vec<Activity> = activity_rows.into_iter().map(Into::into).collect();
         let mut snapshots = HashMap::new();
         let mut unavailable_accounts = HashSet::new();

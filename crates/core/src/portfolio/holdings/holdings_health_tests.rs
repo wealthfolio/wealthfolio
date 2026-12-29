@@ -301,7 +301,7 @@ impl Fixture {
                 Arc::new(holdings),
                 self.quotes.clone(),
                 assets,
-                Arc::new(EmptyTaxonomyService),
+                Arc::new(EmptyTaxonomyService::default()),
                 valuations,
                 snapshots,
                 activities,
