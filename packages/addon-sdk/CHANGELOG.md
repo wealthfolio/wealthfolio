@@ -6,6 +6,13 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `accounts.getAll(includeArchived?)`: pass `true` to include archived accounts,
+  which have `isArchived: true`. An add-on that keeps a link to an account can
+  then tell an archived account from a deleted one. Without the argument,
+  archived accounts are left out, as before.
+
 ### Changed
 
 - Saving an activity or a holdings snapshot no longer changes how a stored asset
