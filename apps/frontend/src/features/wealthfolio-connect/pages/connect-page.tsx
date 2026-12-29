@@ -9,13 +9,17 @@ import {
   useSyncStatus,
 } from "@/features/devices-sync/hooks";
 import { SyncStates } from "@/features/devices-sync/types";
+import { BrokerReadinessBanner } from "../components/broker-readiness-banner";
 import { BrokerageLogo } from "../components/brokerage-logo";
 import { PortalLink } from "../components/portal-link";
 import { ConnectedView } from "../components/connected-view";
 import { ConnectEmptyState } from "@/features/wealthfolio-connect/components/connect-empty-state";
 import {
+  isBrokerReadinessBlocking,
   useAggregatedSyncStatus,
   useBrokerAccounts,
+  useBrokerReadiness,
+  useCreateBrokerPortal,
   useImportRunsInfinite,
 } from "@/features/wealthfolio-connect/hooks";
 import { useSyncBrokerData } from "@/features/wealthfolio-connect/hooks/use-sync-broker-data";
@@ -50,7 +54,7 @@ import {
 import type { TFunction } from "i18next";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { listBrokerConnections } from "../services/broker-service";
 import type { ImportRun } from "../types";
 
@@ -78,10 +82,25 @@ export default function ConnectPage() {
   const localizationSettings = useLocalizationSettings();
 
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { isEnabled, isConnected, isInitializing, isSessionUnavailable, userInfo } =
     useWealthfolioConnect();
   const { status, syncStates } = useAggregatedSyncStatus();
   const showBrokerSync = hasBrokerSync(userInfo);
+  const brokerReadinessQuery = useBrokerReadiness({
+    enabled: isEnabled && isConnected && showBrokerSync,
+  });
+  const createBrokerPortalMutation = useCreateBrokerPortal();
+  const brokerStatus = brokerReadinessQuery.data?.status ?? null;
+  const useInAppBrokerManagement =
+    (brokerStatus?.vault_schema_version ?? 0) >= 2 ||
+    (brokerStatus?.vault_v2_enabled === true && (brokerStatus?.vault_schema_version ?? 0) === 0);
+  const isDeletionActive =
+    brokerStatus?.deletion_status === "pending" ||
+    brokerStatus?.deletion_status === "requested" ||
+    brokerStatus?.deletion_status === "failed";
+  const canUseSignedBrokerOps =
+    !isBrokerReadinessBlocking(brokerReadinessQuery.data?.readiness) && !isDeletionActive;
   const {
     data: brokerAccounts = [],
     isLoading: isLoadingBrokerAccounts,
@@ -292,11 +311,23 @@ export default function ConnectPage() {
             <div className="min-w-0 space-y-4">
               {showBrokerSync ? (
                 <>
+                  <BrokerReadinessBanner
+                    readinessResponse={brokerReadinessQuery.data}
+                    onOpenSettings={() => navigate("/settings/connect")}
+                  />
                   {attentionItems.length > 0 && (
                     <AttentionCard
                       items={attentionItems}
                       isSyncing={isSyncRunning}
                       onRetry={() => syncBrokerData()}
+                      useInAppManagement={useInAppBrokerManagement}
+                      canManageConnections={canUseSignedBrokerOps}
+                      isCreatingPortal={createBrokerPortalMutation.isPending}
+                      onReconnect={(authorizationId) =>
+                        createBrokerPortalMutation.mutate({
+                          reconnectAuthorizationId: authorizationId,
+                        })
+                      }
                     />
                   )}
                   <BrokeragesCard
@@ -311,6 +342,16 @@ export default function ConnectPage() {
                     onRetry={() => {
                       void refetchConnections();
                       void refetchBrokerAccounts();
+                    }}
+                    useInAppManagement={useInAppBrokerManagement}
+                    canManageConnections={canUseSignedBrokerOps}
+                    isCreatingPortal={createBrokerPortalMutation.isPending}
+                    onConnectBroker={() => {
+                      if (brokerReadinessQuery.data?.readiness.state === "trust_required") {
+                        navigate("/settings/connect");
+                        return;
+                      }
+                      createBrokerPortalMutation.mutate(undefined);
                     }}
                   />
                   <SectionCard
@@ -461,10 +502,18 @@ function AttentionCard({
   items,
   isSyncing,
   onRetry,
+  useInAppManagement = false,
+  canManageConnections = true,
+  isCreatingPortal = false,
+  onReconnect,
 }: {
   items: AttentionItem[];
   isSyncing: boolean;
   onRetry: () => void;
+  useInAppManagement?: boolean;
+  canManageConnections?: boolean;
+  isCreatingPortal?: boolean;
+  onReconnect?: (authorizationId: string) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -478,7 +527,16 @@ function AttentionCard({
       </h2>
       <ul className="divide-y">
         {items.map((item) => (
-          <AttentionRow key={item.key} item={item} isSyncing={isSyncing} onRetry={onRetry} />
+          <AttentionRow
+            key={item.key}
+            item={item}
+            isSyncing={isSyncing}
+            onRetry={onRetry}
+            useInAppManagement={useInAppManagement}
+            canManageConnections={canManageConnections}
+            isCreatingPortal={isCreatingPortal}
+            onReconnect={onReconnect}
+          />
         ))}
       </ul>
     </Card>
@@ -489,10 +547,18 @@ function AttentionRow({
   item,
   isSyncing,
   onRetry,
+  useInAppManagement = false,
+  canManageConnections = true,
+  isCreatingPortal = false,
+  onReconnect,
 }: {
   item: AttentionItem;
   isSyncing: boolean;
   onRetry: () => void;
+  useInAppManagement?: boolean;
+  canManageConnections?: boolean;
+  isCreatingPortal?: boolean;
+  onReconnect?: (authorizationId: string) => void;
 }) {
   const { t } = useTranslation();
   const buttonClass = "pointer-coarse:h-11 shrink-0";
@@ -513,7 +579,10 @@ function AttentionRow({
   let details: (string | undefined)[];
   let action: ReactNode;
   switch (item.kind) {
-    case "reconnect":
+    case "reconnect": {
+      const connectionId = item.key.startsWith("connection:")
+        ? item.key.slice("connection:".length)
+        : undefined;
       icon = <XCircleIcon weight="duotone" className="text-destructive size-5 shrink-0" />;
       title = item.name;
       details = [
@@ -522,18 +591,29 @@ function AttentionRow({
           ? t("connect:attention.accountsNotSyncing", { count: item.accountCount })
           : undefined,
       ];
-      action = (
-        <Button
-          size="sm"
-          className={buttonClass}
-          title={t("connect:opensInBrowser")}
-          onClick={() => openUrlInBrowser(`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`)}
-        >
-          {t("connect:connections.reconnect")}
-          <Icons.ExternalLink className="size-3.5" aria-hidden="true" />
-        </Button>
-      );
+      action =
+        useInAppManagement && onReconnect && connectionId ? (
+          <Button
+            size="sm"
+            className={buttonClass}
+            disabled={isCreatingPortal || !canManageConnections}
+            onClick={() => onReconnect(connectionId)}
+          >
+            {t("connect:connections.reconnect")}
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            className={buttonClass}
+            title={t("connect:opensInBrowser")}
+            onClick={() => openUrlInBrowser(`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`)}
+          >
+            {t("connect:connections.reconnect")}
+            <Icons.ExternalLink className="size-3.5" aria-hidden="true" />
+          </Button>
+        );
       break;
+    }
     case "failed":
       icon = <XCircleIcon weight="duotone" className="text-destructive size-5 shrink-0" />;
       title = item.name;
@@ -599,11 +679,19 @@ function BrokeragesCard({
   isLoading,
   isUnavailable,
   onRetry,
+  useInAppManagement = false,
+  canManageConnections = true,
+  isCreatingPortal = false,
+  onConnectBroker,
 }: {
   rows: BrokerageRow[];
   isLoading: boolean;
   isUnavailable: boolean;
   onRetry: () => void;
+  useInAppManagement?: boolean;
+  canManageConnections?: boolean;
+  isCreatingPortal?: boolean;
+  onConnectBroker?: () => void;
 }) {
   const { t } = useTranslation();
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -617,7 +705,21 @@ function BrokeragesCard({
       icon={<BankIcon weight="duotone" className={SECTION_ICON_CLASS} />}
       title={t("connect:page.brokerages")}
       count={!isUnavailable && rows.length > 0 ? rows.length : undefined}
-      actions={<PortalLink href={connectionsUrl} label={t("connect:connections.manage")} />}
+      actions={
+        useInAppManagement ? (
+          <Link
+            to="/settings/connect"
+            className={cn(
+              buttonVariants({ variant: "ghost", size: "sm" }),
+              "text-muted-foreground",
+            )}
+          >
+            {t("connect:connections.manage")}
+          </Link>
+        ) : (
+          <PortalLink href={connectionsUrl} label={t("connect:connections.manage")} />
+        )
+      }
     >
       {isLoading ? (
         <ListSkeleton rows={2} />
@@ -644,16 +746,29 @@ function BrokeragesCard({
           title={t("connect:page.noBrokeragesConnected")}
           description={t("connect:page.noBrokeragesDescription")}
           action={
-            <Button
-              size="sm"
-              variant="outline"
-              className="mt-4 pointer-coarse:h-11"
-              title={t("connect:opensInBrowser")}
-              onClick={() => openUrlInBrowser(connectionsUrl)}
-            >
-              {t("connect:connections.connectBroker")}
-              <Icons.ExternalLink className="size-3.5" aria-hidden="true" />
-            </Button>
+            useInAppManagement && onConnectBroker ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-4 pointer-coarse:h-11"
+                disabled={isCreatingPortal || !canManageConnections}
+                onClick={onConnectBroker}
+              >
+                {isCreatingPortal ? <Spinner className="me-1.5 size-3.5" /> : null}
+                {t("connect:connections.connectBroker")}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-4 pointer-coarse:h-11"
+                title={t("connect:opensInBrowser")}
+                onClick={() => openUrlInBrowser(connectionsUrl)}
+              >
+                {t("connect:connections.connectBroker")}
+                <Icons.ExternalLink className="size-3.5" aria-hidden="true" />
+              </Button>
+            )
           }
         />
       ) : (
