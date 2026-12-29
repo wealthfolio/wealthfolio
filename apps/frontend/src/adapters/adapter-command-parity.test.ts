@@ -801,6 +801,79 @@ describe("agent token permission editing", () => {
   });
 });
 
+describe("device-authorized brokerage v2 command transport", () => {
+  it("routes get_broker_readiness with optional allowSilentUpgrade query", async () => {
+    const mock = stubFetch({ readiness: { state: "unconfigured" } });
+    await invoke("get_broker_readiness", { allowSilentUpgrade: true });
+    expect(lastCall(mock)).toMatchObject({
+      url: "/api/v1/connect/brokerage/readiness?allowSilentUpgrade=true",
+      method: "GET",
+    });
+  });
+
+  it("routes remove_broker_connection and update_broker_account_preferences with encoded IDs", async () => {
+    const removeMock = stubFetch({ success: true, authorizationId: "auth/1" });
+    await invoke("remove_broker_connection", {
+      authorizationId: "auth/1",
+      operationId: "op-1",
+    });
+    expect(lastCall(removeMock)).toEqual({
+      url: "/api/v1/connect/brokerage/connections/auth%2F1/remove",
+      method: "POST",
+      body: JSON.stringify({ operationId: "op-1" }),
+    });
+
+    const prefsMock = stubFetch({
+      accountId: "acc/1",
+      authorizationId: "auth-1",
+      syncEnabled: false,
+    });
+    await invoke("update_broker_account_preferences", {
+      accountId: "acc/1",
+      authorizationId: "auth-1",
+      syncEnabled: false,
+      operationId: "op-2",
+    });
+    expect(lastCall(prefsMock)).toEqual({
+      url: "/api/v1/connect/brokerage/accounts/acc%2F1/preferences",
+      method: "POST",
+      body: JSON.stringify({
+        authorizationId: "auth-1",
+        syncEnabled: false,
+        operationId: "op-2",
+      }),
+    });
+  });
+
+  it("routes recoverable and destructive device trust resets to distinct endpoints", async () => {
+    const recoverableMock = stubFetch({ success: true, keyVersion: 3 });
+    await invoke("reset_device_trust_recoverable", { reason: "rotation" });
+    expect(lastCall(recoverableMock)).toEqual({
+      url: "/api/v1/sync/team/reset-recoverable",
+      method: "POST",
+      body: JSON.stringify({ reason: "rotation" }),
+    });
+
+    const destructiveMock = stubFetch({ success: true, keyVersion: 3 });
+    await invoke("reset_device_trust_destructive", {
+      expectedVaultId: "vault-1",
+      expectedRootEpoch: 2,
+      expectedVaultRevision: 1,
+      operationId: "op-3",
+    });
+    expect(lastCall(destructiveMock)).toEqual({
+      url: "/api/v1/sync/team/reset-destructive",
+      method: "POST",
+      body: JSON.stringify({
+        expectedVaultId: "vault-1",
+        expectedRootEpoch: 2,
+        expectedVaultRevision: 1,
+        operationId: "op-3",
+      }),
+    });
+  });
+});
+
 describe("contribution limit details and exclusions", () => {
   it("fetches details with an encoded limit ID", async () => {
     const mock = stubFetch({});

@@ -337,6 +337,8 @@ export const COMMANDS: CommandMap = {
   revoke_device: { method: "POST", path: "/sync/device" },
   // Device Sync - Sync reset & device signing key
   reset_team_sync: { method: "POST", path: "/sync/team/reset" },
+  reset_device_trust_recoverable: { method: "POST", path: "/sync/team/reset-recoverable" },
+  reset_device_trust_destructive: { method: "POST", path: "/sync/team/reset-destructive" },
   reset_portfolio_sync_data: { method: "POST", path: "/sync/team/reset-portfolio" },
   bind_device_signing_key: { method: "POST", path: "/sync/device/signing-key" },
   // Device Sync - Scoped Rust-owned pairing sessions
@@ -364,6 +366,15 @@ export const COMMANDS: CommandMap = {
   restore_sync_session: { method: "GET", path: "/connect/session/restore" },
   list_broker_connections: { method: "GET", path: "/connect/connections" },
   list_broker_accounts: { method: "GET", path: "/connect/accounts" },
+  get_broker_readiness: { method: "GET", path: "/connect/brokerage/readiness" },
+  upgrade_broker_vault: { method: "POST", path: "/connect/brokerage/upgrade-vault" },
+  create_broker_portal_url: { method: "POST", path: "/connect/brokerage/portal" },
+  remove_broker_connection: { method: "POST", path: "/connect/brokerage/connections" },
+  update_broker_account_preferences: { method: "POST", path: "/connect/brokerage/accounts" },
+  emergency_disconnect_all_brokerages: {
+    method: "POST",
+    path: "/connect/brokerage/disconnect-all",
+  },
   sync_broker_data: { method: "POST", path: "/connect/sync" },
   broker_ingest_run: { method: "POST", path: "/connect/sync" },
   sync_broker_connections: { method: "POST", path: "/connect/sync/connections" },
@@ -1964,9 +1975,14 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       break;
     }
     // Device Sync commands - Sync reset
-    case "reset_team_sync": {
+    case "reset_team_sync":
+    case "reset_device_trust_recoverable": {
       const { reason } = (payload ?? {}) as { reason?: string };
       body = reason ? JSON.stringify({ reason }) : JSON.stringify({});
+      break;
+    }
+    case "reset_device_trust_destructive": {
+      body = JSON.stringify(payload ?? {});
       break;
     }
     // Device Sync commands - Scoped Rust-owned pairing sessions
@@ -2029,6 +2045,48 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "device_sync_dismiss_unresolved":
     case "device_sync_get_report":
       break;
+    case "get_broker_readiness": {
+      const { allowSilentUpgrade } = (payload ?? {}) as { allowSilentUpgrade?: boolean };
+      if (allowSilentUpgrade !== undefined) {
+        url += `?allowSilentUpgrade=${encodeURIComponent(String(allowSilentUpgrade))}`;
+      }
+      break;
+    }
+    case "upgrade_broker_vault":
+    case "emergency_disconnect_all_brokerages": {
+      const { operationId } = (payload ?? {}) as { operationId?: string };
+      body = JSON.stringify(operationId ? { operationId } : {});
+      break;
+    }
+    case "create_broker_portal_url": {
+      const { request } = (payload ?? {}) as { request?: Record<string, unknown> };
+      body = JSON.stringify(request ?? {});
+      break;
+    }
+    case "remove_broker_connection": {
+      const { authorizationId, operationId } = payload as {
+        authorizationId: string;
+        operationId?: string;
+      };
+      url += `/${encodeURIComponent(authorizationId)}/remove`;
+      body = JSON.stringify(operationId ? { operationId } : {});
+      break;
+    }
+    case "update_broker_account_preferences": {
+      const { accountId, authorizationId, syncEnabled, operationId } = payload as {
+        accountId: string;
+        authorizationId: string;
+        syncEnabled: boolean;
+        operationId?: string;
+      };
+      url += `/${encodeURIComponent(accountId)}/preferences`;
+      body = JSON.stringify({
+        authorizationId,
+        syncEnabled,
+        ...(operationId ? { operationId } : {}),
+      });
+      break;
+    }
     case "enable_device_sync": {
       if (payload && typeof payload === "object") {
         const { portfolioSyncEnabled } = payload as { portfolioSyncEnabled?: boolean };

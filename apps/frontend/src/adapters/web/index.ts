@@ -329,6 +329,9 @@ export {
   claimPairingSession,
   clearDeviceSyncData,
   clearSyncSession,
+  createBrokerPortalUrl,
+  emergencyDisconnectAllBrokerages,
+  getBrokerReadiness,
   getSyncSessionStatus,
   completePairingWithTransfer,
   deleteDevice,
@@ -362,6 +365,9 @@ export {
   bindDeviceSigningKey,
   listDevices,
   reinitializeDeviceSync,
+  removeBrokerConnection,
+  resetDeviceTrustDestructive,
+  resetDeviceTrustRecoverable,
   resetPortfolioSyncData,
   resetTeamSync,
   restoreSyncSession,
@@ -372,7 +378,9 @@ export {
   storeSyncSession,
   syncBrokerData,
   syncTriggerCycle,
+  updateBrokerAccountPreferences,
   updateDevice,
+  upgradeBrokerVault,
 } from "../shared/connect";
 
 // AI Providers Commands
