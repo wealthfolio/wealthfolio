@@ -1336,16 +1336,19 @@ impl QuoteStore for MarketDataRepository {
             max_day: Option<String>,
         }
 
-        // Chunk the asset_ids to avoid SQLite parameter limits
-        for chunk in chunk_for_sqlite(asset_ids) {
-            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        // Reserve two bound parameters for the `source` predicate in each subquery.
+        let chunk_size = SQLITE_MAX_PARAMS_CHUNK.saturating_sub(2).max(1);
+        for chunk in asset_ids.chunks(chunk_size) {
+            let values = vec!["(?)"; chunk.len()].join(", ");
 
+            // Two correlated seeks use the covering (asset_id, source, day)
+            // index directly instead of scanning every quote in each asset's history.
             let sql = format!(
-                "SELECT asset_id, MIN(day) as min_day, MAX(day) as max_day \
-                 FROM quotes \
-                 WHERE asset_id IN ({}) AND source = ? \
-                 GROUP BY asset_id",
-                placeholders
+                "WITH Requested(asset_id) AS (VALUES {values}) \
+                 SELECT r.asset_id, \
+                        (SELECT MIN(q.day) FROM quotes q WHERE q.asset_id = r.asset_id AND q.source = ?) AS min_day, \
+                        (SELECT MAX(q.day) FROM quotes q WHERE q.asset_id = r.asset_id AND q.source = ?) AS max_day \
+                 FROM (SELECT DISTINCT asset_id FROM Requested) r"
             );
 
             let mut query_builder = Box::new(sql_query(sql)).into_boxed::<Sqlite>();
@@ -1353,6 +1356,7 @@ impl QuoteStore for MarketDataRepository {
             for asset_id in chunk {
                 query_builder = query_builder.bind::<Text, _>(asset_id);
             }
+            query_builder = query_builder.bind::<Text, _>(source);
             query_builder = query_builder.bind::<Text, _>(source);
 
             let rows: Vec<QuoteBoundsRow> = query_builder
@@ -1396,11 +1400,15 @@ impl QuoteStore for MarketDataRepository {
         }
 
         for chunk in chunk_for_sqlite(asset_ids) {
-            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+            let values = vec!["(?)"; chunk.len()].join(", ");
+            // Correlated MIN/MAX seeks hit the covering (asset_id, day, source)
+            // index instead of walking every quote row per asset.
             let sql = format!(
-                "SELECT asset_id, MIN(day) as min_day, MAX(day) as max_day \
-                 FROM quotes WHERE asset_id IN ({}) GROUP BY asset_id",
-                placeholders
+                "WITH Requested(asset_id) AS (VALUES {values}) \
+                 SELECT r.asset_id, \
+                        (SELECT MIN(q.day) FROM quotes q WHERE q.asset_id = r.asset_id) AS min_day, \
+                        (SELECT MAX(q.day) FROM quotes q WHERE q.asset_id = r.asset_id) AS max_day \
+                 FROM (SELECT DISTINCT asset_id FROM Requested) r"
             );
             let mut query_builder = Box::new(sql_query(sql)).into_boxed::<Sqlite>();
             for asset_id in chunk {
@@ -3838,5 +3846,49 @@ mod tests {
             .get_latest_quotes_as_of(&[asset_id.to_string()], before_all)
             .expect("get_latest_quotes_as_of should succeed with empty result");
         assert!(empty.is_empty(), "no quotes before all rows");
+    }
+
+    #[tokio::test]
+    async fn quote_bounds_seek_per_source_and_any_source_with_duplicates() {
+        let (repo, _temp) = create_test_repository().await;
+        insert_test_asset(&repo, "AAPL");
+        insert_test_asset(&repo, "MSFT");
+
+        let d1 = NaiveDate::from_ymd_opt(2024, 1, 2).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2024, 6, 15).unwrap();
+        let d3 = NaiveDate::from_ymd_opt(2024, 12, 20).unwrap();
+
+        repo.save_quote(&quote_with_source("AAPL", d1, "YAHOO", Decimal::from(100)))
+            .await
+            .unwrap();
+        repo.save_quote(&quote_with_source("AAPL", d2, "YAHOO", Decimal::from(120)))
+            .await
+            .unwrap();
+        repo.save_quote(&quote_with_source("AAPL", d3, "MANUAL", Decimal::from(130)))
+            .await
+            .unwrap();
+        repo.save_quote(&quote_with_source("MSFT", d2, "YAHOO", Decimal::from(200)))
+            .await
+            .unwrap();
+
+        let requested = vec![
+            "AAPL".to_string(),
+            "AAPL".to_string(),
+            "MSFT".to_string(),
+            "MISSING".to_string(),
+        ];
+        let yahoo = repo
+            .get_quote_bounds_for_assets(&requested, "YAHOO")
+            .unwrap();
+        assert_eq!(yahoo.len(), 2);
+        assert_eq!(yahoo["AAPL"], (d1, d2));
+        assert_eq!(yahoo["MSFT"], (d2, d2));
+
+        let any = repo
+            .get_quote_bounds_for_assets_any_source(&requested)
+            .unwrap();
+        assert_eq!(any.len(), 2);
+        assert_eq!(any["AAPL"], (d1, d3));
+        assert_eq!(any["MSFT"], (d2, d2));
     }
 }

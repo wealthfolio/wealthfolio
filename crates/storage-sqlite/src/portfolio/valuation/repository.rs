@@ -16,8 +16,8 @@ use crate::schema::daily_account_valuation;
 use crate::schema::daily_account_valuation::dsl::*;
 use wealthfolio_core::errors::Result;
 use wealthfolio_core::portfolio::valuation::{
-    DailyAccountValuation, DailyCashBalance, NegativeBalanceInfo, ValuationRepositoryTrait,
-    ValuationStatus,
+    DailyAccountValuation, DailyBaseValuation, DailyCashBalance, ExternalFlowSource,
+    NegativeBalanceInfo, ValuationRepositoryTrait, ValuationStatus,
 };
 
 pub struct ValuationRepository {
@@ -188,6 +188,111 @@ impl ValuationRepositoryTrait for ValuationRepository {
         Ok(history_dbs
             .into_iter()
             .map(DailyAccountValuation::from)
+            .collect())
+    }
+
+    fn get_historical_base_valuations_for_accounts(
+        &self,
+        input_account_ids: &[String],
+        start_date_opt: Option<NaiveDate>,
+        end_date_opt: Option<NaiveDate>,
+    ) -> Result<Vec<DailyBaseValuation>> {
+        use chrono::{DateTime, Utc};
+        use rust_decimal::Decimal;
+        use std::str::FromStr;
+        use wealthfolio_core::portfolio::economic_events::BasisStatus;
+
+        if input_account_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        #[derive(Queryable)]
+        struct BaseValuationRow {
+            valuation_date: NaiveDate,
+            cash_balance_base: String,
+            investment_market_value_base: String,
+            total_value_base: String,
+            cost_basis_base: String,
+            net_contribution_base: String,
+            external_inflow_base: String,
+            external_outflow_base: String,
+            external_flow_source_base: String,
+            performance_eligible_value_base: String,
+            value_status_base: String,
+            basis_status_base: String,
+            calculated_at: String,
+        }
+
+        let mut conn = get_connection(&self.pool)?;
+
+        // Omit ORDER BY valuation_date so SQLite streams straight from the
+        // (account_id, valuation_date) index; callers group into a BTreeMap.
+        let mut query = daily_account_valuation::table
+            .filter(account_id.eq_any(input_account_ids))
+            .select((
+                valuation_date,
+                cash_balance_base,
+                investment_market_value_base,
+                total_value_base,
+                cost_basis_base,
+                net_contribution_base,
+                external_inflow_base,
+                external_outflow_base,
+                external_flow_source_base,
+                performance_eligible_value_base,
+                value_status_base,
+                basis_status_base,
+                calculated_at,
+            ))
+            .into_boxed();
+
+        if let Some(start_date_val) = start_date_opt {
+            query = query.filter(valuation_date.ge(start_date_val));
+        }
+
+        if let Some(end_date_val) = end_date_opt {
+            query = query.filter(valuation_date.le(end_date_val));
+        }
+
+        let rows = query
+            .load::<BaseValuationRow>(&mut conn)
+            .map_err(StorageError::from)?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let cash_base = Decimal::from_str(&row.cash_balance_base).unwrap_or_default();
+                let cost_base = Decimal::from_str(&row.cost_basis_base).unwrap_or_default();
+                DailyBaseValuation {
+                    valuation_date: row.valuation_date,
+                    cash_balance_base: cash_base,
+                    investment_market_value_base: Decimal::from_str(
+                        &row.investment_market_value_base,
+                    )
+                    .unwrap_or_default(),
+                    total_value_base: Decimal::from_str(&row.total_value_base).unwrap_or_default(),
+                    cost_basis_base: cost_base,
+                    book_basis_base: cost_base + cash_base,
+                    net_contribution_base: Decimal::from_str(&row.net_contribution_base)
+                        .unwrap_or_default(),
+                    external_inflow_base: Decimal::from_str(&row.external_inflow_base)
+                        .unwrap_or_default(),
+                    external_outflow_base: Decimal::from_str(&row.external_outflow_base)
+                        .unwrap_or_default(),
+                    external_flow_source: ExternalFlowSource::from_code(
+                        &row.external_flow_source_base,
+                    ),
+                    performance_eligible_value_base: Decimal::from_str(
+                        &row.performance_eligible_value_base,
+                    )
+                    .unwrap_or_default(),
+                    value_status: ValuationStatus::from_code(&row.value_status_base),
+                    basis_status: BasisStatus::from_code(&row.basis_status_base),
+                    calculated_at: DateTime::parse_from_rfc3339(&row.calculated_at)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                }
+            })
             .collect())
     }
 
@@ -521,6 +626,82 @@ mod tests {
 
         assert_eq!(narrow.len(), 3);
         assert_eq!(narrow[1].value_status, ValuationStatus::Unavailable);
+        assert_eq!(narrow, whole);
+    }
+
+    #[tokio::test]
+    async fn base_valuations_for_accounts_match_whole_valuations() {
+        std::env::set_var("CONNECT_API_URL", "http://test.local");
+        let dir = TestDir::new();
+        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
+        run_migrations(&db_path).unwrap();
+        let pool = create_pool(&db_path).unwrap();
+        let writer = spawn_writer((*pool).clone()).unwrap();
+        let mut conn = get_connection(&pool).unwrap();
+        for account in ["acc_a", "acc_b"] {
+            sql_query(format!(
+                "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
+                 created_at, updated_at, tracking_mode, is_archived) \
+                 VALUES ('{account}', '{account}', 'SECURITIES', 'USD', 0, 1, datetime('now'), \
+                 datetime('now'), 'TRANSACTIONS', 0)"
+            ))
+            .execute(&mut conn)
+            .unwrap();
+        }
+        let repository = ValuationRepository::new(pool.clone(), writer);
+        repository
+            .replace_valuations_for_account(
+                "acc_a",
+                None,
+                &[
+                    DailyAccountValuation {
+                        cost_basis_base: Decimal::from(400),
+                        external_inflow_base: Decimal::from(500),
+                        external_flow_source: ExternalFlowSource::CashAmount,
+                        ..valuation("acc_a", 1, 100, 550)
+                    },
+                    DailyAccountValuation {
+                        cost_basis_base: Decimal::from(400),
+                        value_status: ValuationStatus::PartialUnpriced,
+                        basis_status: BasisStatus::PartialUnknown,
+                        ..valuation("acc_a", 2, 100, 575)
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+        repository
+            .replace_valuations_for_account("acc_b", None, &[valuation("acc_b", 2, 250, 250)])
+            .await
+            .unwrap();
+
+        let ids = vec!["acc_a".to_string(), "acc_b".to_string()];
+        let mut narrow = repository
+            .get_historical_base_valuations_for_accounts(&ids, Some(date(1)), Some(date(2)))
+            .unwrap();
+        let mut whole: Vec<DailyBaseValuation> = repository
+            .get_historical_valuations_for_accounts(&ids, Some(date(1)), Some(date(2)))
+            .unwrap()
+            .into_iter()
+            .map(|row| DailyBaseValuation {
+                valuation_date: row.valuation_date,
+                cash_balance_base: row.cash_balance_base,
+                investment_market_value_base: row.investment_market_value_base,
+                total_value_base: row.total_value_base,
+                cost_basis_base: row.cost_basis_base,
+                book_basis_base: row.book_basis_base,
+                net_contribution_base: row.net_contribution_base,
+                external_inflow_base: row.external_inflow_base,
+                external_outflow_base: row.external_outflow_base,
+                external_flow_source: row.external_flow_source,
+                performance_eligible_value_base: row.performance_eligible_value_base,
+                value_status: row.value_status,
+                basis_status: row.basis_status,
+                calculated_at: row.calculated_at,
+            })
+            .collect();
+        narrow.sort_by_key(|row| (row.valuation_date, row.total_value_base));
+        whole.sort_by_key(|row| (row.valuation_date, row.total_value_base));
         assert_eq!(narrow, whole);
     }
 

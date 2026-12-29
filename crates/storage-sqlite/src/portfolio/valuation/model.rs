@@ -148,6 +148,10 @@ impl From<DailyAccountValuationDB> for DailyAccountValuation {
     fn from(value: DailyAccountValuationDB) -> Self {
         let fx_rate_to_base = parse_fx_rate_to_base(&value);
         let account_performance = value.account_day();
+        let cash_balance = Decimal::from_str(&value.cash_balance).unwrap_or_default();
+        let cost_basis = Decimal::from_str(&value.cost_basis).unwrap_or_default();
+        let cash_balance_base = Decimal::from_str(&value.cash_balance_base).unwrap_or_default();
+        let cost_basis_base = Decimal::from_str(&value.cost_basis_base).unwrap_or_default();
 
         DailyAccountValuation {
             id: value.id,
@@ -157,21 +161,19 @@ impl From<DailyAccountValuationDB> for DailyAccountValuation {
             account_currency: value.account_currency,
             base_currency: value.base_currency,
             fx_rate_to_base,
-            cash_balance: Decimal::from_str(&value.cash_balance).unwrap_or_default(),
+            cash_balance,
             investment_market_value: Decimal::from_str(&value.investment_market_value)
                 .unwrap_or_default(),
             total_value: Decimal::from_str(&value.total_value).unwrap_or_default(),
-            cost_basis: Decimal::from_str(&value.cost_basis).unwrap_or_default(),
-            book_basis: Decimal::from_str(&value.cost_basis).unwrap_or_default()
-                + Decimal::from_str(&value.cash_balance).unwrap_or_default(),
+            cost_basis,
+            book_basis: cost_basis + cash_balance,
             net_contribution: Decimal::from_str(&value.net_contribution).unwrap_or_default(),
-            cash_balance_base: Decimal::from_str(&value.cash_balance_base).unwrap_or_default(),
+            cash_balance_base,
             investment_market_value_base: Decimal::from_str(&value.investment_market_value_base)
                 .unwrap_or_default(),
             total_value_base: Decimal::from_str(&value.total_value_base).unwrap_or_default(),
-            cost_basis_base: Decimal::from_str(&value.cost_basis_base).unwrap_or_default(),
-            book_basis_base: Decimal::from_str(&value.cost_basis_base).unwrap_or_default()
-                + Decimal::from_str(&value.cash_balance_base).unwrap_or_default(),
+            cost_basis_base,
+            book_basis_base: cost_basis_base + cash_balance_base,
             net_contribution_base: Decimal::from_str(&value.net_contribution_base)
                 .unwrap_or_default(),
             external_inflow_base: Decimal::from_str(&value.external_inflow_base)
