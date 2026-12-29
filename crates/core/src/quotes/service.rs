@@ -8,7 +8,7 @@
 //! - Quote import/export
 
 use async_trait::async_trait;
-use chrono::{Duration, NaiveDate, TimeZone, Utc};
+use chrono::{Datelike, Duration, NaiveDate, TimeZone, Utc};
 use log::{debug, info, warn};
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use std::collections::hash_map::Entry;
@@ -2415,7 +2415,7 @@ where
         let mut marked_active = 0;
         let mut marked_inactive = 0;
         let mut lifecycle_states_to_mark_active = Vec::new();
-        let mut lifecycle_states_to_mark_inactive = Vec::new();
+        let mut lifecycle_states_to_mark_inactive: Vec<(String, String)> = Vec::new();
 
         for sync_state in all_sync_states {
             let asset_id = &sync_state.asset_id;
@@ -2458,9 +2458,10 @@ where
             } else {
                 // Asset has no open position (quantity = 0 or not in holdings)
                 if sync_state.is_active {
-                    // Was active, now closed - mark as inactive with today's date
+                    // Was active, now closed - mark as inactive with its close date
                     debug!("Marking asset {} as inactive (position closed)", asset_id);
-                    lifecycle_states_to_mark_inactive.push(asset_id.clone());
+                    lifecycle_states_to_mark_inactive
+                        .push((asset_id.clone(), sync_state.data_source.clone()));
                     marked_inactive += 1;
                 }
                 // If already inactive, no change needed (preserve existing closed date)
@@ -2474,29 +2475,84 @@ where
         }
 
         if !lifecycle_states_to_mark_inactive.is_empty() {
-            // Use each closed asset's last recorded activity or snapshot date
-            // (capped at today) so historically closed positions imported later
-            // do not enter the 30-day RecentlyClosed sync grace window.
-            let activity_bounds = self
-                .activity_repo
-                .get_activity_bounds_for_assets(&lifecycle_states_to_mark_inactive)
-                .unwrap_or_default();
-            let holdings_bounds = self
-                .activity_repo
-                .get_holdings_snapshot_bounds_for_assets(&lifecycle_states_to_mark_inactive)
-                .unwrap_or_default();
+            // Derive a historical close date off the async worker pool so
+            // historically closed transaction-tracked assets do not enter the
+            // 30-day RecentlyClosed sync window.
+            let inactive_ids: Vec<String> = lifecycle_states_to_mark_inactive
+                .iter()
+                .map(|(asset_id, _)| asset_id.clone())
+                .collect();
+            let mut ids_by_source: HashMap<String, Vec<String>> = HashMap::new();
+            for (asset_id, data_source) in &lifecycle_states_to_mark_inactive {
+                ids_by_source
+                    .entry(data_source.clone())
+                    .or_default()
+                    .push(asset_id.clone());
+            }
+            let activity_repo = Arc::clone(&self.activity_repo);
+            let quote_store = Arc::clone(&self.quote_store);
+            let (activity_bounds, holdings_bounds, quote_bounds_by_source) =
+                crate::portfolio::coordinator::blocking(move || {
+                    let activity_bounds = activity_repo
+                        .get_activity_bounds_for_assets(&inactive_ids)
+                        .ok();
+                    let holdings_bounds = activity_repo
+                        .get_holdings_snapshot_bounds_for_assets(&inactive_ids)
+                        .ok();
+                    let mut quote_bounds_by_source = HashMap::with_capacity(ids_by_source.len());
+                    for (source, ids) in ids_by_source {
+                        let bounds = quote_store.get_quote_bounds_for_assets(&ids, &source).ok();
+                        quote_bounds_by_source.insert(source, bounds);
+                    }
+                    Ok((activity_bounds, holdings_bounds, quote_bounds_by_source))
+                })
+                .await?;
 
             let mut by_closed_date: std::collections::BTreeMap<NaiveDate, Vec<String>> =
                 std::collections::BTreeMap::new();
-            for asset_id in &lifecycle_states_to_mark_inactive {
-                let activity_max = activity_bounds.get(asset_id).and_then(|(_, max)| *max);
-                let holdings_max = holdings_bounds.get(asset_id).and_then(|(_, max)| *max);
-                let last_seen = match (activity_max, holdings_max) {
-                    (Some(a), Some(h)) => Some(a.max(h)),
-                    (Some(d), None) | (None, Some(d)) => Some(d),
-                    (None, None) => None,
+            for (asset_id, data_source) in &lifecycle_states_to_mark_inactive {
+                let closed_date = match (&activity_bounds, &holdings_bounds) {
+                    (Some(activity_map), Some(holdings_map)) => {
+                        let activity_max = activity_map.get(asset_id).and_then(|(_, max)| *max);
+                        let holdings_max = holdings_map.get(asset_id).and_then(|(_, max)| *max);
+                        // Holdings bounds record the last nonzero snapshot rather
+                        // than the removal snapshot; fall back to `today` when a
+                        // holdings observation is as recent as or newer than the
+                        // last activity.
+                        let historical_close = match (activity_max, holdings_max) {
+                            (Some(a), Some(h)) if h >= a => None,
+                            (Some(a), _) => Some(a.min(today)),
+                            (None, _) => None,
+                        };
+                        match (
+                            historical_close,
+                            quote_bounds_by_source
+                                .get(data_source)
+                                .and_then(Option::as_ref),
+                        ) {
+                            (Some(close_day), Some(quote_map)) => {
+                                // Keep `today` when stored quotes are a partial
+                                // prefix ending before the close date so routine
+                                // incremental sync catches up the missing suffix.
+                                let required_quote_day = match close_day.weekday() {
+                                    chrono::Weekday::Sat => close_day - Duration::days(1),
+                                    chrono::Weekday::Sun => close_day - Duration::days(2),
+                                    _ => close_day,
+                                };
+                                let has_incomplete_trailing_quotes = quote_map
+                                    .get(asset_id)
+                                    .is_some_and(|(_, quote_max)| *quote_max < required_quote_day);
+                                if has_incomplete_trailing_quotes {
+                                    today
+                                } else {
+                                    close_day
+                                }
+                            }
+                            _ => today,
+                        }
+                    }
+                    _ => today,
                 };
-                let closed_date = last_seen.map(|d| d.min(today)).unwrap_or(today);
                 by_closed_date
                     .entry(closed_date)
                     .or_default()
@@ -3675,7 +3731,7 @@ mod tests {
             _asset_ids: &[String],
             _source: &str,
         ) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
-            unimplemented!("unused in this test")
+            Ok(HashMap::new())
         }
 
         fn get_latest_quote(&self, _symbol: &str) -> Result<Quote> {
@@ -3789,7 +3845,7 @@ mod tests {
             _asset_ids: &[String],
             _source: &str,
         ) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
-            unimplemented!("unused in this test")
+            Ok(HashMap::new())
         }
 
         fn get_latest_quote(&self, _symbol: &str) -> Result<Quote> {
@@ -3959,7 +4015,7 @@ mod tests {
             _asset_ids: &[String],
             _source: &str,
         ) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
-            unimplemented!("unused in this test")
+            Ok(HashMap::new())
         }
 
         fn get_latest_quote(&self, _symbol: &str) -> Result<Quote> {
@@ -5297,6 +5353,213 @@ mod tests {
         let stored = states.lock().unwrap().get(&asset_id).cloned().unwrap();
         assert!(!stored.is_active);
         assert_eq!(stored.position_closed_date, Some(last_trade));
+    }
+
+    #[tokio::test]
+    async fn update_position_status_keeps_today_when_closed_asset_has_partial_quote_prefix() {
+        struct PartialBoundsQuoteStore {
+            bounds: HashMap<String, (NaiveDate, NaiveDate)>,
+        }
+
+        #[async_trait]
+        impl QuoteStore for PartialBoundsQuoteStore {
+            async fn save_quote(&self, _quote: &Quote) -> Result<Quote> {
+                unimplemented!("unused in this test")
+            }
+            async fn delete_quote(&self, _quote_id: &str) -> Result<()> {
+                unimplemented!("unused in this test")
+            }
+            async fn upsert_quotes(&self, _quotes: &[Quote]) -> Result<usize> {
+                unimplemented!("unused in this test")
+            }
+            async fn delete_quotes_for_asset(&self, _asset_id: &AssetId) -> Result<usize> {
+                unimplemented!("unused in this test")
+            }
+            async fn delete_provider_quotes_for_asset(&self, _asset_id: &AssetId) -> Result<usize> {
+                unimplemented!("unused in this test")
+            }
+            fn latest(
+                &self,
+                _asset_id: &AssetId,
+                _source: Option<&QuoteSource>,
+            ) -> Result<Option<Quote>> {
+                unimplemented!("unused in this test")
+            }
+            fn range(
+                &self,
+                _asset_id: &AssetId,
+                _start: Day,
+                _end: Day,
+                _source: Option<&QuoteSource>,
+            ) -> Result<Vec<Quote>> {
+                unimplemented!("unused in this test")
+            }
+            fn latest_batch(
+                &self,
+                _asset_ids: &[AssetId],
+                _source: Option<&QuoteSource>,
+            ) -> Result<HashMap<AssetId, Quote>> {
+                unimplemented!("unused in this test")
+            }
+            fn latest_with_previous(
+                &self,
+                _asset_ids: &[AssetId],
+            ) -> Result<HashMap<AssetId, LatestQuotePair>> {
+                unimplemented!("unused in this test")
+            }
+            fn get_quote_bounds_for_assets(
+                &self,
+                asset_ids: &[String],
+                _source: &str,
+            ) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
+                Ok(asset_ids
+                    .iter()
+                    .filter_map(|id| self.bounds.get(id).map(|b| (id.clone(), *b)))
+                    .collect())
+            }
+            fn get_latest_quote(&self, _symbol: &str) -> Result<Quote> {
+                unimplemented!("unused in this test")
+            }
+            fn get_latest_quotes(&self, _symbols: &[String]) -> Result<HashMap<String, Quote>> {
+                unimplemented!("unused in this test")
+            }
+            fn get_latest_quotes_as_of(
+                &self,
+                _symbols: &[String],
+                _as_of: NaiveDate,
+            ) -> Result<HashMap<String, Quote>> {
+                Ok(HashMap::new())
+            }
+            fn get_latest_quotes_pair(
+                &self,
+                _symbols: &[String],
+            ) -> Result<HashMap<String, LatestQuotePair>> {
+                unimplemented!("unused in this test")
+            }
+            fn get_historical_quotes(&self, _symbol: &str) -> Result<Vec<Quote>> {
+                unimplemented!("unused in this test")
+            }
+            fn get_all_historical_quotes(&self) -> Result<Vec<Quote>> {
+                unimplemented!("unused in this test")
+            }
+            fn get_quotes_in_range(
+                &self,
+                _symbol: &str,
+                _start: NaiveDate,
+                _end: NaiveDate,
+            ) -> Result<Vec<Quote>> {
+                unimplemented!("unused in this test")
+            }
+            fn find_duplicate_quotes(&self, _symbol: &str, _date: NaiveDate) -> Result<Vec<Quote>> {
+                unimplemented!("unused in this test")
+            }
+        }
+
+        let now = Utc::now();
+        let today = now.date_naive();
+        let asset_id = "PARTIAL_QUOTES_CLOSED:XNAS".to_string();
+        let last_trade = NaiveDate::from_ymd_opt(2024, 11, 1).unwrap();
+        let partial_quote_end = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+        let asset = Asset {
+            id: asset_id.clone(),
+            kind: AssetKind::Investment,
+            quote_mode: QuoteMode::Market,
+            is_active: true,
+            ..Default::default()
+        };
+        let active_state = QuoteSyncState {
+            asset_id: asset_id.clone(),
+            is_active: true,
+            position_closed_date: None,
+            last_synced_at: Some(now),
+            data_source: "YAHOO".to_string(),
+            sync_priority: SyncCategory::Active.default_priority(),
+            error_count: 0,
+            last_error: None,
+            profile_enriched_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let states = Arc::new(Mutex::new(HashMap::from([(
+            asset_id.clone(),
+            active_state,
+        )])));
+        let asset_repo = PositionStatusAssetRepository {
+            assets: HashMap::from([(asset_id.clone(), asset)]),
+            reactivated: Arc::new(Mutex::new(Vec::new())),
+            deactivated: Arc::new(Mutex::new(Vec::new())),
+            list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+        };
+        let sell_ts = last_trade.and_hms_opt(12, 0, 0).unwrap().and_utc();
+        let sell = crate::activities::Activity {
+            id: "sell-partial".to_string(),
+            account_id: "acc-1".to_string(),
+            asset_id: Some(asset_id.clone()),
+            activity_type: "SELL".to_string(),
+            activity_type_override: None,
+            source_type: None,
+            subtype: None,
+            status: crate::activities::ActivityStatus::Posted,
+            activity_date: sell_ts,
+            settlement_date: None,
+            quantity: Some(rust_decimal::Decimal::from(1)),
+            unit_price: Some(rust_decimal::Decimal::from(10)),
+            amount: Some(rust_decimal::Decimal::from(10)),
+            fee: None,
+            tax: None,
+            currency: "USD".to_string(),
+            fx_rate: None,
+            notes: None,
+            description: None,
+            metadata: None,
+            source_system: None,
+            source_record_id: None,
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+            is_user_modified: false,
+            needs_review: false,
+            created_at: sell_ts,
+            updated_at: sell_ts,
+        };
+        let activity_repo = crate::test_support::in_memory::InMemoryActivityRepository::new(
+            vec![sell],
+            HashSet::new(),
+        );
+        let quote_store = PartialBoundsQuoteStore {
+            bounds: HashMap::from([(
+                asset_id.clone(),
+                (
+                    NaiveDate::from_ymd_opt(2023, 11, 1).unwrap(),
+                    partial_quote_end,
+                ),
+            )]),
+        };
+
+        let service = QuoteService::new(
+            Arc::new(quote_store),
+            Arc::new(MockSyncStateStore {
+                provider_sync_stats: vec![],
+                with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
+                states: Arc::clone(&states),
+            }),
+            Arc::new(MockProviderSettingsStore { providers: vec![] }),
+            Arc::new(asset_repo),
+            Arc::new(activity_repo),
+            Arc::new(MockSecretStore),
+        )
+        .await
+        .unwrap();
+
+        service
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+
+        let stored = states.lock().unwrap().get(&asset_id).cloned().unwrap();
+        assert!(!stored.is_active);
+        assert_eq!(stored.position_closed_date, Some(today));
     }
 
     #[tokio::test]

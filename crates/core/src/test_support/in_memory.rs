@@ -521,7 +521,7 @@ impl ActivityRepositoryTrait for InMemoryActivityRepository {
     ) -> Result<HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>> {
         let wanted: HashSet<&str> = asset_ids.iter().map(String::as_str).collect();
         let mut bounds: HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)> = HashMap::new();
-        for activity in self.all() {
+        for activity in self.visible() {
             let Some(asset_id) = activity.asset_id.as_deref() else {
                 continue;
             };

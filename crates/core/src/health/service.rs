@@ -56,6 +56,11 @@ use super::traits::{HealthContext, HealthDismissalStore, HealthServiceTrait};
 struct CachedStatus {
     status: HealthStatus,
     cached_at: chrono::DateTime<chrono::Utc>,
+    client_timezone: Option<String>,
+}
+
+fn normalize_client_timezone(client_timezone: Option<&str>) -> Option<&str> {
+    client_timezone.map(str::trim).filter(|tz| !tz.is_empty())
 }
 
 #[derive(Default)]
@@ -361,6 +366,7 @@ impl HealthService {
                 cache.entry = Some(CachedStatus {
                     status: status.clone(),
                     cached_at: Utc::now(),
+                    client_timezone: normalize_client_timezone(client_timezone).map(str::to_string),
                 });
             }
         }
@@ -2769,16 +2775,24 @@ impl HealthServiceTrait for HealthService {
         lot_repository: Arc<dyn LotRepositoryTrait>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus> {
-        if let Some(status) = self.get_cached_status().await {
-            if !status.is_stale {
-                return Ok(status);
+        let requested_tz = normalize_client_timezone(client_timezone);
+        let cached_for_tz = || async {
+            let cache = self.cache.read().await;
+            let cached = cache.entry.as_ref()?;
+            if Utc::now() - cached.cached_at > Duration::minutes(5) {
+                return None;
             }
+            if cached.client_timezone.as_deref() != requested_tz {
+                return None;
+            }
+            Some(cached.status.clone())
+        };
+        if let Some(status) = cached_for_tz().await {
+            return Ok(status);
         }
         let _guard = self.check_lock.lock().await;
-        if let Some(status) = self.get_cached_status().await {
-            if !status.is_stale {
-                return Ok(status);
-            }
+        if let Some(status) = cached_for_tz().await {
+            return Ok(status);
         }
         HealthService::run_full_checks(
             self,
