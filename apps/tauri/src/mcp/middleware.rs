@@ -18,7 +18,8 @@ use wealthfolio_storage_sqlite::agent::PatRepository;
 
 /// Authenticates `/mcp` requests against a per-client Personal Access
 /// Token (`wfp_`) — granted exactly its persisted scopes. Anything else
-/// is `401`. On success the matching [`McpAuthContext`] is injected for
+/// is `401`, except a token that could not be looked up: that is `503`, so
+/// the client does not take it for a bad token. On success the matching [`McpAuthContext`] is injected for
 /// the MCP handler.
 pub async fn require_pat(
     State(pat_repository): State<Arc<PatRepository>>,
@@ -35,7 +36,18 @@ pub async fn require_pat(
         return StatusCode::UNAUTHORIZED.into_response();
     };
 
-    if let Some(authenticated) = pat::authenticate(&pat_repository, token).await {
+    let authenticated = match pat::authenticate(&pat_repository, token).await {
+        Ok(authenticated) => authenticated,
+        Err(error) => {
+            log::error!("Could not check an MCP access token: {error}");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Server busy: the access token could not be checked and nothing was run. Try again.",
+            )
+                .into_response();
+        }
+    };
+    if let Some(authenticated) = authenticated {
         req.extensions_mut().insert(McpAuthContext {
             actor_kind: ActorKind::Pat,
             actor_fingerprint: authenticated.fingerprint,
