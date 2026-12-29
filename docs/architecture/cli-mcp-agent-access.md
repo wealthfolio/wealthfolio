@@ -1188,7 +1188,7 @@ mcp_audit_log
 - tool
 - scopes_json
 - args_summary        -- sanitized per-tool
-- outcome             -- success | denied | error
+- outcome             -- success | denied | error (a refused commit is an error)
 - error_message
 - created_at
 ```
@@ -1197,6 +1197,13 @@ Rules:
 
 - Never log secrets, full CSV content, or raw tokens.
 - Keep rows forever; manual purge button in settings.
+- A write tool that saves nothing because its input was refused returns
+  `committed: false` with its reasons; so does a batch that saves each row on
+  its own when every row failed. The MCP handler returns that result with
+  `isError: true`, keeping the text and structured content, and audits it as an
+  error, so neither a client nor the log takes a refusal for a save. A batch
+  that saved some rows is a success that lists the others in `errors`. A preview
+  (`ready: false`) is not an error.
 - Index on `(created_at, tool)` for the settings activity view.
 
 The activity view is filtered and paginated **server-side** (`list_paged` /

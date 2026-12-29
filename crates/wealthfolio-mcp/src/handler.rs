@@ -137,6 +137,13 @@ fn tool_title(name: &str) -> String {
     }
 }
 
+/// Whether a write tool checked its input and saved nothing. Its content says
+/// so with `committed: false` and the reasons, but a client that reads only
+/// the call's status must not take it for a save.
+fn refused_commit(access: AgentToolAccess, content: &serde_json::Value) -> bool {
+    access == AgentToolAccess::Write && content.get("committed") == Some(&false.into())
+}
+
 impl ServerHandler for WealthfolioMcpHandler {
     fn get_info(&self) -> ServerConfig {
         let mut server_info = Implementation::default();
@@ -209,18 +216,28 @@ impl ServerHandler for WealthfolioMcpHandler {
 
         match result {
             Ok(output) => {
+                let refused = refused_commit(tool.access_level(), &output.content);
                 self.audit(Self::audit_entry(
                     &auth,
                     session_id,
                     name,
                     args_summary,
-                    AuditOutcome::Success,
-                    None,
+                    if refused {
+                        AuditOutcome::Error
+                    } else {
+                        AuditOutcome::Success
+                    },
+                    refused.then(|| "refused: nothing was saved".to_string()),
                 ))
                 .await;
                 let text =
                     serde_json::to_string(&output.content).unwrap_or_else(|_| "{}".to_string());
-                let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
+                let content = vec![ContentBlock::text(text)];
+                let mut result = if refused {
+                    CallToolResult::error(content)
+                } else {
+                    CallToolResult::success(content)
+                };
                 result.structured_content = Some(output.content);
                 Ok(result.into())
             }
@@ -296,6 +313,19 @@ mod tests {
         }
         additive.sort_unstable();
         assert_eq!(additive, ADDITIVE_TOOLS);
+    }
+
+    #[test]
+    fn only_a_write_that_saved_nothing_is_refused() {
+        let refused = serde_json::json!({ "committed": false });
+        assert!(refused_commit(AgentToolAccess::Write, &refused));
+        assert!(!refused_commit(AgentToolAccess::Draft, &refused));
+        for content in [
+            serde_json::json!({ "committed": true }),
+            serde_json::json!({ "draftStatus": "applied" }),
+        ] {
+            assert!(!refused_commit(AgentToolAccess::Write, &content));
+        }
     }
 
     #[test]

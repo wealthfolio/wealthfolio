@@ -456,6 +456,20 @@ pub(crate) fn check_review_id(
     }
 }
 
+/// The result of a commit that saves each row on its own. When every row
+/// failed it says `committed: false`, as a refused commit does.
+pub(crate) fn batch_result(
+    output: impl serde::Serialize,
+    saved: usize,
+    failed: usize,
+) -> Result<crate::tool::AgentToolResult, crate::tool::AgentToolError> {
+    let mut content = serde_json::to_value(output)?;
+    if saved == 0 && failed > 0 {
+        content["committed"] = serde_json::json!(false);
+    }
+    Ok(crate::tool::AgentToolResult { content })
+}
+
 /// Nullable destructive choices must be explicit: missing is not an instruction
 /// to delete or clear, even when a client bypasses JSON Schema validation.
 pub(crate) fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -496,6 +510,20 @@ mod tests {
 
     /// The catalog order is LLM-visible (tool listing) and mirrors the
     /// read tools' historical relative order — append-only.
+    #[test]
+    fn a_batch_is_refused_only_when_every_row_failed() {
+        let committed = |saved, failed| {
+            batch_result(serde_json::json!({}), saved, failed)
+                .unwrap()
+                .content
+                .get("committed")
+                .cloned()
+        };
+        assert_eq!(committed(0, 2), Some(serde_json::json!(false)));
+        assert_eq!(committed(1, 1), None);
+        assert_eq!(committed(0, 0), None);
+    }
+
     #[test]
     fn v1_read_tools_names_and_order_are_stable() {
         let names: Vec<&str> = v1_read_tools().iter().map(|tool| tool.name()).collect();
