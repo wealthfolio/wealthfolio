@@ -16,8 +16,10 @@ pub struct Payment {
     pub account_id: String,
     /// The user's day.
     pub date: NaiveDate,
-    /// Positive in both directions.
+    /// Full amount used to match the schedule, positive in both directions.
     pub amount: Decimal,
+    /// Actuals omit excluded income without changing the price used for detection.
+    pub reported_amount: Decimal,
     /// Whether its category is left out of the Spending reports.
     pub excluded: bool,
     /// The category most of it is in, if any.
@@ -591,6 +593,7 @@ mod tests {
                 account_id: "checking".into(),
                 date: date(day),
                 amount,
+                reported_amount: amount,
                 excluded: false,
                 category_id: None,
                 subscription_id: None,

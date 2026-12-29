@@ -278,7 +278,7 @@ impl From<&Payment> for SeriesPayment {
         Self {
             activity_id: payment.activity_id.clone(),
             date: payment.date,
-            amount: payment.amount,
+            amount: payment.reported_amount,
         }
     }
 }

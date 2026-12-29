@@ -159,6 +159,7 @@ impl SubscriptionService {
                 paid.extend(&membership.linked);
                 paid.sort_by_key(|index| (payments[*index].date, *index));
                 paid.dedup();
+                paid.retain(|index| !payments[*index].reported_amount.is_zero());
                 // Until a slot is paid, the last one kept with it.
                 let last_kept = || {
                     let linked = membership.linked.iter().copied();
@@ -251,6 +252,7 @@ impl SubscriptionService {
                     payments: candidate
                         .payments
                         .iter()
+                        .filter(|&&index| !payments[index].reported_amount.is_zero())
                         .map(|index| (&payments[*index]).into())
                         .collect(),
                 });
@@ -493,6 +495,7 @@ mod tests {
             account_id: "checking".into(),
             date: NaiveDate::from_ymd_opt(2026, day, 5).unwrap(),
             amount,
+            reported_amount: amount,
             excluded: false,
             category_id: None,
             subscription_id: None,

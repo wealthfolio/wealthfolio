@@ -556,9 +556,10 @@ impl CashActivityService {
                     activity_id: row.activity.id,
                     account_id: row.activity.account_id,
                     date,
-                    amount: match direction {
-                        PaymentDirection::Inflow if !excluded => row.visible_income_amount,
-                        _ => amount.abs(),
+                    amount: amount.abs(),
+                    reported_amount: match direction {
+                        PaymentDirection::Inflow => row.visible_income_amount,
+                        PaymentDirection::Outflow => amount.abs(),
                     },
                     excluded,
                     category_id,

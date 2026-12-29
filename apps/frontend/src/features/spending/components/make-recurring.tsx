@@ -156,11 +156,7 @@ export function MakeRecurringSheet({ activity, direction, onClose }: MakeRecurri
   const [payee, setPayee] = useState<PayeeValue | null>(
     activity.payee ? { id: activity.payee.id } : null,
   );
-  const [amount, setAmount] = useState<number | undefined>(
-    direction === "inflow"
-      ? (activity.visibleIncomeAmount ?? activity.netAmount)
-      : Math.abs(activity.netAmount),
-  );
+  const [amount, setAmount] = useState<number | undefined>(Math.abs(activity.netAmount));
   const [cadence, setCadence] = useState<SubscriptionCadence>("monthly");
   const [varies, setVaries] = useState(false);
   const pending = decide.isPending || createPayee.isPending || setPayees.isPending;
