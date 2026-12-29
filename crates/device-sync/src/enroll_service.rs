@@ -221,6 +221,7 @@ enum KeyInitializationOutcome {
         server_key_version: i32,
         trusted_devices: Vec<TrustedDeviceSummary>,
     },
+    Orphaned,
 }
 
 impl std::fmt::Display for EnrollServiceError {
@@ -807,11 +808,16 @@ impl DeviceEnrollService {
         device_id: &str,
     ) -> Result<KeyInitializationOutcome, EnrollServiceError> {
         // Phase 1: Get challenge from server
-        let init_result = self
-            .client
-            .initialize_team_keys(token, device_id)
-            .await
-            .map_err(|e| format!("Failed to initialize keys: {}", e))?;
+        let init_result = match self.client.initialize_team_keys(token, device_id).await {
+            Ok(result) => result,
+            Err(err) if err.is_broker_vault_recovery_required() => {
+                warn!(
+                    "[DeviceEnrollService] initialize_team_keys rejected with BROKER_VAULT_RECOVERY_REQUIRED; entering ORPHANED state"
+                );
+                return Ok(KeyInitializationOutcome::Orphaned);
+            }
+            Err(e) => return Err(format!("Failed to initialize keys: {}", e).into()),
+        };
 
         let (challenge, nonce, key_version, team_id, user_id) = match init_result {
             InitializeKeysResult::Bootstrap {
@@ -1114,6 +1120,9 @@ impl DeviceEnrollService {
                     && pairing_trusted_devices.iter().all(|d| d.id == device_id);
             }
             Ok(_) => {}
+            Err(err) if err.is_broker_vault_recovery_required() => {
+                orphaned = true;
+            }
             Err(err) => {
                 debug!(
                     "[DeviceEnrollService] initialize_team_keys probe failed while resolving REGISTERED/ORPHANED: {}",
@@ -1181,6 +1190,14 @@ impl DeviceEnrollService {
                     trusted_devices,
                 }
             }
+            KeyInitializationOutcome::Orphaned => EnableSyncResult {
+                device_id,
+                state: SyncState::Orphaned,
+                key_version: None,
+                server_key_version: None,
+                needs_pairing: false,
+                trusted_devices: vec![],
+            },
         }
     }
 }
@@ -1274,6 +1291,78 @@ mod tests {
             assert_eq!(service.read_identity().unwrap().device_nonce, Some(nonce));
             server.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn replacement_device_with_broker_vault_recovery_required_is_orphaned() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let store = Arc::new(MemorySecrets::default());
+        let device_id = crypto::generate_device_id();
+        let enrolled_device = serde_json::json!({
+            "id": device_id,
+            "userId": "user-1",
+            "displayName": "Replacement Mac",
+            "platform": "macos",
+            "trustState": "untrusted",
+            "trustedKeyVersion": null,
+            "createdAt": "2026-01-01T00:00:00Z"
+        });
+        let enroll_body = serde_json::json!({
+            "mode": "BOOTSTRAP",
+            "device_id": device_id,
+            "e2ee_key_version": 0,
+            "trusted_devices": []
+        })
+        .to_string();
+        let devices_body = serde_json::to_string(&vec![enrolled_device.clone()]).unwrap();
+        let device_body = serde_json::to_string(&enrolled_device).unwrap();
+        let recovery_err_body = serde_json::json!({
+            "code": "BROKER_VAULT_RECOVERY_REQUIRED",
+            "message": "Existing broker vault requires explicit recovery"
+        })
+        .to_string();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = [0; 8192];
+                let n = socket.read(&mut buffer).await.unwrap();
+                let request = String::from_utf8_lossy(&buffer[..n]);
+                let (status, body) = if request.starts_with("POST /api/v1/sync/team/devices ") {
+                    ("200 OK", enroll_body.as_str())
+                } else if request.starts_with("POST /api/v1/sync/team/keys/initialize ") {
+                    ("409 Conflict", recovery_err_body.as_str())
+                } else if request.starts_with("GET /api/v1/sync/team/devices?scope=my ") {
+                    ("200 OK", devices_body.as_str())
+                } else {
+                    ("200 OK", device_body.as_str())
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let service = DeviceEnrollService::new(store.clone(), &url, "test".into(), None);
+
+        // Initial enrollment on replacement device hits BROKER_VAULT_RECOVERY_REQUIRED -> ORPHANED.
+        let enrolled = service.enable_sync("test-token").await.unwrap();
+        assert_eq!(enrolled.state, SyncState::Orphaned);
+        assert_eq!(enrolled.device_id, device_id);
+        assert!(!enrolled.needs_pairing);
+        assert!(enrolled.trusted_devices.is_empty());
+
+        // Subsequent state detection also resolves ORPHANED (not REGISTERED with nobody to pair with).
+        let detected = service.get_sync_state("test-token").await.unwrap();
+        assert_eq!(detected.state, SyncState::Orphaned);
+        assert!(detected.trusted_devices.is_empty());
+
+        server.abort();
     }
 
     #[tokio::test]
