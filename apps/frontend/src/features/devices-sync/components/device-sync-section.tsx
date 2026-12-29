@@ -1190,6 +1190,10 @@ export function DeviceSyncSection() {
                   <Icons.AlertTriangle className="text-warning mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>{t("sync:trustReset.recoverableRePairOthers")}</span>
                 </li>
+                <li className="flex items-start gap-2">
+                  <Icons.AlertTriangle className="text-warning mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{t("sync:trustReset.clearsCloudSync")}</span>
+                </li>
                 {brokerStatus && !brokerStatus.recent_auth_valid && (
                   <li className="text-warning flex items-start gap-2">
                     <Icons.ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />

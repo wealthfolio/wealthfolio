@@ -403,14 +403,15 @@
     "recoverableSuccessDescription": "Este dispositivo agora usa sua nova identidade de segurança e suas conexões de corretora continuam intactas.",
     "recoverableFailedTitle": "Falha ao redefinir confiança do dispositivo",
     "destructiveTitle": "Redefinir confiança e desconectar corretoras",
-    "destructiveDescription": "Nenhum dispositivo confiável está disponível. Redefinir a confiança desconectará suas corretoras para que você possa reconectá-las.",
+    "destructiveDescription": "Nenhum dispositivo confiável está disponível. Redefinir a confiança desconecta suas corretoras e apaga os dados de sincronização na nuvem mantendo seus portfólios locais intactos.",
     "destructiveButton": "Redefinir confiança e desconectar corretoras",
     "destructiveConfirmTitle": "Redefinir confiança e desconectar todas as corretoras?",
-    "destructiveConfirmDescription": "Como não há nenhum dispositivo confiável disponível, suas conexões de corretora serão desconectadas e removidas. Seu portfólio local permanece intacto e você poderá reconectar após a conclusão.",
+    "destructiveConfirmDescription": "Como não há nenhum dispositivo confiável disponível, suas conexões de corretora serão desconectadas e o histórico e os snapshots da sincronização na nuvem serão apagados. Seus portfólios locais permanecem intactos — você poderá reconectar as corretoras após a conclusão e reiniciar a sincronização a partir de um dispositivo com seu portfólio completo.",
     "destructiveSuccessTitle": "Confiança do dispositivo redefinida",
     "destructiveSuccessDescription": "A confiança do dispositivo foi redefinida e a desconexão das corretoras foi iniciada.",
     "destructiveFailedTitle": "Falha ao redefinir confiança do dispositivo",
     "recentAuthRequired": "Faça login novamente (nos últimos 10 minutos) para confirmar esta redefinição de segurança.",
-    "resetting": "Redefinindo..."
+    "resetting": "Redefinindo...",
+    "clearsCloudSync": "Seus portfólios locais permanecem intactos, mas o histórico e os snapshots da sincronização na nuvem são apagados. A sincronização de dispositivos precisará ser iniciada novamente a partir de um dispositivo com seu portfólio completo."
   }
 }

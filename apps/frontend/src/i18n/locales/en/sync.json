@@ -396,14 +396,15 @@
     "recoverableSuccessDescription": "This device now uses your updated security identity, and your broker connections remain intact.",
     "recoverableFailedTitle": "Failed to reset device trust",
     "destructiveTitle": "Reset trust & disconnect brokerages",
-    "destructiveDescription": "No trusted device is available. Resetting trust will disconnect your brokerage connections so you can start fresh and reconnect them.",
+    "destructiveDescription": "No trusted device is available. Resetting trust disconnects your brokerage connections and clears cloud sync data while keeping local portfolios intact.",
     "destructiveButton": "Reset trust & disconnect brokerages",
     "destructiveConfirmTitle": "Reset trust and disconnect all brokerages?",
-    "destructiveConfirmDescription": "Because no trusted device is available, your brokerage connections will be disconnected and cleared. Your local portfolio stays intact, and you can reconnect brokerages once disconnection finishes.",
+    "destructiveConfirmDescription": "Because no trusted device is available, your brokerage connections will be disconnected and cloud sync history and snapshots will be cleared. Your local portfolios stay intact — you can reconnect brokerages once disconnection finishes and start Device Sync again from a device with your complete portfolio.",
     "destructiveSuccessTitle": "Device trust reset",
     "destructiveSuccessDescription": "Device trust was reset and brokerage disconnection has started.",
     "destructiveFailedTitle": "Failed to reset device trust",
     "recentAuthRequired": "Sign in again (within the last 10 minutes) to confirm this security reset.",
-    "resetting": "Resetting..."
+    "resetting": "Resetting...",
+    "clearsCloudSync": "Your local portfolios stay intact, but cloud sync history and snapshots are cleared. Device Sync will need to start again from a device with your complete portfolio."
   }
 }

@@ -403,14 +403,15 @@
     "recoverableSuccessDescription": "Cet appareil utilise désormais votre nouvelle identité de sécurité et vos connexions courtier restent intactes.",
     "recoverableFailedTitle": "Échec de la réinitialisation de la confiance",
     "destructiveTitle": "Réinitialiser la confiance et déconnecter les courtiers",
-    "destructiveDescription": "Aucun appareil approuvé n'est disponible. La réinitialisation déconnectera vos courtiers afin de repartir à zéro et de les reconnecter.",
+    "destructiveDescription": "Aucun appareil approuvé n'est disponible. La réinitialisation déconnecte vos courtiers et efface les données de synchronisation cloud tout en conservant vos portefeuilles locaux.",
     "destructiveButton": "Réinitialiser et déconnecter les courtiers",
     "destructiveConfirmTitle": "Réinitialiser la confiance et déconnecter tous les courtiers ?",
-    "destructiveConfirmDescription": "Comme aucun appareil approuvé n'est disponible, vos connexions courtier seront déconnectées et effacées. Votre portefeuille local reste intact et vous pourrez reconnecter vos courtiers après confirmation.",
+    "destructiveConfirmDescription": "Comme aucun appareil approuvé n'est disponible, vos connexions courtier seront déconnectées et l'historique ainsi que les instantanés de synchronisation cloud seront effacés. Vos portefeuilles locaux restent intacts — vous pourrez reconnecter vos courtiers après confirmation et relancer la synchronisation depuis un appareil contenant votre portefeuille complet.",
     "destructiveSuccessTitle": "Confiance de l'appareil réinitialisée",
     "destructiveSuccessDescription": "La confiance a été réinitialisée et la déconnexion des courtiers a commencé.",
     "destructiveFailedTitle": "Échec de la réinitialisation de la confiance",
     "recentAuthRequired": "Reconnectez-vous (moins de 10 minutes) pour confirmer cette réinitialisation de sécurité.",
-    "resetting": "Réinitialisation..."
+    "resetting": "Réinitialisation...",
+    "clearsCloudSync": "Vos portefeuilles locaux restent intacts, mais l'historique et les instantanés de synchronisation cloud sont effacés. La synchronisation d'appareils devra être réinitialisée depuis un appareil contenant votre portefeuille complet."
   }
 }

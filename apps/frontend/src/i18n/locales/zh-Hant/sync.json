@@ -396,14 +396,15 @@
     "recoverableSuccessDescription": "此裝置現已使用更新後的安全身分，您的券商連線保持完好。",
     "recoverableFailedTitle": "重設裝置信任失敗",
     "destructiveTitle": "重設信任並中斷券商",
-    "destructiveDescription": "沒有可用的受信任裝置。重設信任將中斷您的券商連線，以便您重新開始並再次連線。",
+    "destructiveDescription": "沒有可用的受信任裝置。重設信任會中斷券商連線並清除雲端同步資料，同時保持本機投資組合完整。",
     "destructiveButton": "重設信任並中斷券商",
     "destructiveConfirmTitle": "重設信任並中斷所有券商？",
-    "destructiveConfirmDescription": "由於沒有可用的受信任裝置，您的券商連線將被中斷並清除。您的本機投資組合保持不變，中斷完成後即可重新連線券商。",
+    "destructiveConfirmDescription": "由於沒有可用的受信任裝置，您的券商連線將被中斷，雲端同步歷史與快照也會被清除。您的本機投資組合保持不變 — 中斷完成後可重新連線券商，並從包含完整投資組合的裝置重新開啟裝置同步。",
     "destructiveSuccessTitle": "已重設裝置信任",
     "destructiveSuccessDescription": "已重設裝置信任，並開始中斷券商連線。",
     "destructiveFailedTitle": "重設裝置信任失敗",
     "recentAuthRequired": "請重新登入（最近 10 分鐘內）以確認此安全重設。",
-    "resetting": "正在重設..."
+    "resetting": "正在重設...",
+    "clearsCloudSync": "您的本機投資組合保持不變，但雲端同步歷史與快照會被清除。裝置同步需要從包含完整投資組合的裝置重新初始化。"
   }
 }

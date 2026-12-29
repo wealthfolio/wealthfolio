@@ -390,14 +390,15 @@
     "recoverableSuccessDescription": "このデバイスは新しいセキュリティIDを使用しており、証券会社の接続はそのまま維持されています。",
     "recoverableFailedTitle": "デバイス信頼のリセットに失敗しました",
     "destructiveTitle": "信頼をリセットして証券会社を解除",
-    "destructiveDescription": "信頼済みデバイスがありません。信頼をリセットすると証券会社の接続が解除され、あとで再接続できます。",
+    "destructiveDescription": "信頼済みデバイスがありません。信頼をリセットすると証券会社の接続が解除され、クラウド同期データが消去されますが、ローカルのポートフォリオは保持されます。",
     "destructiveButton": "信頼をリセットして証券会社を解除",
     "destructiveConfirmTitle": "信頼をリセットし、すべての証券会社を解除しますか？",
-    "destructiveConfirmDescription": "信頼済みデバイスがないため、証券会社の接続は解除・削除されます。ローカルのポートフォリオは保持され、解除完了後に再接続できます。",
+    "destructiveConfirmDescription": "信頼済みデバイスがないため、証券会社の接続は解除され、クラウド同期の履歴とスナップショットは消去されます。ローカルのポートフォリオは保持され、解除完了後に証券会社を再接続し、完全なポートフォリオを持つデバイスからデバイス同期を再開できます。",
     "destructiveSuccessTitle": "デバイス信頼をリセットしました",
     "destructiveSuccessDescription": "デバイス信頼をリセットし、証券会社の接続解除を開始しました。",
     "destructiveFailedTitle": "デバイス信頼のリセットに失敗しました",
     "recentAuthRequired": "このセキュリティリセットを確認するには、直近10分以内に再サインインしてください。",
-    "resetting": "リセット中..."
+    "resetting": "リセット中...",
+    "clearsCloudSync": "ローカルのポートフォリオはそのまま残りますが、クラウド同期の履歴とスナップショットは消去されます。デバイス同期は完全なポートフォリオを持つデバイスから再初期化する必要があります。"
   }
 }

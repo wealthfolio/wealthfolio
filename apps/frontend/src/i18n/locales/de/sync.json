@@ -396,14 +396,15 @@
     "recoverableSuccessDescription": "Dieses Gerät nutzt jetzt deine aktualisierte Sicherheitsidentität und deine Broker-Verbindungen bleiben bestehen.",
     "recoverableFailedTitle": "Gerätevertrauen konnte nicht zurückgesetzt werden",
     "destructiveTitle": "Vertrauen zurücksetzen & Broker trennen",
-    "destructiveDescription": "Kein vertrauenswürdiges Gerät verfügbar. Beim Zurücksetzen werden deine Broker-Verbindungen getrennt, damit du sie neu verbinden kannst.",
+    "destructiveDescription": "Kein vertrauenswürdiges Gerät verfügbar. Beim Zurücksetzen werden deine Broker-Verbindungen getrennt und Cloud-Synchronisierungsdaten gelöscht, während lokale Portfolios erhalten bleiben.",
     "destructiveButton": "Vertrauen zurücksetzen & Broker trennen",
     "destructiveConfirmTitle": "Vertrauen zurücksetzen und alle Broker trennen?",
-    "destructiveConfirmDescription": "Da kein vertrauenswürdiges Gerät verfügbar ist, werden deine Broker-Verbindungen getrennt und gelöscht. Dein lokales Portfolio bleibt erhalten und du kannst Broker nach Abschluss neu verbinden.",
+    "destructiveConfirmDescription": "Da kein vertrauenswürdiges Gerät verfügbar ist, werden deine Broker-Verbindungen getrennt sowie Cloud-Synchronisierungsverlauf und Schnappschüsse gelöscht. Deine lokalen Portfolios bleiben erhalten — nach Abschluss kannst du Broker neu verbinden und die Gerätesynchronisierung von einem Gerät mit deinem vollständigen Portfolio neu starten.",
     "destructiveSuccessTitle": "Gerätevertrauen zurückgesetzt",
     "destructiveSuccessDescription": "Das Gerätevertrauen wurde zurückgesetzt und die Broker-Trennung gestartet.",
     "destructiveFailedTitle": "Gerätevertrauen konnte nicht zurückgesetzt werden",
     "recentAuthRequired": "Melde dich erneut an (innerhalb der letzten 10 Minuten), um diese Sicherheitsrücksetzung zu bestätigen.",
-    "resetting": "Wird zurückgesetzt..."
+    "resetting": "Wird zurückgesetzt...",
+    "clearsCloudSync": "Deine lokalen Portfolios bleiben erhalten, aber Cloud-Synchronisierungsverlauf und Schnappschüsse werden gelöscht. Die Gerätesynchronisierung muss von einem Gerät mit deinem vollständigen Portfolio neu gestartet werden."
   }
 }
