@@ -489,7 +489,7 @@ fn action_for(activity: &Activity, diagnostics: &mut Vec<Diagnostic>) -> Action 
 
 /// Appendix A, cross-cutting rules: income is attributed gross; fees and
 /// taxes are attributed for trades, income, cash movements and standalone
-/// charge rows.
+/// charge rows; a transfer of shares attributes its fee on the way out.
 /// Credit-card interest is a charge on a liability (its cash is negative),
 /// so its amount is attributed as a fee, never as income. An internal credit
 /// is income; an external one is a contribution.
@@ -561,6 +561,12 @@ fn attribution_for(
                 ..Attributed::default()
             }
         }
+        // Shares sent out leave no lot to carry the fee, so it is a cost. A
+        // transfer in capitalises its fee instead (rules R2.4).
+        TransferOut if activity.is_security_transfer => Attributed {
+            fee,
+            ..Attributed::default()
+        },
         // Each moves income by what it moves cost, so the unrealized P&L the
         // cost change causes is no gain (rules R7.4): a return of capital
         // takes capital back out of dividends already counted as income; a
