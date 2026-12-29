@@ -135,8 +135,8 @@ describe("BrokerSecurityLaunchPrompt", () => {
     await waitFor(() => expect(mocks.upgradeBrokerVault).toHaveBeenCalledTimes(1));
   });
 
-  it("announces silent in-place upgrade once with a calm toast, invalidates management caches, and shows no modal", async () => {
-    mocks.getBrokerReadiness.mockResolvedValue({
+  it("cancels an in-flight v1 management readiness query and seeds v2 after silent upgrade", async () => {
+    const upgraded: BrokerReadinessResponse = {
       readiness: {
         state: "ready",
         vault_schema_version: 2,
@@ -147,12 +147,22 @@ describe("BrokerSecurityLaunchPrompt", () => {
       hasLocalDeviceTrust: true,
       hasStagedTrustReset: false,
       silentUpgradeCompleted: true,
-    });
+    };
+    mocks.getBrokerReadiness.mockResolvedValue(upgraded);
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData([QueryKeys.BROKER_READINESS, false], {
-      readiness: { state: "upgrade_available", mandatory: false, active_connection_count: 1 },
+    // Simulate an in-flight non-silent management query that resolves late with stale v1 state.
+    let resolveStaleV1!: (value: BrokerReadinessResponse) => void;
+    const staleV1Promise = new Promise<BrokerReadinessResponse>((resolve) => {
+      resolveStaleV1 = resolve;
     });
+    const inFlightManagementFetch = client
+      .fetchQuery({
+        queryKey: [QueryKeys.BROKER_READINESS, false],
+        queryFn: () => staleV1Promise,
+      })
+      .catch(() => undefined);
+
     client.setQueryData([QueryKeys.BROKER_CONNECTIONS], []);
     client.setQueryData([QueryKeys.BROKER_ACCOUNTS], []);
 
@@ -167,7 +177,25 @@ describe("BrokerSecurityLaunchPrompt", () => {
     await waitFor(() =>
       expect(mocks.toastSuccess).toHaveBeenCalledWith("connect:security.upgradeSuccess"),
     );
-    expect(client.getQueryState([QueryKeys.BROKER_READINESS, false])?.isInvalidated).toBe(true);
+
+    // Resolve the stale in-flight v1 promise after the silent upgrade already won.
+    resolveStaleV1({
+      readiness: { state: "upgrade_available", mandatory: false, active_connection_count: 1 },
+      status: null,
+      hasLocalDeviceTrust: true,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+    await inFlightManagementFetch;
+
+    await waitFor(() =>
+      expect(
+        client.getQueryData<BrokerReadinessResponse>([QueryKeys.BROKER_READINESS, false]),
+      ).toEqual({
+        ...upgraded,
+        silentUpgradeCompleted: false,
+      }),
+    );
     expect(client.getQueryState([QueryKeys.BROKER_CONNECTIONS])?.isInvalidated).toBe(true);
     expect(client.getQueryState([QueryKeys.BROKER_ACCOUNTS])?.isInvalidated).toBe(true);
     expect(screen.queryByTestId("broker-security-launch-prompt")).not.toBeInTheDocument();

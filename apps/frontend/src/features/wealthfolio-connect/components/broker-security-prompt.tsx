@@ -67,16 +67,20 @@ export function BrokerSecurityLaunchPrompt() {
   }, [userInfo?.id]);
 
   useEffect(() => {
-    if (readinessQuery.data?.silentUpgradeCompleted && !announcedSilentUpgradeForLaunch) {
+    const data = readinessQuery.data;
+    if (data?.silentUpgradeCompleted && !announcedSilentUpgradeForLaunch) {
       announcedSilentUpgradeForLaunch = true;
       toast.success(t("connect:security.upgradeSuccess"));
-      // Propagate the silent v1 -> v2 upgrade to the non-silent readiness cache
-      // (used by Settings / Connect) and broker inventory queries.
-      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS, false] });
+      // Cancel any in-flight non-silent readiness query so an earlier v1 response
+      // cannot overwrite the cache, then seed the management cache directly.
+      const upgradedReadiness = { ...data, silentUpgradeCompleted: false };
+      void queryClient.cancelQueries({ queryKey: [QueryKeys.BROKER_READINESS, false] }).then(() => {
+        queryClient.setQueryData([QueryKeys.BROKER_READINESS, false], upgradedReadiness);
+      });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
     }
-  }, [queryClient, readinessQuery.data?.silentUpgradeCompleted, t]);
+  }, [queryClient, readinessQuery.data, t]);
 
   const promptState = isBrokerMigrationPromptNeeded(readinessQuery.data);
   const open = shouldCheck && promptState.needed && !dismissed;

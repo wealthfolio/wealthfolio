@@ -486,4 +486,53 @@ describe("authenticated subscription view", () => {
     expect(screen.queryByRole("button", { name: "connect:connections.disconnect" })).toBeNull();
     expect(screen.getByText("connect:connections.manage")).toBeInTheDocument();
   });
+
+  it("hides legacy portal links and gates actions for un-upgraded v1 users under mandatory cutoff", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.listBrokerConnections.mockResolvedValue([
+      {
+        id: "auth-v1",
+        status: "connected",
+        disabled: false,
+        brokerage: { display_name: "Questrade" },
+      },
+    ]);
+    sync.listBrokerAccounts.mockResolvedValue([]);
+    sync.getBrokerReadiness.mockResolvedValue({
+      readiness: {
+        state: "upgrade_available",
+        mandatory: true,
+        active_connection_count: 1,
+      },
+      status: {
+        vault_schema_version: 1,
+        vault_v2_enabled: true,
+        vault_v2_required: true,
+        upgrade_eligible: true,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: null,
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: true,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderView();
+
+    expect(await screen.findByTestId("broker-upgrade-mandatory-banner")).toBeInTheDocument();
+    expect(screen.queryByText("connect:connections.manage")).toBeNull();
+    expect(screen.queryByText("connect:accounts.manage")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "connect:connections.connectBroker" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "connect:connections.reconnect" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "connect:connections.disconnect" })).toBeDisabled();
+  });
 });

@@ -16,6 +16,7 @@ import { ConnectedView } from "../components/connected-view";
 import { ConnectEmptyState } from "@/features/wealthfolio-connect/components/connect-empty-state";
 import {
   isBrokerReadinessBlocking,
+  shouldUseInAppBrokerManagement,
   useAggregatedSyncStatus,
   useBrokerAccounts,
   useBrokerReadiness,
@@ -92,9 +93,7 @@ export default function ConnectPage() {
   });
   const createBrokerPortalMutation = useCreateBrokerPortal();
   const brokerStatus = brokerReadinessQuery.data?.status ?? null;
-  const useInAppBrokerManagement =
-    (brokerStatus?.vault_schema_version ?? 0) >= 2 ||
-    (brokerStatus?.vault_v2_enabled === true && (brokerStatus?.vault_schema_version ?? 0) === 0);
+  const useInAppBrokerManagement = shouldUseInAppBrokerManagement(brokerStatus);
   const isDeletionActive =
     brokerStatus?.deletion_status === "pending" ||
     brokerStatus?.deletion_status === "requested" ||
@@ -103,7 +102,9 @@ export default function ConnectPage() {
     !isBrokerReadinessBlocking(brokerReadinessQuery.data?.readiness) && !isDeletionActive;
   const canConnectBroker =
     !isDeletionActive &&
-    (canUseSignedBrokerOps || brokerReadinessQuery.data?.readiness.state === "trust_required");
+    (canUseSignedBrokerOps ||
+      (brokerReadinessQuery.data?.readiness.state === "trust_required" &&
+        brokerReadinessQuery.data.readiness.vault_schema_version === 0));
   const {
     data: brokerAccounts = [],
     isLoading: isLoadingBrokerAccounts,

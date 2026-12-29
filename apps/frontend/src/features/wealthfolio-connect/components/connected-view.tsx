@@ -24,6 +24,7 @@ import { useCallback, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
   isBrokerReadinessBlocking,
+  shouldUseInAppBrokerManagement,
   useBrokerReadiness,
   useCreateBrokerPortal,
   useEmergencyDisconnectAll,
@@ -502,20 +503,20 @@ export function ConnectedView() {
   });
   const brokerReadiness = brokerReadinessQuery.data;
   const brokerStatus = brokerReadiness?.status ?? null;
-  const useInAppBrokerManagement =
-    (brokerStatus?.vault_schema_version ?? 0) >= 2 ||
-    (brokerStatus?.vault_v2_enabled === true && (brokerStatus?.vault_schema_version ?? 0) === 0);
+  const useInAppBrokerManagement = shouldUseInAppBrokerManagement(brokerStatus);
   const isDeletionActive =
     brokerStatus?.deletion_status === "pending" ||
     brokerStatus?.deletion_status === "requested" ||
     brokerStatus?.deletion_status === "failed";
   const canUseSignedBrokerOps =
     !isBrokerReadinessBlocking(brokerReadiness?.readiness) && !isDeletionActive;
-  // Initial Connect broker can initiate trust-only enrollment when readiness is trust_required,
-  // even when Rust marks first-time v2 onboarding trust_required as mandatory.
+  // Initial Connect broker can initiate trust-only enrollment for new v2 onboarding
+  // (vault_schema_version === 0), while un-upgraded v1 vaults under mandatory cutoff stay gated.
   const canConnectBroker =
     !isDeletionActive &&
-    (canUseSignedBrokerOps || brokerReadiness?.readiness.state === "trust_required");
+    (canUseSignedBrokerOps ||
+      (brokerReadiness?.readiness.state === "trust_required" &&
+        brokerReadiness.readiness.vault_schema_version === 0));
   const showEmergencyDisconnect = !!(
     brokerStatus &&
     (brokerStatus.active_connection_count > 0 ||
