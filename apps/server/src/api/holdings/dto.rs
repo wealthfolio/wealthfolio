@@ -84,6 +84,9 @@ pub struct HistoryFilterBody {
     pub start_date: Option<String>,
     #[serde(rename = "endDate")]
     pub end_date: Option<String>,
+    /// Also covers liability accounts, such as credit cards.
+    #[serde(rename = "includeLiabilities", default)]
+    pub include_liabilities: bool,
 }
 
 #[derive(Deserialize)]

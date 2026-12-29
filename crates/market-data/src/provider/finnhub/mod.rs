@@ -482,6 +482,7 @@ impl FinnhubProvider {
                 Some(DividendEvent {
                     amount: d.amount,
                     date: timestamp.timestamp(),
+                    currency: None,
                 })
             })
             .collect();

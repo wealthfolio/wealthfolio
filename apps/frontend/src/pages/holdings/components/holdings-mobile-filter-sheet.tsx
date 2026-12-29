@@ -12,11 +12,9 @@ import { AccountTypeIconTile, IconTile } from "@/components/account-type-icon";
 import { HOLDING_CATEGORY_FILTERS } from "@/lib/constants";
 import { Account, AccountScope, HoldingCategoryFilterId } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { AnimatedToggleGroup, ScrollArea, Separator } from "@wealthfolio/ui";
+import { ScrollArea, Separator } from "@wealthfolio/ui";
 import { useTranslation } from "react-i18next";
 import { DEFAULT_HOLDINGS_VISIBILITY, type HoldingsVisibilityFilter } from "./holdings-visibility";
-
-type PerformanceMode = "daily" | "pnl" | "return";
 
 // Maps holding category filter ids to translation keys.
 const CATEGORY_FILTER_LABEL_KEYS: Record<string, string> = {
@@ -35,10 +33,6 @@ interface HoldingsMobileFilterSheetProps {
   selectedTypes: string[];
   setSelectedTypes: (types: string[]) => void;
   showAccountScope?: boolean;
-  sortBy: "symbol" | "marketValue";
-  setSortBy: (value: "symbol" | "marketValue") => void;
-  performanceMode: PerformanceMode;
-  setPerformanceMode: (value: PerformanceMode) => void;
   categoryFilter?: HoldingCategoryFilterId;
   setCategoryFilter?: (value: HoldingCategoryFilterId) => void;
   typeOptions?: { value: string; label: string }[];
@@ -57,10 +51,6 @@ export const HoldingsMobileFilterSheet = ({
   selectedTypes,
   setSelectedTypes,
   showAccountScope = true,
-  sortBy,
-  setSortBy,
-  performanceMode,
-  setPerformanceMode,
   categoryFilter = "investments",
   setCategoryFilter,
   typeOptions,
@@ -78,48 +68,10 @@ export const HoldingsMobileFilterSheet = ({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="flex h-[85vh] flex-col rounded-t-xl pb-3">
         <SheetHeader className="text-start">
-          <SheetTitle>{t("holdings:display_options")}</SheetTitle>
+          <SheetTitle>{t("common:filter")}</SheetTitle>
         </SheetHeader>
         <ScrollArea className="flex-1 py-4">
           <div className="space-y-6">
-            {/* View Settings */}
-            <div className="grid grid-cols-1 gap-6">
-              <div className="space-y-3">
-                <h4 className="text-muted-foreground text-xs font-medium tracking-wider uppercase">
-                  {t("holdings:sort_by")}
-                </h4>
-                <AnimatedToggleGroup<"symbol" | "marketValue">
-                  value={sortBy}
-                  onValueChange={setSortBy}
-                  items={[
-                    { value: "marketValue", label: t("holdings:market_value_toggle") },
-                    { value: "symbol", label: t("holdings:symbol") },
-                  ]}
-                  size="sm"
-                  className="inline-flex w-auto"
-                />
-              </div>
-
-              <div className="space-y-3">
-                <h4 className="text-muted-foreground text-xs font-medium tracking-wider uppercase">
-                  {t("common:performance")}
-                </h4>
-                <AnimatedToggleGroup<PerformanceMode>
-                  value={performanceMode}
-                  onValueChange={setPerformanceMode}
-                  items={[
-                    { value: "daily", label: t("holdings:daily") },
-                    { value: "pnl", label: t("holdings:pnl") },
-                    { value: "return", label: t("holdings:return") },
-                  ]}
-                  size="sm"
-                  className="inline-flex w-auto"
-                />
-              </div>
-            </div>
-
-            <Separator />
-
             {/* Position visibility */}
             {setVisibilityFilters && showClosedPositions && (
               <div className="space-y-3">

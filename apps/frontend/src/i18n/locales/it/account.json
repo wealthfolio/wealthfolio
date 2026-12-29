@@ -167,5 +167,9 @@
   },
   "more_count_one": "+{{count}} altro",
   "more_count_many": "+{{count}} altri",
-  "more_count_other": "+{{count}} altri"
+  "more_count_other": "+{{count}} altri",
+  "liability_overview": {
+    "owed": "Importo dovuto",
+    "change_in_period": "in questo periodo"
+  }
 }

@@ -419,7 +419,8 @@ async fn budget_balance_transfers_match_insight_despite_stale_savings_allocation
             let f = Fixture::new().await;
             f.seed(&format!(
                 "UPDATE accounts SET account_type='CREDIT_CARD' WHERE id IN ('checking','brokerage');
-                 UPDATE accounts SET is_archived={} WHERE id='brokerage';",
+                 UPDATE accounts SET is_archived={}, meta='{{\"includeIn\":{{\"spending\":false}}}}'
+                 WHERE id='brokerage';",
                 i32::from(archived),
             ));
             f.transfer(

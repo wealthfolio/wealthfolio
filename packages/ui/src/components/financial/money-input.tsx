@@ -29,6 +29,11 @@ export interface MoneyInputProps {
   thousandSeparator?: boolean;
   /** Placeholder text */
   placeholder?: string;
+  /**
+   * Shown before the number but never part of it, such as the sign a type
+   * gives the amount: the caret and typing stay on the digits.
+   */
+  prefix?: string;
   /** Additional class names */
   className?: string;
   /** Input name for forms */
@@ -67,6 +72,7 @@ const MoneyInput = React.forwardRef<HTMLInputElement, MoneyInputProps>(
       fixedDecimalScale = false,
       thousandSeparator = false,
       placeholder,
+      prefix,
       className,
       name,
       disabled,
@@ -113,6 +119,7 @@ const MoneyInput = React.forwardRef<HTMLInputElement, MoneyInputProps>(
         onKeyDown={onKeyDown}
         onBlur={onBlur}
         allowNegative={false}
+        prefix={prefix}
         decimalScale={maxDecimalPlaces}
         fixedDecimalScale={fixedDecimalScale}
         thousandSeparator={thousandSeparator ? formatting.groupSeparator : false}
@@ -155,10 +162,13 @@ const MoneyInput = React.forwardRef<HTMLInputElement, MoneyInputProps>(
 
           event.preventDefault();
           const parsed = formatting.parseNumber(clipboardValue);
-          if (parsed === undefined || parsed < 0) return;
-          onValueChange?.(parsed, true);
+          if (parsed === undefined) return;
+          // The field takes no sign, typed or pasted, so a "-17.99" copied from
+          // a statement keeps its digits.
+          const magnitude = Math.abs(parsed);
+          onValueChange?.(magnitude, true);
           if (!onValueChange && onChange) {
-            onChange({ target: { name, value: parsed } } as unknown as React.ChangeEvent<HTMLInputElement>);
+            onChange({ target: { name, value: magnitude } } as unknown as React.ChangeEvent<HTMLInputElement>);
           }
         }}
       />

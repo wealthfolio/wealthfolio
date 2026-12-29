@@ -441,6 +441,21 @@ impl SyncStateStore for QuoteSyncStateRepository {
             .await
     }
 
+    async fn delete_orphaned(&self) -> Result<usize> {
+        self.writer
+            .exec(move |conn: &mut SqliteConnection| -> Result<usize> {
+                // One statement on the writer: an asset created meanwhile is
+                // either seen here or written after it.
+                let count = diesel::sql_query(
+                    "DELETE FROM quote_sync_state WHERE asset_id NOT IN (SELECT id FROM assets)",
+                )
+                .execute(conn)
+                .map_err(StorageError::from)?;
+                Ok(count)
+            })
+            .await
+    }
+
     async fn mark_profile_enriched(&self, asset_id: &str) -> Result<()> {
         let asset_id_owned = asset_id.to_string();
         let now = Utc::now().to_rfc3339();

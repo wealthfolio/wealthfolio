@@ -164,5 +164,9 @@
     "twr_hover_hint": " 数値にカーソルを合わせると累積TWRを表示します。",
     "mwr_hover_hint": " 値にカーソルを合わせると累積MWRが表示されます。"
   },
-  "more_count_other": "他{{count}}件"
+  "more_count_other": "他{{count}}件",
+  "liability_overview": {
+    "owed": "未払い残高",
+    "change_in_period": "この期間"
+  }
 }

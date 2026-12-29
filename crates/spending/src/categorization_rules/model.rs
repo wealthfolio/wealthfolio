@@ -293,8 +293,38 @@ pub struct RulePreview {
     /// Of those, the transactions without a payee that the rule would give
     /// one. None for a rule that sets no payee.
     pub without_payee_count: usize,
+    /// Of those, the uncategorized transactions that saving the rule would
+    /// categorize. None for a rule that sets no category.
+    pub uncategorized_count: usize,
     /// The newest of them.
     pub examples: Vec<RulePreviewRow>,
+}
+
+/// The rule to offer once the user chose a category for a transaction. A new
+/// one matches its payee, or without one its bank text, unless a rule of its
+/// own is there to change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleOffer {
+    /// The rule that decides the transaction's category now.
+    pub winning_rule: Option<CategorizationRule>,
+    /// The rule to change instead of adding one: the merchant's own. It may be
+    /// the winning one, or lose to it.
+    pub own_rule: Option<CategorizationRule>,
+    /// The priority at which the offered rule decides the transaction.
+    pub priority: i32,
+    /// What a new rule matches when the transaction has no payee.
+    pub text: Option<RuleOfferText>,
+}
+
+/// The merchant a bank text names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleOfferText {
+    /// The pattern of a "contains" rule: the merchant as the text spells it.
+    pub pattern: String,
+    /// The name of the rule.
+    pub name: String,
 }
 
 /// A transaction a rule would match.

@@ -278,8 +278,6 @@
       "kicker": "지출",
       "title": "은퇴 후 지출",
       "none_configured": "설정된 은퇴 후 지출이 없습니다",
-      "must_have": "필수",
-      "flexible": "탄력",
       "inflation_meta": "인플레이션 {{pct}}",
       "default_label": "지출",
       "remove": "{{label}} 제거",
@@ -289,8 +287,6 @@
       "from_age": "시작 연령",
       "from_age_placeholder": "은퇴",
       "to_age": "종료 연령",
-      "spending_type": "지출 유형",
-      "spending_type_help": "필수 지출은 탄력 지출보다 우선적으로 보호됩니다.",
       "inflation_override": "인플레이션 재정의",
       "inflation_override_help": "계획 인플레이션 값을 그대로 쓰려면 비워 두세요.",
       "plan_inflation_placeholder": "계획 {{pct}}",
@@ -507,13 +503,13 @@
     "what_if": {
       "title": "만약에 이해하기",
       "market_paths_title": "시장 경로",
-      "market_paths_desc": "설정한 가정으로 다양한 시장 경로를 모델링합니다. 음영은 각 나이의 10~90 백분위 범위이며 선은 개별 경로가 아닌 경로 전체의 중앙값입니다. 필수 지출을 충당하고 잔액을 남기고 종료한 경로를 집계합니다. FIRE 경로는 경제적 독립에도 도달해야 합니다.",
+      "market_paths_desc": "설정한 가정으로 다양한 시장 경로를 모델링합니다. 음영은 각 나이의 10~90 백분위 범위이며 선은 개별 경로가 아닌 경로 전체의 중앙값입니다. 모든 해의 계획 지출을 충당한 경로를 집계합니다. FIRE 경로는 경제적 독립에도 도달해야 합니다.",
       "base_case_title": "기본 시나리오",
       "base_case_desc": "개요와 동일한 결정론적 기본 계획을 보여준 다음, 가장 큰 스트레스 테스트 결과를 가리켜 무엇이 가장 중요한지 알 수 있게 합니다.",
       "stress_tests_title": "스트레스 테스트",
       "stress_tests_desc": "고정된 검증 항목으로 수익률이 낮아지거나, 인플레이션이 높아지거나, 지출이 늘어나거나, 은퇴가 앞당겨지거나, 저축이 줄거나, 은퇴 직전 시장 폭락이 발생할 때 계획이 어떻게 바뀌는지 보여줍니다.",
       "what_moves_title": "계획에 가장 큰 영향을 주는 요인은?",
-      "what_moves_desc": "저축, 수익률, 은퇴 나이, 지출을 비교합니다. 녹색은 기본 계획보다 최종 잔액이 많고 황색은 적음을 뜻합니다. 빨간색은 부족분 또는 잔액 없음을 나타냅니다.",
+      "what_moves_desc": "저축, 수익률, 은퇴 나이, 지출을 비교합니다. 녹색은 기본 계획보다 최종 잔액이 많고 황색은 적음을 뜻합니다. 빨간색은 부족분을 나타냅니다.",
       "crash_paths_title": "초기 시장 폭락 경로",
       "crash_paths_desc": "은퇴 직전의 여러 폭락 시점 경로를 비교합니다. 은퇴 첫해에 발생한 폭락은 포트폴리오가 하락한 상태에서 인출이 이루어지기 때문에 나중에 발생한 동일한 폭락보다 더 큰 타격을 줄 수 있습니다."
     },
@@ -850,15 +846,15 @@
       "from": "부터",
       "change_vs_base_plan": "기본 계획 대비 변화",
       "shortfall_at_retirement": "은퇴 시점 부족액",
-      "money_lasts_definition_traditional": "'자금 유지'는 계획이 필수 지출을 충당하면서 {{horizonAge}}세까지 자금이 남아 있음을 의미합니다.",
-      "money_lasts_definition_fire": "'자금 유지'는 계획이 경제적 자유를 달성하고 필수 지출을 충당하면서 {{horizonAge}}세까지 자금이 남아 있음을 의미합니다.",
+      "money_lasts_definition_traditional": "'자금 유지'는 계획이 {{horizonAge}}세까지 계획 지출을 충당함을 의미합니다.",
+      "money_lasts_definition_fire": "'자금 유지'는 계획이 경제적 자유를 달성하고 {{horizonAge}}세까지 계획 지출을 충당함을 의미합니다.",
       "money_lasts_summary_traditional": "{{horizonAge}}세까지 자금이 유지됨",
       "money_lasts_summary_fire": "경제적 자유 달성 + {{horizonAge}}세까지 자금 충당됨",
       "money_lasts_prompt_traditional": "1만 개 경로를 실행해 계획이 {{horizonAge}}세까지 얼마나 자주 유지되는지 확인하세요.",
       "money_lasts_prompt_fire": "1만 개 경로를 실행해 계획이 경제적 자유를 달성하고 {{horizonAge}}세까지 얼마나 자주 유지되는지 확인하세요.",
       "of_simulated_paths": "시뮬레이션 경로 중",
-      "simulation_tooltip_traditional": "시뮬레이션 경로의 {{percent}}가 필수 지출을 충당하고 잔액을 남긴 채 종료되었습니다. 색상 기준 구간은 75% 미만, 75% 이상 90% 미만, 90% 이상입니다. 모델 결과이며 실제 확률이 아닙니다.",
-      "simulation_tooltip_fire": "시뮬레이션 경로의 {{percent}}가 필수 지출을 충당하고 잔액을 남긴 채 종료되었습니다. 경제적 독립에도 도달해야 합니다. 색상 기준 구간은 75% 미만, 75% 이상 90% 미만, 90% 이상입니다. 모델 결과이며 실제 확률이 아닙니다."
+      "simulation_tooltip_traditional": "시뮬레이션 경로의 {{percent}}가 모든 해의 계획 지출을 충당했습니다. 색상 기준 구간은 75% 미만, 75% 이상 90% 미만, 90% 이상입니다. 모델 결과이며 실제 확률이 아닙니다.",
+      "simulation_tooltip_fire": "시뮬레이션 경로의 {{percent}}가 모든 해의 계획 지출을 충당했습니다. 경제적 독립에도 도달해야 합니다. 색상 기준 구간은 75% 미만, 75% 이상 90% 미만, 90% 이상입니다. 모델 결과이며 실제 확률이 아닙니다."
     },
     "stress": {
       "eyebrow_with_count": "이 계획을 무너뜨릴 수 있는 요인은? · 시나리오 {{count}}개",
@@ -904,12 +900,12 @@
       "retire": "은퇴",
       "goal": "목표",
       "market_paths_count_other": "시장 경로 {{count}}개",
-      "percentile_at_age": "{{percentile}} 백분위 · {{age}}세"
+      "percentile_at_age": "{{percentile}} 백분위 · {{age}}세 말"
     },
     "moves": {
       "eyebrow": "계획에 가장 큰 영향을 주는 요인은?",
       "heading": "계획에 가장 큰 영향을 주는 요인은?",
-      "description": "저축, 수익률, 은퇴 나이, 지출을 비교합니다. 녹색은 기본 계획보다 최종 잔액이 많고 황색은 적음을 뜻합니다. 빨간색은 부족분 또는 잔액 없음을 나타냅니다.",
+      "description": "저축, 수익률, 은퇴 나이, 지출을 비교합니다. 녹색은 기본 계획보다 최종 잔액이 많고 황색은 적음을 뜻합니다. 빨간색은 부족분을 나타냅니다.",
       "empty_title": "어떤 변화가 가장 도움이 될지 확인하세요.",
       "empty_description": "저축을 늘리거나, 다른 수익률을 기대하거나, 지출을 줄이거나, 다른 연령에 은퇴하는 경우를 비교해 보세요.",
       "building": "생성 중...",

@@ -11,7 +11,8 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import type { TFunction } from "i18next";
 import { useEffect, useMemo, useRef } from "react";
-import { FormProvider, useForm, type Resolver } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
+import { ActivityFormProvider } from "./fields/activity-form-provider";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 import { useActivityCurrency } from "../../hooks/use-activity-currency";
@@ -40,6 +41,7 @@ import {
 } from "./fields";
 import { createChargeLineFields, createChargeLinesRefinement } from "./schemas";
 import { useTradeTotal } from "./use-trade-total";
+import type { OptionPremiumState } from "./fields/option-contract-fields";
 
 // Asset metadata schema for custom assets
 const assetMetadataSchema = z
@@ -323,6 +325,7 @@ export function SellForm({
       currency: defaultValues?.currency?.trim() || initialCurrency,
     },
   });
+  const premiumMarker = useRef<OptionPremiumState>(undefined);
 
   useActivityCurrency(form, accounts, { isEditing });
 
@@ -554,7 +557,7 @@ export function SellForm({
   });
 
   return (
-    <FormProvider {...form}>
+    <ActivityFormProvider {...form}>
       <form onSubmit={handleSubmit} className="space-y-4">
         <FormSection
           title={t("activity:form.section_asset_account")}
@@ -579,6 +582,7 @@ export function SellForm({
               exchangeMicName="exchangeMic"
               quoteCcyName="symbolQuoteCcy"
               unitPriceName="unitPrice"
+              premiumMarker={premiumMarker}
             />
           ) : (
             <>
@@ -685,6 +689,9 @@ export function SellForm({
                 data-testid="price-input"
                 maxDecimalPlaces={DECIMAL_PRECISION}
                 currency={currency}
+                onValueChange={() => {
+                  if (isOption || premiumMarker.current) premiumMarker.current = "edited";
+                }}
               />
             </div>
             <ChargeLinesField
@@ -798,6 +805,6 @@ export function SellForm({
           </Button>
         </div>
       </form>
-    </FormProvider>
+    </ActivityFormProvider>
   );
 }

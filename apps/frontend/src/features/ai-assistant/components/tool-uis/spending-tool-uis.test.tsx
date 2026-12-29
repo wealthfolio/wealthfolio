@@ -182,6 +182,19 @@ describe("spending insight card", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens a huge change's full figure, inside its sentence", () => {
+    renderTool(SpendingInsightContentImpl as ComponentType<never>, {
+      ...insight,
+      insight: {
+        ...insight.insight,
+        headline: { ...insight.insight.headline, deltaVsPriorPct: 2196 },
+      },
+    });
+    const change = screen.getByRole("button", { name: "219,600%" });
+    expect(change).toHaveTextContent("219.6K%");
+    expect(change.parentElement).toHaveTextContent(/vs previous period$/);
+  });
+
   it("masks amounts when balances are hidden", () => {
     privacy.hidden = true;
     renderTool(SpendingInsightContentImpl as ComponentType<never>, insight);

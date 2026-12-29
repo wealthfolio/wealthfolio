@@ -1,11 +1,13 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
+mod common;
+
 use std::sync::Arc;
 use wealthfolio_core::goals::{GoalRepositoryTrait, GoalSummaryUpdate, NewGoal};
 use wealthfolio_storage_sqlite::{db, goals::GoalRepository};
 
 #[tokio::test]
 async fn stale_goal_edit_preserves_newer_computed_summary() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = common::TestDir::new();
     let access = db::DbAccess::plaintext(dir.path().join("app.db").to_str().unwrap());
     access.prepare().unwrap();
     access.run_migrations().unwrap();

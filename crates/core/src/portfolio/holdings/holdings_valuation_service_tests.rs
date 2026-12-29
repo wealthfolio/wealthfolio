@@ -549,6 +549,8 @@ mod tests {
             total_return: None,
             total_return_pct: None,
             return_basis: None,
+            gross_cost_basis: None,
+            gross_return_basis: None,
             source_account_ids: vec![],
             metadata: None,
         }
@@ -880,6 +882,7 @@ mod tests {
             Some(dec!(-200)),
             Some("AAPL expired call"),
         );
+        holding.instrument.as_mut().unwrap().instrument_type = Some(InstrumentType::Option);
         holding.metadata = Some(serde_json::json!({
             "option": {
                 "expiration": "2000-01-01"

@@ -37,7 +37,7 @@ import { payeeNamed, payeeUndoToast, sameName } from "../lib/payee";
 import type { AppliedPayeeSuggestion, PayeeSuggestion } from "../types/payee";
 import { PayeeAvatar } from "./payee-avatar";
 import { MAX_PAYEE_NAME_LENGTH } from "./payee-picker";
-import { SelectionCheckbox } from "./selection-checkbox";
+import { SelectionCheckbox } from "@/components/selection-checkbox";
 import { findSuggestedPayeeRules, useOpenSuggestedPayeeRules } from "./suggested-payee-rules";
 
 /**

@@ -49,3 +49,6 @@ libc = "0.2"
 
 [lints]
 workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+workspace-hack = { workspace = true }

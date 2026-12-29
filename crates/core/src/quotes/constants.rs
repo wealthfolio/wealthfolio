@@ -47,10 +47,11 @@ pub const CLOSED_POSITION_GRACE_PERIOD_DAYS: i64 = 30;
 /// This ensures we always have enough historical data for valuation and performance calculations.
 pub const QUOTE_HISTORY_BUFFER_DAYS: i64 = 45;
 
-/// Additional safety margin for backfill detection.
-/// When checking if an activity needs backfill, we add this margin to be conservative.
-/// This helps avoid edge cases where quotes exist but barely cover the needed range.
-pub const BACKFILL_SAFETY_MARGIN_DAYS: i64 = 7;
+/// How far short of `QUOTE_HISTORY_BUFFER_DAYS` the earliest quote may fall before an
+/// asset needs a backfill. A first load asks for the full buffer, but its first quote can
+/// land a few days later (weekend, holiday). Without this tolerance every such asset would
+/// request older prices again on each sync.
+pub const BACKFILL_TOLERANCE_DAYS: i64 = 7;
 
 /// Minimum lookback days when syncing to avoid single-day fetch failures
 /// (e.g., weekends, holidays, market not yet open).
@@ -72,6 +73,28 @@ pub const OVERLAP_DAYS: i64 = 5;
 /// After this threshold, the asset won't be synced until the user manually
 /// triggers a resync or the error count is reset.
 pub const MAX_SYNC_ERRORS: i32 = 10;
+
+/// Providers the periodic sync may call every hour. The others wait for its full
+/// pass: they have a daily or monthly quota (Alpha Vantage's free tier allows 25
+/// requests a day), publish once a day, or have limits we don't know.
+pub const HOURLY_SYNC_PROVIDERS: [&str; 4] = [
+    DATA_SOURCE_YAHOO,
+    DATA_SOURCE_FINNHUB,
+    DATA_SOURCE_BOERSE_FRANKFURT,
+    DATA_SOURCE_MOEX,
+];
+
+/// The periodic sync leaves out holdings synced more recently than this, such as
+/// by the update at launch.
+pub const MIN_SCHEDULED_SYNC_AGE_MINUTES: i64 = 30;
+
+/// Hours before its close from which a market counts as open. `exchanges.json` has no
+/// opening times, so this is longer than a regular session.
+pub const MARKET_SESSION_HOURS: i64 = 9;
+
+/// A holding without a price for this many days is no longer synced hourly: its
+/// provider has stopped quoting it.
+pub const MAX_HOURLY_PRICE_AGE_DAYS: i64 = 7;
 
 /// Number of concurrent asset syncs in `execute_sync_plans`.
 /// The per-provider rate limiter already enforces its own concurrency/delay,

@@ -531,7 +531,13 @@ async fn stale_partial_exclusions_cannot_expand_to_the_whole_merged_category() {
         f.writer.clone(),
     );
     assert!(settings
-        .set_setting(SETTING_KEY_EXCLUDED_CATEGORY_IDS, "[\"merge-source\"]")
+        .save(
+            vec![(
+                SETTING_KEY_EXCLUDED_CATEGORY_IDS.into(),
+                "[\"merge-source\"]".into()
+            )],
+            None
+        )
         .await
         .is_err());
     let sync = AppSyncRepository::new(f.pool.clone(), f.writer.clone());
@@ -659,7 +665,13 @@ async fn peer_exclusion_conflict_is_atomic_and_later_resolution_unblocks_sync() 
         b.writer.clone(),
     );
     settings
-        .set_setting(SETTING_KEY_EXCLUDED_CATEGORY_IDS, "[\"merge-source\"]")
+        .save(
+            vec![(
+                SETTING_KEY_EXCLUDED_CATEGORY_IDS.into(),
+                "[\"merge-source\"]".into(),
+            )],
+            None,
+        )
         .await
         .unwrap();
     let old_setting = b.events();
@@ -693,7 +705,10 @@ async fn peer_exclusion_conflict_is_atomic_and_later_resolution_unblocks_sync() 
     // The author explicitly resolves the partial exclusion. The older event
     // must not block the newer setting behind it in the existing sync stream.
     settings
-        .set_setting(SETTING_KEY_EXCLUDED_CATEGORY_IDS, "[]")
+        .save(
+            vec![(SETTING_KEY_EXCLUDED_CATEGORY_IDS.into(), "[]".into())],
+            None,
+        )
         .await
         .unwrap();
     a.replay(&b.events()).await.unwrap();

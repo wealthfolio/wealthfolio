@@ -1,7 +1,8 @@
 //! Stage 1: strings → types, once. Bad data becomes diagnostics here; an
 //! unusable request becomes an error. Applies the total order (local date,
 //! timestamp, same-instant rank, created_at, id), resolves transfer pairs by
-//! `source_group_id`, and keeps only POSTED activities.
+//! `source_group_id`, and keeps only POSTED activities (a PENDING transfer leg
+//! only confirms where its posted counterpart's money went).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -67,11 +68,15 @@ pub fn normalize(raw: RawFacts) -> Result<Normalized, EngineError> {
 
     let mut seen_ids = HashSet::new();
     let mut activities = Vec::new();
+    let mut pending_legs = Vec::new();
     for activity in raw.activities {
         if !seen_ids.insert(activity.id.clone()) {
             return Err(EngineError::DuplicateActivityId(activity.id));
         }
         if !is_posted(&activity.status) {
+            if let Some(leg) = pending_transfer_leg(activity, &accounts, &policy) {
+                pending_legs.push(leg);
+            }
             continue;
         }
         let account_id = AccountId::new(activity.account_id.clone());
@@ -114,7 +119,8 @@ pub fn normalize(raw: RawFacts) -> Result<Normalized, EngineError> {
             .then_with(|| a.id.cmp(&b.id))
     });
 
-    let transfer_pairs = resolve_transfer_pairs(&activities, &mut diagnostics);
+    let mut transfer_pairs = resolve_transfer_pairs(&activities, &mut diagnostics);
+    mark_settling_legs(&activities, &pending_legs, &mut transfer_pairs);
     let conversions = resolve_conversions(&activities);
 
     let quotes = normalize_quotes(raw.quotes, &assets, &mut diagnostics);
@@ -358,7 +364,7 @@ pub fn fx_conflicts(observations: &[FxObservation]) -> Vec<FxConflict> {
 ///    `DIVIDEND` with `RETURN_OF_CAPITAL`—notional distribution, conversions)
 ///    — apply after acquisitions and before disposals.
 /// 3. Outflows and position-closing/reducing trades (`SELL`, `BUY_TO_CLOSE`,
-///    `OPTION_EXPIRY`, `TRANSFER_OUT`, `FEE`, `TAX`, `WITHDRAWAL`, `UNKNOWN`).
+///    `OPTION_EXPIRY`, `OPTION_EXERCISE`, `OPTION_ASSIGNMENT`, `TRANSFER_OUT`, `FEE`, `TAX`, `WITHDRAWAL`, `UNKNOWN`).
 pub(crate) fn same_instant_rank(activity: &Activity) -> u8 {
     same_instant_rank_for(activity.kind, activity.subtype)
 }
@@ -383,13 +389,35 @@ fn same_instant_rank_for(kind: ActivityKind, subtype: Option<Subtype>) -> u8 {
         Deposit | Credit | Dividend | Interest | TransferIn => 1,
         Buy if subtype != Some(Subtype::PositionClose) => 1,
         Sell if subtype == Some(Subtype::PositionOpen) => 1,
-        Adjustment if subtype != Some(Subtype::OptionExpiry) => 2,
+        Adjustment
+            if !matches!(
+                subtype,
+                Some(Subtype::OptionExpiry | Subtype::OptionExercise)
+            ) =>
+        {
+            2
+        }
         Sell | Buy | Adjustment | TransferOut | Fee | Tax | Withdrawal | Unknown => 3,
     }
 }
 
 pub(crate) fn is_posted(status: &str) -> bool {
     status.trim().eq_ignore_ascii_case("POSTED")
+}
+
+/// A PENDING transfer leg linked to a counterpart, read as a posted one would
+/// be. It is never folded, so what is wrong with it is not reported.
+fn pending_transfer_leg(
+    raw: RawActivity,
+    accounts: &BTreeMap<AccountId, AccountFacts>,
+    policy: &Policy,
+) -> Option<Activity> {
+    if !raw.status.trim().eq_ignore_ascii_case("PENDING") || activity_out_of_range(&raw).is_some() {
+        return None;
+    }
+    let account = accounts.get(&AccountId::new(raw.account_id.clone()))?;
+    let leg = canonical_activity(raw, account, policy, &mut Vec::new());
+    (leg.kind.is_transfer() && leg.source_group_id.is_some()).then_some(leg)
 }
 
 fn account_kind(raw: &str) -> AccountKind {
@@ -532,6 +560,7 @@ fn asset_facts(id: &AssetId, asset: &RawAsset, diagnostics: &mut Vec<Diagnostic>
             Some(_) => InstrumentClass::NotOption,
             None => InstrumentClass::Untyped,
         },
+        option_expiration: asset.option_expiration.filter(|_| is_option),
     }
 }
 
@@ -713,6 +742,7 @@ fn parse_subtype(kind: ActivityKind, raw: &str) -> Option<Subtype> {
         "REFUND" => Some(Subtype::Refund),
         "REIMBURSEMENT" => Some(Subtype::Reimbursement),
         "OPTION_EXPIRY" => Some(Subtype::OptionExpiry),
+        "OPTION_EXERCISE" | "OPTION_ASSIGNMENT" => Some(Subtype::OptionExercise),
         "POSITION_OPEN" => Some(Subtype::PositionOpen),
         "POSITION_CLOSE" => Some(Subtype::PositionClose),
         "RETURN_OF_CAPITAL" => Some(Subtype::ReturnOfCapital),
@@ -864,15 +894,8 @@ fn resolve_transfer_pairs(
     activities: &[Activity],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> TransferPairs {
-    let mut groups: BTreeMap<&str, Vec<&Activity>> = BTreeMap::new();
-    for activity in activities.iter().filter(|a| a.kind.is_transfer()) {
-        if let Some(group) = activity.source_group_id.as_deref() {
-            groups.entry(group).or_default().push(activity);
-        }
-    }
-
     let mut pairs = TransferPairs::default();
-    for (group, legs) in groups {
+    for (group, legs) in transfer_groups(activities) {
         match build_pair(group, &legs) {
             Ok(pair) => pairs.insert(pair),
             Err(reason) => {
@@ -887,6 +910,32 @@ fn resolve_transfer_pairs(
         }
     }
     pairs
+}
+
+fn transfer_groups<'a>(
+    activities: impl IntoIterator<Item = &'a Activity>,
+) -> BTreeMap<&'a str, Vec<&'a Activity>> {
+    let mut groups: BTreeMap<&str, Vec<&Activity>> = BTreeMap::new();
+    for activity in activities.into_iter().filter(|a| a.kind.is_transfer()) {
+        if let Some(group) = activity.source_group_id.as_deref() {
+            groups.entry(group).or_default().push(activity);
+        }
+    }
+    groups
+}
+
+/// Marks the posted legs whose counterpart is still pending: their group makes
+/// a valid pair once its pending legs are counted. The pair itself waits for
+/// both legs to post, so it moves no lots and nets no flows until then.
+fn mark_settling_legs(posted: &[Activity], pending: &[Activity], pairs: &mut TransferPairs) {
+    if pending.is_empty() {
+        return;
+    }
+    for (group, legs) in transfer_groups(posted.iter().chain(pending)) {
+        if !pairs.by_group.contains_key(group) && build_pair(group, &legs).is_ok() {
+            pairs.settling.extend(legs.iter().map(|leg| leg.id.clone()));
+        }
+    }
 }
 
 fn build_pair(group: &str, legs: &[&Activity]) -> Result<TransferPair, String> {

@@ -100,6 +100,7 @@ export function isCashActivityOutflow(activityType: string, accountType?: string
     return (
       activityType === "WITHDRAWAL" ||
       activityType === "FEE" ||
+      activityType === "TAX" ||
       activityType === "INTEREST" ||
       activityType === "TRANSFER_OUT"
     );

@@ -451,7 +451,13 @@ fn action_for(activity: &Activity, diagnostics: &mut Vec<Diagnostic>) -> Action 
             ));
             Action::None
         }
-        (Adjustment, Some(asset)) if activity.subtype == Some(Subtype::OptionExpiry) => {
+        // An exercise or assignment that carries cash was settled in it: closing
+        // the contract at zero would book a gain without that cash.
+        (Adjustment, Some(asset))
+            if activity.subtype == Some(Subtype::OptionExpiry)
+                || (activity.subtype == Some(Subtype::OptionExercise)
+                    && activity.amount.unwrap_or_default().is_zero()) =>
+        {
             Action::OptionExpiry {
                 asset,
                 quantity: activity.quantity,
@@ -631,6 +637,9 @@ fn flow_for(
                     counterparty: counterparty.clone(),
                 },
                 None if activity.external_transfer == Some(true) => Boundary::External,
+                // Until the other leg posts, its account shows nothing to net
+                // against: this one is money crossing the boundary (R2.6).
+                None if facts.transfer_pairs.is_settling(&activity.id) => Boundary::External,
                 None => {
                     diagnostics.push(Diagnostic::warning(
                         DiagnosticCode::UnknownTransferBoundary,
@@ -722,6 +731,7 @@ mod tests {
                 instrument_type: Some("EQUITY".into()),
                 contract_multiplier: None,
                 alternative: false,
+                option_expiration: None,
             }],
             activities,
             quotes: vec![],

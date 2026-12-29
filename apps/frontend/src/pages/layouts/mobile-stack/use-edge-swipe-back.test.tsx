@@ -6,6 +6,9 @@ import {
   type EdgeSwipeBackOptions,
 } from "./use-edge-swipe-back";
 
+const chart = vi.hoisted(() => ({ held: false }));
+vi.mock("@/hooks/use-chart-press-hold", () => ({ isChartHeld: () => chart.held }));
+
 describe("releasing a back swipe", () => {
   it("goes back past 40% of the width, or on a quick flick", () => {
     expect(shouldCommitSwipe(0.6, 0)).toBe(true);
@@ -70,10 +73,18 @@ describe("where a back swipe can start", () => {
   it("leaves elements that drag sideways themselves alone", () => {
     const { getByText, onStart } = renderSwipe(
       <div data-no-swipe-drag>
-        <p>Chart</p>
+        <p>Slider</p>
       </div>,
     );
+    edgeDrag(getByText("Slider"));
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it("leaves a drag that scrubs a chart alone", () => {
+    const { getByText, onStart } = renderSwipe(<p>Chart</p>);
+    chart.held = true;
     edgeDrag(getByText("Chart"));
+    chart.held = false;
     expect(onStart).not.toHaveBeenCalled();
   });
 

@@ -98,5 +98,5 @@ test("mobile asset sections preserve the page scroll position", async ({ page })
 
   await page.getByRole("button", { name: "Go to Activities", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Activities");
-  await expect(page.getByRole("link").filter({ hasText: "Buy" })).toBeVisible();
+  await expect(page.locator("[data-slot=phone-list-row]").filter({ hasText: "Buy" })).toBeVisible();
 });

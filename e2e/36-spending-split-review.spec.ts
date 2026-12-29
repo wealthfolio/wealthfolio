@@ -95,12 +95,12 @@ for (const direction of ["ltr", "rtl"]) {
         editor === "activity" ? `investments&needsReview=true&activity=${activity.id}` : "spending";
       await page.goto(`${BASE_URL}/activities?tab=${tab}&dir=${direction}`);
       if (editor === "activity") {
-        await page.getByRole("button", { name: "Open", exact: true }).click();
+        await page.getByRole("button", { name: "Open", exact: true }).press("Enter");
         await page
           .getByRole(direction === "rtl" ? "button" : "menuitem", { name: "Edit", exact: true })
           .click();
       } else if (direction === "rtl") {
-        await page.getByRole("button", { name: "Row actions", exact: true }).click();
+        await page.getByRole("button", { name: "Row actions", exact: true }).press("Enter");
         await page.getByRole("button", { name: "Edit", exact: true }).click();
       } else {
         await page.getByText(note, { exact: true }).click();
@@ -233,7 +233,7 @@ for (const direction of ["ltr", "rtl"]) {
     const originalSplits = await api(splitPath, undefined, "GET");
     await page.goto(`${BASE_URL}/activities?tab=spending&dir=${direction}`);
     const markReimbursement = async () => {
-      await page.getByRole("button", { name: "Row actions", exact: true }).click();
+      await page.getByRole("button", { name: "Row actions", exact: true }).press("Enter");
       await page
         .getByRole(direction === "rtl" ? "button" : "menuitem", {
           name: "Mark as reimbursement",

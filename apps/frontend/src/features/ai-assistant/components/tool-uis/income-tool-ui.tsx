@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import type { FormattingApi } from "@wealthfolio/ui";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { UnconvertedCurrenciesNotice } from "@/pages/income/unconverted-currencies-notice";
@@ -344,7 +345,9 @@ export function IncomeContentImpl({ args, result, status }: IncomeContentProps) 
               {parsed.yoyGrowth !== undefined && parsed.yoyGrowth !== null && (
                 <Badge variant="outline" className="text-2xs px-1.5 py-0">
                   <span className="me-0.5">{t("ai:income.yoyShort")}</span>
-                  <GainPercent value={parsed.yoyGrowth} />
+                  <ExpandablePercent value={parsed.yoyGrowth} signDisplay="exceptZero">
+                    <GainPercent value={parsed.yoyGrowth} />
+                  </ExpandablePercent>
                 </Badge>
               )}
             </div>

@@ -2,17 +2,19 @@ import i18n from "i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { createAccount, updateAccount, deleteAccount, logger } from "@/adapters";
+import type { Account } from "@/lib/types";
 import { shouldInvalidateAfterPortfolioUpdate } from "@/lib/query-invalidation";
 
 interface UseAccountMutationsProps {
-  onSuccess?: () => void;
+  /** Gets the account when one was saved. */
+  onSuccess?: (saved?: Account) => void;
 }
 
 export function useAccountMutations({ onSuccess = () => undefined }: UseAccountMutationsProps) {
   const queryClient = useQueryClient();
 
-  const handleSuccess = (message?: string) => {
-    onSuccess();
+  const handleSuccess = (message?: string, saved?: Account) => {
+    onSuccess(saved);
     if (message) {
       toast({ title: message, variant: "success" });
     }
@@ -37,8 +39,8 @@ export function useAccountMutations({ onSuccess = () => undefined }: UseAccountM
 
   const createAccountMutation = useMutation({
     mutationFn: createAccount,
-    onSuccess: () => {
-      handleSuccess(i18n.t("settings:messages.account.created"));
+    onSuccess: (account) => {
+      handleSuccess(i18n.t("settings:messages.account.created"), account);
       invalidateAccountDependentQueries();
     },
     onError: (e) => {
@@ -49,8 +51,8 @@ export function useAccountMutations({ onSuccess = () => undefined }: UseAccountM
 
   const updateAccountMutation = useMutation({
     mutationFn: updateAccount,
-    onSuccess: () => {
-      handleSuccess();
+    onSuccess: (account) => {
+      handleSuccess(undefined, account);
       invalidateAccountDependentQueries();
     },
     onError: (e) => {

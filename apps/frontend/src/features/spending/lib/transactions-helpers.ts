@@ -92,8 +92,21 @@ export interface TransactionDisplay {
   isNeutral: boolean;
   /** "-" for outflow, "+" for income/refund, "" for neutral. */
   sign: string;
-  /** Absolute-safe parsed amount (0 when unparseable). */
-  safeAmount: number;
+  /** The parsed amount; null when the row has none, which is not a 0. */
+  safeAmount: number | null;
+}
+
+/**
+ * The colour of a transaction's amount: money in stands out, while spending and
+ * saving, most of any list, stay plain. Grey counts as neither, or has no amount.
+ */
+export function amountColorClass({
+  isOutflow,
+  isNeutral,
+  safeAmount,
+}: Pick<TransactionDisplay, "isOutflow" | "isNeutral" | "safeAmount">): string {
+  if (safeAmount === null || isNeutral) return "text-muted-foreground";
+  return isOutflow ? "text-foreground" : "text-success";
 }
 
 export function isTransferCashActivity(activity: {
@@ -132,16 +145,19 @@ export function secondaryTexts(
 
 /**
  * An activity's texts beside its shown payee: the statement's description
- * only when it says more than the payee's name.
+ * only when it says more than the payee's name, whatever its capitals. With the bank description
+ * hidden, it stays only on a row that has neither a payee nor a note.
  */
 export function textsBesidePayee(
   activity: Pick<CashActivity, "description" | "notes">,
   payee: PayeeSummary | null | undefined,
+  showBankDescription = true,
 ): ActivityTexts {
   const texts = activityTexts(activity.description, activity.notes);
-  return payee && texts.description === payee.name.trim()
-    ? { ...texts, description: undefined }
-    : texts;
+  const hidden = showBankDescription
+    ? payee && texts.description?.toLowerCase() === payee.name.trim().toLowerCase()
+    : payee || texts.note;
+  return hidden ? { ...texts, description: undefined } : texts;
 }
 
 /**
@@ -160,8 +176,8 @@ export function getTransactionDisplay(
   accountType: string | undefined,
 ): TransactionDisplay {
   if (activity.cashFlowBucket) {
-    const amount = parseFloat(activity.amount ?? "0");
-    const safeAmount = Number.isFinite(amount) ? amount : 0;
+    const amount = parseFloat(activity.amount ?? "");
+    const safeAmount = Number.isFinite(amount) ? amount : null;
     const spendingAmount = getActivitySpendingAmount(activity, accountType);
     const isIncome = activity.cashFlowBucket === "income";
     const isSaving = activity.cashFlowBucket === "saving";
@@ -182,8 +198,8 @@ export function getTransactionDisplay(
   const isRefund = spendingAmount < 0;
   const isNeutral = !isOutflow && !isIncome && !isRefund;
   const sign = netSign(activity);
-  const amount = parseFloat(activity.amount ?? "0");
-  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const amount = parseFloat(activity.amount ?? "");
+  const safeAmount = Number.isFinite(amount) ? amount : null;
   return { isOutflow, isIncome, isSaving, isRefund, isNeutral, sign, safeAmount };
 }
 

@@ -66,7 +66,7 @@ impl DataExportService {
     ) -> Result<usize> {
         let bounds = self.activity_bounds(options)?;
         let active = self.sources.activities.search_activities_in_utc_range(
-            0, 1, None, None, None, None, None, bounds.0, bounds.1, None, None,
+            0, 1, None, None, None, None, None, bounds.0, bounds.1, None, None, None,
         )?;
         let mut count = usize::try_from(active.meta.total_row_count).unwrap_or(0);
         if options.include_archived {

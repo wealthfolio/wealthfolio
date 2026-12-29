@@ -40,6 +40,41 @@ describe("Balance", () => {
     expect(screen.getByTestId("visible-balance-locale")).toHaveTextContent("de-DE");
   });
 
+  // ar-EG writes its own digits; ar-AE writes 0-9 with an Arabic unit.
+  it.each([
+    { locale: "ar-EG", compact: false, shown: "١٢٬٣٧٠٫٦٧ US$" },
+    { locale: "ar-AE", compact: true, shown: "12.4 ألف US$" },
+  ])(
+    "shows a $locale balance the animated number would garble as text",
+    ({ locale, compact, shown }) => {
+      render(
+        <FormattingProvider locale={locale} timezone="UTC">
+          <Balance targetValue={12370.67} currency="USD" displayCurrency compact={compact} />
+        </FormattingProvider>,
+      );
+
+      expect(screen.queryByTestId("visible-balance-locale")).toBeNull();
+      expect(
+        screen.getByTestId("portfolio-balance").querySelector("[aria-hidden]"),
+      ).toHaveTextContent(shown);
+      expect(screen.getByTestId("portfolio-balance-value")).toHaveTextContent(shown);
+    },
+  );
+
+  it("keeps a negative Arabic balance's sign with its digits, and the currency readable", () => {
+    render(
+      <FormattingProvider locale="ar-AE" timezone="UTC">
+        <Balance targetValue={-12370.67} currency="USD" displayCurrency compact />
+      </FormattingProvider>,
+    );
+
+    const shown = screen.getByTestId("portfolio-balance").querySelector("[aria-hidden]");
+    expect(shown).toHaveTextContent(/-.?12\.4 ألف US\$/);
+    // jsdom has no text layout: left to right, the unit lands between the sign and the digits.
+    expect(shown).toHaveAttribute("dir", "rtl");
+    expect(shown?.querySelector("bdi")).toHaveTextContent(/^US\$$/);
+  });
+
   it("formats each currency in its own region", () => {
     const { unmount } = render(
       <FormattingProvider locale="US" currencyFormattingRegions={{ INR: "IN" }}>

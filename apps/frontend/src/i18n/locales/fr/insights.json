@@ -109,6 +109,7 @@
       "net_worth": "Valeur nette"
     },
     "category_sheet": {
+      "borrowing_note": "La trésorerie de ce compte est inférieure à zéro. Si vous ne l'avez pas empruntée, il manque peut-être un dépôt.",
       "over_period": "sur {{period}}",
       "trend_period": "Tendance · {{period}}",
       "items": "Éléments",
@@ -149,6 +150,9 @@
       "other_holdings_one": "{{count}} position plus petite",
       "other_holdings_many": "{{count}} positions plus petites",
       "other_holdings_other": "{{count}} positions plus petites",
+      "other_accounts_one": "{{count}} compte plus petit",
+      "other_accounts_many": "{{count}} comptes plus petits",
+      "other_accounts_other": "{{count}} comptes plus petits",
       "unattributed": "Autres",
       "node_aria": "{{name}} — {{amount}}"
     }

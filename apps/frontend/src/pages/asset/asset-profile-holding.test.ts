@@ -2,7 +2,17 @@ import type { Holding } from "@/lib/types";
 import { describe, expect, it } from "vitest";
 import { getAssetProfileHolding } from "./asset-profile-holding";
 
-const position = (overrides: Partial<Holding> = {}): Holding => ({
+/** A long on its own: its gross bases are the signed ones. */
+const position = (overrides: Partial<Holding> = {}): Holding => {
+  const holding = signedPosition(overrides);
+  return {
+    ...holding,
+    grossCostBasis: holding.grossCostBasis ?? holding.costBasis,
+    grossReturnBasis: holding.grossReturnBasis ?? holding.returnBasis,
+  };
+};
+
+const signedPosition = (overrides: Partial<Holding>): Holding => ({
   id: "AGG-asset-1",
   accountId: "TOTAL",
   holdingType: "security",
@@ -86,6 +96,38 @@ describe("getAssetProfileHolding", () => {
     expect(result?.totalGain).toEqual({ local: 240, base: 355 });
     expect(result?.totalGainPct).toBe(0.2);
     expect(result?.totalReturnPct).toBe(270 / 1200);
+  });
+
+  it("divides by each side's whole cost when a covered short sits beside a long", () => {
+    const result = getAssetProfileHolding(
+      [
+        position({
+          costBasis: { local: 101, base: 101 },
+          unrealizedGain: { local: 19, base: 19 },
+          totalGain: { local: 19, base: 19 },
+          totalReturn: { local: 19, base: 19 },
+          returnBasis: { local: 101, base: 101 },
+          grossCostBasis: { local: 101, base: 101 },
+          grossReturnBasis: { local: 101, base: 101 },
+          income: { local: 0, base: 0 },
+        }),
+        closed({
+          realizedGain: { local: -40, base: -40 },
+          totalGain: { local: -40, base: -40 },
+          totalReturn: { local: -40, base: -40 },
+          returnBasis: { local: -100, base: -100 },
+          grossCostBasis: { local: 0, base: 0 },
+          grossReturnBasis: { local: 100, base: 100 },
+          income: { local: 0, base: 0 },
+        }),
+      ],
+      "asset-1",
+    );
+
+    expect(result?.returnBasis).toEqual({ local: 1, base: 1 });
+    expect(result?.grossReturnBasis).toEqual({ local: 201, base: 201 });
+    expect(result?.totalGainPct).toBe(-21 / 201);
+    expect(result?.realizedGainPct).toBe(-0.4);
   });
 
   it("preserves single open or closed positions and handles an unheld asset", () => {

@@ -1,5 +1,6 @@
 import { ACTIVITY_SUBTYPES, ActivityStatus, ActivityType } from "./constants";
 import {
+  activityValueSign,
   isCashActivity,
   isGarbageSymbol,
   isCashTransfer,
@@ -45,6 +46,26 @@ describe("Activity Utilities", () => {
       expect(isIncomeActivity(ActivityType.SELL)).toBe(false);
       expect(isIncomeActivity(ActivityType.DEPOSIT)).toBe(false);
       expect(isIncomeActivity(ActivityType.WITHDRAWAL)).toBe(false);
+    });
+  });
+
+  describe("activityValueSign", () => {
+    it.each(Object.values(ActivityType))(
+      "signs %s only when money comes or goes for good",
+      (type) => {
+        const signs: Partial<Record<string, string>> = {
+          DIVIDEND: "+",
+          INTEREST: "+",
+          FEE: "-",
+          TAX: "-",
+          WITHDRAWAL: "-",
+        };
+        expect(activityValueSign(type)).toBe(signs[type] ?? "");
+      },
+    );
+
+    it("counts a credit card's interest as a charge", () => {
+      expect(activityValueSign(ActivityType.INTEREST, "CREDIT_CARD")).toBe("-");
     });
   });
 

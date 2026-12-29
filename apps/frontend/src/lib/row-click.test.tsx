@@ -60,6 +60,19 @@ describe("isRowBodyClick", () => {
     expect(onRowBody).not.toHaveBeenCalled();
   });
 
+  it("accepts a click while text outside the row is highlighted", () => {
+    const onRowBody = vi.fn();
+    renderRow(onRowBody);
+    const heading = document.body.appendChild(document.createElement("p"));
+    heading.textContent = "Yesterday";
+    window.getSelection()?.selectAllChildren(heading);
+
+    fireEvent.click(screen.getByText("Plain text"));
+
+    expect(onRowBody).toHaveBeenCalledTimes(1);
+    heading.remove();
+  });
+
   it("ignores the click that ends a text selection", () => {
     const onRowBody = vi.fn();
     renderRow(onRowBody);

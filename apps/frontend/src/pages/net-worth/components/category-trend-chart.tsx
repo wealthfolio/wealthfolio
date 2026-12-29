@@ -33,10 +33,11 @@ export function CategoryTrendChart({ data, color }: CategoryTrendChartProps) {
           </defs>
           <YAxis hide domain={["dataMin", "dataMax"]} />
           <Area
-            type="monotone"
+            type="linear"
             dataKey="value"
             stroke={color}
             strokeWidth={1.8}
+            strokeLinejoin="round"
             fill={`url(#${gradientId})`}
             dot={false}
             isAnimationActive={false}

@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   checkActivitiesImport,
   createAsset,
+  getAccounts,
   importActivities,
   linkAccountTemplate,
   logger,
@@ -12,9 +13,9 @@ import {
   previewImportAssets,
   saveAccountImportMapping,
 } from "@/adapters";
-import { omitLocalDraftErrors } from "@/pages/activity/import/utils/draft-validation-messages";
 import { draftToActivityImport } from "@/pages/activity/import/utils/draft-utils";
 import type {
+  Account,
   ActivityImport,
   ImportAssetPreviewItem,
   ImportMappingData,
@@ -29,7 +30,10 @@ import {
   buildImportAssetCandidateFromDraft,
   buildNewAssetFromDraft,
 } from "@/pages/activity/import/utils/asset-review-utils";
-import { validateDraft } from "@/pages/activity/import/utils/draft-utils";
+import {
+  reconcileExpenseReversalBoundary,
+  validateDraft,
+} from "@/pages/activity/import/utils/draft-utils";
 import { interpretStatementDrafts } from "@/pages/activity/import/utils/statement-drafts";
 import {
   importerFieldMappings,
@@ -38,8 +42,7 @@ import {
 import { ImportType } from "@/lib/types";
 import { computeFieldMappings } from "@/pages/activity/import/hooks/use-import-mapping";
 import {
-  getActivityImportProfileForImportContext,
-  getActivityImportProfileForAccountType,
+  DEFAULT_ACTIVITY_IMPORT_PROFILE,
   getActivityImportProfileForResolvedAccountIds,
   isTransactionImportProfile,
   mergeActivityMappingsForImportProfile,
@@ -47,8 +50,18 @@ import {
   type ActivityImportProfile,
 } from "@/pages/activity/import/utils/activity-import-profile";
 import { invalidateSpendingCaches } from "@/features/spending/lib/invalidation";
+import { ImportFormat } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 
+import {
+  accountsChosen,
+  chosenAccountIds,
+  DONT_IMPORT,
+  matchFileAccounts,
+  readFileAccounts,
+  type AccountChoices,
+  type FileAccount,
+} from "../lib/file-accounts";
 import type { ImportCsvMappingOutput } from "../types";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -82,25 +95,39 @@ type ChatImportErrorKey = `ai:importSessionErrors.${
 type ChatImportError = string | { key: ChatImportErrorKey };
 
 interface ChatImportState {
-  status: "initializing" | "ready" | "submitting" | "submitted" | "error";
+  /** "accounts" asks where the file's accounts go; the file is read after it. */
+  status: "initializing" | "accounts" | "ready" | "submitting" | "submitted" | "error";
   drafts: DraftActivity[];
   assetPreviewItems: ImportAssetPreviewItem[];
   createdAssetIdsByKey: Record<string, string>;
   filter: ChatImportFilter;
-  accountId: string;
+  fileAccounts: FileAccount[];
+  accountChoices: AccountChoices;
   accountTypeById: Map<string, string>;
+  /** How the drafts were read, from the types of the chosen accounts. */
+  importProfile: ActivityImportProfile;
   error: ChatImportError | null;
   importedCount: number;
 }
 
 type Action =
   | {
+      type: "FILE_OPENED";
+      payload: {
+        fileAccounts: FileAccount[];
+        accountChoices: AccountChoices;
+        accountTypeById: Map<string, string>;
+      };
+    }
+  | { type: "CHOOSE_ACCOUNTS" }
+  | { type: "KEEP_ACCOUNTS" }
+  | { type: "READING"; payload: AccountChoices }
+  | {
       type: "INIT_OK";
       payload: {
         drafts: DraftActivity[];
         assetPreviewItems: ImportAssetPreviewItem[];
-        accountId: string;
-        accountTypeById: Map<string, string>;
+        importProfile: ActivityImportProfile;
       };
     }
   | { type: "INIT_ERROR"; payload: ChatImportError }
@@ -110,9 +137,7 @@ type Action =
       type: "BULK_UPDATE";
       payload: { rowIndexes: number[]; updates: Partial<DraftActivity> };
     }
-  | { type: "SET_PREVIEW"; payload: ImportAssetPreviewItem[] }
   | { type: "SET_FILTER"; payload: ChatImportFilter }
-  | { type: "SET_ACCOUNT"; payload: string }
   | { type: "UPDATE_DRAFT"; payload: { rowIndex: number; updates: Partial<DraftActivity> } }
   | { type: "SUBMITTING" }
   | { type: "SUBMITTED"; payload: number }
@@ -124,14 +149,24 @@ const INITIAL_STATE: ChatImportState = {
   assetPreviewItems: [],
   createdAssetIdsByKey: {},
   filter: "all",
-  accountId: "",
+  fileAccounts: [],
+  accountChoices: {},
   accountTypeById: new Map(),
+  importProfile: DEFAULT_ACTIVITY_IMPORT_PROFILE,
   error: null,
   importedCount: 0,
 };
 
 function reducer(state: ChatImportState, action: Action): ChatImportState {
   switch (action.type) {
+    case "FILE_OPENED":
+      return { ...state, ...action.payload };
+    case "CHOOSE_ACCOUNTS":
+      return { ...state, status: "accounts", error: null };
+    case "KEEP_ACCOUNTS":
+      return { ...state, status: "ready" };
+    case "READING":
+      return { ...state, status: "initializing", accountChoices: action.payload, drafts: [] };
     case "INIT_OK":
       return {
         ...state,
@@ -139,8 +174,7 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
         drafts: action.payload.drafts,
         assetPreviewItems: action.payload.assetPreviewItems,
         createdAssetIdsByKey: {},
-        accountId: action.payload.accountId,
-        accountTypeById: action.payload.accountTypeById,
+        importProfile: action.payload.importProfile,
         error: null,
       };
     case "INIT_ERROR":
@@ -160,28 +194,8 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
           ...action.payload,
         },
       };
-    case "SET_PREVIEW":
-      return { ...state, assetPreviewItems: action.payload };
     case "SET_FILTER":
       return { ...state, filter: action.payload };
-    case "SET_ACCOUNT":
-      return {
-        ...state,
-        accountId: action.payload,
-        // Propagate the new account AND clear the "Account is required"
-        // validation error so the revalidate roundtrip doesn't trail behind
-        // the UI. Other errors (symbol/date/amount) are preserved.
-        drafts: state.drafts.map((d) => {
-          const nextErrors = { ...(d.errors ?? {}) };
-          delete nextErrors.accountId;
-          return {
-            ...d,
-            accountId: action.payload,
-            errors: nextErrors,
-            localErrorMessages: omitLocalDraftErrors(d.localErrorMessages, ["accountId"]),
-          };
-        }),
-      };
     case "UPDATE_DRAFT": {
       return {
         ...state,
@@ -192,7 +206,11 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
         error: state.status === "error" ? null : state.error,
         drafts: state.drafts.map((d) => {
           if (d.rowIndex !== action.payload.rowIndex) return d;
-          const merged = { ...d, ...action.payload.updates, isEdited: true };
+          const merged = {
+            ...d,
+            ...reconcileExpenseReversalBoundary(d, action.payload.updates, state.accountTypeById),
+            isEdited: true,
+          };
           const v = validateDraft(merged, state.accountTypeById);
           return {
             ...merged,
@@ -212,7 +230,10 @@ function reducer(state: ChatImportState, action: Action): ChatImportState {
         error: state.status === "error" ? null : state.error,
         drafts: state.drafts.map((d) => {
           if (!indexSet.has(d.rowIndex)) return d;
-          const merged = { ...d, ...action.payload.updates };
+          const merged = {
+            ...d,
+            ...reconcileExpenseReversalBoundary(d, action.payload.updates, state.accountTypeById),
+          };
           if (merged.status === "skipped") return merged;
           const v = validateDraft(merged, state.accountTypeById);
           return {
@@ -258,6 +279,30 @@ function statementMapping(
   };
 }
 
+/** The opened file, kept to read it again when its accounts change. */
+interface ImportFile {
+  csvFile: File;
+  parsed: ParsedStatement;
+  parseConfig: ParseConfig;
+  accountColumn: string | string[] | undefined;
+  accounts: Account[];
+}
+
+function accountTypes(accounts: readonly Account[]): Map<string, string> {
+  return new Map(accounts.map((account) => [account.id, account.accountType ?? ""]));
+}
+
+function initError(err: unknown): ChatImportError {
+  const error: ChatImportError =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : { key: "ai:importSessionErrors.prepareFailed" };
+  logger.error("[ChatImport] Init failed:", typeof error === "string" ? error : error.key);
+  return error;
+}
+
 function csvStringAsFile(csvContent: string, name = "import.csv"): File {
   return new File([csvContent], name, { type: "text/csv" });
 }
@@ -288,25 +333,18 @@ function applyCreatedAssetIdsToDrafts(
 }
 
 /**
- * Count how many of the AI's field mappings reference headers that actually
- * exist in the parsed CSV. If the match rate is below 2, the AI's skipTopRows
- * (or similar config) likely shifted the parse window and the field mappings
- * are stale — we should re-run auto-detect against the actual parsed headers.
+ * The columns the file is read with, found as the import screen finds them:
+ * the mapping's columns that are in the file, and the rest detected.
  */
-function countFieldMappingHits(
-  fieldMappings: Record<string, unknown>,
-  parsedHeaders: string[],
+function fileFieldMappings(
+  mapping: ImportCsvMappingOutput,
+  parsed: ParsedStatement,
   importProfile: ActivityImportProfile,
-): number {
-  const headerSet = new Set(parsedHeaders);
-  let hits = 0;
-  for (const field of importProfile.requiredMappingFields) {
-    const value = fieldMappings[field];
-    if (!value) continue;
-    if (typeof value === "string" && headerSet.has(value)) hits++;
-    if (Array.isArray(value) && value.some((v) => headerSet.has(v))) hits++;
-  }
-  return hits;
+): Record<string, string | string[]> {
+  const known = mapping.importer
+    ? importerFieldMappings(mapping.importer)
+    : (mapping.appliedMapping.fieldMappings as Record<string, string | string[]> | undefined);
+  return computeFieldMappings(parsed.headers, known, importProfile);
 }
 
 /**
@@ -327,45 +365,6 @@ function normalizeParseConfig(input: ParseConfig): ParseConfig {
     thousandsSeparator: input.thousandsSeparator ?? "auto",
     defaultCurrency: input.defaultCurrency ?? "USD",
   };
-}
-
-function resolveAvailableAccountId(
-  value: string | null | undefined,
-  accounts: ImportCsvMappingOutput["availableAccounts"],
-): string | undefined {
-  const trimmed = value?.trim();
-  if (!trimmed) return undefined;
-
-  return (
-    accounts.find((account) => account.id === trimmed)?.id ??
-    accounts.find((account) => account.name.toLowerCase() === trimmed.toLowerCase())?.id
-  );
-}
-
-function normalizeAccountMappings(
-  mappings: Record<string, string>,
-  accounts: ImportCsvMappingOutput["availableAccounts"],
-): Record<string, string> {
-  const normalized: Record<string, string> = {};
-
-  for (const account of accounts) {
-    normalized[account.id] = account.id;
-    normalized[account.name] = account.id;
-    normalized[account.name.toLowerCase()] = account.id;
-  }
-
-  for (const [rawValue, mappedValue] of Object.entries(mappings)) {
-    const key = rawValue.trim();
-    if (!key) continue;
-
-    const accountId =
-      resolveAvailableAccountId(mappedValue, accounts) ?? resolveAvailableAccountId(key, accounts);
-    if (accountId) {
-      normalized[key] = accountId;
-    }
-  }
-
-  return normalized;
 }
 
 /**
@@ -602,8 +601,13 @@ export interface UseChatImportSessionResult {
   stats: ChatImportStats;
   filter: ChatImportFilter;
   setFilter: (filter: ChatImportFilter) => void;
-  accountId: string;
-  setAccountId: (accountId: string) => void;
+  fileAccounts: FileAccount[];
+  accountChoices: AccountChoices;
+  /** Reads the file for these accounts, dropping any edits to its rows. */
+  chooseAccounts: (choices: AccountChoices) => void;
+  /** Goes back to choosing accounts; `keepAccounts` returns to the same rows. */
+  changeAccounts: () => void;
+  keepAccounts: () => void;
   assetPreviewItems: ImportAssetPreviewItem[];
   importProfile: ActivityImportProfile;
   submitted: boolean;
@@ -616,6 +620,7 @@ export interface UseChatImportSessionResult {
   bulkSkip: (rowIndexes: number[]) => void;
   bulkUnskip: (rowIndexes: number[]) => void;
   bulkForceImport: (rowIndexes: number[]) => void;
+  bulkSetAccount: (rowIndexes: number[], accountId: string) => void;
   applyAssetResolution: (key: string, draft: NewAsset, options: { assetId?: string }) => void;
   revalidate: () => Promise<void>;
   confirm: () => Promise<void>;
@@ -635,218 +640,220 @@ export function useChatImportSession({
   mappingRef.current = mapping;
   const effectiveMappingRef = useRef<ImportMappingData | null>(null);
 
-  // On mount (once per mapping), bootstrap drafts + preview items.
+  const fileRef = useRef<ImportFile | null>(null);
+
+  // Reads the opened file for the accounts its rows go to, then checks it.
+  // Runs again, from the tool's mapping, whenever those accounts change.
+  const readFile = useCallback(async (choices: AccountChoices) => {
+    const current = mappingRef.current;
+    const file = fileRef.current;
+    if (!current || !file) return;
+
+    dispatch({ type: "READING", payload: choices });
+    try {
+      const { csvFile, parsed, accountColumn, accounts } = file;
+      const applied = current.appliedMapping;
+      const accountIds = chosenAccountIds(choices);
+      const importProfile = getActivityImportProfileForResolvedAccountIds(accounts, accountIds);
+      const accountTypeById = accountTypes(accounts);
+      const parseConfig = {
+        ...file.parseConfig,
+        dateFormat: parsed.detectedConfig.dateFormat ?? file.parseConfig.dateFormat ?? "auto",
+        decimalSeparator:
+          parsed.detectedConfig.decimalSeparator ?? file.parseConfig.decimalSeparator ?? "auto",
+        thousandsSeparator:
+          parsed.detectedConfig.thousandsSeparator ?? file.parseConfig.thousandsSeparator ?? "auto",
+        defaultCurrency:
+          parsed.detectedConfig.defaultCurrency ?? file.parseConfig.defaultCurrency ?? "USD",
+      };
+      const { [ImportFormat.ACCOUNT]: _account, ...fieldMappings } = fileFieldMappings(
+        current,
+        parsed,
+        importProfile,
+      );
+      const effectiveMapping = sanitizeImportMappingForProfile(
+        {
+          ...applied,
+          // The column the accounts were chosen from.
+          fieldMappings:
+            accountColumn !== undefined
+              ? { ...fieldMappings, [ImportFormat.ACCOUNT]: accountColumn }
+              : fieldMappings,
+          activityMappings: mergeActivityMappingsForImportProfile(
+            applied.activityMappings ?? {},
+            importProfile,
+          ),
+          symbolMappings: applied.symbolMappings ?? {},
+          symbolMappingMeta: applied.symbolMappingMeta ?? {},
+          accountMappings: {
+            ...applied.accountMappings,
+            ...Object.fromEntries(
+              Object.entries(choices).filter(
+                ([reference, accountId]) => reference && accountId !== DONT_IMPORT,
+              ),
+            ),
+          },
+          parseConfig,
+        },
+        importProfile,
+      );
+      effectiveMappingRef.current = effectiveMapping;
+
+      const interpreted = await interpretStatementDrafts(
+        csvFile,
+        parseConfig,
+        statementMapping(effectiveMapping, importProfile),
+        {
+          parsedRows: parsed.rows,
+          headers: parsed.headers,
+          fieldMappings: effectiveMapping.fieldMappings,
+          accountMappings: choices,
+          defaultCurrency: parseConfig.defaultCurrency,
+          defaultAccountId: "",
+          validAccountIds: new Set(accounts.map((account) => account.id)),
+          accountTypeById,
+        },
+        current.importer,
+      );
+      const drafts = interpreted.filter((draft) => draft.accountId !== DONT_IMPORT);
+      if (drafts.length === 0) {
+        dispatch({
+          type: "INIT_ERROR",
+          payload: { key: "ai:importSessionErrors.noActivities" },
+        });
+        return;
+      }
+
+      const activitiesToValidate = buildActivitiesToValidate(drafts, parseConfig.defaultCurrency);
+      const candidates = importProfile.assetResolutionEnabled
+        ? drafts
+            .map(buildImportAssetCandidateFromDraft)
+            .filter((c): c is NonNullable<typeof c> => c !== null)
+            .filter((c, i, arr) => arr.findIndex((x) => x.key === c.key) === i)
+        : [];
+
+      // Backend validation + asset preview are best-effort. If they fail,
+      // proceed with local-only validation. The user can still review,
+      // edit, and import.
+      let validated: ActivityImport[] = [];
+      let preview: ImportAssetPreviewItem[] = [];
+      try {
+        [validated, preview] = await Promise.all([
+          activitiesToValidate.length > 0
+            ? checkActivitiesImport({ activities: activitiesToValidate })
+            : Promise.resolve([] as ActivityImport[]),
+          candidates.length > 0
+            ? previewImportAssets({ candidates })
+            : Promise.resolve([] as ImportAssetPreviewItem[]),
+        ]);
+      } catch (err) {
+        logger.warn(
+          "[ChatImport] Backend validation failed (proceeding with local validation):",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+
+      let nextDrafts = drafts;
+      if (validated.length > 0) {
+        nextDrafts = applyBackendValidation(nextDrafts, validated, accountTypeById);
+      }
+      for (const item of preview) {
+        if (!item.draft) continue;
+        if (item.status === "EXISTING_ASSET") {
+          nextDrafts = applyAssetResolution(nextDrafts, item.key, item.draft, {
+            assetId: item.assetId,
+          });
+        } else if (item.status === "AUTO_RESOLVED_NEW_ASSET") {
+          nextDrafts = applyAssetResolution(nextDrafts, item.key, item.draft, {
+            importAssetKey: item.key,
+          });
+        }
+      }
+
+      dispatch({
+        type: "INIT_OK",
+        payload: { drafts: nextDrafts, assetPreviewItems: preview, importProfile },
+      });
+    } catch (err) {
+      dispatch({ type: "INIT_ERROR", payload: initError(err) });
+    }
+  }, []);
+
+  // Once per mapping: open the file, and read it unless an account it names
+  // still has to be chosen.
   const initializedRef = useRef(false);
   useEffect(() => {
     if (initializedRef.current) return;
     if (!mapping) return;
+    initializedRef.current = true;
 
     // If the tool result already says submitted, short-circuit.
     if (submittedFromResult) {
-      initializedRef.current = true;
       dispatch({ type: "SUBMITTED", payload: submittedCountFromResult ?? 0 });
       return;
     }
 
-    initializedRef.current = true;
-    let cancelled = false;
-
     (async () => {
       try {
         if (!mapping.csvContent) {
-          dispatch({
-            type: "INIT_ERROR",
-            payload: { key: "ai:importSessionErrors.missingCsv" },
-          });
+          dispatch({ type: "INIT_ERROR", payload: { key: "ai:importSessionErrors.missingCsv" } });
           return;
         }
-
-        const applied = mapping.appliedMapping;
-        const accountTypeById = new Map(
-          mapping.availableAccounts.map((account) => [account.id, account.accountType ?? ""]),
-        );
-        const accountMappings = normalizeAccountMappings(
-          applied.accountMappings ?? {},
-          mapping.availableAccounts,
-        );
-        const validAccountIds = new Set(mapping.availableAccounts.map((account) => account.id));
-
-        // Prefer AI's inferred account → saved mapping's account → single
-        // available account, but only when the ID/name exists in this app
-        // session. Stale account IDs from older demo DBs must not validate.
-        const inferredAccountId =
-          resolveAvailableAccountId(mapping.accountId, mapping.availableAccounts) ??
-          resolveAvailableAccountId(applied.accountId, mapping.availableAccounts) ??
-          "";
-        const accountId =
-          inferredAccountId ||
-          (mapping.availableAccounts.length === 1 ? mapping.availableAccounts[0].id : "");
 
         // The tool already moved skipTopRows to the row holding the mapped headers.
         const parseConfig = normalizeParseConfig(mapping.parseConfig);
         const csvFile = csvStringAsFile(mapping.csvContent);
-        const parsed: ParsedStatement = await parseStatement(csvFile, parseConfig);
-        if (cancelled) return;
-
-        const aiFieldMappings = (applied.fieldMappings ?? {}) as Record<string, unknown>;
-        const importProfile = getActivityImportProfileForImportContext({
-          defaultAccountId: accountId,
-          accounts: mapping.availableAccounts,
-          headers: parsed.headers,
-          parsedRows: parsed.rows,
-          fieldMappings: aiFieldMappings as Record<string, string | string[]>,
-          accountMappings,
-        });
-        const hits = countFieldMappingHits(aiFieldMappings, parsed.headers, importProfile);
-
-        // A built-in importer reads every column; only its account and type
-        // columns are kept, for review.
-        const effectiveFieldMappings: Record<string, string | string[]> = mapping.importer
-          ? importerFieldMappings(mapping.importer)
-          : hits >= 2
-            ? computeFieldMappings(
-                parsed.headers,
-                aiFieldMappings as Record<string, string | string[]>,
-                importProfile,
-              )
-            : computeFieldMappings(parsed.headers, undefined, importProfile);
-        const effectiveParseConfig = {
-          ...parseConfig,
-          dateFormat: parsed.detectedConfig.dateFormat ?? parseConfig.dateFormat ?? "auto",
-          decimalSeparator:
-            parsed.detectedConfig.decimalSeparator ?? parseConfig.decimalSeparator ?? "auto",
-          thousandsSeparator:
-            parsed.detectedConfig.thousandsSeparator ?? parseConfig.thousandsSeparator ?? "auto",
-          defaultCurrency:
-            parsed.detectedConfig.defaultCurrency ?? parseConfig.defaultCurrency ?? "USD",
-        };
-        const effectiveMapping = sanitizeImportMappingForProfile(
-          {
-            ...applied,
-            fieldMappings: effectiveFieldMappings,
-            activityMappings: mergeActivityMappingsForImportProfile(
-              applied.activityMappings ?? {},
-              importProfile,
-            ),
-            symbolMappings: applied.symbolMappings ?? {},
-            accountMappings,
-            symbolMappingMeta: applied.symbolMappingMeta ?? {},
-            parseConfig: effectiveParseConfig,
-          },
-          importProfile,
-        );
-        effectiveMappingRef.current = effectiveMapping;
-
-        const drafts = await interpretStatementDrafts(
-          csvFile,
-          effectiveParseConfig,
-          statementMapping(effectiveMapping, importProfile),
-          {
-            parsedRows: parsed.rows,
-            headers: parsed.headers,
-            fieldMappings: effectiveMapping.fieldMappings,
-            accountMappings: effectiveMapping.accountMappings ?? {},
-            defaultCurrency: effectiveParseConfig.defaultCurrency,
-            defaultAccountId: accountId,
-            validAccountIds,
-            accountTypeById,
-          },
-          mapping.importer,
-        );
-        if (cancelled) return;
-
-        if (drafts.length === 0) {
-          dispatch({
-            type: "INIT_ERROR",
-            payload:
-              parsed.rows.length === 0
-                ? { key: "ai:importSessionErrors.emptyCsv" }
-                : { key: "ai:importSessionErrors.noActivities" },
-          });
+        const parsed = await parseStatement(csvFile, parseConfig);
+        if (parsed.rows.length === 0) {
+          dispatch({ type: "INIT_ERROR", payload: { key: "ai:importSessionErrors.emptyCsv" } });
           return;
         }
 
-        // Only run backend validation + asset preview once every imported
-        // row has an account. The user can pick one from the dropdown, which
-        // triggers revalidation with that account ID.
-        const hasAccounts = drafts.every(
-          (draft) => draft.status === "skipped" || !!draft.accountId,
+        // Read here, not from the tool's result: account numbers match the
+        // file's accounts, and the model never sees them.
+        const accounts = (
+          await queryClient.fetchQuery({
+            queryKey: [QueryKeys.ACCOUNTS, false],
+            queryFn: () => getAccounts(false),
+          })
+        ).filter((account) => account.isActive);
+
+        const accountColumn = fileFieldMappings(mapping, parsed, DEFAULT_ACTIVITY_IMPORT_PROFILE)[
+          ImportFormat.ACCOUNT
+        ];
+        fileRef.current = { csvFile, parsed, parseConfig, accountColumn, accounts };
+
+        // The model's account, else the saved mapping's, else the only one.
+        const defaultAccountId =
+          [mapping.accountId, mapping.appliedMapping.accountId].find((id) =>
+            accounts.some((account) => account.id === id),
+          ) ?? (accounts.length === 1 ? accounts[0].id : "");
+        const fileAccounts = readFileAccounts(parsed.rows, parsed.headers, accountColumn);
+        const accountChoices = matchFileAccounts(
+          fileAccounts,
+          accounts,
+          mapping.appliedMapping.accountMappings ?? {},
+          defaultAccountId,
         );
-        const activitiesToValidate = hasAccounts
-          ? buildActivitiesToValidate(drafts, parseConfig.defaultCurrency ?? "USD")
-          : [];
-        const candidates = hasAccounts
-          ? importProfile.assetResolutionEnabled
-            ? drafts
-                .map(buildImportAssetCandidateFromDraft)
-                .filter((c): c is NonNullable<typeof c> => c !== null)
-                .filter((c, i, arr) => arr.findIndex((x) => x.key === c.key) === i)
-            : []
-          : [];
-
-        // Backend validation + asset preview are best-effort. If they fail,
-        // proceed with local-only validation. The user can still review,
-        // edit, and import.
-        let validated: ActivityImport[] = [];
-        let preview: ImportAssetPreviewItem[] = [];
-        try {
-          [validated, preview] = await Promise.all([
-            activitiesToValidate.length > 0
-              ? checkActivitiesImport({ activities: activitiesToValidate })
-              : Promise.resolve([] as ActivityImport[]),
-            candidates.length > 0
-              ? previewImportAssets({ candidates })
-              : Promise.resolve([] as ImportAssetPreviewItem[]),
-          ]);
-        } catch (err) {
-          logger.warn(
-            "[ChatImport] Backend validation failed (proceeding with local validation):",
-            err instanceof Error ? err.message : String(err),
-          );
-        }
-        if (cancelled) return;
-
-        let nextDrafts = drafts;
-        if (validated.length > 0) {
-          nextDrafts = applyBackendValidation(nextDrafts, validated, accountTypeById);
-        }
-        for (const item of preview) {
-          if (!item.draft) continue;
-          if (item.status === "EXISTING_ASSET") {
-            nextDrafts = applyAssetResolution(nextDrafts, item.key, item.draft, {
-              assetId: item.assetId,
-            });
-          } else if (item.status === "AUTO_RESOLVED_NEW_ASSET") {
-            nextDrafts = applyAssetResolution(nextDrafts, item.key, item.draft, {
-              importAssetKey: item.key,
-            });
-          }
-        }
-
         dispatch({
-          type: "INIT_OK",
-          payload: { drafts: nextDrafts, assetPreviewItems: preview, accountId, accountTypeById },
+          type: "FILE_OPENED",
+          payload: { fileAccounts, accountChoices, accountTypeById: accountTypes(accounts) },
         });
+
+        if (accountsChosen(fileAccounts, accountChoices)) await readFile(accountChoices);
+        else dispatch({ type: "CHOOSE_ACCOUNTS" });
       } catch (err) {
-        if (cancelled) return;
-        const message: ChatImportError =
-          err instanceof Error
-            ? err.message
-            : typeof err === "string"
-              ? err
-              : { key: "ai:importSessionErrors.prepareFailed" };
-        logger.error(
-          "[ChatImport] Init failed:",
-          typeof message === "string" ? message : message.key,
-        );
-        dispatch({ type: "INIT_ERROR", payload: message });
+        dispatch({ type: "INIT_ERROR", payload: initError(err) });
       }
     })();
+  }, [mapping, submittedFromResult, submittedCountFromResult, queryClient, readFile]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [mapping, submittedFromResult, submittedCountFromResult]);
+  const chooseAccounts = useCallback(
+    (choices: AccountChoices) => void readFile(choices),
+    [readFile],
+  );
+  const changeAccounts = useCallback(() => dispatch({ type: "CHOOSE_ACCOUNTS" }), []);
+  const keepAccounts = useCallback(() => dispatch({ type: "KEEP_ACCOUNTS" }), []);
 
   const revalidate = useCallback(async () => {
     const current = mappingRef.current;
@@ -906,6 +913,10 @@ export function useChatImportSession({
     });
   }, []);
 
+  const bulkSetAccount = useCallback((rowIndexes: number[], accountId: string) => {
+    dispatch({ type: "BULK_UPDATE", payload: { rowIndexes, updates: { accountId } } });
+  }, []);
+
   const draftsRef = useRef(state.drafts);
   draftsRef.current = state.drafts;
 
@@ -918,146 +929,6 @@ export function useChatImportSession({
       dispatch({ type: "SET_DRAFTS", payload: next });
     },
     [],
-  );
-
-  // Track the draftRevision at the time we kicked off each background
-  // revalidate so late responses can't overwrite fresher state.
-  const revalidateRunRef = useRef(0);
-
-  const importProfile = useMemo(() => {
-    const current = mappingRef.current;
-    return getActivityImportProfileForResolvedAccountIds(
-      current?.availableAccounts ?? [],
-      state.accountId
-        ? [state.accountId]
-        : state.drafts.map((draft) => draft.accountId).filter(Boolean),
-    );
-  }, [state.accountId, state.drafts]);
-
-  const setAccountId = useCallback(
-    (accountId: string) => {
-      dispatch({ type: "SET_ACCOUNT", payload: accountId });
-
-      // After the account changes, re-ask the backend to validate — the
-      // rows had "Account is required" errors at init, and the backend
-      // may also enrich symbols / flag duplicates differently under the
-      // new account.
-      const current = mappingRef.current;
-      if (!current || !accountId) return;
-
-      const run = ++revalidateRunRef.current;
-      (async () => {
-        try {
-          const nextProfile = getActivityImportProfileForAccountType(
-            state.accountTypeById.get(accountId),
-          );
-          const validAccountIds = new Set(current.availableAccounts.map((account) => account.id));
-          const defaultCurrency = current.parseConfig.defaultCurrency ?? "USD";
-          let nextDrafts: DraftActivity[];
-          let shouldClearPreview = false;
-
-          if (nextProfile !== importProfile && current.csvContent) {
-            const applied = current.appliedMapping;
-            const sourceMapping = effectiveMappingRef.current ?? applied;
-            const parseConfig = normalizeParseConfig(
-              sourceMapping.parseConfig ?? current.parseConfig,
-            );
-            const csvFile = csvStringAsFile(current.csvContent);
-            const parsed = await parseStatement(csvFile, parseConfig);
-            const accountMappings = normalizeAccountMappings(
-              sourceMapping.accountMappings ?? {},
-              current.availableAccounts,
-            );
-            const fieldMappings = current.importer
-              ? importerFieldMappings(current.importer)
-              : computeFieldMappings(
-                  parsed.headers,
-                  sourceMapping.fieldMappings as Record<string, string | string[]>,
-                  nextProfile,
-                );
-            const effectiveParseConfig = {
-              ...parseConfig,
-              dateFormat: parsed.detectedConfig.dateFormat ?? parseConfig.dateFormat ?? "auto",
-              decimalSeparator:
-                parsed.detectedConfig.decimalSeparator ?? parseConfig.decimalSeparator ?? "auto",
-              thousandsSeparator:
-                parsed.detectedConfig.thousandsSeparator ??
-                parseConfig.thousandsSeparator ??
-                "auto",
-              defaultCurrency:
-                parsed.detectedConfig.defaultCurrency ?? parseConfig.defaultCurrency ?? "USD",
-            };
-            const effectiveMapping = sanitizeImportMappingForProfile(
-              {
-                ...sourceMapping,
-                fieldMappings,
-                activityMappings: mergeActivityMappingsForImportProfile(
-                  sourceMapping.activityMappings ?? {},
-                  nextProfile,
-                ),
-                symbolMappings: sourceMapping.symbolMappings ?? {},
-                accountMappings,
-                symbolMappingMeta: sourceMapping.symbolMappingMeta ?? {},
-                parseConfig: effectiveParseConfig,
-              },
-              nextProfile,
-            );
-            effectiveMappingRef.current = effectiveMapping;
-
-            nextDrafts = await interpretStatementDrafts(
-              csvFile,
-              effectiveParseConfig,
-              statementMapping(effectiveMapping, nextProfile),
-              {
-                parsedRows: parsed.rows,
-                headers: parsed.headers,
-                fieldMappings: effectiveMapping.fieldMappings,
-                accountMappings: effectiveMapping.accountMappings ?? {},
-                defaultCurrency: effectiveParseConfig.defaultCurrency,
-                defaultAccountId: accountId,
-                validAccountIds,
-                accountTypeById: state.accountTypeById,
-              },
-              current.importer,
-            );
-            if (!nextProfile.assetResolutionEnabled) {
-              shouldClearPreview = true;
-            }
-          } else {
-            nextDrafts = state.drafts.map((d) => {
-              const nextErrors = { ...(d.errors ?? {}) };
-              delete nextErrors.accountId;
-              return {
-                ...d,
-                accountId,
-                errors: nextErrors,
-                localErrorMessages: omitLocalDraftErrors(d.localErrorMessages, ["accountId"]),
-              };
-            });
-          }
-
-          const activitiesToValidate = buildActivitiesToValidate(nextDrafts, defaultCurrency);
-          if (activitiesToValidate.length === 0) return;
-          const validated = await checkActivitiesImport({ activities: activitiesToValidate });
-          if (run !== revalidateRunRef.current) return;
-          const merged = applyBackendValidation(nextDrafts, validated, state.accountTypeById);
-          if (shouldClearPreview) {
-            dispatch({ type: "SET_PREVIEW", payload: [] });
-          }
-          dispatch({ type: "SET_DRAFTS", payload: merged });
-        } catch (err) {
-          if (run !== revalidateRunRef.current) return;
-          dispatch({
-            type: "ERROR",
-            payload:
-              err instanceof Error
-                ? err.message
-                : { key: "ai:importSessionErrors.revalidateFailed" },
-          });
-        }
-      })();
-    },
-    [importProfile, state.accountTypeById, state.drafts],
   );
 
   const setFilter = useCallback((filter: ChatImportFilter) => {
@@ -1183,36 +1054,27 @@ export function useChatImportSession({
       // Step 4: success path — save template + persist tool result.
       // A file a built-in importer read links the account to the importer's
       // template, as picking it in the import wizard does; no mapping is saved.
+      // It goes to the account the import was for, if any rows went there.
+      const importedInto = chosenAccountIds(state.accountChoices);
+      const templateAccountId =
+        importedInto.length === 1
+          ? importedInto[0]
+          : importedInto.find((id) => id === current.accountId);
       const importerTemplateId = current.importer && templateForImporter(current.importer);
-      if (state.accountId && importerTemplateId) {
+      if (templateAccountId && importerTemplateId) {
         try {
-          await linkAccountTemplate(state.accountId, importerTemplateId, ImportType.ACTIVITY);
+          await linkAccountTemplate(templateAccountId, importerTemplateId, ImportType.ACTIVITY);
         } catch (err) {
           logger.error("Failed to link the importer's template:", err);
         }
-      } else if (state.accountId) {
+      } else if (templateAccountId && effectiveMappingRef.current) {
         try {
           const accountName =
-            current.availableAccounts.find((a) => a.id === state.accountId)?.name ?? "";
-          const sourceMapping = effectiveMappingRef.current ?? current.appliedMapping;
-          const accountMappingsToSave = current.appliedMapping.accountMappings ?? {};
-          const mappingToSave: ImportMappingData = sanitizeImportMappingForProfile(
-            {
-              ...sourceMapping,
-              activityMappings: mergeActivityMappingsForImportProfile(
-                sourceMapping.activityMappings ?? {},
-                importProfile,
-              ),
-              symbolMappings: sourceMapping.symbolMappings ?? {},
-              accountMappings: accountMappingsToSave,
-              symbolMappingMeta: sourceMapping.symbolMappingMeta ?? {},
-            },
-            importProfile,
-          );
+            fileRef.current?.accounts.find((a) => a.id === templateAccountId)?.name ?? "";
           await saveAccountImportMapping({
-            ...mappingToSave,
-            accountId: state.accountId,
-            name: sourceMapping.name || `AI Import — ${accountName}`.trim(),
+            ...effectiveMappingRef.current,
+            accountId: templateAccountId,
+            name: effectiveMappingRef.current.name || `AI Import — ${accountName}`.trim(),
           });
         } catch (err) {
           logger.error("Failed to save import template:", err);
@@ -1239,11 +1101,10 @@ export function useChatImportSession({
     }
   }, [
     state.drafts,
-    state.accountId,
+    state.accountChoices,
     state.assetPreviewItems,
     state.createdAssetIdsByKey,
     state.accountTypeById,
-    importProfile,
     markToolResult,
     queryClient,
   ]);
@@ -1270,10 +1131,13 @@ export function useChatImportSession({
     stats,
     filter: state.filter,
     setFilter,
-    accountId: state.accountId,
-    setAccountId,
+    fileAccounts: state.fileAccounts,
+    accountChoices: state.accountChoices,
+    chooseAccounts,
+    changeAccounts,
+    keepAccounts,
     assetPreviewItems: state.assetPreviewItems,
-    importProfile,
+    importProfile: state.importProfile,
     submitted,
     importedCount: state.importedCount,
     canConfirm,
@@ -1284,6 +1148,7 @@ export function useChatImportSession({
     bulkSkip,
     bulkUnskip,
     bulkForceImport,
+    bulkSetAccount,
     applyAssetResolution: applyAssetResolutionCb,
     revalidate,
     confirm,

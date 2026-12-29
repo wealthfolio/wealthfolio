@@ -52,7 +52,7 @@ function offenders(term: string, allowed: ReadonlySet<string> = new Set()) {
  * catalog can have perfect key parity, pass every other test, and still say
  * "Return" three different ways.
  *
- * `use` is Taiwan financial/industry register; `insteadOf` are Mainland register
+ * `use` is Taiwan financial/industry register; `insteadOf` are Simplified-Chinese register
  * or a different sense of the word in Taiwan usage.
  */
 const GLOSSARY: readonly {
@@ -92,7 +92,7 @@ const GLOSSARY: readonly {
  * Most are OpenCC `s2twp` artifacts — a Simplified->Traditional converter
  * mistranslating a software term rather than a financial one.
  */
-const MAINLAND_REGISTER = [
+const SIMPLIFIED_REGISTER = [
   "賬",
   "數據",
   "默認",
@@ -116,6 +116,11 @@ const MAINLAND_REGISTER = [
   "菜單",
   "缺省",
   "意大利",
+  "流媒體",
+  "互聯網",
+  "應用程序",
+  "出租車",
+  "拼車",
 ];
 
 describe("Traditional Chinese translations", () => {
@@ -148,8 +153,8 @@ describe("Traditional Chinese translations", () => {
   });
 
   it("uses Taiwan register, not Simplified-Chinese register", () => {
-    for (const term of MAINLAND_REGISTER) {
-      expect(offenders(term), `Mainland register: ${term}`).toEqual([]);
+    for (const term of SIMPLIFIED_REGISTER) {
+      expect(offenders(term), `Simplified-Chinese register: ${term}`).toEqual([]);
     }
   });
 

@@ -93,10 +93,18 @@ export type AccountScope =
  */
 export interface AccountsAPI {
   /**
-   * Get all accounts
+   * Get the accounts of the open profile.
+   *
+   * Archived accounts are left out unless `includeArchived` is `true`; they
+   * then come back with `isArchived: true`. An account missing from that full
+   * list no longer exists in the open profile.
+   *
+   * `activities.getAll(accountId)` resolves to an empty list for an archived
+   * account, so an empty list does not mean the account has no activities.
+   * @param includeArchived Whether to include archived accounts (default `false`)
    * @returns Promise resolving to array of accounts
    */
-  getAll(): Promise<Account[]>;
+  getAll(includeArchived?: boolean): Promise<Account[]>;
 
   /**
    * Create a new account
@@ -294,8 +302,16 @@ export interface ActivitiesAPI {
  * A cash dividend event returned by a market data provider.
  */
 export interface DividendEvent {
+  /** Cash paid per share, in `currency`. */
   amount: number;
   date: number; // unix seconds
+  /**
+   * Currency of `amount`. When the provider names it and `quoteCcy` (or the
+   * exchange's currency) is another unit of the same currency, `amount` is
+   * converted to `quoteCcy`: a London dividend Yahoo states in pence comes
+   * back in GBP for `quoteCcy: 'GBP'`. Absent when the provider does not say.
+   */
+  currency?: string;
 }
 
 export interface FetchDividendsOptions {

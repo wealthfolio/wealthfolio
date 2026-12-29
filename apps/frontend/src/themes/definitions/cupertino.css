@@ -7,11 +7,12 @@
   --button-radius: 9999px;
   --control-radius: 0.875rem;
   --control-height: 2.75rem;
-  /* Grouped cells: no outline, a hairline and a short ambient shadow. */
+  /* Grouped cells in glass: a see-through fill that takes a little of the page's
+     tone, a bright rim and a short soft shadow. */
   --card-radius: 1.625rem;
-  --card-border: transparent;
-  --card-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 0.04), 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px -10px rgb(0 0 0 / 0.1);
+  --card-bg: color-mix(in srgb, var(--card) 66%, transparent);
+  --card-border: rgb(255 255 255 / 0.75);
+  --card-shadow: 0 1px 20px rgb(0 0 0 / 0.05);
   --popup-radius: 1.375rem;
   --dialog-radius: 2.25rem;
   --badge-radius: 9999px;
@@ -181,6 +182,11 @@
 }
 
 .dark {
+  /* Nearly the cell's own colour, with a thin lit edge: a pale pane reads much
+     stronger on black. */
+  --card-bg: color-mix(in srgb, var(--card) 90%, transparent);
+  --card-border: rgb(255 255 255 / 0.06);
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 20px rgb(0 0 0 / 0.4);
   /* True-black page for OLED; elevation is carried by lighter surfaces. */
   --background: #000000;
   --foreground: #ffffff;

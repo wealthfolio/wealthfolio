@@ -23,9 +23,12 @@ pub struct Goal {
     pub summary_current_value: Option<f64>,
     pub summary_progress: Option<f64>,
     pub projected_completion_date: Option<String>,
+    /// For a retirement goal, in today's money, like its summary target.
     pub projected_value_at_target_date: Option<f64>,
     pub created_at: String,
     pub updated_at: String,
+    /// For a retirement goal, the capital needed at the goal age in today's money, so
+    /// it compares with the current value.
     pub summary_target_amount: Option<f64>,
 }
 

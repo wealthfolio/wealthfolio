@@ -2,8 +2,10 @@ import * as React from "react";
 import type { Format } from "@number-flow/react";
 import { useBalancePrivacy } from "../../hooks/use-balance-privacy";
 import { getQuoteUnitCurrency } from "../../lib/currencies";
+import { canAnimateNumber } from "../../lib/formatting";
 import { cn } from "../../lib/utils";
 import { useAmountFormatting } from "../formatting-provider";
+import { IntlNumberText } from "./intl-number-text";
 
 const isValidCurrencyCode = (code: string) => /^[A-Za-z]{3}$/.test(code);
 
@@ -68,6 +70,7 @@ export function GainAmount({
     maximumFractionDigits: fractionDigits,
     signDisplay: showSign ? "exceptZero" : "never",
   };
+  const text = new Intl.NumberFormat(locale, formatOptions).format(displayValue);
   const suffix = displayCurrency && quoteUnit ? quoteUnit.symbol : "";
 
   return (
@@ -91,17 +94,14 @@ export function GainAmount({
       >
         {isBalanceHidden ? (
           <span>••••</span>
-        ) : NumberFlow ? (
+        ) : NumberFlow && canAnimateNumber(locale, formatOptions, text) ? (
           <>
             <NumberFlow value={displayValue} isolate={true} format={formatOptions} locales={locale} />
             {suffix}
           </>
         ) : (
-          // Fallback when NumberFlow is not loaded
-          <span>
-            {new Intl.NumberFormat(locale, formatOptions).format(displayValue)}
-            {suffix}
-          </span>
+          // Until NumberFlow has loaded, and for figures it can't draw
+          <IntlNumberText value={displayValue} locale={locale} format={formatOptions} suffix={suffix} />
         )}
       </div>
     </div>

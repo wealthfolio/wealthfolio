@@ -73,6 +73,15 @@ impl MonetaryValue {
         }
     }
 
+    /// Each side without its sign, for a basis that a long and a short must
+    /// not cancel.
+    pub fn abs(&self) -> Self {
+        Self {
+            local: self.local.map(|amount| amount.abs()),
+            base: self.base.map(|amount| amount.abs()),
+        }
+    }
+
     pub fn subtract(&self, other: &Self) -> Self {
         Self {
             local: self.local.zip(other.local).map(|(a, b)| a - b),
@@ -163,6 +172,14 @@ pub struct Holding {
     pub total_return: Option<MonetaryValue>,
     pub total_return_pct: Option<Decimal>,
     pub return_basis: Option<MonetaryValue>,
+    /// The open cost with each account's long or short sign dropped before
+    /// adding: what the percentages of a row that mixes sides divide by.
+    #[serde(default)]
+    pub gross_cost_basis: Option<MonetaryValue>,
+    /// `return_basis` with each position's and each disposal's sign dropped
+    /// before adding. A short and a long would otherwise cancel each other.
+    #[serde(default)]
+    pub gross_return_basis: Option<MonetaryValue>,
 
     // Daily performance
     pub day_change: Option<MonetaryValue>,
@@ -236,6 +253,10 @@ pub struct HoldingListItem {
     pub total_return: Option<MonetaryValue>,
     pub total_return_pct: Option<Decimal>,
     pub return_basis: Option<MonetaryValue>,
+    #[serde(default)]
+    pub gross_cost_basis: Option<MonetaryValue>,
+    #[serde(default)]
+    pub gross_return_basis: Option<MonetaryValue>,
     pub day_change: Option<MonetaryValue>,
     pub day_change_pct: Option<Decimal>,
     pub prev_close_value: Option<MonetaryValue>,
@@ -300,6 +321,8 @@ impl From<Holding> for HoldingListItem {
             total_return: holding.total_return,
             total_return_pct: holding.total_return_pct,
             return_basis: holding.return_basis,
+            gross_cost_basis: holding.gross_cost_basis,
+            gross_return_basis: holding.gross_return_basis,
             day_change: holding.day_change,
             day_change_pct: holding.day_change_pct,
             prev_close_value: holding.prev_close_value,

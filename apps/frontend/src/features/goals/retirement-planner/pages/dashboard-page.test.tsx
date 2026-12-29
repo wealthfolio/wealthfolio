@@ -14,7 +14,12 @@ vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: privacy.hidden }),
 }));
 
-function renderOverview(lean: number | null, fat: number | null) {
+function renderOverview(
+  lean: number | null,
+  fat: number | null,
+  overrides: Record<string, unknown> = {},
+  plan = DEFAULT_RETIREMENT_PLAN,
+) {
   const overview = {
     analysisMode: "fire",
     status: "on_track",
@@ -37,12 +42,13 @@ function renderOverview(lean: number | null, fat: number | null) {
       requiredCapitalTodayValue: 200_000,
     },
     trajectory: [],
+    ...overrides,
   } as unknown as RetirementOverview;
   render(
     <FormattingProvider locale="en-US">
       <TooltipProvider>
         <DashboardPage
-          plan={DEFAULT_RETIREMENT_PLAN}
+          plan={plan}
           plannerMode="fire"
           isLoading={false}
           portfolioData={{ totalValue: 100_000, holdings: [], isLoading: false, error: null }}
@@ -137,6 +143,165 @@ describe("retirement spending milestones", () => {
     expect(milestone("Fat FIRE").getByText("—")).toBeInTheDocument();
     expect(milestone("Fat FIRE").queryByText("DONE")).not.toBeInTheDocument();
   });
+});
+
+it("does not claim FIRE is reached when the plan never gets to retire", () => {
+  renderOverview(null, null, {
+    status: "off_track",
+    successStatus: "shortfall",
+    fiAge: null,
+    retirementStartAge: null,
+    netFireTarget: 90_000,
+  });
+  expect(screen.queryByText("FI reached")).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("age 90");
+});
+
+it("shows each income stream's own amount, including funds with the same name", () => {
+  const fund = {
+    label: "Pension",
+    streamType: "dc" as const,
+    startAge: 45,
+    adjustForInflation: false,
+    currentValue: 120_000,
+  };
+  renderOverview(
+    null,
+    null,
+    {
+      budgetBreakdown: {
+        totalMonthlyBudget: 4_000,
+        monthlyPortfolioWithdrawal: 1_789,
+        incomeStreams: [
+          { streamId: "a", label: "Pension", monthlyAmount: 0, percentageOfBudget: 0 },
+          { streamId: "b", label: "Pension", monthlyAmount: 2_200, percentageOfBudget: 0.55 },
+        ],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      incomeStreams: [
+        { ...fund, id: "a" },
+        { ...fund, id: "b" },
+      ],
+    },
+  );
+  fireEvent.click(screen.getByText("Nominal"));
+  const rows = screen
+    .getAllByText("Pension")
+    .map((name) => name.closest(".justify-between")!.textContent);
+  expect(rows[0]).toContain("$0/mo");
+  expect(rows[1]).toContain("$2.2K/mo");
+});
+
+it("shows the coverage rows in the same money as their total", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  const inflation = Math.pow(1.02, age - DEFAULT_RETIREMENT_PLAN.personal.currentAge);
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: age,
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "fire",
+          portfolioStart: 1_000_000,
+          portfolioEnd: 900_000,
+          annualContribution: 0,
+          annualIncome: 12_000 * inflation,
+          annualExpenses: 48_000 * inflation,
+          plannedExpenses: 48_000 * inflation,
+          // Funded, short only by rounding.
+          netWithdrawalFromPortfolio: 36_000 * inflation - 1e-9,
+        },
+      ],
+      budgetBreakdown: {
+        totalMonthlyBudget: 4_000 * inflation,
+        monthlyPortfolioWithdrawal: 3_000 * inflation,
+        incomeStreams: [
+          {
+            streamId: "a",
+            label: "Pension",
+            monthlyAmount: 1_000 * inflation,
+            percentageOfBudget: 0.25,
+          },
+        ],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0.02 },
+      expenses: { items: [{ id: "living", label: "Living", monthlyAmount: 4_000 }] },
+      incomeStreams: [
+        {
+          id: "a",
+          label: "Pension",
+          streamType: "db",
+          startAge: age,
+          adjustForInflation: true,
+          monthlyAmount: 1_000,
+        },
+      ],
+    },
+  );
+  const row = (name: string) => screen.getByText(name).closest(".justify-between")!.textContent;
+  expect(row("Living")).toContain("$4K/mo");
+  expect(row("Pension")).toContain("$1K/mo");
+  expect(screen.queryByText(/Unfunded/)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Nominal"));
+  const nominal = (amount: number) => `$${((amount * inflation) / 1_000).toFixed(1)}K/mo`;
+  expect(row("Living")).toContain(nominal(4_000));
+  expect(row("Pension")).toContain(nominal(1_000));
+});
+
+it("takes financial independence from the backend, not from its own comparison", () => {
+  // The fixture's portfolio is 100,000 against a retire-today target of 500,000.
+  renderOverview(null, null, { status: "achieved", fiReached: true });
+  expect(screen.getAllByText("FI reached").length).toBeGreaterThan(0);
+});
+
+it("does not claim financial independence the backend has not reported", () => {
+  renderOverview(null, null, { netFireTarget: 50_000, fiReached: false });
+  expect(screen.queryByText("FI reached")).not.toBeInTheDocument();
+});
+
+it("shows what the engine reports unpaid in both value modes", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  const inflation = Math.pow(1.02, age - DEFAULT_RETIREMENT_PLAN.personal.currentAge);
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: age,
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "fire",
+          portfolioStart: 36_000 * inflation - 1.2,
+          portfolioEnd: 0,
+          annualContribution: 0,
+          annualIncome: 12_000 * inflation,
+          annualExpenses: 48_000 * inflation,
+          plannedExpenses: 48_000 * inflation,
+          netWithdrawalFromPortfolio: 36_000 * inflation - 1.2,
+          // Under a dollar in today's money, over a dollar in the year's own.
+          annualShortfall: 1.2,
+        },
+      ],
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0.02 },
+    },
+  );
+  expect(screen.getAllByText(/Unfunded/).length).toBeGreaterThan(0);
+
+  fireEvent.click(screen.getByText("Nominal"));
+  expect(screen.getAllByText(/Unfunded/).length).toBeGreaterThan(0);
 });
 
 describe("savings goal milestones on the trajectory chart", () => {

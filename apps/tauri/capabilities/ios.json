@@ -1,6 +1,6 @@
 {
   "identifier": "ios-mobile-share-capability",
-  "description": "iOS mobile share permissions",
+  "description": "iOS mobile share and native navigation permissions",
   "local": true,
   "windows": [
     "main"
@@ -9,6 +9,7 @@
     "iOS"
   ],
   "permissions": [
-    "mobile-share:default"
+    "mobile-share:default",
+    "native-navigation:default"
   ]
 }

@@ -1046,6 +1046,12 @@ body.qr-scan-active > .qr-overlay {
     overflow-x: visible;
   }
 
+  /* A radio button sits at the very edge of its row and draws its focus ring outside it. */
+  [data-slot="radio-group"],
+  [data-slot="radio-group"] .flex {
+    overflow-x: visible;
+  }
+
   .settings-list .flex,
   .settings-list .grid,
   .feature-status-banner .flex,
@@ -1175,6 +1181,16 @@ html.app-lockdown [contenteditable="true"],
 html.app-lockdown .allow-select {
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* Holding a chart shows its tooltip (use-chart-press-hold.ts). iOS would also select the
+   text under the finger and open its magnifier. */
+@media (pointer: coarse) {
+  .recharts-wrapper {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
 }
 
 /* Prevent zoom on double tap for interactive elements */

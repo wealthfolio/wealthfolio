@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActivityType, InstrumentType, METADATA_CONTRACT_MULTIPLIER } from "@/lib/constants";
 import { mapActivityTypeToPicker } from "../utils/activity-form-utils";
 import { feeFormSchema } from "../components/forms/fee-form";
@@ -28,6 +28,45 @@ describe("trade asset identity defaults", () => {
       });
     },
   );
+
+  it.each(["INTEREST", "DIVIDEND", "SPLIT"] as const)(
+    "keeps a stored bond's identity when a row opens as %s",
+    (type) => {
+      const bond = {
+        assetId: "asset-bond",
+        assetSymbol: "ZZBOND",
+        instrumentType: InstrumentType.BOND,
+        assetQuoteCcy: "EUR",
+        currency: "EUR",
+        activityType: ActivityType.BUY,
+      };
+      const defaults = ACTIVITY_FORM_CONFIG[type].getDefaults(bond, []);
+
+      expect(defaults).toMatchObject({
+        symbol: "ZZBOND",
+        existingAssetId: "asset-bond",
+        symbolInstrumentType: InstrumentType.BOND,
+        symbolQuoteCcy: "EUR",
+      });
+      // Saved as it opened, the row names the stored asset by id.
+      const payload = ACTIVITY_FORM_CONFIG[type].toPayload({
+        ...defaults,
+        accountId: "acc-eur",
+        activityDate: new Date("2026-02-01T10:00:00.000Z"),
+        amount: 10,
+        splitRatio: 2,
+      } as never);
+      expect(payload).toMatchObject({ existingAssetId: "asset-bond" });
+    },
+  );
+
+  it("opens a row without an asset with no asset identity", () => {
+    const defaults = ACTIVITY_FORM_CONFIG.INTEREST.getDefaults(
+      { activityType: ActivityType.DEPOSIT, currency: "EUR" },
+      [],
+    );
+    expect(defaults).not.toHaveProperty("existingAssetId");
+  });
 });
 
 describe("charge defaults", () => {
@@ -124,6 +163,32 @@ describe("fee and tax lines", () => {
     expect(config.toPayload(config.getDefaults({ tax: "1" }, []) as never)).not.toHaveProperty(
       "metadata",
     );
+  });
+});
+
+describe("securities transfer defaults", () => {
+  it("keeps the stored asset, its kind and quote currency when editing", () => {
+    const defaults = ACTIVITY_FORM_CONFIG.TRANSFER.getDefaults(
+      {
+        activityType: ActivityType.TRANSFER_IN,
+        accountId: "a",
+        assetId: "asset-bond",
+        assetSymbol: "BOND1",
+        instrumentType: InstrumentType.BOND,
+        assetQuoteCcy: "EUR",
+        currency: "EUR",
+        quantity: "10",
+      },
+      [],
+    );
+
+    expect(defaults).toMatchObject({
+      transferMode: "securities",
+      assetId: "BOND1",
+      existingAssetId: "asset-bond",
+      symbolInstrumentType: InstrumentType.BOND,
+      symbolQuoteCcy: "EUR",
+    });
   });
 });
 
@@ -314,6 +379,37 @@ describe("conversion defaults", () => {
       [],
     ) as { activityDate: Date };
     expect(defaults.activityDate.toISOString()).toBe(new Date(first).toISOString());
+  });
+});
+
+describe("date defaults", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The date picker shows hours and minutes only, so a new activity must not
+  // carry seconds the user can neither see nor change.
+  it.each(Object.keys(ACTIVITY_FORM_CONFIG) as (keyof typeof ACTIVITY_FORM_CONFIG)[])(
+    "starts a new %s at the current minute",
+    (type) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 10, 27, 14, 35, 42, 123));
+
+      const defaults = ACTIVITY_FORM_CONFIG[type].getDefaults(undefined, []) as {
+        activityDate: Date;
+      };
+
+      expect(defaults.activityDate).toEqual(new Date(2026, 10, 27, 14, 35, 0, 0));
+    },
+  );
+
+  it("keeps a saved activity's seconds when editing it", () => {
+    const date = "2026-11-27T14:35:42.123Z";
+    const defaults = ACTIVITY_FORM_CONFIG.SELL.getDefaults({ date }, []) as {
+      activityDate: Date;
+    };
+
+    expect(defaults.activityDate.toISOString()).toBe(date);
   });
 });
 

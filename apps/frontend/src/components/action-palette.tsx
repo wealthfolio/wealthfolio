@@ -57,7 +57,8 @@ export function ActionPalette({
   }, [onOpenChange]);
 
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    // Modal, so the tap or click that closes the menu does nothing else.
+    <Popover open={open} onOpenChange={onOpenChange} modal>
       <PopoverTrigger
         render={
           trigger ?? (

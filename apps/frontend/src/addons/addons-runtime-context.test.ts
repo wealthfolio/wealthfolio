@@ -9,6 +9,7 @@ const web = vi.hoisted(() => ({
 
 vi.mock("@/adapters", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/adapters")>()),
+  getAccounts: vi.fn(),
   getHoldings: vi.fn(),
   get isWeb() {
     return web.isWeb;
@@ -27,7 +28,7 @@ vi.mock("@/features/profiles/session", async (importOriginal) => ({
   profileScope: vi.fn(() => "scope-1"),
 }));
 
-import { getHoldings, openUrlInBrowser } from "@/adapters";
+import { getAccounts, getHoldings, openUrlInBrowser } from "@/adapters";
 import { HoldingType } from "@/lib/constants";
 import type { Holding } from "@/lib/types";
 import { profileScope } from "@/features/profiles/session";
@@ -45,10 +46,29 @@ import {
   clearAddonRegistrations,
   createAddonHostAPI,
   getDynamicRoutes,
+  isInitialAddonLoadSettled,
+  markInitialAddonLoadSettled,
   registerAddonNavItem,
   registerAddonRoute,
   setInstalledAddonIds,
+  subscribeToNavigationUpdates,
 } from "./addons-runtime-context";
+
+describe("initial add-on load", () => {
+  it("settles once and notifies navigation listeners once", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeToNavigationUpdates(listener);
+
+    expect(isInitialAddonLoadSettled()).toBe(false);
+    markInitialAddonLoadSettled();
+    // Second call (e.g. reloadAllAddons) must be a no-op: no extra notify.
+    markInitialAddonLoadSettled();
+
+    expect(isInitialAddonLoadSettled()).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+});
 
 describe("addons runtime route policy", () => {
   afterEach(() => {
@@ -207,6 +227,27 @@ describe("addons runtime route policy", () => {
         routeId: "/addon/victim-addon/dashboard",
       }),
     ).toThrow("cannot register route");
+  });
+});
+
+describe("addon accounts", () => {
+  it("asks the account adapter for archived accounts only when the addon does", async () => {
+    vi.mocked(getAccounts).mockResolvedValue([]);
+    const api = createAddonHostAPI("bank-addon", [
+      {
+        category: "accounts",
+        purpose: "Follow linked accounts",
+        functions: [{ name: "getAll", isDeclared: true, isDetected: false }],
+      },
+    ]);
+
+    await api.accounts.getAll();
+    await api.accounts.getAll(true);
+
+    expect(vi.mocked(getAccounts).mock.calls.map(([includeArchived]) => includeArchived)).toEqual([
+      undefined,
+      true,
+    ]);
   });
 });
 

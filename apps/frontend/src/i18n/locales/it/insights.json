@@ -109,6 +109,7 @@
       "net_worth": "Patrimonio netto"
     },
     "category_sheet": {
+      "borrowing_note": "La liquidità di questo conto è sotto zero. Se non l'hai presa in prestito, potrebbe mancare un deposito.",
       "over_period": "su {{period}}",
       "trend_period": "Andamento · {{period}}",
       "items": "Voci",
@@ -149,6 +150,9 @@
       "other_holdings_one": "{{count}} posizione minore",
       "other_holdings_many": "{{count}} posizioni minori",
       "other_holdings_other": "{{count}} posizioni minori",
+      "other_accounts_one": "{{count}} conto minore",
+      "other_accounts_many": "{{count}} conti minori",
+      "other_accounts_other": "{{count}} conti minori",
       "unattributed": "Altro",
       "node_aria": "{{name}} — {{amount}}"
     }

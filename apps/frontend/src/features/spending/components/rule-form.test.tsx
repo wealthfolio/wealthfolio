@@ -251,6 +251,24 @@ describe("rule form preview", () => {
     });
   });
 
+  it("says how many uncategorized transactions saving the rule categorizes", async () => {
+    preview.mockReset().mockResolvedValue({
+      matchCount: 3,
+      otherPayeeCount: 0,
+      withoutPayeeCount: 0,
+      uncategorizedCount: 2,
+      examples: [],
+    });
+    renderForm({ pattern: "CAFE", taxonomyId: "spending_categories", categoryId: "c-1" });
+    const text =
+      "Saving also categorizes 2 uncategorized transactions. Others keep their category.";
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(preview.mock.calls[0][0]).toMatchObject({
+      taxonomyId: "spending_categories",
+      categoryId: "c-1",
+    });
+  });
+
   it("sends a payee typed as a new name as none, and says when nothing matches", async () => {
     preview.mockReset().mockResolvedValue({ matchCount: 0, otherPayeeCount: 0, examples: [] });
     renderForm({ pattern: "ZZZ", payee: { name: "Brand New" } });

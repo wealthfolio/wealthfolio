@@ -230,9 +230,36 @@ describe("localized financial input paste", () => {
     expect(onValueChange).toHaveBeenLastCalledWith(expected, true);
   });
 
+  it("keeps the digits of a negative amount pasted into a money input", () => {
+    const onValueChange = vi.fn();
+    render(
+      <FormattingProvider locale="en-US">
+        <MoneyInput onValueChange={onValueChange} />
+      </FormattingProvider>,
+    );
+
+    paste("-17.99");
+
+    expect(onValueChange).toHaveBeenLastCalledWith(17.99, true);
+  });
+
+  it("shows a prefix beside the digits without making it part of the value", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    render(
+      <FormattingProvider locale="en-US">
+        <MoneyInput value={17.99} prefix="−" onValueChange={onValueChange} />
+      </FormattingProvider>,
+    );
+    const input = screen.getByRole<HTMLInputElement>("textbox");
+
+    expect(input).toHaveValue("−17.99");
+    await user.type(input, "5");
+    expect(onValueChange).toHaveBeenLastCalledWith(17.995, true);
+  });
+
   it.each([
     ["1.234,56", "money"],
-    ["-100", "money"],
     ["1.234,56", "quantity"],
     ["-100", "quantity"],
   ] as const)(

@@ -107,6 +107,7 @@ export interface ApiActivityDetails {
   fee: string | null;
   currency: string;
   comment: string | null;
+  date: string;
 }
 
 /** One activity as the activities search returns it. */

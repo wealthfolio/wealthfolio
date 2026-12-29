@@ -21,7 +21,6 @@ import { usePrivateAmountFormatting } from "../hooks/use-private-amount-formatti
 export type PlannerMode = "fire" | "traditional";
 
 export interface ChartPoint {
-  label: string; // category axis for reliable ReferenceLine
   age: number;
   portfolio: number; // start-of-age value used for visual comparison to required capital
   portfolioStart: number;
@@ -164,9 +163,9 @@ interface RetirementAxisTickProps {
   x?: number | string;
   y?: number | string;
   payload?: {
-    value?: string;
+    value?: number;
   };
-  retirementLabel: string;
+  retirementAge: number;
   eventLabel: string;
 }
 
@@ -174,18 +173,19 @@ function RetirementAxisTick({
   x = 0,
   y = 0,
   payload,
-  retirementLabel,
+  retirementAge,
   eventLabel,
 }: RetirementAxisTickProps) {
-  const value = payload?.value ?? "";
+  const { t } = useTranslation();
+  const age = payload?.value;
   const tickX = typeof x === "number" ? x : Number(x) || 0;
   const tickY = typeof y === "number" ? y : Number(y) || 0;
-  if (value === retirementLabel) {
+  if (age === retirementAge) {
     return (
       <g transform={`translate(${tickX},${tickY})`}>
         <text textAnchor="middle" fill={CHART_COLORS.foreground}>
           <tspan x={0} dy={16} fontSize="0.75rem" fontWeight={500}>
-            {value}
+            {t("goals:dashboard.age_label", { age })}
           </tspan>
           <tspan x={0} dy={18} fontSize="0.75rem" fontWeight={700}>
             {eventLabel}
@@ -198,7 +198,7 @@ function RetirementAxisTick({
   return (
     <g transform={`translate(${tickX},${tickY})`}>
       <text textAnchor="middle" fill={CHART_COLORS.muted} fontSize="0.6875rem">
-        {value.replace(/^Age\s+/, "")}
+        {age}
       </text>
     </g>
   );
@@ -384,14 +384,12 @@ export function RetirementChart({
   const { t } = useTranslation();
   const [activeMilestone, setActiveMilestone] = useState<ActiveMilestone | null>(null);
   const [chartWidth, setChartWidth] = useState(600);
-  const retirementLabel = `Age ${retirementAge}`;
   const isFireMode = plannerMode === "fire";
   const eventLabel = isFireMode
     ? t("goals:portfolio_chart.event_goal")
     : t("goals:portfolio_chart.event_retirement");
   const showProjectedFiLine =
     isFireMode && projectedFireAge != null && projectedFireAge !== retirementAge;
-  const projectedFiLabel = showProjectedFiLine ? `Age ${projectedFireAge}` : "";
   const retirementPoint = data.find((point) => point.age === retirementAge);
   const retirementPortfolioValueLabel =
     retirementPoint && retirementPoint.portfolio > 0
@@ -407,29 +405,29 @@ export function RetirementChart({
       ? formatting.formatCompactAmount(retirementTargetValue, currency)
       : null;
   const retirementIndex = data.findIndex((point) => point.age === retirementAge);
-  const calloutElbowLabel =
+  const calloutElbowAge =
     retirementIndex >= 0
-      ? data[Math.min(retirementIndex + 1, data.length - 1)]?.label
-      : retirementLabel;
-  const calloutEndLabel =
+      ? data[Math.min(retirementIndex + 1, data.length - 1)]?.age
+      : retirementAge;
+  const calloutEndAge =
     retirementIndex >= 0
-      ? data[Math.min(retirementIndex + 2, data.length - 1)]?.label
-      : retirementLabel;
+      ? data[Math.min(retirementIndex + 2, data.length - 1)]?.age
+      : retirementAge;
   const canDrawCallouts =
-    Boolean(calloutElbowLabel) &&
-    Boolean(calloutEndLabel) &&
-    calloutElbowLabel !== retirementLabel &&
-    calloutEndLabel !== calloutElbowLabel;
+    calloutElbowAge != null &&
+    calloutEndAge != null &&
+    calloutElbowAge !== retirementAge &&
+    calloutEndAge !== calloutElbowAge;
   const axisTicks = useMemo(() => {
     const interval = Math.max(1, Math.floor(data.length / 6));
-    const ticks = new Set<string>();
+    const ticks = new Set<number>();
     data.forEach((point, index) => {
-      if (index % interval === 0) ticks.add(point.label);
+      if (index % interval === 0) ticks.add(point.age);
     });
-    ticks.add(retirementLabel);
-    ticks.add(data[data.length - 1]?.label);
-    return data.map((point) => point.label).filter((label) => ticks.has(label));
-  }, [data, retirementLabel]);
+    ticks.add(retirementAge);
+    ticks.add(data[data.length - 1]?.age);
+    return data.map((point) => point.age).filter((age) => ticks.has(age));
+  }, [data, retirementAge]);
 
   const placedMilestones = useMemo(() => {
     // Markers closer than their own width move up a row. Estimate the plot
@@ -513,15 +511,14 @@ export function RetirementChart({
             </linearGradient>
           </defs>
           <XAxis
-            dataKey="label"
+            dataKey="age"
             tick={(props) => (
               <RetirementAxisTick
                 {...props}
-                retirementLabel={retirementLabel}
+                retirementAge={retirementAge}
                 eventLabel={eventLabel}
               />
             )}
-            tickFormatter={(label: string) => label.replace(/^Age\s+/, "")}
             ticks={axisTicks}
             interval={0}
             axisLine={false}
@@ -549,7 +546,7 @@ export function RetirementChart({
           {/* Projected FI age vertical line — render FIRST so retirement line draws on top */}
           {showProjectedFiLine && (
             <ReferenceLine
-              x={projectedFiLabel}
+              x={projectedFireAge}
               stroke="var(--success)"
               strokeWidth={1}
               strokeDasharray="4 3"
@@ -566,7 +563,7 @@ export function RetirementChart({
 
           {/* Retirement age vertical line */}
           <ReferenceLine
-            x={retirementLabel}
+            x={retirementAge}
             stroke={CHART_COLORS.reference}
             strokeWidth={1}
             strokeDasharray="4 3"
@@ -609,8 +606,8 @@ export function RetirementChart({
               <>
                 <ReferenceLine
                   segment={[
-                    { x: retirementLabel, y: retirementTargetValue },
-                    { x: calloutElbowLabel, y: targetCalloutValue },
+                    { x: retirementAge, y: retirementTargetValue },
+                    { x: calloutElbowAge, y: targetCalloutValue },
                   ]}
                   stroke={CHART_COLORS.reference}
                   strokeOpacity={0.55}
@@ -618,8 +615,8 @@ export function RetirementChart({
                 />
                 <ReferenceLine
                   segment={[
-                    { x: calloutElbowLabel, y: targetCalloutValue },
-                    { x: calloutEndLabel, y: targetCalloutValue },
+                    { x: calloutElbowAge, y: targetCalloutValue },
+                    { x: calloutEndAge, y: targetCalloutValue },
                   ]}
                   stroke={CHART_COLORS.reference}
                   strokeOpacity={0.55}
@@ -641,8 +638,8 @@ export function RetirementChart({
               <>
                 <ReferenceLine
                   segment={[
-                    { x: retirementLabel, y: retirementPoint.portfolio },
-                    { x: calloutElbowLabel, y: portfolioCalloutValue },
+                    { x: retirementAge, y: retirementPoint.portfolio },
+                    { x: calloutElbowAge, y: portfolioCalloutValue },
                   ]}
                   stroke={projectedPalette.stroke}
                   strokeOpacity={0.55}
@@ -650,8 +647,8 @@ export function RetirementChart({
                 />
                 <ReferenceLine
                   segment={[
-                    { x: calloutElbowLabel, y: portfolioCalloutValue },
-                    { x: calloutEndLabel, y: portfolioCalloutValue },
+                    { x: calloutElbowAge, y: portfolioCalloutValue },
+                    { x: calloutEndAge, y: portfolioCalloutValue },
                   ]}
                   stroke={projectedPalette.stroke}
                   strokeOpacity={0.55}
@@ -672,8 +669,8 @@ export function RetirementChart({
             <ReferenceLine
               key={`${milestone.id}-guide`}
               segment={[
-                { x: point.label, y: 0 },
-                { x: point.label, y: point.portfolio },
+                { x: point.age, y: 0 },
+                { x: point.age, y: point.portfolio },
               ]}
               stroke={milestoneColor(milestone.statusHealth)}
               strokeOpacity={0.5}
@@ -684,7 +681,7 @@ export function RetirementChart({
           {placedMilestones.map(({ milestone, point, stack, label }) => (
             <ReferenceDot
               key={milestone.id}
-              x={point.label}
+              x={point.age}
               y={0}
               ifOverflow="visible"
               shape={(props: { cx?: number; cy?: number }) => (

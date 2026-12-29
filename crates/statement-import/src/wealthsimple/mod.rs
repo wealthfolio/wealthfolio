@@ -1,5 +1,5 @@
-//! The Wealthsimple activities export (the "custom statement" CSV), and the
-//! credit card export (see `card`).
+//! The Wealthsimple activities export (the "custom statement" CSV), the credit
+//! card export (see `card`) and the chequing export (see `chequing`).
 //!
 //! The export has one row per activity, for one or more accounts:
 //!
@@ -64,6 +64,7 @@ use crate::{
 };
 
 mod card;
+mod chequing;
 mod groups;
 #[cfg(test)]
 mod tests;
@@ -197,7 +198,9 @@ impl StatementImporter for WealthsimpleImporter {
     fn detect(&self, input: &StatementInput<'_>) -> bool {
         match input {
             StatementInput::Table(table) => {
-                Columns::new(table).is_some() || card::Columns::new(table).is_some()
+                Columns::new(table).is_some()
+                    || card::Columns::new(table).is_some()
+                    || chequing::Columns::new(table).is_some()
             }
             StatementInput::Ofx(_) => false,
         }
@@ -205,12 +208,17 @@ impl StatementImporter for WealthsimpleImporter {
 
     fn interpret(&self, input: &StatementInput<'_>) -> Interpretation {
         match input {
-            StatementInput::Table(table) => match card::Columns::new(table) {
-                Some(columns) if Columns::new(table).is_none() => {
+            StatementInput::Table(table) => {
+                if Columns::new(table).is_some() {
+                    interpret_table(table)
+                } else if let Some(columns) = card::Columns::new(table) {
                     card::interpret_table(table, &columns)
+                } else if let Some(columns) = chequing::Columns::new(table) {
+                    chequing::interpret_table(table, &columns)
+                } else {
+                    interpret_table(table)
                 }
-                _ => interpret_table(table),
-            },
+            }
             StatementInput::Ofx(_) => Interpretation {
                 rows: Vec::new(),
                 diagnostics: vec![Diagnostic::UnsupportedInput],

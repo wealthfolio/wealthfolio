@@ -885,6 +885,17 @@ fn p_recon_complete_days_rederive_from_keyframes_and_surfaces() {
                     if *alternative || quantity.is_zero() {
                         continue;
                     }
+                    // An option contract held more than a week past its
+                    // expiration is worth nothing, whatever its last quote.
+                    let expired = pipeline
+                        .facts()
+                        .assets()
+                        .get(*asset)
+                        .and_then(|a| a.option_expiration)
+                        .is_some_and(|last_day| day.date > last_day + chrono::Duration::days(7));
+                    if expired {
+                        continue;
+                    }
                     let Some(quote) = pipeline
                         .surfaces()
                         .quotes

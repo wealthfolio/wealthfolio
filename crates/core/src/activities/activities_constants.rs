@@ -262,6 +262,12 @@ pub const ACTIVITY_SUBTYPE_REIMBURSEMENT: &str = "REIMBURSEMENT";
 /// Removes lots via FIFO with no cash effect.
 pub const ACTIVITY_SUBTYPE_OPTION_EXPIRY: &str = "OPTION_EXPIRY";
 
+/// Option exercise and assignment, as brokers sync them: an ADJUSTMENT that
+/// closes the contract with no cash effect, like an expiry. The shares arrive
+/// as their own trade. One that carries cash changes nothing.
+pub const ACTIVITY_SUBTYPE_OPTION_EXERCISE: &str = "OPTION_EXERCISE";
+pub const ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT: &str = "OPTION_ASSIGNMENT";
+
 /// Return of capital: capital paid back, not income. It reduces the asset's
 /// cost basis, and beyond it is a capital gain. On a DIVIDEND, the cash
 /// distribution is capital; on an ADJUSTMENT (no cash), it reclassifies that

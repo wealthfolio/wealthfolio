@@ -237,21 +237,24 @@ pub fn plan_asset_enrichment(events: &[DomainEvent]) -> Vec<String> {
 /// Plans an auto-categorization pass over spending accounts touched by this batch.
 ///
 /// Returns the unique set of opted-in spending account IDs that appeared in any
-/// `ActivitiesChanged` event. Empty result means no work to do.
+/// `ActivitiesChanged` or `AccountsChanged` event: saving an account can add it to
+/// Spending. Empty result means no work to do.
 ///
-/// Other events (DeviceSyncPullComplete, asset events, holdings events, account
-/// events, tracking-mode changes) are intentionally ignored:
+/// Other events (DeviceSyncPullComplete, asset events, holdings events,
+/// tracking-mode changes) are intentionally ignored:
 ///   - device-sync propagates `activity_taxonomy_assignments` rows directly, so
 ///     newly-pulled activities arrive pre-categorized; rerunning rules would be
 ///     redundant and could clash with sync conflict resolution.
-///   - asset / holdings / account events don't change spending activities.
+///   - asset / holdings events don't change spending activities.
 pub fn plan_categorization_job(
     events: &[DomainEvent],
     opted_in_accounts: &HashSet<String>,
 ) -> Vec<String> {
     let mut out: HashSet<String> = HashSet::new();
     for event in events {
-        if let DomainEvent::ActivitiesChanged { account_ids, .. } = event {
+        if let DomainEvent::ActivitiesChanged { account_ids, .. }
+        | DomainEvent::AccountsChanged { account_ids, .. } = event
+        {
             for id in account_ids {
                 if opted_in_accounts.contains(id) {
                     out.insert(id.clone());
@@ -610,6 +613,16 @@ mod tests {
         // Device sync, asset events, and holdings changes must not trigger categorization.
         let result = plan_categorization_job(&events, &opted_in(&["acc1"]));
         assert!(result.is_empty());
+    }
+
+    #[test]
+    fn test_plan_categorization_job_covers_a_saved_spending_account() {
+        let events = vec![DomainEvent::accounts_changed(
+            vec!["acc1".to_string(), "acc-non-spending".to_string()],
+            vec![],
+        )];
+        let result = plan_categorization_job(&events, &opted_in(&["acc1"]));
+        assert_eq!(result, vec!["acc1".to_string()]);
     }
 
     #[test]

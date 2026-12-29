@@ -1,5 +1,6 @@
-import { cloneElement } from "react";
+import { cloneElement, useImperativeHandle } from "react";
 import { getHoldingsList, searchActivities } from "@/adapters";
+import type { ActionPaletteGroup } from "@/components/action-palette";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useRecalculatePortfolioMutation } from "@/hooks/use-calculate-portfolio";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
@@ -29,6 +30,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import AccountMetrics from "./account-metrics";
 import AccountPage from "./account-page";
 
+const navigate = vi.hoisted(() => vi.fn());
+
 vi.mock("@/adapters", () => ({
   getContributionLimit: vi.fn(),
   getHoldingsList: vi.fn(),
@@ -37,7 +40,35 @@ vi.mock("@/adapters", () => ({
 }));
 
 vi.mock("@/components/action-palette", () => ({
-  ActionPalette: () => <div>action-palette</div>,
+  ActionPalette: ({ groups }: { groups: ActionPaletteGroup[] }) =>
+    groups
+      .flatMap(({ items }) => items)
+      .map(({ label, onClick }) => (
+        <button key={label} onClick={onClick}>
+          {label}
+        </button>
+      )),
+}));
+
+vi.mock("@/pages/settings/accounts/components/account-edit-modal", () => ({
+  AccountEditModal: ({
+    account,
+    open,
+    onClose,
+  }: {
+    account?: Account;
+    open?: boolean;
+    onClose?: () => void;
+  }) => open && <button onClick={onClose}>{`editing:${account?.id}`}</button>,
+}));
+
+const updateAccount = vi.hoisted(() => vi.fn());
+vi.mock("@/pages/settings/accounts/components/use-account-mutations", () => ({
+  useAccountMutations: () => ({ updateAccountMutation: { mutate: updateAccount } }),
+}));
+vi.mock("@/pages/settings/accounts/components/archive-account-dialog", () => ({
+  ArchiveAccountDialog: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) =>
+    open && <button onClick={onConfirm}>confirm-archive</button>,
 }));
 
 vi.mock("@/components/history-chart", () => ({
@@ -59,6 +90,8 @@ vi.mock("@/hooks/use-calculate-portfolio", () => ({
 vi.mock("@/hooks/use-current-account-valuations", () => ({
   useCurrentValuation: vi.fn(),
 }));
+
+vi.mock("@/hooks/use-institutions", () => ({ useBrokerLogos: () => new Map() }));
 
 vi.mock("@/hooks/use-platform", () => ({
   useIsMobileViewport: vi.fn(),
@@ -104,6 +137,10 @@ vi.mock("@/pages/activity/components/mobile-forms/mobile-activity-form", () => (
   MobileActivityForm: () => <div>mobile-activity-form</div>,
 }));
 
+vi.mock("@/pages/activity/hooks/use-activity-list-display", () => ({
+  useActivityListDisplay: () => [{ account: true, price: false }, vi.fn()],
+}));
+
 vi.mock("@/pages/activity/hooks/use-activity-action-dialogs", () => ({
   useActivityActionDialogs: () => ({
     selectedActivity: undefined,
@@ -131,6 +168,40 @@ vi.mock("@/pages/activity/hooks/use-activity-search", () => ({
     isLoading: false,
     refetch: vi.fn(),
   })),
+}));
+
+const spendingSettings = vi.hoisted(() => ({
+  isEnabled: false,
+  isLoading: false,
+  accountIds: [] as string[],
+}));
+vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
+  useSpendingSettings: () => spendingSettings,
+}));
+const openAddForm = vi.hoisted(() => vi.fn());
+vi.mock("@/features/spending/components/spending-transactions-tab", () => ({
+  SpendingTransactionsTab: ({
+    accountId,
+    action,
+    ref,
+  }: {
+    accountId?: string;
+    action?: React.ReactNode;
+    ref?: React.Ref<{ openAddForm: () => void }>;
+  }) => {
+    useImperativeHandle(ref, () => ({ openAddForm }));
+    return (
+      <div data-testid="spending-list" data-account={accountId}>
+        {action}
+      </div>
+    );
+  },
+}));
+
+vi.mock("./credit-card-overview", () => ({
+  CreditCardOverview: ({ account }: { account: Account }) => (
+    <div data-testid="credit-card-overview">{account.id}</div>
+  ),
 }));
 
 vi.mock("@/pages/dashboard/portfolio-update-trigger", () => ({
@@ -223,7 +294,18 @@ vi.mock("@wealthfolio/ui", async () => {
     ),
     Page: Passthrough,
     PageContent: Passthrough,
-    PageHeader: ({ children }: { children?: React.ReactNode }) => <header>{children}</header>,
+    PageHeader: ({
+      children,
+      actions,
+    }: {
+      children?: React.ReactNode;
+      actions?: React.ReactNode;
+    }) => (
+      <header>
+        {children}
+        {actions}
+      </header>
+    ),
     PrivacyAmount: ({ value, currency }: { value: number; currency: string }) => (
       <span>{`value:${currency}:${value}`}</span>
     ),
@@ -298,7 +380,7 @@ vi.mock("react-router-dom", async () => {
         {children}
       </a>
     ),
-    useNavigate: () => vi.fn(),
+    useNavigate: () => navigate,
     useParams: () => ({ id: "account-1" }),
     useSearchParams: () => {
       const [params, setParams] = react.useState(() => new URLSearchParams());
@@ -343,6 +425,7 @@ const mockUseRecalculatePortfolioMutation = vi.mocked(useRecalculatePortfolioMut
 describe("AccountPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.assign(spendingSettings, { isEnabled: false, isLoading: false, accountIds: [] });
 
     mockUseSettingsContext.mockReturnValue({
       settings: createSettings(),
@@ -710,6 +793,169 @@ describe("AccountPage", () => {
     },
   );
 
+  describe("for an account in Spending", () => {
+    const mockSpendingAccount = (accountType: AccountType = AccountType.CASH) =>
+      mockAccountPage([{ ...createAccount(), accountType, name: "Checking" }]);
+    const lastSearch = () => mockUseActivitySearch.mock.calls.at(-1)?.[0];
+    /** How many of the account's activities Spending has no row for. */
+    const mockOutsideSpending = (result: { data?: number; isLoading?: boolean }) => {
+      const others = mockUseQuery.getMockImplementation()!;
+      mockUseQuery.mockImplementation((options, ...rest) =>
+        options.queryKey[1] === "outsideSpending"
+          ? ({ isLoading: false, ...result } as ReturnType<typeof useQuery>)
+          : others(options, ...rest),
+      );
+    };
+
+    it.each([AccountType.CASH, AccountType.CREDIT_CARD])(
+      "shows a %s account's activities as Spending does, without the page's own search",
+      (accountType) => {
+        Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+        mockSpendingAccount(accountType);
+        mockOutsideSpending({ data: 0 });
+        render(<AccountPage />);
+
+        expect(screen.getByTestId("spending-list")).toHaveAttribute("data-account", "account-1");
+        expect(screen.getAllByRole("link", { name: /Explore/i })).toHaveLength(1);
+        expect(lastSearch()).toMatchObject({ filters: { accountIds: [] } });
+        expect(mockActivityTable).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+        expect(openAddForm).toHaveBeenCalledOnce();
+        expect(navigate).not.toHaveBeenCalled();
+      },
+    );
+
+    // A broker's cash account that sends its balance opens on its snapshots.
+    it("still records a transaction while the Spending list is not open", () => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockAccountPage([
+        {
+          ...createAccount(),
+          accountType: AccountType.CASH,
+          trackingMode: "HOLDINGS",
+          providerAccountId: "broker-1",
+        },
+      ]);
+      mockOutsideSpending({ data: 0 });
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+      expect(navigate).toHaveBeenCalledWith("/activities/manage?account=account-1");
+    });
+
+    it.each([AccountType.CASH, AccountType.CREDIT_CARD])(
+      "opens a %s account with what is owed only when it is a card",
+      (accountType) => {
+        mockSpendingAccount(accountType);
+        const others = mockUseQuery.getMockImplementation()!;
+        // Neither is an investment account, so neither lists holdings.
+        mockUseQuery.mockImplementation((options, ...rest) =>
+          options.queryKey[0] === QueryKeys.HOLDINGS
+            ? ({ data: { holdings: [], incompleteAccounts: [] } } as unknown as ReturnType<
+                typeof useQuery
+              >)
+            : others(options, ...rest),
+        );
+        render(<AccountPage />);
+        expect(Boolean(screen.queryByTestId("credit-card-overview"))).toBe(
+          accountType === AccountType.CREDIT_CARD,
+        );
+      },
+    );
+
+    it.each([
+      ["Spending is off", { isEnabled: false, accountIds: ["account-1"] }],
+      ["the account isn't in Spending", { isEnabled: true, accountIds: ["other"] }],
+    ])("keeps the activity table when %s", (_, settings) => {
+      Object.assign(spendingSettings, settings);
+      mockSpendingAccount();
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Record Transaction" }));
+      expect(openAddForm).not.toHaveBeenCalled();
+      expect(navigate).toHaveBeenCalledWith("/activities/manage?account=account-1");
+      expect(lastSearch()).toMatchObject({ filters: { accountIds: ["account-1"] } });
+      expect(mockActivityTable).toHaveBeenCalled();
+    });
+
+    it("tells the activity table the account's type, which signs a card's interest", () => {
+      mockSpendingAccount(AccountType.CREDIT_CARD);
+      render(<AccountPage />);
+      const { accountTypeById } = mockActivityTable.mock.lastCall![0];
+      expect(accountTypeById?.get("account-1")).toBe("CREDIT_CARD");
+    });
+
+    it.each([
+      ["has activities Spending doesn't list", { data: 1 }],
+      ["can't tell whether it has any", { data: undefined }],
+    ])("keeps the activity table when the account %s", (_, result) => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockSpendingAccount();
+      mockOutsideSpending(result);
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      expect(lastSearch()).toMatchObject({ filters: { accountIds: ["account-1"] } });
+      expect(mockActivityTable).toHaveBeenCalled();
+    });
+
+    it.each([
+      [AccountType.CASH, ["BUY", "SELL", "SPLIT", "DIVIDEND", "ADJUSTMENT", "UNKNOWN"]],
+      [
+        AccountType.CREDIT_CARD,
+        ["BUY", "SELL", "SPLIT", "DIVIDEND", "DEPOSIT", "TAX", "ADJUSTMENT", "UNKNOWN"],
+      ],
+    ])("counts what Spending doesn't list on a %s account", async (accountType, activityTypes) => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockSpendingAccount(accountType);
+      render(<AccountPage />);
+      vi.mocked(searchActivities).mockResolvedValue({ data: [], meta: { totalRowCount: 3 } });
+
+      const query = mockUseQuery.mock.calls
+        .map(([options]) => options)
+        .find((options) => options.queryKey[1] === "outsideSpending");
+
+      expect(query?.enabled).toBe(true);
+      await expect((query?.queryFn as () => Promise<number>)()).resolves.toBe(3);
+      expect(searchActivities).toHaveBeenLastCalledWith(
+        0,
+        1,
+        { accountIds: ["account-1"], activityTypes },
+        "",
+      );
+    });
+
+    it("keeps the activity table on an investment account", () => {
+      Object.assign(spendingSettings, { isEnabled: true, accountIds: ["account-1"] });
+      mockAccountPage([createAccount()]);
+      render(<AccountPage />);
+      fireEvent.click(screen.getByRole("button", { name: "Activities" }));
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      expect(mockActivityTable).toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the Spending settings load", { isLoading: true }, {}],
+      [
+        "it knows Spending lists everything",
+        { isEnabled: true, accountIds: ["account-1"] },
+        { isLoading: true },
+      ],
+    ])("shows neither list until %s", (_, settings, result) => {
+      Object.assign(spendingSettings, settings);
+      mockSpendingAccount();
+      mockOutsideSpending(result);
+      render(<AccountPage />);
+
+      expect(screen.queryByTestId("spending-list")).not.toBeInTheDocument();
+      expect(mockActivityTable).not.toHaveBeenCalled();
+      expect(lastSearch()).toMatchObject({ filters: { accountIds: [] } });
+    });
+  });
+
   it("asks for end-of-day cash on an investment account while its list runs in date order", () => {
     mockAccountPage([createAccount()]);
     render(<AccountPage />);
@@ -762,6 +1008,45 @@ describe("AccountPage", () => {
     expect(screen.getByText("Brokerage (USD)")).toBeInTheDocument();
     expect(screen.getByText("Savings (USD)")).toBeInTheDocument();
     expect(screen.queryByText("Old Broker (USD)")).not.toBeInTheDocument();
+  });
+
+  it.each(["TRANSACTIONS", "HOLDINGS"] as const)(
+    "edits the account from the menu in %s mode",
+    (trackingMode) => {
+      mockAccountPage([{ ...createAccount(), trackingMode }]);
+      render(<AccountPage />);
+
+      fireEvent.click(screen.getByRole("button", { name: /Edit Account|edit_account/ }));
+      fireEvent.click(screen.getByText("editing:account-1"));
+      expect(screen.queryByText("editing:account-1")).not.toBeInTheDocument();
+    },
+  );
+
+  it("hides the account from the menu, keeping its stored settings", () => {
+    updateAccount.mockClear();
+    mockAccountPage([{ ...createAccount(), meta: '{"includeIn":{"netWorth":false}}' }]);
+    render(<AccountPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Hide$|operations_hide/ }));
+    expect(updateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "account-1", isActive: false, meta: undefined }),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("archives from the menu after asking, then goes back", () => {
+    updateAccount.mockClear();
+    mockAccountPage([createAccount()]);
+    render(<AccountPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Archive$|operations_archive/ }));
+    expect(updateAccount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("confirm-archive"));
+    const [sent, options] = updateAccount.mock.calls[0] as [Account, { onSuccess: () => void }];
+    expect(sent).toMatchObject({ id: "account-1", isArchived: true, meta: undefined });
+    expect(navigate).not.toHaveBeenCalled();
+    options.onSuccess();
+    expect(navigate).toHaveBeenCalledWith(-1);
   });
 
   it("loads activity markers for a hidden account", () => {

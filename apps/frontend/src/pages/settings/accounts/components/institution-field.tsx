@@ -1,25 +1,26 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   isKeyboardEventComposing,
   ResponsiveSelect,
   type ResponsiveSelectOption,
 } from "@wealthfolio/ui";
-import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/ui/avatar";
 import { Button } from "@wealthfolio/ui/components/ui/button";
-import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Input } from "@wealthfolio/ui/components/ui/input";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link, useNavigate } from "react-router-dom";
 
-import { createInstitution, getInstitutions } from "@/adapters";
-import { EntityImageDialog } from "@/components/entity-image/entity-image-dialog";
-import { useEntityImage } from "@/lib/entity-image-registry";
+import { createInstitution } from "@/adapters";
+import { DiscardChangesDialog } from "@/components/discard-changes-dialog";
+import { InstitutionLogo } from "@/components/institution-logo";
+import { useInstitutions } from "@/hooks/use-institutions";
+import { institutionName, MAX_INSTITUTION_NAME_LENGTH } from "@/lib/institution";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Institution } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
+const INSTITUTIONS_PATH = "/settings/accounts/institutions";
 const NO_INSTITUTION = "__none__";
 const NEW_INSTITUTION = "__new__";
 const createPlatformKey = (formId: string) => [QueryKeys.PLATFORMS, "create", formId];
@@ -27,30 +28,6 @@ const createPlatformKey = (formId: string) => [QueryKeys.PLATFORMS, "create", fo
 /** True while this form is adding a new institution. */
 export function useIsCreatingInstitution(formId: string) {
   return useIsMutating({ mutationKey: createPlatformKey(formId) }) > 0;
-}
-
-const platformName = (platform: Institution) => platform.name?.trim() || platform.id;
-
-/** An institution's uploaded logo, else its initial. Never a remote logo. */
-function InstitutionLogo({
-  platform,
-  src,
-  className,
-}: {
-  platform: Institution;
-  src?: string;
-  className?: string;
-}) {
-  const uploaded = useEntityImage({ entityType: "platform", entityId: platform.id, role: "logo" });
-  const image = src ?? uploaded.dataUri;
-  return (
-    <Avatar className={cn("shrink-0 rounded-lg", className)}>
-      {image ? <AvatarImage src={image} alt="" className="bg-white object-contain p-1" /> : null}
-      <AvatarFallback className="bg-muted text-muted-foreground rounded-lg">
-        {platformName(platform).charAt(0).toUpperCase()}
-      </AvatarFallback>
-    </Avatar>
-  );
 }
 
 export interface InstitutionFieldProps {
@@ -61,35 +38,39 @@ export interface InstitutionFieldProps {
   onChange: (platformId: string | null) => void;
   /** A broker-synced account: its broker sets the institution, shown only. */
   readOnly?: boolean;
+  /** The form has edits: ask before leaving it for the Institutions page. */
+  hasUnsavedChanges?: boolean;
+  /** Closes the form on leaving it. */
+  onLeave?: () => void;
 }
 
 /**
- * Picks the account's institution, creates a new one inline, and opens the
- * institution's logo upload.
+ * Picks the account's institution or creates a new one inline. The Institutions
+ * page has the rest; its link leaves the form this field is in.
  */
 export function InstitutionField({
   formId,
   value,
   onChange,
   readOnly = false,
+  hasUnsavedChanges = false,
+  onLeave,
 }: InstitutionFieldProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [confirmingLeave, setConfirmingLeave] = useState(false);
   const queryClient = useQueryClient();
-  const { data: platforms = [] } = useQuery({
-    queryKey: [QueryKeys.PLATFORMS],
-    queryFn: getInstitutions,
-  });
+  const { data: platforms = [] } = useInstitutions();
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
-  const [logoOpen, setLogoOpen] = useState(false);
 
   const selected = platforms.find((platform) => platform.id === value);
   const options: ResponsiveSelectOption[] = useMemo(
     () => [
       { value: NO_INSTITUTION, label: t("settings:accounts.form_institution_none") },
       ...[...platforms]
-        .sort((a, b) => platformName(a).localeCompare(platformName(b)))
-        .map((platform) => ({ value: platform.id, label: platformName(platform) })),
+        .sort((a, b) => institutionName(a).localeCompare(institutionName(b)))
+        .map((platform) => ({ value: platform.id, label: institutionName(platform) })),
       { value: NEW_INSTITUTION, label: t("settings:accounts.form_institution_new") },
     ],
     [platforms, t],
@@ -123,14 +104,45 @@ export function InstitutionField({
 
   return (
     <div className="grid gap-2" data-testid="institution-field">
-      <Label htmlFor="account-institution">{t("account:institution")}</Label>
+      <div className="flex items-baseline justify-between gap-2">
+        <Label htmlFor="account-institution">
+          {t("account:institution")}
+          {!readOnly && (
+            <span className="text-muted-foreground ms-1 text-xs font-normal">
+              {t("settings:accounts.form_optional")}
+            </span>
+          )}
+        </Label>
+        <Link
+          to={INSTITUTIONS_PATH}
+          className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
+          onClick={(event) => {
+            if (hasUnsavedChanges || (creating && newName.trim())) {
+              event.preventDefault();
+              setConfirmingLeave(true);
+            } else {
+              onLeave?.();
+            }
+          }}
+        >
+          {t("settings:institutions.manage")}
+        </Link>
+        <DiscardChangesDialog
+          open={confirmingLeave}
+          onOpenChange={setConfirmingLeave}
+          onDiscard={() => {
+            onLeave?.();
+            void navigate(INSTITUTIONS_PATH);
+          }}
+        />
+      </div>
       <div className="flex items-center gap-2">
-        {selected ? <InstitutionLogo platform={selected} className="size-9" /> : null}
+        {selected ? <InstitutionLogo institution={selected} className="size-9" /> : null}
         <div className="min-w-0 flex-1">
           {readOnly ? (
             <Input
               id="account-institution"
-              value={selected ? platformName(selected) : ""}
+              value={selected ? institutionName(selected) : ""}
               readOnly
               disabled
             />
@@ -153,21 +165,6 @@ export function InstitutionField({
             />
           )}
         </div>
-        {selected ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label={t("common:image.title_platform")}
-            title={t("common:image.title_platform")}
-            data-testid="institution-logo-button"
-            // Adding an institution selects it, which would change the open dialog's target.
-            disabled={create.isPending}
-            onClick={() => setLogoOpen(true)}
-          >
-            <Icons.ImageUp className="size-4" />
-          </Button>
-        ) : null}
       </div>
       {creating && !readOnly ? (
         <div className="flex items-center gap-2">
@@ -176,7 +173,7 @@ export function InstitutionField({
             data-testid="institution-new-name"
             placeholder={t("account:institution_placeholder")}
             value={newName}
-            maxLength={100}
+            maxLength={MAX_INSTITUTION_NAME_LENGTH}
             // Read-only, not disabled, so it keeps focus if adding fails.
             readOnly={create.isPending}
             onChange={(event) => setNewName(event.target.value)}
@@ -205,26 +202,6 @@ export function InstitutionField({
           ? t("settings:accounts.form_institution_synced")
           : t("settings:accounts.form_institution_hint")}
       </p>
-      {logoOpen && selected ? (
-        <EntityImageDialog
-          open
-          onOpenChange={setLogoOpen}
-          entityType="platform"
-          entityId={selected.id}
-          role="logo"
-          description={platformName(selected)}
-          renderCurrent={(className) => (
-            <InstitutionLogo platform={selected} className={cn("rounded-full", className)} />
-          )}
-          renderCandidate={(src, className) => (
-            <InstitutionLogo
-              platform={selected}
-              src={src}
-              className={cn("rounded-full", className)}
-            />
-          )}
-        />
-      ) : null}
     </div>
   );
 }

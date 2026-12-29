@@ -23,6 +23,7 @@ vi.mock("@/addons/addons-runtime-context", () => ({
   getDynamicNavItems: vi.fn(() => []),
   getDynamicRoutes: vi.fn(() => []),
   setInstalledAddonIds: vi.fn(),
+  markInitialAddonLoadSettled: vi.fn(),
   triggerNavigationUpdate: vi.fn(),
   scopedKey: (addonId: string, id: string) => `${addonId}:${id}`,
   toRouterPath: (href: string) => href.replace(/^\//, ""),

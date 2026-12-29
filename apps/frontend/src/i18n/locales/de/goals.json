@@ -278,8 +278,6 @@
       "kicker": "Ausgaben",
       "title": "Ruhestandsausgaben",
       "none_configured": "Keine Ruhestandsausgaben konfiguriert",
-      "must_have": "Unverzichtbar",
-      "flexible": "Flexibel",
       "inflation_meta": "{{pct}} Inflation",
       "default_label": "Ausgabe",
       "remove": "{{label}} entfernen",
@@ -289,8 +287,6 @@
       "from_age": "Ab Alter",
       "from_age_placeholder": "Ruhestand",
       "to_age": "Bis Alter",
-      "spending_type": "Ausgabentyp",
-      "spending_type_help": "Unverzichtbare Ausgaben werden vor flexiblen Ausgaben geschützt.",
       "inflation_override": "Inflations-Überschreibung",
       "inflation_override_help": "Leer lassen, um die Plan-Inflation zu verwenden.",
       "plan_inflation_placeholder": "Plan {{pct}}",
@@ -507,13 +503,13 @@
     "what_if": {
       "title": "Was-wäre-wenn verstehen",
       "market_paths_title": "Marktpfade",
-      "market_paths_desc": "Wir modellieren verschiedene Marktverläufe anhand Ihrer Annahmen. Die Schattierung zeigt das 10.–90. Perzentil je Alter; die Linie zeigt den Median aller Verläufe, keinen einzelnen Verlauf. Gezählt werden Verläufe, die notwendige Ausgaben decken und mit Restkapital enden; FIRE-Verläufe müssen auch finanzielle Unabhängigkeit erreichen.",
+      "market_paths_desc": "Wir modellieren verschiedene Marktverläufe anhand Ihrer Annahmen. Die Schattierung zeigt das 10.–90. Perzentil je Alter; die Linie zeigt den Median aller Verläufe, keinen einzelnen Verlauf. Gezählt werden Verläufe, die die geplanten Ausgaben in jedem Jahr decken; FIRE-Verläufe müssen auch finanzielle Unabhängigkeit erreichen.",
       "base_case_title": "Basisfall",
       "base_case_desc": "Zeigt denselben deterministischen Basisplan wie die Übersicht und verweist dann auf das größte Stresstest-Ergebnis, damit Sie sehen, was am wichtigsten ist.",
       "stress_tests_title": "Stresstests",
       "stress_tests_desc": "Feste Prüfungen zeigen, wie sich der Plan ändert, wenn die Renditen niedriger sind, die Inflation höher ist, die Ausgaben steigen, der Ruhestand früher beginnt, die Ersparnisse sinken oder ein Marktcrash kurz vor dem Ruhestand eintritt.",
       "what_moves_title": "Was beeinflusst den Plan?",
-      "what_moves_desc": "Vergleichen Sie Sparen, Renditen, Rentenalter und Ausgaben. Grün bedeutet mehr Restkapital als im Basisplan, Gelb weniger. Rot zeigt eine Lücke oder kein Restkapital.",
+      "what_moves_desc": "Vergleichen Sie Sparen, Renditen, Rentenalter und Ausgaben. Grün bedeutet mehr Restkapital als im Basisplan, Gelb weniger. Rot zeigt eine Lücke.",
       "crash_paths_title": "Pfade eines frühen Marktcrashs",
       "crash_paths_desc": "Vergleicht einige Crash-Zeitpunkt-Pfade kurz vor dem Ruhestand. Ein Crash im ersten Ruhestandsjahr kann mehr schaden als derselbe Crash später, da die Entnahmen erfolgen, während das Portfolio im Minus ist."
     },
@@ -851,15 +847,15 @@
       "from": "von",
       "change_vs_base_plan": "Veränderung gegenüber Basisplan",
       "shortfall_at_retirement": "Fehlbetrag im Ruhestand",
-      "money_lasts_definition_traditional": "Geld reicht bedeutet, dass der Plan die wesentlichen Ausgaben deckt und bis zum Alter von {{horizonAge}} noch Geld übrig hat.",
-      "money_lasts_definition_fire": "Geld reicht bedeutet, dass der Plan finanzielle Unabhängigkeit erreicht, die wesentlichen Ausgaben deckt und bis zum Alter von {{horizonAge}} noch Geld übrig hat.",
+      "money_lasts_definition_traditional": "Geld reicht bedeutet, dass der Plan die geplanten Ausgaben bis zum Alter von {{horizonAge}} deckt.",
+      "money_lasts_definition_fire": "Geld reicht bedeutet, dass der Plan finanzielle Unabhängigkeit erreicht und die geplanten Ausgaben bis zum Alter von {{horizonAge}} deckt.",
       "money_lasts_summary_traditional": "bleibt bis zum Alter von {{horizonAge}} finanziert",
       "money_lasts_summary_fire": "FU erreicht + finanziert bis zum Alter von {{horizonAge}}",
       "money_lasts_prompt_traditional": "Führen Sie 10k Pfade aus, um zu sehen, wie oft der Plan bis zum Alter von {{horizonAge}} finanziert bleibt.",
       "money_lasts_prompt_fire": "Führen Sie 10k Pfade aus, um zu sehen, wie oft der Plan FU erreicht und bis zum Alter von {{horizonAge}} finanziert bleibt.",
       "of_simulated_paths": "der simulierten Verläufe",
-      "simulation_tooltip_traditional": "{{percent}} der simulierten Verläufe decken notwendige Ausgaben und enden mit verbleibendem Kapital. Die Farben verwenden Referenzbereiche: unter 75 %, 75 % bis unter 90 % und mindestens 90 %. Dies sind Modellergebnisse, keine realen Wahrscheinlichkeiten.",
-      "simulation_tooltip_fire": "{{percent}} der simulierten Verläufe decken notwendige Ausgaben und enden mit verbleibendem Kapital. Sie müssen auch finanzielle Unabhängigkeit erreichen. Die Farben verwenden Referenzbereiche: unter 75 %, 75 % bis unter 90 % und mindestens 90 %. Dies sind Modellergebnisse, keine realen Wahrscheinlichkeiten."
+      "simulation_tooltip_traditional": "{{percent}} der simulierten Verläufe decken die geplanten Ausgaben in jedem Jahr. Die Farben verwenden Referenzbereiche: unter 75 %, 75 % bis unter 90 % und mindestens 90 %. Dies sind Modellergebnisse, keine realen Wahrscheinlichkeiten.",
+      "simulation_tooltip_fire": "{{percent}} der simulierten Verläufe decken die geplanten Ausgaben in jedem Jahr. Sie müssen auch finanzielle Unabhängigkeit erreichen. Die Farben verwenden Referenzbereiche: unter 75 %, 75 % bis unter 90 % und mindestens 90 %. Dies sind Modellergebnisse, keine realen Wahrscheinlichkeiten."
     },
     "stress": {
       "eyebrow_with_count": "Was könnte diesen Plan gefährden? · {{count}} Szenarien",
@@ -907,12 +903,12 @@
       "goal": "Ziel",
       "market_paths_count_one": "{{count}} Marktpfad",
       "market_paths_count_other": "{{count}} Marktpfade",
-      "percentile_at_age": "Perzentil {{percentile}} · Alter {{age}}"
+      "percentile_at_age": "Perzentil {{percentile}} · Ende von Alter {{age}}"
     },
     "moves": {
       "eyebrow": "Was verändert den Plan am meisten?",
       "heading": "Was bewegt den Plan?",
-      "description": "Vergleichen Sie Sparen, Renditen, Rentenalter und Ausgaben. Grün bedeutet mehr Restkapital als im Basisplan, Gelb weniger. Rot zeigt eine Lücke oder kein Restkapital.",
+      "description": "Vergleichen Sie Sparen, Renditen, Rentenalter und Ausgaben. Grün bedeutet mehr Restkapital als im Basisplan, Gelb weniger. Rot zeigt eine Lücke.",
       "empty_title": "Sehen Sie, welche Änderungen am meisten helfen würden.",
       "empty_description": "Vergleichen Sie mehr zu sparen, eine andere Rendite zu erzielen, weniger auszugeben oder in einem anderen Alter in Rente zu gehen.",
       "building": "Wird erstellt...",

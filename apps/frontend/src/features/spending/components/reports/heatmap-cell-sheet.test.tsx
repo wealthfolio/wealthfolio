@@ -100,6 +100,28 @@ describe("HeatmapCellSheet spending subtotals", () => {
     expect(weeklyHeader("Card interest")).toHaveTextContent("3 · $100");
   });
 
+  // A synced row keeps its source type and holds the user's as an override.
+  it("signs a row by the type the user gave it", () => {
+    renderSheet([
+      activity("Reclassified", { activityType: "DEPOSIT", activityTypeOverride: "WITHDRAWAL" }),
+      activity("Card tax", { accountId: "card", activityType: "TAX" }),
+    ]);
+
+    const amountOf = (note: string) =>
+      screen.getByText(note).closest("li")!.querySelector(".text-end")!;
+    expect(amountOf("Reclassified")).toHaveTextContent("−");
+    expect(amountOf("Reclassified")).not.toHaveClass("text-success");
+    expect(amountOf("Card tax")).toHaveTextContent("−");
+  });
+
+  it("names an untitled row by the type the user gave it", () => {
+    renderSheet([
+      activity("x", { notes: "", activityType: "DEPOSIT", activityTypeOverride: "WITHDRAWAL" }),
+    ]);
+
+    expect(screen.getByText("withdrawal")).toBeInTheDocument();
+  });
+
   it("titles a row with its description, its note, or its type when both are blank", () => {
     renderSheet([
       activity("a", { description: "CARD TESCO 3021", notes: "Weekly shop" }),

@@ -11,8 +11,15 @@ const settingsMock = vi.hoisted(() => ({ timezone: "Asia/Shanghai" }));
 const intervalMocks = vi.hoisted(() => ({ period: "ALL" as "ALL" | "1M" | "YTD" }));
 
 vi.mock("@/hooks/use-alternative-assets", () => queryMocks);
+const accounts = vi.hoisted(() => [
+  { id: "acc-1", meta: '{"includeIn":{"investments":false}}' },
+  { id: "acc-2", meta: '{"includeIn":{"netWorth":false}}' },
+]);
+vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => ({ accounts }) }));
 vi.mock("@/hooks/use-portfolio-allocations", () => ({
-  usePortfolioAllocations: () => ({ allocations: undefined }),
+  usePortfolioAllocations: (scope: unknown) => ({
+    allocations: { assetClasses: { taxonomyId: "asset_classes", categories: [] }, scope },
+  }),
 }));
 vi.mock("@/hooks/use-health", () => ({
   useHealthStatus: () => ({ data: undefined, isLoading: false }),
@@ -32,9 +39,39 @@ vi.mock("@/components/dashboard-card", () => ({
 vi.mock("@/pages/dashboard/balance", () => ({ default: () => <div /> }));
 vi.mock("@/components/privacy-toggle", () => ({ PrivacyToggle: () => null }));
 vi.mock("@/pages/holdings/components/allocation-detail-sheet", () => ({
-  AllocationDetailSheet: () => null,
+  AllocationDetailSheet: ({
+    isOpen,
+    title,
+    accountFilter,
+  }: {
+    isOpen: boolean;
+    title?: string;
+    accountFilter: unknown;
+  }) => isOpen && <output data-testid="sheet">{JSON.stringify({ title, accountFilter })}</output>,
 }));
-vi.mock("./components/breakdown-table", () => ({ BreakdownTable: () => <div /> }));
+vi.mock("./components/breakdown-table", () => ({
+  BreakdownTable: ({ onSelect }: { onSelect: (selected: unknown) => void }) => (
+    <>
+      {[undefined, "acc-1"].map((accountId) => (
+        <button
+          key={accountId ?? "all"}
+          onClick={() =>
+            onSelect({
+              key: "investments",
+              category: "investments",
+              name: accountId ? "Roth IRA" : "Investments",
+              value: 100,
+              isInvestment: true,
+              accountId,
+            })
+          }
+        >
+          {accountId ?? "all-investments"}
+        </button>
+      ))}
+    </>
+  ),
+}));
 vi.mock("./components/category-detail-sheet", () => ({ CategoryDetailSheet: () => null }));
 vi.mock("./components/net-worth-attention", () => ({
   NetWorthAttention: ({ hasIncompleteValuation }: { hasIncompleteValuation: boolean }) => (
@@ -183,6 +220,19 @@ describe("NetWorthContent current-date queries", () => {
       expect(screen.queryByText("common:valuation_history_incomplete")).not.toBeInTheDocument();
     },
   );
+
+  it("opens the holdings of the account selected, or of every account in Net Worth", () => {
+    render(<NetWorthContent />);
+    fireEvent.click(screen.getByText("acc-1"));
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toEqual({
+      title: "Roth IRA",
+      accountFilter: { type: "account", accountId: "acc-1" },
+    });
+    fireEvent.click(screen.getByText("all-investments"));
+    expect(JSON.parse(screen.getByTestId("sheet").textContent!)).toEqual({
+      accountFilter: { type: "accounts", accountIds: ["acc-1"] },
+    });
+  });
 
   it("keeps a calendar year's momentum separate from the extended prior-year history fetch", () => {
     localStorage.setItem("dashboard-period", JSON.stringify({ kind: "year", year: 2025 }));

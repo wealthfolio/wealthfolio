@@ -81,6 +81,26 @@ describe("ReturnPercent", () => {
     expect(within(popover).queryByText("Return on investment (ROI)")).toBeNull();
   });
 
+  it("shortens a huge return and spells it out in its name and popover", async () => {
+    render(
+      <ReturnPercent
+        result={result({
+          twr: { period: 2196, annualized: 4_826_808 },
+          moneyWeighted: { period: 2.5e13 },
+          returnOnCost: { unavailableReason: "Return on cost applies to full history." },
+        })}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: /^Time-weighted \+219,600\.00%/ });
+    expect(trigger.querySelector("[aria-hidden]")).toHaveTextContent("+219.6K%");
+    await userEvent.click(trigger);
+
+    const popover = await screen.findByRole("dialog");
+    expect(popover).toHaveTextContent("+219,600.00%");
+    expect(popover).toHaveTextContent("+482,680,800.00% a year");
+    expect(popover).toHaveTextContent("+2,500,000,000,000,000.00%");
+  });
+
   it("shows each method's yearly rate from a year on", async () => {
     render(
       <ReturnPercent

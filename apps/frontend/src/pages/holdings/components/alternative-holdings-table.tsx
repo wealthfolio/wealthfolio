@@ -1,6 +1,5 @@
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import type { AlternativeAssetHolding } from "@/lib/types";
-import { ALTERNATIVE_ASSET_KIND_DISPLAY_NAMES } from "@/lib/types";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   AmountDisplay,
@@ -92,10 +91,9 @@ export function AlternativeHoldingsTable({
         ),
         cell: ({ row }) => {
           const holding = row.original;
-          const kindDisplay =
-            ALTERNATIVE_ASSET_KIND_DISPLAY_NAMES[
-              holding.kind.toUpperCase() as keyof typeof ALTERNATIVE_ASSET_KIND_DISPLAY_NAMES
-            ] ?? holding.kind;
+          const kindDisplay = t(`asset:altContent.kind.${holding.kind.toLowerCase()}`, {
+            defaultValue: holding.kind,
+          });
 
           const handleClick = () => {
             if (onRowClick) {

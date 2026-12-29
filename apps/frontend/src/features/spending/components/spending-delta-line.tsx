@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { useTranslation } from "react-i18next";
 import { GainAmount, GainPercent } from "@wealthfolio/ui";
 
@@ -40,12 +41,14 @@ export function SpendingDeltaLine({ delta, currency, deltaPct }: SpendingDeltaLi
       {deltaPct !== null && (
         <>
           <div className="border-secondary my-1 self-stretch border-e pe-2" />
-          <GainPercent
-            className="lg:text-md text-sm font-light"
-            value={deltaPct}
-            animated={true}
-            invertColor
-          />
+          <ExpandablePercent value={deltaPct} signDisplay="exceptZero">
+            <GainPercent
+              className="lg:text-md text-sm font-light"
+              value={deltaPct}
+              animated={true}
+              invertColor
+            />
+          </ExpandablePercent>
         </>
       )}
       <span className="lg:text-md text-muted-foreground ms-1 text-sm font-light">

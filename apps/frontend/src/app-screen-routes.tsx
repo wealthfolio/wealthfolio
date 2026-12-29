@@ -8,6 +8,7 @@ import {
   subscribeToNavigationUpdates,
   type DynamicRouteEntry,
 } from "@/addons/addons-runtime-context";
+import { AddonRouteFallback } from "@/addons/addon-route-fallback";
 import { AddonIframeRoute } from "@/addons/iframe/addon-iframe-route";
 import ConnectPage from "@/features/wealthfolio-connect/pages/connect-page";
 import ReviewAccountsPage from "@/features/wealthfolio-connect/pages/review-accounts-page";
@@ -21,6 +22,7 @@ import HoldingsPage from "@/pages/holdings/holdings-page";
 import PortfolioInsightsPage from "@/pages/insights/portfolio-insights";
 import NotFoundPage from "@/pages/not-found";
 import SettingsAccountsPage from "@/pages/settings/accounts/accounts-page";
+import SettingsInstitutionsPage from "@/pages/settings/accounts/institutions/institutions-page";
 import PortfoliosPage from "@/pages/settings/portfolios/portfolios-page";
 import SettingsAppearancePage from "@/pages/settings/appearance/appearance-page";
 import SettingsLayout from "@/pages/settings/settings-layout";
@@ -128,10 +130,14 @@ export const AppScreenRoutes = memo(function AppScreenRoutes({ location }: AppSc
           element={<AddonIframeRoute addonId={addonId} routeId={routeId} />}
         />
       ))}
+      {/* Add-on paths with no route yet: skeleton until add-ons load, then 404 */}
+      <Route path="addon/*" element={<AddonRouteFallback />} />
+      <Route path="addons/*" element={<AddonRouteFallback />} />
       <Route path="settings" element={<SettingsLayout />}>
         <Route index element={<GeneralSettingsPage />} />
         <Route path="general" element={<GeneralSettingsPage />} />
         <Route path="accounts" element={<SettingsAccountsPage />} />
+        <Route path="accounts/institutions" element={<SettingsInstitutionsPage />} />
         <Route path="portfolios" element={<PortfoliosPage />} />
         <Route path="appearance" element={<SettingsAppearancePage />} />
         <Route path="about" element={<AboutSettingsPage />} />

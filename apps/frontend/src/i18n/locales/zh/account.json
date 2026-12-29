@@ -164,5 +164,9 @@
     "twr_hover_hint": " 将鼠标悬停在该值上以查看累计 TWR。",
     "mwr_hover_hint": " 将鼠标悬停在数值上可查看累计 MWR。"
   },
-  "more_count_other": "+{{count}} 更多"
+  "more_count_other": "+{{count}} 更多",
+  "liability_overview": {
+    "owed": "欠款金额",
+    "change_in_period": "本期间"
+  }
 }

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { HistoryChart } from "./history-chart";
+import { HistoryChart, zeroSplit } from "./history-chart";
 
 vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: false }),
@@ -23,8 +23,10 @@ vi.mock("recharts", () => ({
       {children}
     </div>
   ),
-  Area: ({ connectNulls, dataKey }: { connectNulls: boolean; dataKey: string }) => (
-    <output data-testid={dataKey}>{String(connectNulls)}</output>
+  Area: (props: { connectNulls: boolean; dataKey: string; stroke: string }) => (
+    <output data-testid={props.dataKey} data-stroke={props.stroke}>
+      {String(props.connectNulls)}
+    </output>
   ),
   YAxis: ({ domain }: { domain: number[] }) => (
     <output data-testid="domain">{JSON.stringify(domain)}</output>
@@ -61,4 +63,37 @@ describe("HistoryChart incomplete values", () => {
     const domain: number[] = JSON.parse(screen.getByTestId("domain").textContent ?? "[]");
     expect(Math.max(...domain)).toBeLessThan(1000);
   });
+});
+
+// Browsers paint no gradient on a flat line.
+it.each([
+  ["flat", [500, 500], "var(--loss)"],
+  ["flat at zero", [0, 0], "var(--loss)"],
+  ["flat below zero", [-5, -5], "var(--gain)"],
+  ["crossing zero", [10, -5], expect.stringMatching(/^url\(#/)],
+])("strokes a line that is %s", (_, values, stroke) => {
+  render(
+    <HistoryChart
+      data={values.map((totalValue, index) => ({
+        date: `2026-01-0${index + 1}`,
+        totalValue,
+        netContribution: totalValue,
+        currency: "USD",
+      }))}
+      color="var(--loss)"
+      negativeColor="var(--gain)"
+    />,
+  );
+  expect(screen.getByTestId("totalValue").dataset.stroke).toEqual(stroke);
+});
+
+const split = (...values: number[]) => zeroSplit(values.map((totalValue) => ({ totalValue })));
+
+it("splits the colours where the line itself crosses zero", () => {
+  expect(split(60, -20)).toEqual({ zeroOffset: 0.75, allPositive: false, allNegative: false });
+});
+
+it("uses one colour for a line on one side of zero", () => {
+  expect(split(0, 10)).toMatchObject({ allPositive: true });
+  expect(split(-10, 0)).toMatchObject({ allNegative: true });
 });
