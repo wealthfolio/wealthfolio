@@ -240,6 +240,12 @@ function AgeBoundInput({
 
   const commitDraftValue = () => {
     const raw = displayValue.trim();
+    // Tabbing through shows the current value, it doesn't set it. An age saved before
+    // the limits moved stays as it is until it is typed over.
+    if (raw === (value === undefined ? "" : String(value))) {
+      setDraftValue(null);
+      return;
+    }
     if (!raw) {
       onChange(undefined);
       setDraftValue(null);
@@ -445,10 +451,18 @@ export function SidebarConfigurator({
   const [expandedIncomeId, setExpandedIncomeId] = useState<string | null>(null);
   const moneyPrefix = amountFormatting.formatCurrencySymbol(currency);
   // Amounts are saved per month. This only picks the unit they are typed and shown in.
-  const [amountPeriod, setAmountPeriod] = usePersistentState<"month" | "year">(
+  const [storedAmountPeriod, storeAmountPeriod] = usePersistentState<"month" | "year">(
     "retirement-planner-amount-period",
     "month",
   );
+  // The unit follows this page's own switch while it is open. A change made in another
+  // tab is picked up the next time the page opens, so it cannot swap the unit under an
+  // amount that is being typed.
+  const [amountPeriod, setOpenAmountPeriod] = useState(storedAmountPeriod);
+  const setAmountPeriod = (period: "month" | "year") => {
+    setOpenAmountPeriod(period);
+    storeAmountPeriod(period);
+  };
   const perYear = amountPeriod === "year";
   const periodFactor = perYear ? 12 : 1;
   const periodSuffix = perYear
