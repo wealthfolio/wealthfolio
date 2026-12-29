@@ -56,8 +56,13 @@ pub async fn require_pat(
     let Some(presented) = bearer_pat(req.headers()) else {
         return unauthorized();
     };
-    let Some(context) = authenticate(&auth.0, presented) else {
-        return unauthorized();
+    let context = match authenticate(&auth.0, presented) {
+        Ok(Some(context)) => context,
+        Ok(None) => return unauthorized(),
+        Err(error) => {
+            tracing::error!("Could not check an MCP access token: {error}");
+            return unavailable();
+        }
     };
 
     req.extensions_mut().insert(context);
@@ -76,38 +81,47 @@ pub(crate) fn bearer_pat(headers: &HeaderMap) -> Option<&str> {
     token_prefix(presented).map(|_| presented)
 }
 
-/// Validates the presented token and returns the auth context to inject.
-fn authenticate(inner: &Inner, presented: &str) -> Option<McpAuthContext> {
-    let prefix = token_prefix(presented)?;
+/// Validates the presented token and returns the auth context to inject:
+/// `None` for a token that is not valid, an error when it could not be looked
+/// up.
+fn authenticate(
+    inner: &Inner,
+    presented: &str,
+) -> wealthfolio_core::Result<Option<McpAuthContext>> {
+    let Some(prefix) = token_prefix(presented) else {
+        return Ok(None);
+    };
     let presented_hash = hash_token(presented);
-    let candidates = inner.repo.find_by_prefix(prefix).ok()?;
+    let candidates = inner.repo.find_by_prefix(prefix)?;
 
     let now = chrono::Utc::now();
-    let matched = candidates.into_iter().find(|candidate| {
+    let Some(matched) = candidates.into_iter().find(|candidate| {
         let stored = candidate.token_hash.as_bytes();
         let received = presented_hash.as_bytes();
         received.len() == stored.len() && bool::from(received.ct_eq(stored))
-    })?;
+    }) else {
+        return Ok(None);
+    };
 
     if matched.revoked_at.is_some() {
-        return None;
+        return Ok(None);
     }
     if let Some(expires_at) = &matched.expires_at {
         // Unparseable expiry fails closed.
-        let expiry = chrono::DateTime::parse_from_rfc3339(expires_at).ok()?;
-        if expiry < now {
-            return None;
+        match chrono::DateTime::parse_from_rfc3339(expires_at) {
+            Ok(expiry) if expiry >= now => {}
+            _ => return Ok(None),
         }
     }
 
     touch_last_used(inner, &matched.id);
 
     let scopes: Vec<String> = serde_json::from_str(&matched.scopes_json).unwrap_or_default();
-    Some(McpAuthContext {
+    Ok(Some(McpAuthContext {
         actor_kind: ActorKind::Pat,
         actor_fingerprint: format!("sha256:{}", &presented_hash[..16]),
         granted_scopes: AgentScopeSet::from_strs(scopes.iter().map(String::as_str)),
-    })
+    }))
 }
 
 /// Updates `last_used_at` at most once per [`TOUCH_INTERVAL`] per token,
@@ -154,9 +168,24 @@ pub(crate) fn unauthorized() -> Response {
         .into_response()
 }
 
+/// 503 when the token could not be looked up. The request did not reach a
+/// tool, so sending it again is safe.
+fn unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::RETRY_AFTER, "1"),
+        ],
+        r#"{"jsonrpc":"2.0","error":{"code":-32000,"message":"Server busy: the access token could not be checked and nothing was run. Try again."},"id":null}"#,
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tower::ServiceExt;
     use wealthfolio_storage_sqlite::{agent::NewPersonalAccessToken, db};
 
     #[tokio::test]
@@ -190,13 +219,44 @@ mod tests {
             cache.insert("stale".into(), Instant::now());
             panic!("interrupted timestamp update");
         }));
-        assert!(authenticate(&inner, "invalid").is_none());
-        assert!(authenticate(&inner, &token).is_some());
+        assert!(authenticate(&inner, "invalid").unwrap().is_none());
+        assert!(authenticate(&inner, &token).unwrap().is_some());
         assert!(!inner.last_touch.is_poisoned());
         {
             let cache = inner.last_touch.lock().unwrap();
             assert_eq!(cache.len(), 1);
             assert!(cache.contains_key(&row.id));
+        }
+        writer.shutdown().await;
+        task.join().await;
+    }
+
+    /// A lookup that fails says the server is busy, not that the token is
+    /// wrong: a client drops a refused token but can send the call again.
+    #[tokio::test]
+    async fn a_failed_token_lookup_is_not_a_refused_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let access = db::DbAccess::plaintext(dir.path().join("auth.db").to_str().unwrap());
+        access.prepare().unwrap();
+        // No migrations: the token table is missing, so every lookup fails.
+        let pool = access.create_pool().unwrap();
+        let (writer, task) =
+            db::write_actor::spawn_writer_with_outbox_observer((*pool).clone(), Arc::new(|| {}))
+                .unwrap();
+        let auth = PatAuthState::new(Arc::new(PatRepository::new(pool, writer.clone())));
+        let router = axum::Router::new()
+            .route("/mcp", axum::routing::post(|| async { "reached" }))
+            .layer(axum::middleware::from_fn_with_state(auth, require_pat));
+        for (token, expected) in [
+            (generate_token(), StatusCode::SERVICE_UNAVAILABLE),
+            ("invalid".to_string(), StatusCode::UNAUTHORIZED),
+        ] {
+            let request = Request::post("/mcp")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap();
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), expected);
         }
         writer.shutdown().await;
         task.join().await;
