@@ -18,7 +18,9 @@ use crate::assets::AssetRepositoryTrait;
 use crate::assets::{Asset, InstrumentType, NewAsset, ProviderProfile, UpdateAssetProfile};
 use crate::constants::DECIMAL_PRECISION;
 use crate::errors::{DatabaseError, Error, Result};
-use crate::fx::currency::{get_normalization_rule, normalize_currency_code};
+use crate::fx::currency::{
+    get_normalization_rule, is_below_zero_in_currency, normalize_currency_code,
+};
 use crate::fx::{ExchangeRate, FxRepositoryTrait};
 use crate::limits::ContributionActivity;
 use crate::lots::{AssetLotView, LotDisposal, LotRecord, LotRepositoryTrait};
@@ -939,7 +941,10 @@ impl ValuationRepositoryTrait for InMemoryValuationRepository {
             .filter_map(|account_id| {
                 rows.get(account_id)?
                     .values()
-                    .find(|row| row.cash_balance < Decimal::ZERO || row.total_value < Decimal::ZERO)
+                    .find(|row| {
+                        is_below_zero_in_currency(row.cash_balance, &row.account_currency)
+                            || is_below_zero_in_currency(row.total_value, &row.account_currency)
+                    })
                     .map(|row| NegativeBalanceInfo {
                         account_id: account_id.clone(),
                         first_negative_date: row.valuation_date,

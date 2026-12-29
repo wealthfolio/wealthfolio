@@ -531,6 +531,21 @@ describe("AccountPage", () => {
     expect(metrics.isRecalculating).toBe(code === "ACCOUNT_PERFORMANCE_PENDING");
   });
 
+  it.each([
+    [-0.00001, false],
+    [-50, true],
+  ])("asks to review cash impact for a %s USD cash balance: %s", (cashBalance, warns) => {
+    mockAccountPage([createAccount()]);
+    mockUseValuationHistory.mockReturnValue({
+      valuationHistory: [createHistoricalValuation({ cashBalance })],
+      isLoading: false,
+      error: null,
+    } as unknown as ReturnType<typeof useValuationHistory>);
+    render(<AccountPage />);
+    const metrics = vi.mocked(AccountMetrics).mock.calls.at(-1)![0];
+    expect(metrics.balanceWarning !== undefined).toBe(warns);
+  });
+
   it("loads a separate lifetime summary only for a bounded transaction account", () => {
     mockAccountPage([createAccount()]);
     const summaryEnabled = () =>

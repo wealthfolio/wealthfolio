@@ -60,6 +60,7 @@ import {
   isLiabilityAccountType,
 } from "@/lib/constants";
 import { isAccountPerformancePending } from "@/lib/backend-error";
+import { isNegativeCashAmount } from "@/lib/currency-decimals";
 import { accountAllTimeGain, performancePeriodPnl } from "@/lib/performance";
 import { getPerformanceDateRangeForRequest } from "@/lib/performance-date-range";
 import { QueryKeys } from "@/lib/query-keys";
@@ -580,7 +581,9 @@ const AccountPage = () => {
       calculatedAt: currentAccountValuation.calculatedAt,
     };
   }, [currentAccountValuation, currentValuation]);
-  const currentCashBalanceIsNegative = (currentValuation?.cashBalance ?? 0) < 0;
+  const currentCashBalanceIsNegative =
+    currentValuation !== undefined &&
+    isNegativeCashAmount(currentValuation.cashBalance, currentValuation.accountCurrency);
   const shouldLoadCashAuditValuationHistory =
     currentCashBalanceIsNegative && !isHoldingsMode && !isLiabilityAccount;
 
@@ -616,7 +619,9 @@ const AccountPage = () => {
   const firstVisibleNegativeCashValuation = useMemo(() => {
     if (isHoldingsMode || isLiabilityAccount || !valuationHistory) return null;
     return (
-      valuationHistory.find((valuation) => valuation.cashBalance < 0) ??
+      valuationHistory.find((valuation) =>
+        isNegativeCashAmount(valuation.cashBalance, valuation.accountCurrency),
+      ) ??
       currentNegativeCashRun?.firstNegativeValuation ??
       null
     );

@@ -1,4 +1,5 @@
 import { calculateActivityCashImpact } from "@/lib/activity-utils";
+import { isNegativeCashAmount } from "@/lib/currency-decimals";
 import type { AccountValuation, ActivityDetails } from "@/lib/types";
 
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -78,11 +79,14 @@ export function getCurrentNegativeCashRun(
   const sortedHistory = [...valuationHistory].sort((a, b) =>
     compareDateKeys(toDateKey(a.valuationDate, timezone), toDateKey(b.valuationDate, timezone)),
   );
+  const isNegative = (valuation: AccountValuation | undefined) =>
+    valuation !== undefined &&
+    isNegativeCashAmount(valuation.cashBalance, valuation.accountCurrency);
   const latestValuation = sortedHistory[sortedHistory.length - 1];
-  if (!latestValuation || latestValuation.cashBalance >= 0) return null;
+  if (!isNegative(latestValuation)) return null;
 
   let firstNegativeIndex = sortedHistory.length - 1;
-  while (firstNegativeIndex > 0 && (sortedHistory[firstNegativeIndex - 1]?.cashBalance ?? 0) < 0) {
+  while (firstNegativeIndex > 0 && isNegative(sortedHistory[firstNegativeIndex - 1])) {
     firstNegativeIndex -= 1;
   }
 
@@ -116,6 +120,7 @@ export function buildCashAuditReviewTarget(
     }),
     firstNegativeValuation.cashBalance,
     previousNonNegativeValuation?.cashBalance,
+    firstNegativeValuation.accountCurrency,
     timezone,
     isCreditCardAccount,
   );
@@ -143,6 +148,7 @@ function buildCashAuditLedgerRows(
   activities: ActivityDetails[],
   endingCashBalance: number,
   startingCashBalance: number | undefined,
+  currency: string,
   timezone?: string,
   isCreditCardAccount = false,
 ): CashAuditLedgerRow[] {
@@ -166,7 +172,9 @@ function buildCashAuditLedgerRows(
       cashImpact,
       dateKey,
       runningBalance,
-      crossesNegative: previousBalance >= 0 && runningBalance < 0,
+      crossesNegative:
+        !isNegativeCashAmount(previousBalance, currency) &&
+        isNegativeCashAmount(runningBalance, currency),
     };
   });
 }

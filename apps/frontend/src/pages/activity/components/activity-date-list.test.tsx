@@ -67,3 +67,28 @@ describe("cash audit ledger", () => {
     },
   );
 });
+
+it("does not flag cash that rounds to zero as negative", () => {
+  // A crypto buy priced past the cent spends the cash on hand plus $0.00001.
+  const buy = {
+    id: "buy",
+    accountId: "account",
+    activityType: ActivityType.BUY,
+    date: "2026-11-03T15:00:00Z",
+    assetSymbol: "BTC",
+    quantity: "0.08",
+    unitPrice: "93781.750125",
+    amount: "7502.54001",
+    currency: "USD",
+  } as ActivityDetails;
+
+  render(
+    <MemoryRouter>
+      <ActivityDateList activities={[buy]} endingCashBalance={-0.00001} cashCurrency="USD" />
+    </MemoryRouter>,
+  );
+
+  expect(screen.queryByText("Cash goes negative here")).not.toBeInTheDocument();
+  expect(screen.queryByText("Add deposit")).not.toBeInTheDocument();
+  expect(screen.getByText("Ending cash").nextElementSibling).not.toHaveClass("text-destructive");
+});

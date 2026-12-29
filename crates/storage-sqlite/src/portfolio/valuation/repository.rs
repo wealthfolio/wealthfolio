@@ -15,6 +15,7 @@ use crate::errors::StorageError;
 use crate::schema::daily_account_valuation;
 use crate::schema::daily_account_valuation::dsl::*;
 use wealthfolio_core::errors::Result;
+use wealthfolio_core::fx::currency::negative_amount_threshold;
 use wealthfolio_core::portfolio::valuation::{
     DailyAccountValuation, DailyCashBalance, NegativeBalanceInfo, ValuationRepositoryTrait,
     ValuationStatus,
@@ -349,20 +350,50 @@ impl ValuationRepositoryTrait for ValuationRepository {
             .map(|_| "?")
             .collect::<Vec<&str>>()
             .join(", ");
-        // SQLite returns non-aggregated columns from the row that determines MIN().
-        let sql = format!(
-            "SELECT account_id, MIN(valuation_date) AS first_negative_date, \
-             cash_balance, total_value, account_currency \
-             FROM daily_account_valuation \
-             WHERE (CAST(cash_balance AS REAL) < 0 OR CAST(total_value AS REAL) < 0) \
-             AND account_id IN ({}) \
-             GROUP BY account_id",
-            placeholders
-        );
-        let mut query_builder = sql_query(sql).into_boxed::<Sqlite>();
-        for acc_id in input_account_ids {
-            query_builder = query_builder.bind::<Text, _>(acc_id);
-        }
+        // A balance counts as negative at or below its currency's threshold
+        // (minus half a minor unit), so a remainder such as -0.00001 USD that
+        // shows as zero is not reported. Each currency binds its own threshold.
+        // One read transaction, so the currencies match the balances read.
+        let rows = conn.transaction::<Vec<NegativeBalanceRow>, StorageError, _>(|conn| {
+            let currencies: Vec<String> = daily_account_valuation
+                .filter(account_id.eq_any(input_account_ids))
+                .select(account_currency)
+                .distinct()
+                .load::<String>(conn)?;
+            if currencies.is_empty() {
+                return Ok(Vec::new());
+            }
+            let below_threshold = currencies
+                .iter()
+                .map(|_| {
+                    "(account_currency = ? AND (CAST(cash_balance AS REAL) <= CAST(? AS REAL) \
+                     OR CAST(total_value AS REAL) <= CAST(? AS REAL)))"
+                })
+                .collect::<Vec<&str>>()
+                .join(" OR ");
+            // SQLite returns non-aggregated columns from the row that determines MIN().
+            let sql = format!(
+                "SELECT account_id, MIN(valuation_date) AS first_negative_date, \
+                 cash_balance, total_value, account_currency \
+                 FROM daily_account_valuation \
+                 WHERE ({}) \
+                 AND account_id IN ({}) \
+                 GROUP BY account_id",
+                below_threshold, placeholders
+            );
+            let mut query_builder = sql_query(sql).into_boxed::<Sqlite>();
+            for currency in &currencies {
+                let threshold = negative_amount_threshold(currency).to_string();
+                query_builder = query_builder
+                    .bind::<Text, _>(currency.clone())
+                    .bind::<Text, _>(threshold.clone())
+                    .bind::<Text, _>(threshold);
+            }
+            for acc_id in input_account_ids {
+                query_builder = query_builder.bind::<Text, _>(acc_id);
+            }
+            Ok(query_builder.load::<NegativeBalanceRow>(conn)?)
+        })?;
         #[derive(QueryableByName)]
         struct NegativeBalanceRow {
             #[diesel(sql_type = diesel::sql_types::Text, column_name = "account_id")]
@@ -376,9 +407,6 @@ impl ValuationRepositoryTrait for ValuationRepository {
             #[diesel(sql_type = diesel::sql_types::Text, column_name = "account_currency")]
             acc_currency: String,
         }
-        let rows: Vec<NegativeBalanceRow> = query_builder
-            .load::<NegativeBalanceRow>(&mut conn)
-            .map_err(StorageError::from)?;
         let result = rows
             .into_iter()
             .filter_map(|r| {
@@ -533,7 +561,7 @@ mod tests {
         let pool = create_pool(&db_path).unwrap();
         let writer = spawn_writer((*pool).clone()).unwrap();
         let mut conn = get_connection(&pool).unwrap();
-        for account in ["unfunded_buy", "sell_without_buy", "funded"] {
+        for account in ["unfunded_buy", "sell_without_buy", "funded", "dust", "half"] {
             sql_query(format!(
                 "INSERT INTO accounts (id, name, account_type, currency, is_default, is_active, \
                  created_at, updated_at, tracking_mode, is_archived) \
@@ -582,11 +610,43 @@ mod tests {
             .await
             .unwrap();
 
+        // Below zero by less than half a minor unit: -$0.00001 and -¥0.4 show as zero.
+        let dust = |acc: &str, day: u32, currency: &str, cash: &str| DailyAccountValuation {
+            account_currency: currency.to_string(),
+            cash_balance: cash.parse().unwrap(),
+            ..valuation(acc, day, 0, 100)
+        };
+        repository
+            .replace_valuations_for_account(
+                "dust",
+                None,
+                &[
+                    dust("dust", 1, "USD", "-0.00001"),
+                    dust("dust", 2, "JPY", "-0.4"),
+                ],
+            )
+            .await
+            .unwrap();
+        // Dust first, then exactly half a cent below zero, which rounds to -$0.01.
+        repository
+            .replace_valuations_for_account(
+                "half",
+                None,
+                &[
+                    dust("half", 1, "USD", "-0.00001"),
+                    dust("half", 3, "USD", "-0.005"),
+                ],
+            )
+            .await
+            .unwrap();
+
         let mut found = repository
             .get_accounts_with_negative_balance(&[
                 "unfunded_buy".to_string(),
                 "sell_without_buy".to_string(),
                 "funded".to_string(),
+                "dust".to_string(),
+                "half".to_string(),
             ])
             .unwrap();
         found.sort_by(|a, b| a.account_id.cmp(&b.account_id));
@@ -605,6 +665,12 @@ mod tests {
         assert_eq!(
             summary,
             vec![
+                (
+                    "half",
+                    date(3),
+                    "-0.005".parse().unwrap(),
+                    Decimal::from(100)
+                ),
                 (
                     "sell_without_buy",
                     date(4),

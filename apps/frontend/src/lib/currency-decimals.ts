@@ -107,6 +107,19 @@ export function currencyMinorUnit(currency: string | undefined): number {
   return 10 ** -currencyFractionDigits(currency);
 }
 
+/**
+ * Whether a cash amount is below zero once rounded to the currency's minor
+ * unit. Replayed activities can leave a balance such as -0.00001 after a
+ * crypto buy priced past the cent; it shows as zero, so it is not negative.
+ * Mirrors `is_below_zero_in_currency` in crates/core/src/fx/currency.rs.
+ */
+export function isNegativeCashAmount(value: number, currency: string | undefined): boolean {
+  const digits = currencyFractionDigits(currency);
+  // Snap float error first: 100 - 100.005 is -0.0049999999999954, exactly -0.005 in core.
+  // Keep at least 8 decimals, the precision of stored valuations, so -0.49999999 JPY stays as is.
+  return Number(value.toFixed(Math.max(digits + 6, 8))) <= -(10 ** -digits) / 2;
+}
+
 /** Whether an instrument type names crypto ("CRYPTO", or a provider's "CRYPTOCURRENCY"). */
 export function isCryptoInstrument(instrumentType: unknown): boolean {
   const normalizedType =
