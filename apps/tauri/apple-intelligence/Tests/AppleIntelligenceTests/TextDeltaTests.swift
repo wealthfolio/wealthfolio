@@ -1,8 +1,8 @@
 import XCTest
 
-@testable import WealthfolioAppleIntelligence
+@testable import AppleIntelligence
 
-/// Run with `swift test` in `crates/apple-intelligence/swift`.
+/// Run with `swift test` in `apps/tauri/apple-intelligence`.
 final class TextDeltaTests: XCTestCase {
     /// The text the app shows after receiving each snapshot's delta.
     private func streamed(_ snapshots: [String]) -> String {

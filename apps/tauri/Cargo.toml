@@ -6,6 +6,8 @@ description = "Portfolio tracker"
 authors = ["Aziz Fadil"]
 license = "AGPL-3.0"
 repository = "https://github.com/wealthfolio/wealthfolio"
+# The app, not the Apple Intelligence eval tool in src/bin.
+default-run = "wealthfolio-app"
 
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }
@@ -64,6 +66,13 @@ custom-protocol = ["tauri/custom-protocol"]
 appstore = [] # Feature flag for App Store builds
 connect-sync = []
 device-sync = []
+# Builds src/bin/apple_intelligence_eval.rs, a developer tool; never on in releases.
+apple-intelligence-eval = ["wealthfolio-ai/eval"]
+
+[[bin]]
+name = "apple_intelligence_eval"
+path = "src/bin/apple_intelligence_eval.rs"
+required-features = ["apple-intelligence-eval"]
 
 [lib]
 name = "wealthfolio_app_lib"
@@ -91,10 +100,6 @@ tauri-plugin-web-auth = "1"
 [target.'cfg(target_os = "ios")'.dependencies]
 tauri-plugin-mobile-share = "0.1.2"
 tauri-plugin-native-navigation = { path = "plugins/native-navigation" }
-
-[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-# Apple Intelligence's on-device model as an AI provider (Apple silicon only)
-wealthfolio-apple-intelligence = { path = "../../crates/apple-intelligence" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSString", "block2"] }

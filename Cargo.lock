@@ -8850,7 +8850,6 @@ dependencies = [
  "uuid",
  "wealthfolio-agent-tools",
  "wealthfolio-ai",
- "wealthfolio-apple-intelligence",
  "wealthfolio-connect",
  "wealthfolio-core",
  "wealthfolio-device-sync",
@@ -8864,25 +8863,6 @@ dependencies = [
  "zbus 5.19.0",
  "zbus-secret-service-keyring-store",
  "zeroize",
-]
-
-[[package]]
-name = "wealthfolio-apple-intelligence"
-version = "3.14.1"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "chrono",
- "env_logger",
- "futures",
- "rust_decimal",
- "serde_json",
- "swift-rs",
- "tokio",
- "wealthfolio-ai",
- "wealthfolio-core",
- "wealthfolio-spending",
 ]
 
 [[package]]

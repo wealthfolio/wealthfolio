@@ -377,7 +377,7 @@ impl AiEnvironment for TauriAiEnvironment {
 pub fn on_device_model() -> Option<Arc<dyn OnDeviceModel>> {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        wealthfolio_apple_intelligence::model()
+        crate::apple_intelligence::model()
     }
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     {

@@ -1,4 +1,8 @@
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
 
 fn read_connect_api_url_from_dotenv() -> Option<String> {
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").ok()?;
@@ -75,6 +79,103 @@ fn read_env_value_from_dotenv(key: &str) -> Option<String> {
     None
 }
 
+/// Runs `xcrun` with `args` and returns its output.
+fn xcrun(args: &[&str]) -> String {
+    let output = Command::new("xcrun")
+        .args(args)
+        .stderr(Stdio::inherit())
+        .output()
+        .expect("the macOS app needs Xcode or its command line tools");
+    assert!(output.status.success(), "xcrun {args:?} failed");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// Compiles the Swift files in `dir` into the static library `name` for the
+/// macOS target being built, and links it in with the Swift runtime.
+fn link_swift_library(name: &str, module: &str, dir: &str) {
+    println!("cargo:rerun-if-changed={dir}");
+    let mut sources: Vec<String> = fs::read_dir(dir)
+        .expect("the Swift sources are in the repository")
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "swift")
+        })
+        .map(|path| path.display().to_string())
+        .collect();
+    sources.sort();
+
+    let sdk = xcrun(&["--sdk", "macosx", "--show-sdk-path"]);
+    let swiftc = PathBuf::from(xcrun(&["--sdk", "macosx", "--find", "swiftc"]));
+    let out_dir = env::var("OUT_DIR").expect("Cargo sets OUT_DIR");
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        _ => "x86_64",
+    };
+    // macOS 12 is the app's minimum (tauri.conf.json).
+    let target = format!("{arch}-apple-macosx12.0");
+    let library = format!("{out_dir}/lib{name}.a");
+    let mut args = vec![
+        "--sdk",
+        "macosx",
+        "swiftc",
+        "-emit-library",
+        "-static",
+        "-parse-as-library",
+        "-swift-version",
+        "5",
+        "-O",
+        "-module-name",
+        module,
+        "-target",
+        &target,
+        "-sdk",
+        &sdk,
+        "-o",
+        &library,
+    ];
+    args.extend(sources.iter().map(String::as_str));
+    xcrun(&args);
+
+    println!("cargo:rustc-link-search=native={out_dir}");
+    println!("cargo:rustc-link-lib=static={name}");
+    // The Swift runtime, and its support libraries for older macOS versions.
+    println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
+    if let Some(toolchain) = swiftc.parent().and_then(|bin| bin.parent()) {
+        println!(
+            "cargo:rustc-link-search=native={}",
+            toolchain.join("lib/swift/macosx").display()
+        );
+    }
+    // The toolchain's copy of the Swift concurrency library is found by run
+    // path, so the app needs the system's Swift runtime directory on it.
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+}
+
+/// The first macOS SDK whose FoundationModels the bridge supports. With an
+/// older SDK the bridge builds but reports the model as unsupported, so the
+/// app never offers Apple Intelligence.
+const APPLE_INTELLIGENCE_MIN_SDK: u32 = 27;
+
+/// Apple Intelligence's Swift bridge, for Apple silicon Macs only.
+fn link_apple_intelligence_bridge() {
+    let version = xcrun(&["--sdk", "macosx", "--show-sdk-version"]);
+    let major = version
+        .split('.')
+        .next()
+        .and_then(|major| major.parse::<u32>().ok());
+    if major.is_none_or(|major| major < APPLE_INTELLIGENCE_MIN_SDK) {
+        println!(
+            "cargo:warning=macOS SDK {version} is older than {APPLE_INTELLIGENCE_MIN_SDK}: Apple Intelligence will be unavailable in this build."
+        );
+    }
+    link_swift_library(
+        "apple_intelligence",
+        "AppleIntelligence",
+        "apple-intelligence/Sources/AppleIntelligence",
+    );
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CONNECT_API_URL");
     println!("cargo:rerun-if-env-changed=CONNECT_AUTH_URL");
@@ -117,10 +218,7 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
         && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64")
     {
-        // The Apple Intelligence bridge is Swift, built for Apple silicon only. The toolchain's copy of the
-        // Swift concurrency library is found by run path, so the app needs the
-        // system's Swift runtime directory on its run path to start.
-        println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+        link_apple_intelligence_bridge();
     }
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")

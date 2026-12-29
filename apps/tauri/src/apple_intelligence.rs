@@ -1,11 +1,9 @@
 //! Apple Intelligence's on-device model, reached through a small Swift bridge
-//! over Apple's FoundationModels framework.
+//! over Apple's FoundationModels framework (`apps/tauri/apple-intelligence`,
+//! compiled by `build.rs`).
 //!
-//! Nothing here uses the network: the model runs on the device. The crate is
-//! empty on every target but Apple silicon Macs, the only Macs with Apple
-//! Intelligence.
-
-#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+//! Nothing here uses the network: the model runs on the device. Built only for
+//! Apple silicon Macs, the only Macs with Apple Intelligence.
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::Arc;

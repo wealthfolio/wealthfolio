@@ -1,6 +1,10 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+/// Apple Intelligence's on-device model, on Apple silicon Macs. Public for
+/// `src/bin/apple_intelligence_eval.rs`.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod apple_intelligence;
 mod commands;
 mod context;
 mod data_dir;

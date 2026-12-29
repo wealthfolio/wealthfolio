@@ -9,7 +9,7 @@ import FoundationModels
 /// a `done` or `error` event, after which `context` is never used again.
 public typealias WFEventCallback = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>) -> Void
 
-/// Mirrors `Status` in the Rust half of this crate.
+/// Mirrors the status codes in `apps/tauri/src/apple_intelligence.rs`.
 private enum StatusCode: Int32 {
     case available = 0
     case deviceNotEligible = 1
