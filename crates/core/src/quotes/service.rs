@@ -2460,8 +2460,8 @@ where
                 if sync_state.is_active {
                     // Was active, now closed - mark as inactive with its close date
                     debug!("Marking asset {} as inactive (position closed)", asset_id);
-                    lifecycle_states_to_mark_inactive
-                        .push((asset_id.clone(), sync_state.data_source.clone()));
+                    let provider = super::sync::effective_provider(Some(&sync_state), asset);
+                    lifecycle_states_to_mark_inactive.push((asset_id.clone(), provider));
                     marked_inactive += 1;
                 }
                 // If already inactive, no change needed (preserve existing closed date)
@@ -5410,8 +5410,11 @@ mod tests {
             fn get_quote_bounds_for_assets(
                 &self,
                 asset_ids: &[String],
-                _source: &str,
+                source: &str,
             ) -> Result<HashMap<String, (NaiveDate, NaiveDate)>> {
+                if source != "YAHOO" {
+                    return Ok(HashMap::new());
+                }
                 Ok(asset_ids
                     .iter()
                     .filter_map(|id| self.bounds.get(id).map(|b| (id.clone(), *b)))
@@ -5472,7 +5475,7 @@ mod tests {
             is_active: true,
             position_closed_date: None,
             last_synced_at: Some(now),
-            data_source: "YAHOO".to_string(),
+            data_source: String::new(),
             sync_priority: SyncCategory::Active.default_priority(),
             error_count: 0,
             last_error: None,
