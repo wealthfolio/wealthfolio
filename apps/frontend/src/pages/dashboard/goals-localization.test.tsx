@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { SavingGoals } from "./goals";
 
 const queryMocks = vi.hoisted(() => ({
+  goalType: "home",
   unavailable: false,
   progress: 0.285 as number | null,
   statusHealth: "at_risk",
@@ -21,7 +22,7 @@ vi.mock("@tanstack/react-query", () => ({
     data: [
       {
         id: "goal-1",
-        goalType: "retirement",
+        goalType: queryMocks.goalType,
         title: "Retirement",
         statusLifecycle: "active",
         statusHealth: queryMocks.statusHealth,
@@ -37,6 +38,12 @@ vi.mock("@tanstack/react-query", () => ({
       },
     ],
     isLoading: false,
+  }),
+}));
+
+vi.mock("@/features/goals/hooks/use-goal-detail", () => ({
+  useRetirementOverview: () => ({
+    data: { analysisMode: "fire", desiredFireAge: 65, fiAge: 54, fiReached: false },
   }),
 }));
 
@@ -82,6 +89,21 @@ describe("SavingGoals localization", () => {
     );
     expect(screen.getByText("dashboard:goals.time_due")).toBeInTheDocument();
     vi.setSystemTime(new Date("2026-08-18T12:00:00Z"));
+  });
+
+  it("labels a retirement goal's projected age instead of counting down to it", () => {
+    queryMocks.goalType = "retirement";
+    try {
+      render(
+        <MemoryRouter>
+          <SavingGoals />
+        </MemoryRouter>,
+      );
+      expect(screen.getByText("goals:card.projected_fi_at_age")).toBeInTheDocument();
+      expect(screen.queryByText(/RESTANTS/)).not.toBeInTheDocument();
+    } finally {
+      queryMocks.goalType = "home";
+    }
   });
 
   it("shows unavailable savings instead of zero progress", () => {

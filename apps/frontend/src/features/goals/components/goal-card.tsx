@@ -16,6 +16,7 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
+import { RetirementGoalTiming } from "./retirement-goal-timing";
 
 type TFn = ReturnType<typeof useTranslation>["t"];
 
@@ -244,7 +245,13 @@ export function GoalCard({ goal }: { goal: Goal }) {
             <div className="min-w-0 flex-1">
               <h3 className="truncate text-base leading-tight font-semibold">{goal.title}</h3>
               <p className="text-muted-foreground mt-0.5 text-sm">
-                {targetDateStr ? `${targetDateStr} · ${timeLeftStr}` : timeLeftStr}
+                {goal.goalType === "retirement" ? (
+                  <RetirementGoalTiming goalId={goal.id} withDesiredAge />
+                ) : targetDateStr ? (
+                  `${targetDateStr} · ${timeLeftStr}`
+                ) : (
+                  timeLeftStr
+                )}
               </p>
             </div>
             <div className="text-end">
