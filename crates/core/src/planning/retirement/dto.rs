@@ -1435,6 +1435,63 @@ mod tests {
     }
 
     #[test]
+    fn one_time_income_above_the_years_spending_is_kept() {
+        // 12,000 a year from 65 to 84 with 100,000 saved. What a one-time receipt
+        // at 65 leaves after that year's spending stays in the portfolio.
+        for (receipt, required, short_at) in [
+            (0.0, 240_000.0, Some(73)),
+            (12_000.0, 228_000.0, Some(74)),
+            (100_000.0, 140_000.0, Some(81)),
+            (500_000.0, 0.0, None),
+        ] {
+            let mut p = flat_plan(84);
+            if receipt > 0.0 {
+                p.income_streams = vec![income("inheritance", 65, Some(66), receipt / 12.0)];
+            }
+            let overview = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+            assert!(
+                (overview.required_capital_at_goal_age - required).abs() < 1.0,
+                "receipt {receipt}: required {}",
+                overview.required_capital_at_goal_age
+            );
+            assert_eq!(
+                overview.spending_shortfall_age, short_at,
+                "receipt {receipt}"
+            );
+        }
+
+        // Income that repeats is still used only up to the year's spending.
+        let mut p = flat_plan(84);
+        p.income_streams = vec![income("job", 65, Some(67), 50_000.0 / 12.0)];
+        let overview = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+        assert_eq!(overview.spending_shortfall_age, Some(75));
+
+        // With a 10,000 pension, a 100,000 receipt at 67 covers that year's last 2,000.
+        // The row shows the other 98,000 as money added, and adds up.
+        let mut p = flat_plan(84);
+        p.income_streams = vec![
+            income("pension", 65, None, 10_000.0 / 12.0),
+            income("inheritance", 67, Some(68), 100_000.0 / 12.0),
+        ];
+        let overview = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+        for year in &overview.trajectory {
+            let kept = if year.age == 67 { 98_000.0 } else { 0.0 };
+            assert!(
+                (year.annual_contribution - kept).abs() < 0.01,
+                "age {}",
+                year.age
+            );
+            assert!(
+                year.annual_contribution.is_sign_positive(),
+                "age {}",
+                year.age
+            );
+            let end = year.portfolio_start - year.gross_withdrawal.unwrap() + kept;
+            assert!((year.portfolio_end - end).abs() < 0.01, "age {}", year.age);
+        }
+    }
+
+    #[test]
     fn only_a_one_year_item_counts_as_one_time() {
         // The editor's `isOneTime` is tested against the same table.
         let bucket = |start_age, end_age| ExpenseBucket {
