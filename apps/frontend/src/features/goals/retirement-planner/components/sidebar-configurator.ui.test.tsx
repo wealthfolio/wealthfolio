@@ -377,7 +377,7 @@ describe("SidebarConfigurator income and spending timing", () => {
 
   const retireAge = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
   const horizonAge = DEFAULT_RETIREMENT_PLAN.personal.planningHorizonAge;
-  const fromRetirement = `Age ${retireAge} or later, when retirement starts`;
+  const fromRetirement = `Age ${retireAge} or later. Counted only once retirement starts.`;
 
   it("snaps a one-time bill typed before retirement to the retirement age", () => {
     const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
@@ -563,6 +563,14 @@ describe("SidebarConfigurator income and spending timing", () => {
     expect(meta("Job")).toContain(note);
     expect(meta("Living")).not.toContain(note);
     expect(meta("Bridge")).not.toContain(note);
+
+    // Neither total counts a row that says it is not counted.
+    const [spendingTotal, incomeTotal] = screen
+      .getAllByText("Total")
+      .map((label) => label.parentElement?.textContent);
+    expect(spendingTotal).toContain("3,000");
+    expect(incomeTotal).toContain("1,000");
+    expect(incomeTotal).not.toContain("2,000");
   });
 
   it("counts from the age a late FIRE plan really retires at", () => {
@@ -577,6 +585,9 @@ describe("SidebarConfigurator income and spending timing", () => {
             startAge: retireAge,
             endAge: retireAge + 1,
           },
+          { id: "living", label: "Living", monthlyAmount: 3_000 },
+          // Still running at the desired age, over by the time the plan retires.
+          { id: "rent", label: "Rent", monthlyAmount: 700, endAge: retireAge + 2 },
         ],
       },
     };
@@ -584,7 +595,10 @@ describe("SidebarConfigurator income and spending timing", () => {
       retirementStartAge: retireAge + 3,
     } as unknown as RetirementOverview);
 
-    expect(screen.getByText(/Before retirement, not counted/)).toBeVisible();
+    expect(screen.getAllByText(/Before retirement, not counted/)).toHaveLength(2);
+    const total = screen.getByText("Total").parentElement?.textContent;
+    expect(total).toContain("3,000");
+    expect(total).not.toContain("3,700");
   });
 });
 

@@ -251,7 +251,7 @@
     "once_at_age": "Once at age {{age}}",
     "last_paid_age": "Last paid at age {{age}}",
     "before_retirement": "Before retirement, not counted",
-    "from_retirement_age": "Age {{age}} or later, when retirement starts",
+    "from_retirement_age": "Age {{age}} or later. Counted only once retirement starts.",
     "warnings": {
       "high_inflation": "High inflation assumption. Long-range spending needs become more sensitive at this rate.",
       "high_fee": "High fee assumption. Fee drag materially reduces long-term returns.",

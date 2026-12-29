@@ -616,9 +616,14 @@ export function SidebarConfigurator({
     setExpandedIncomeId((current) => (current === id ? null : current));
   };
 
-  const recurringIncomeStreams = draft.incomeStreams.filter(
-    (s) => !isOneTime({ startAge: s.startAge, endAge: incomeEndAge(s) }),
-  );
+  // The total leaves out a one-time receipt and income that is over before retirement.
+  const totalledIncomeStreams = draft.incomeStreams.filter((s) => {
+    const endAge = incomeEndAge(s);
+    return (
+      !isOneTime({ startAge: s.startAge, endAge }) &&
+      !endsBeforeRetirement({ endAge }, retirementStartsAt)
+    );
+  });
 
   const taxBucketBalances = retirementOverview?.taxBucketBalances;
   const taxBucketTotal = taxBucketBalances
@@ -954,8 +959,10 @@ export function SidebarConfigurator({
           const retireAge = draft.personal.targetRetirementAge;
           const horizonAge = draft.personal.planningHorizonAge;
           const items = expenseItems(draft.expenses);
-          // A one-time bill is not part of the recurring budget.
-          const recurring = items.filter((it) => !isOneTime(it));
+          // The total leaves out a one-time bill and spending that is over before retirement.
+          const recurring = items.filter(
+            (it) => !isOneTime(it) && !endsBeforeRetirement(it, retirementStartsAt),
+          );
           const total = totalMonthlyExpenseAtAge({ items: recurring }, retireAge);
           if (items.length === 0) {
             return (
@@ -1267,11 +1274,10 @@ export function SidebarConfigurator({
                     />
                   );
                 })}
-                {/* A one-time receipt is not part of the recurring income. */}
-                {recurringIncomeStreams.length > 0 && (
+                {totalledIncomeStreams.length > 0 && (
                   <SidebarTotalRow
                     amount={
-                      recurringIncomeStreams.reduce(
+                      totalledIncomeStreams.reduce(
                         (sum, s) => sum + incomeStreamMonthlyAmount(draft, s),
                         0,
                       ) * periodFactor

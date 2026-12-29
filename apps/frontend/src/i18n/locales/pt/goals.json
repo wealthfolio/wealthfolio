@@ -256,7 +256,7 @@
     "once_at_age": "Uma vez aos {{age}}",
     "last_paid_age": "Último pagamento aos {{age}}",
     "before_retirement": "Antes da aposentadoria, não contado",
-    "from_retirement_age": "A partir dos {{age}}, quando começa a aposentadoria",
+    "from_retirement_age": "A partir dos {{age}} anos. Só conta depois que a aposentadoria começa.",
     "warnings": {
       "high_inflation": "Premissa de inflação alta. As necessidades de gastos de longo prazo tornam-se mais sensíveis a esta taxa.",
       "high_fee": "Premissa de taxas altas. O peso das taxas reduz significativamente o retorno a longo prazo.",

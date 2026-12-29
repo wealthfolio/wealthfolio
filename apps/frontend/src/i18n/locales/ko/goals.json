@@ -251,7 +251,7 @@
     "once_at_age": "{{age}}세에 한 번",
     "last_paid_age": "마지막 지급 {{age}}세",
     "before_retirement": "은퇴 전이라 반영되지 않음",
-    "from_retirement_age": "은퇴가 시작되는 {{age}}세부터",
+    "from_retirement_age": "{{age}}세부터. 은퇴가 시작된 후에만 반영됩니다.",
     "warnings": {
       "high_inflation": "높은 인플레이션 가정입니다. 이 비율에서는 장기 지출 필요액이 더 민감하게 반응합니다.",
       "high_fee": "높은 수수료 가정입니다. 수수료 부담이 장기 수익률을 크게 낮춥니다.",

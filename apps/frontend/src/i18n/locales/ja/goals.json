@@ -251,7 +251,7 @@
     "once_at_age": "{{age}}歳に1回",
     "last_paid_age": "最後の支払いは{{age}}歳",
     "before_retirement": "退職前のため対象外",
-    "from_retirement_age": "退職が始まる{{age}}歳以降",
+    "from_retirement_age": "{{age}}歳以降。退職開始後のみ計算に含まれます。",
     "warnings": {
       "high_inflation": "インフレ率の前提が高めです。この水準では長期の支出必要額の感応度が高くなります。",
       "high_fee": "手数料の前提が高めです。手数料負担は長期リターンを大きく押し下げます。",
