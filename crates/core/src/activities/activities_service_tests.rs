@@ -21042,6 +21042,38 @@ pub(crate) mod tests {
         assert!(repo.get_activities().unwrap().is_empty());
     }
 
+    // Mirror applyAssetResolution: the UI copies the listing from the preview
+    // draft before it submits the row for validation and import.
+    async fn preview_xbue_sale(
+        service: &ActivityService,
+        mut sale: ActivityImport,
+    ) -> ActivityImport {
+        let preview = service
+            .preview_import_assets(vec![ImportAssetCandidate {
+                key: "sale".into(),
+                account_id: "qa-acc".into(),
+                symbol: sale.symbol.clone(),
+                instrument_type: sale.instrument_type.clone(),
+                exchange_mic: sale.exchange_mic.clone(),
+                isin: None,
+                currency: Some(sale.currency.clone()),
+                quote_ccy: None,
+                quote_mode: None,
+                provider_id: None,
+                provider_symbol: None,
+                name: None,
+            }])
+            .await
+            .unwrap();
+        assert_eq!(preview[0].asset_id.as_deref(), Some("held"));
+        let draft = preview[0].draft.as_ref().unwrap();
+        sale.asset_id = preview[0].asset_id.clone();
+        sale.symbol = draft.instrument_symbol.clone().unwrap();
+        sale.exchange_mic = draft.instrument_exchange_mic.clone();
+        sale.quote_ccy = Some(draft.quote_ccy.clone());
+        sale
+    }
+
     #[tokio::test]
     async fn checked_and_direct_xbue_sales_share_duplicate_detection() {
         for (symbol, mic) in [
@@ -21076,12 +21108,18 @@ pub(crate) mod tests {
                         .imported,
                     1
                 );
-                let checked = service.check_activities_import(raw.clone()).await.unwrap();
-                assert!(checked[0].duplicate_of_id.is_some());
-                for replay in [checked, raw] {
-                    let result = service.import_activities(replay).await.unwrap();
+                let previewed = preview_xbue_sale(&service, sale.clone()).await;
+                assert_eq!(previewed.symbol, sale.symbol);
+                assert_eq!(previewed.exchange_mic, sale.exchange_mic);
+                assert_eq!(previewed.quote_ccy.as_deref(), Some("USD"));
+                for rows in [vec![previewed], raw.clone()] {
+                    let checked = service.check_activities_import(rows).await.unwrap();
+                    assert!(checked[0].duplicate_of_id.is_some());
+                    let result = service.import_activities(checked).await.unwrap();
                     assert_eq!(result.summary.duplicates, 1);
                 }
+                let result = service.import_activities(raw).await.unwrap();
+                assert_eq!(result.summary.duplicates, 1);
                 assert_eq!(repo.get_activities().unwrap().len(), 1);
             }
         }
@@ -21174,24 +21212,6 @@ pub(crate) mod tests {
         let mut sale = xbue_bond_sale();
         sale.symbol = "AL30.BA".into();
         sale.exchange_mic = Some(" ".into());
-        let preview = service
-            .preview_import_assets(vec![ImportAssetCandidate {
-                key: "sale".into(),
-                account_id: "qa-acc".into(),
-                symbol: sale.symbol.clone(),
-                instrument_type: sale.instrument_type.clone(),
-                exchange_mic: sale.exchange_mic.clone(),
-                isin: None,
-                currency: Some(sale.currency.clone()),
-                quote_ccy: None,
-                quote_mode: None,
-                provider_id: None,
-                provider_symbol: None,
-                name: None,
-            }])
-            .await
-            .unwrap();
-        assert_eq!(preview[0].asset_id.as_deref(), Some("held"));
         let checked = service
             .check_activities_import(vec![sale.clone()])
             .await

@@ -9093,16 +9093,18 @@ impl ActivityServiceTrait for ActivityService {
             })
             .collect();
         let mut assets = None;
+        let mut settlement_matches = HashMap::new();
         for input in &mut inputs {
-            input.asset_id = self
-                .xbue_import_asset(
-                    &mut assets,
-                    &input.source_symbol,
-                    input.exchange_mic.as_deref(),
-                    input.instrument_type.as_ref(),
-                    input.isin.as_deref(),
-                )?
-                .map(|a| a.id.clone());
+            if let Some(held) = self.xbue_import_asset(
+                &mut assets,
+                &input.source_symbol,
+                input.exchange_mic.as_deref(),
+                input.instrument_type.as_ref(),
+                input.isin.as_deref(),
+            )? {
+                input.asset_id = Some(held.id.clone());
+                settlement_matches.insert(input.key.clone(), held.id.clone());
+            }
         }
         let resolved_by_key: HashMap<String, crate::assets::AssetResolutionOutput> = self
             .asset_service
@@ -9136,11 +9138,19 @@ impl ActivityServiceTrait for ActivityService {
                 };
 
                 if let Some(asset_id) = resolved.existing_asset_id.clone() {
-                    let draft = self
+                    let mut draft = self
                         .asset_service
                         .get_asset_by_id(&asset_id)
                         .ok()
                         .map(|asset| Self::asset_to_new_asset_draft(&asset));
+                    // Preview clients copy these fields back into the row.
+                    // Keep its duplicate key intact until the writer switches listings.
+                    if settlement_matches.get(&candidate.key) == Some(&asset_id) {
+                        if let Some(draft) = &mut draft {
+                            draft.instrument_symbol = Some(candidate.symbol);
+                            draft.instrument_exchange_mic = candidate.exchange_mic;
+                        }
+                    }
                     return ImportAssetPreviewItem {
                         key: candidate.key,
                         status: ImportAssetPreviewStatus::ExistingAsset,
