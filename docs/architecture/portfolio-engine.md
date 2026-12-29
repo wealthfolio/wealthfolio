@@ -885,11 +885,14 @@ trades, income and standalone charge rows. Deposits, withdrawals and cash
 transfers always attribute recorded tax. They also attribute their fee when the
 final cash amount yields a gross flow: money in adds the fee and tax back, and
 money out must cover them. The flow is that gross amount, so the fee reduces P&L
-once, in the account whose row carries it. Credit-card interest is a charge on a
-liability, so its amount is attributed as a fee, never as income (EDGE-CC-01). A
-credit inside the boundary (cash back, a rebate, a refund) is attributed as
-income, gross; an external credit is a contribution and attributes like a
-deposit (NOM-CASH-03). Shortability: options may go negative implicitly,
+once, in the account whose row carries it. A transfer of shares books no tax.
+Its fee is attributed on the way out, where no lot remains to carry it; on the
+way in it is capitalised into the lots it opens (rules R2.4) and attributed when
+the delivery crosses a known boundary at a quote. Credit-card interest is a
+charge on a liability, so its amount is attributed as a fee, never as income
+(EDGE-CC-01). A credit inside the boundary (cash back, a rebate, a refund) is
+attributed as income, gross; an external credit is a contribution and attributes
+like a deposit (NOM-CASH-03). Shortability: options may go negative implicitly,
 equities require explicit intent, everything else rejects a negative lot. Cash
 books into the account currency at the supplied rate when the activity carries
 one and the currencies differ, otherwise into the activity-currency bucket; an
