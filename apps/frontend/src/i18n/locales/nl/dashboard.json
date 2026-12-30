@@ -88,7 +88,7 @@
     "more_goals_other": "+{{count}} andere doelen",
     "time_no_deadline": "Geen einddatum",
     "of_target": "van {{amount}}",
-    "time_due": "Verlopen"
+    "time_due": "Einddatum bereikt"
   },
   "tabs": {
     "investments": "Beleggingen",
