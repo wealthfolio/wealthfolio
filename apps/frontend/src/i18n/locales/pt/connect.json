@@ -383,7 +383,7 @@
     "upgradePromptTitle": "Atualize a segurança das suas conexões de corretora",
     "upgradePromptDescription": "Proteja suas conexões de corretora com criptografia autorizada pelo dispositivo. Suas conexões permanecem intactas sem precisar reconectar.",
     "mandatoryTitle": "Atualização de segurança necessária para continuar sincronizando corretoras",
-    "mandatoryDescription": "A sincronização de corretoras agora exige proteção autorizada pelo dispositivo. Atualize agora para continuar — seu portfólio local continua disponível.",
+    "mandatoryDescription": "A sincronização de corretoras agora exige proteção autorizada pelo dispositivo. Atualize agora para continuar. Seu portfólio local continua disponível.",
     "reauthRequiredDescription": "Faça login novamente para concluir a atualização de segurança das conexões de corretora. Suas conexões e portfólio local permanecem intactos.",
     "reauthConfirmTitle": "Fazer login novamente para verificar sua identidade?",
     "reauthConfirmMessage": "Você sairá e fará login novamente para concluir a atualização de segurança. Seu portfólio local permanece intacto.",

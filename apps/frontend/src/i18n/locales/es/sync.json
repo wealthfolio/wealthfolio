@@ -1,7 +1,7 @@
 {
   "section": {
     "deviceSync": "Sincronización de dispositivos",
-    "connectedDevices": "Dispositivos conectados",
+    "connectedDevices": "Dispositivos de confianza",
     "otherConnectedDevices": "Otros dispositivos conectados",
     "manageDevices": "Gestionar dispositivos",
     "options": "Opciones",
@@ -27,7 +27,7 @@
     "syncPaused": "Sincronización en pausa",
     "synced": "Sincronizado",
     "syncing": "Sincronizando",
-    "connected": "Conectado",
+    "connected": "De confianza",
     "needsSetup": "Requiere configuración",
     "revoked": "Revocado",
     "notConnected": "No conectado",
@@ -47,7 +47,7 @@
     "daysAgo_one": "hace {{count}} d",
     "daysAgo_other": "hace {{count}} d",
     "daysAgo_many": "hace {{count}} d",
-    "portfolioSyncOff": "La sincronización entre dispositivos está desactivada aquí"
+    "portfolioSyncOff": "La sincronización de cartera está desactivada"
   },
   "engine": {
     "pauseSync": "Pausar sincronización",
@@ -56,7 +56,7 @@
     "backgroundPaused": "Sincronización en segundo plano en pausa",
     "backgroundResumed": "Sincronización en segundo plano reanudada",
     "updateFailed": "Error al actualizar la sincronización en segundo plano",
-    "turnOnPortfolioSync": "Activar sincronización entre dispositivos",
+    "turnOnPortfolioSync": "Activar sincronización de cartera",
     "turnOffPortfolioSync": "Desactivar sincronización entre dispositivos",
     "portfolioSyncTurnedOn": "Sincronización entre dispositivos activada",
     "portfolioSyncTurnedOff": "Sincronización entre dispositivos desactivada"
@@ -346,7 +346,7 @@
     "errorDescription": "Wealthfolio no pudo sincronizar ahora mismo. Seguirá intentándolo automáticamente.",
     "clockSkew": "El reloj del dispositivo no está sincronizado",
     "clockSkewDescription": "La fecha y la hora de tu dispositivo tienen más de 5 minutos de diferencia. Activa la fecha y hora automáticas en los ajustes del sistema e inténtalo de nuevo.",
-    "portfolioSyncOffDescription": "Este dispositivo es de confianza para sincronización de brókeres y copias en la nube. La sincronización entre dispositivos está desactivada aquí."
+    "portfolioSyncOffDescription": "Este dispositivo es de confianza para sincronización de brókeres y copias en la nube. Activa la sincronización de cartera para mantener tus datos sincronizados entre dispositivos."
   },
   "unresolved": {
     "retrying": "Reintentando…",
@@ -406,7 +406,7 @@
     "destructiveDescription": "No hay ningún dispositivo de confianza disponible. Restablecer la confianza desconecta tus brókers y borra los datos de sincronización en la nube manteniendo intactas tus carteras locales.",
     "destructiveButton": "Restablecer confianza y desconectar brókers",
     "destructiveConfirmTitle": "¿Restablecer confianza y desconectar todos los brókers?",
-    "destructiveConfirmDescription": "Como no hay ningún dispositivo de confianza disponible, tus conexiones de bróker se desconectarán y se borrarán el historial y las copias de sincronización en la nube. Tus carteras locales permanecen intactas — podrás reconectar brókers cuando finalice la desconexión y volver a iniciar la sincronización desde un dispositivo con tu cartera completa.",
+    "destructiveConfirmDescription": "Como no hay ningún dispositivo de confianza disponible, tus conexiones de bróker se desconectarán y se borrarán el historial y las copias de sincronización en la nube. Tus carteras locales permanecen intactas. Podrás reconectar brókers cuando finalice la desconexión y volver a iniciar la sincronización desde un dispositivo con tu cartera completa.",
     "destructiveSuccessTitle": "Confianza del dispositivo restablecida",
     "destructiveSuccessDescription": "Se restableció la confianza del dispositivo y comenzó la desconexión de brókers.",
     "destructiveFailedTitle": "Error al restablecer la confianza del dispositivo",

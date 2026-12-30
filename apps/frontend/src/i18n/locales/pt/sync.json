@@ -1,7 +1,7 @@
 {
   "section": {
     "deviceSync": "Sincronização de dispositivos",
-    "connectedDevices": "Dispositivos conectados",
+    "connectedDevices": "Dispositivos confiáveis",
     "otherConnectedDevices": "Outros dispositivos conectados",
     "manageDevices": "Gerenciar dispositivos",
     "options": "Opções",
@@ -27,7 +27,7 @@
     "syncPaused": "Sincronização pausada",
     "synced": "Sincronizado",
     "syncing": "Sincronizando",
-    "connected": "Conectado",
+    "connected": "Confiável",
     "needsSetup": "Requer configuração",
     "revoked": "Revogado",
     "notConnected": "Não conectado",
@@ -47,7 +47,7 @@
     "daysAgo_one": "há {{count}} d",
     "daysAgo_other": "há {{count}} d",
     "daysAgo_many": "há {{count}} d",
-    "portfolioSyncOff": "Sincronização entre dispositivos desativada aqui"
+    "portfolioSyncOff": "Sincronização do portfólio desativada"
   },
   "engine": {
     "pauseSync": "Pausar sincronização",
@@ -56,7 +56,7 @@
     "backgroundPaused": "Sincronização em segundo plano pausada",
     "backgroundResumed": "Sincronização em segundo plano retomada",
     "updateFailed": "Erro ao atualizar a sincronização em segundo plano",
-    "turnOnPortfolioSync": "Ativar sincronização entre dispositivos",
+    "turnOnPortfolioSync": "Ativar sincronização do portfólio",
     "turnOffPortfolioSync": "Desativar sincronização entre dispositivos",
     "portfolioSyncTurnedOn": "Sincronização entre dispositivos ativada",
     "portfolioSyncTurnedOff": "Sincronização entre dispositivos desativada"
@@ -346,7 +346,7 @@
     "errorDescription": "Não foi possível sincronizar agora. O Wealthfolio continuará tentando automaticamente.",
     "clockSkew": "O relógio do dispositivo está dessincronizado",
     "clockSkewDescription": "A data e a hora do dispositivo estão com mais de 5 minutos de diferença. Ative data e hora automáticas nas configurações do sistema e tente novamente.",
-    "portfolioSyncOffDescription": "Este dispositivo é confiável para sincronização de corretoras e backups na nuvem. A sincronização entre dispositivos está desativada aqui."
+    "portfolioSyncOffDescription": "Este dispositivo é confiável para sincronização de corretoras e backups na nuvem. Ative a sincronização do portfólio para manter seus dados sincronizados entre dispositivos."
   },
   "unresolved": {
     "retrying": "Tentando novamente…",
@@ -406,7 +406,7 @@
     "destructiveDescription": "Nenhum dispositivo confiável está disponível. Redefinir a confiança desconecta suas corretoras e apaga os dados de sincronização na nuvem mantendo seus portfólios locais intactos.",
     "destructiveButton": "Redefinir confiança e desconectar corretoras",
     "destructiveConfirmTitle": "Redefinir confiança e desconectar todas as corretoras?",
-    "destructiveConfirmDescription": "Como não há nenhum dispositivo confiável disponível, suas conexões de corretora serão desconectadas e o histórico e os snapshots da sincronização na nuvem serão apagados. Seus portfólios locais permanecem intactos — você poderá reconectar as corretoras após a conclusão e reiniciar a sincronização a partir de um dispositivo com seu portfólio completo.",
+    "destructiveConfirmDescription": "Como não há nenhum dispositivo confiável disponível, suas conexões de corretora serão desconectadas e o histórico e os snapshots da sincronização na nuvem serão apagados. Seus portfólios locais permanecem intactos. Você poderá reconectar as corretoras após a conclusão e reiniciar a sincronização a partir de um dispositivo com seu portfólio completo.",
     "destructiveSuccessTitle": "Confiança do dispositivo redefinida",
     "destructiveSuccessDescription": "A confiança do dispositivo foi redefinida e a desconexão das corretoras foi iniciada.",
     "destructiveFailedTitle": "Falha ao redefinir confiança do dispositivo",

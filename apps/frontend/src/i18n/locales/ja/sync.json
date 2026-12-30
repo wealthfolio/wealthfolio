@@ -1,7 +1,7 @@
 {
   "section": {
     "deviceSync": "デバイス同期",
-    "connectedDevices": "接続済みデバイス",
+    "connectedDevices": "信頼済みデバイス",
     "otherConnectedDevices": "他の接続済みデバイス",
     "manageDevices": "デバイスを管理",
     "options": "オプション",
@@ -25,7 +25,7 @@
     "syncPaused": "同期を一時停止中",
     "synced": "同期済み",
     "syncing": "同期中",
-    "connected": "接続済み",
+    "connected": "信頼済み",
     "needsSetup": "設定が必要",
     "revoked": "取り消し済み",
     "notConnected": "未接続",
@@ -39,7 +39,7 @@
     "minutesAgo_other": "{{count}}分前",
     "hoursAgo_other": "{{count}}時間前",
     "daysAgo_other": "{{count}}日前",
-    "portfolioSyncOff": "このデバイスではデバイス同期がオフです"
+    "portfolioSyncOff": "ポートフォリオ同期はオフです"
   },
   "engine": {
     "pauseSync": "同期を一時停止",
@@ -48,7 +48,7 @@
     "backgroundPaused": "バックグラウンド同期を一時停止しました",
     "backgroundResumed": "バックグラウンド同期を再開しました",
     "updateFailed": "バックグラウンド同期の更新に失敗しました",
-    "turnOnPortfolioSync": "デバイス同期をオンにする",
+    "turnOnPortfolioSync": "ポートフォリオ同期をオンにする",
     "turnOffPortfolioSync": "デバイス同期をオフにする",
     "portfolioSyncTurnedOn": "デバイス同期をオンにしました",
     "portfolioSyncTurnedOff": "デバイス同期をオフにしました"
@@ -333,7 +333,7 @@
     "errorDescription": "現在同期できませんでした。自動的に再試行を続けます。",
     "clockSkew": "デバイスの時計がずれています",
     "clockSkewDescription": "デバイスの日時が5分以上ずれています。システム設定で日時の自動設定を有効にしてから再試行してください。",
-    "portfolioSyncOffDescription": "このデバイスは証券口座同期とクラウドバックアップに対して信頼済みです。このデバイスではデバイス同期がオフになっています。"
+    "portfolioSyncOffDescription": "このデバイスは証券口座同期とクラウドバックアップに対して信頼済みです。デバイス間でデータを同期するにはポートフォリオ同期をオンにしてください。"
   },
   "unresolved": {
     "retrying": "再試行中…",

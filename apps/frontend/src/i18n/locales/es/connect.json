@@ -383,7 +383,7 @@
     "upgradePromptTitle": "Mejora la seguridad de tus conexiones de bróker",
     "upgradePromptDescription": "Protege tus conexiones de bróker con cifrado autorizado por dispositivo. Tus conexiones permanecen intactas sin necesidad de reconectar.",
     "mandatoryTitle": "Se requiere actualización de seguridad para seguir sincronizando brókers",
-    "mandatoryDescription": "La sincronización de brókers ahora requiere protección autorizada por dispositivo. Actualiza ahora para continuar — tu cartera local sigue disponible.",
+    "mandatoryDescription": "La sincronización de brókers ahora requiere protección autorizada por dispositivo. Actualiza ahora para continuar. Tu cartera local sigue disponible.",
     "reauthRequiredDescription": "Inicia sesión de nuevo para completar la mejora de seguridad de tus conexiones de bróker. Tus conexiones y cartera local permanecen intactas.",
     "reauthConfirmTitle": "¿Iniciar sesión de nuevo para verificar tu identidad?",
     "reauthConfirmMessage": "Cerrarás sesión y volverás a iniciarla para completar la mejora de seguridad. Tu cartera local permanece intacta.",
