@@ -298,10 +298,12 @@ function NavItem({ item, collapsed, className, ...props }: NavItemProps) {
         className={cn({
           "ms-2 transition-opacity delay-100 duration-300 ease-in-out": true,
           "sr-only opacity-0": collapsed,
-          "block opacity-100": !collapsed,
+          "block opacity-100 pointer-coarse:min-w-0": !collapsed,
         })}
       >
-        {item.title}
+        <span dir="auto" className="block pointer-coarse:truncate">
+          {item.title}
+        </span>
       </span>
     </Link>
   );
