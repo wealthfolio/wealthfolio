@@ -287,7 +287,13 @@ impl PortfolioCoordinator {
             let now = clock::now();
             let recently_synced =
                 synced_at.is_some_and(|at| at <= now && now - at < LOAD_SYNC_MAX_AGE);
-            if recently_synced && self.is_up_to_date()? {
+            // A failed check goes to the job, which retries and reports.
+            let up_to_date = recently_synced
+                && self.is_up_to_date().unwrap_or_else(|error| {
+                    warn!("Could not check whether the portfolio is up to date: {error}");
+                    false
+                });
+            if up_to_date {
                 observer
                     .update_skipped((now - ran_at).max(Duration::zero()))
                     .await;
@@ -399,8 +405,9 @@ impl PortfolioCoordinator {
             }
         }
         self.report_failures(&report.failures, observer);
-        self.activity().ran_at = clock::now();
         observer.update_completed().await;
+        // After the observer: hosts save goal summaries there, which clients read too.
+        self.activity().ran_at = clock::now();
         // Position status from the fresh holdings feeds quote-sync planning.
         self.reconcile_quote_sync().await;
         Ok(report)

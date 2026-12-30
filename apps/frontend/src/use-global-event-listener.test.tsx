@@ -252,6 +252,37 @@ describe("refetching after a portfolio update", () => {
     expect(invalidate).toHaveBeenCalledTimes(1);
   });
 
+  it("refetches once after returning to the page, even if no job had anything to do", async () => {
+    const invalidate = await openPage();
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const clock = vi.spyOn(Date, "now");
+    const start = performance.timeOrigin + 60_000;
+    const showAfter = (minutes: number) => {
+      clock.mockReturnValue(start);
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      clock.mockReturnValue(start + minutes * 60_000);
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const unchanged = { unchangedForMs: 60 * 60_000 };
+    try {
+      showAfter(1);
+      expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(1);
+      fire("listenPortfolioUpdateComplete", unchanged);
+      expect(invalidate).not.toHaveBeenCalled();
+
+      showAfter(6);
+      expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(2);
+      fire("listenPortfolioUpdateComplete", unchanged);
+      fire("listenPortfolioUpdateComplete", unchanged);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+    } finally {
+      visibility.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   it("refetches after every update that ran", async () => {
     const invalidate = await openPage();
     fire("listenPortfolioUpdateComplete", null);

@@ -1779,6 +1779,8 @@ pub struct InMemoryProjectionStore {
     valued: RwLock<HashSet<String>>,
     /// Number of upcoming writes that fail (retry tests).
     failures_to_inject: std::sync::atomic::AtomicUsize,
+    /// Fail the next read of the pending markers.
+    pub fail_next_marker_read: std::sync::atomic::AtomicBool,
     /// Fail the final commit after the window snapshots have been saved.
     fail_completion: std::sync::atomic::AtomicBool,
     completion_pause: Mutex<Option<Arc<ProjectionCompletionPause>>>,
@@ -1825,6 +1827,7 @@ impl InMemoryProjectionStore {
             markers: RwLock::new(BTreeMap::new()),
             valued: RwLock::new(HashSet::new()),
             failures_to_inject: std::sync::atomic::AtomicUsize::new(0),
+            fail_next_marker_read: Default::default(),
             fail_completion: std::sync::atomic::AtomicBool::new(false),
             completion_pause: Mutex::new(None),
             snapshots,
@@ -2024,6 +2027,12 @@ impl ProjectionStoreTrait for InMemoryProjectionStore {
     }
 
     fn pending_markers(&self) -> Result<Vec<ProjectionMarker>> {
+        if self
+            .fail_next_marker_read
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(crate::Error::Unexpected("injected read failure".into()));
+        }
         let markers = self.markers.read().unwrap_or_else(|p| p.into_inner());
         Ok(markers
             .iter()

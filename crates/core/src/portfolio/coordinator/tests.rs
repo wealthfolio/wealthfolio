@@ -4561,3 +4561,32 @@ async fn a_sync_that_fetched_nothing_is_tried_again_on_the_next_load() {
     wait(1);
     assert_eq!(h.open_app().await, heard(&["skipped 1m"], 0));
 }
+
+#[tokio::test]
+async fn a_failed_check_on_load_runs_the_job_instead() {
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    h.open_app().await;
+    wait(5);
+    h.store
+        .fail_next_marker_read
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(h.open_app().await, heard(&["started", "completed"], 0));
+}
+
+#[tokio::test]
+async fn what_the_host_saves_after_a_job_counts_as_a_change() {
+    struct SlowHost;
+    #[async_trait]
+    impl JobObserver for SlowHost {
+        async fn update_completed(&self) {
+            wait(2);
+        }
+    }
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    h.coordinator
+        .run_load_update(&SlowHost, RetryPolicy::immediate(1))
+        .await
+        .unwrap();
+    wait(5);
+    assert_eq!(h.open_app().await, heard(&["skipped 5m"], 0));
+}

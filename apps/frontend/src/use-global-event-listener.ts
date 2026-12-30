@@ -83,7 +83,13 @@ function getSyncSkips(payload?: MarketSyncCompletePayload | null): [string, stri
 }
 
 const useGlobalEventListener = () => {
-  usePortfolioResumeCheck();
+  // Everything on screen was read after this: the page opened, or last refreshed.
+  const readSinceRef = useRef(performance.timeOrigin);
+  usePortfolioResumeCheck(() => {
+    // Other clients may have changed what no portfolio job covers, such as names:
+    // refresh after the update even if it had nothing to do.
+    readSinceRef.current = 0;
+  });
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -118,8 +124,6 @@ const useGlobalEventListener = () => {
     let cleanupFn: (() => void) | undefined;
     let portfolioUpdateRunning = false;
     let dayAdvanceRequested = false;
-    // Everything on screen was read after this: the page opened, or last refreshed.
-    let readSince = performance.timeOrigin;
     setAreListenersReady(false);
 
     const handleMarketSyncStart = () => {
@@ -272,8 +276,8 @@ const useGlobalEventListener = () => {
       }
       const now = Date.now();
       const unchangedForMs = event.payload?.unchangedForMs;
-      if (unchangedForMs !== undefined && now - unchangedForMs < readSince) return;
-      readSince = now;
+      if (unchangedForMs !== undefined && now - unchangedForMs < readSinceRef.current) return;
+      readSinceRef.current = now;
       // Invalidation reuses an in-flight first read. Discard it first so a late
       // pending response cannot swallow the only post-calculation refresh.
       void queryClientRef.current.cancelQueries({
@@ -628,7 +632,12 @@ const useGlobalEventListener = () => {
  *  the day may have moved: ask the backend for a portfolio update on return. */
 const RESUME_CHECK_AFTER_MS = 5 * 60 * 1000;
 
-export function usePortfolioResumeCheck() {
+export function usePortfolioResumeCheck(onResume: () => void) {
+  const onResumeRef = useRef(onResume);
+  useEffect(() => {
+    onResumeRef.current = onResume;
+  });
+
   useEffect(() => {
     let hiddenAt: number | null = null;
     const onVisibilityChange = () => {
@@ -639,6 +648,7 @@ export function usePortfolioResumeCheck() {
       const hiddenFor = hiddenAt === null ? 0 : Date.now() - hiddenAt;
       hiddenAt = null;
       if (hiddenFor >= RESUME_CHECK_AFTER_MS) {
+        onResumeRef.current();
         updatePortfolioOnLoad().catch((error) => {
           logger.error("Failed to request the portfolio update: " + String(error));
         });
