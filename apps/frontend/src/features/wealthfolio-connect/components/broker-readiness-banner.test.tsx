@@ -196,4 +196,23 @@ describe("BrokerReadinessBanner", () => {
     fireEvent.click(screen.getByRole("button", { name: "connect:security.repairDevice" }));
     expect(onRepairDevice).toHaveBeenCalledTimes(1);
   });
+
+  it("wires onRepairDevice for device_revoked and key_outdated on the Settings page", () => {
+    const onRepairDevice = vi.fn();
+    renderBanner(
+      brokerUi({ connectAction: "blocked", message: "device_revoked", messageRequired: true }),
+      { onRepairDevice },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "connect:security.openDeviceSettings" }));
+    expect(onRepairDevice).toHaveBeenCalledTimes(1);
+
+    cleanup();
+
+    renderBanner(
+      brokerUi({ connectAction: "blocked", message: "key_outdated", messageRequired: true }),
+      { onRepairDevice },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "connect:security.openDeviceSettings" }));
+    expect(onRepairDevice).toHaveBeenCalledTimes(2);
+  });
 });

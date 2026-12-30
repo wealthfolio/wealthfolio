@@ -2,7 +2,6 @@ import { bindDeviceSigningKey, enableDeviceSync, openUrlInBrowser } from "@/adap
 import { CloudBackupSummary } from "@/pages/settings/exports/cloud-backup-card";
 import { ExternalLink } from "@/components/external-link";
 import { BankIcon } from "@phosphor-icons/react/dist/csr/Bank";
-import { WalletIcon } from "@phosphor-icons/react/dist/csr/Wallet";
 import { DeviceSyncSection } from "@/features/devices-sync";
 import { backendError, backendErrorText } from "@/lib/backend-error";
 import { WEALTHFOLIO_CONNECT_PORTAL_URL } from "@/lib/constants";
@@ -11,6 +10,15 @@ import { formatDate } from "@/lib/utils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionConfirm, useDateFormatting, Spinner } from "@wealthfolio/ui";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@wealthfolio/ui/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/ui/avatar";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Button } from "@wealthfolio/ui/components/ui/button";
@@ -23,15 +31,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@wealthfolio/ui/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@wealthfolio/ui/components/ui/dropdown-menu";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { Switch } from "@wealthfolio/ui/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@wealthfolio/ui/components/ui/tooltip";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
   getBrokerUiState,
+  isBrokerAccessGated,
   shouldFetchBrokerInventory,
   useBrokerReadiness,
   useCreateBrokerPortal,
@@ -136,6 +151,7 @@ function BrokerConnectionSkeleton() {
 interface BrokerAccountCardProps {
   account: BrokerAccount;
   connections: BrokerConnection[];
+  nested?: boolean;
   useInAppManagement?: boolean;
   canToggleSync?: boolean;
   isUpdatingSync?: boolean;
@@ -166,6 +182,7 @@ function getLastSyncDate(account: BrokerAccount): string | null {
 function BrokerAccountCard({
   account,
   connections,
+  nested = false,
   useInAppManagement = false,
   canToggleSync = true,
   isUpdatingSync = false,
@@ -194,14 +211,16 @@ function BrokerAccountCard({
   const accountLabel = account.name || t("connect:accounts.accountFallback");
 
   return (
-    <div className="bg-muted/30 rounded-lg border p-3">
+    <div className={nested ? "px-3 py-2.5" : "bg-muted/30 rounded-lg border p-3"}>
       <div className="flex items-start gap-3">
-        {/* Logo */}
-        <BrokerageLogo
-          brokerage={connection?.brokerage}
-          name={account.institution_name || account.name || "B"}
-          className="mt-0.5"
-        />
+        {/* Logo only when rendered outside a parent brokerage group */}
+        {!nested && (
+          <BrokerageLogo
+            brokerage={connection?.brokerage}
+            name={account.institution_name || account.name || "B"}
+            className="mt-0.5"
+          />
+        )}
 
         {/* Main info - takes remaining space */}
         <div className="min-w-0 flex-1">
@@ -225,6 +244,7 @@ function BrokerAccountCard({
             ) : (
               <Tooltip>
                 <TooltipTrigger
+                  className="ms-auto shrink-0"
                   aria-label={
                     account.sync_enabled
                       ? t("connect:accounts.syncEnabled")
@@ -245,18 +265,24 @@ function BrokerAccountCard({
               </Tooltip>
             )}
           </div>
-          {/* Row 2: institution · account number · shared */}
+          {/* Row 2: metadata + sync time */}
           <div className="text-muted-foreground flex flex-wrap items-center gap-x-1.5 text-xs">
-            <span className="truncate">{account.institution_name}</span>
+            {!nested && account.institution_name && (
+              <span className="truncate">{account.institution_name}</span>
+            )}
             {account.number && (
               <>
-                <span className="shrink-0 opacity-40">·</span>
+                {!nested && account.institution_name && (
+                  <span className="shrink-0 opacity-40">·</span>
+                )}
                 <span className="shrink-0">{maskAccountNumber(account.number)}</span>
               </>
             )}
             {account.shared_with_household && (
               <>
-                <span className="shrink-0 opacity-40">·</span>
+                {((!nested && account.institution_name) || account.number) && (
+                  <span className="shrink-0 opacity-40">·</span>
+                )}
                 <span className="flex shrink-0 items-center gap-0.5">
                   <Icons.Users className="h-3 w-3" />
                   {t("connect:accounts.shared")}
@@ -280,192 +306,368 @@ function BrokerAccountCard({
 
 interface BrokerConnectionsCardProps {
   connections: BrokerConnection[];
+  accounts: BrokerAccount[];
   isLoading: boolean;
+  isLoadingAccounts: boolean;
   onRefresh: () => void;
   isRefreshing: boolean;
+  onSyncNow: () => void;
+  isSyncing: boolean;
+  isSyncDisabled?: boolean;
+  readinessBanner?: ReactNode;
+  isBrokerGated?: boolean;
   useInAppManagement?: boolean;
   showLegacyPortalLinks?: boolean;
   canConnectBroker?: boolean;
   canManageConnections?: boolean;
   isCreatingPortal?: boolean;
   removingAuthorizationId?: string | null;
+  updatingAccountId?: string | null;
   onConnectBroker?: () => void;
   onReconnectBroker?: (authorizationId: string) => void;
   onDisconnectBroker?: (authorizationId: string) => Promise<void>;
+  onToggleAccountSync?: (accountId: string, authorizationId: string, syncEnabled: boolean) => void;
+  onEmergencyDisconnect?: () => void;
+  isEmergencyDisconnecting?: boolean;
 }
 
 function BrokerConnectionsCard({
   connections,
+  accounts,
   isLoading,
+  isLoadingAccounts,
   onRefresh,
   isRefreshing,
+  onSyncNow,
+  isSyncing,
+  isSyncDisabled = false,
+  readinessBanner,
+  isBrokerGated = false,
   useInAppManagement = false,
   showLegacyPortalLinks = false,
   canConnectBroker = true,
   canManageConnections = true,
   isCreatingPortal = false,
   removingAuthorizationId = null,
+  updatingAccountId = null,
   onConnectBroker,
   onReconnectBroker,
   onDisconnectBroker,
+  onToggleAccountSync,
+  onEmergencyDisconnect,
+  isEmergencyDisconnecting = false,
 }: BrokerConnectionsCardProps) {
   const { t } = useTranslation();
+  const [disconnectTarget, setDisconnectTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+
+  const connectionIds = new Set(connections.map((c) => c.id));
+  const unmatchedAccounts = accounts.filter(
+    (account) =>
+      !account.brokerage_authorization || !connectionIds.has(account.brokerage_authorization),
+  );
+  const hasBrokerData = connections.length > 0 || accounts.length > 0;
+
   return (
-    <Card>
-      <CardContent className="p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
-              <BankIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
+    <>
+      <Card>
+        <CardContent className="p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+                <BankIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
+              </div>
+              <h3 className="text-base font-semibold">{t("connect:page.brokerages")}</h3>
             </div>
-            <h3 className="text-base font-semibold">{t("connect:connections.title")}</h3>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="text-muted-foreground hover:text-foreground size-11 sm:size-8"
-              aria-label={t("common:refresh")}
-              onClick={onRefresh}
-              disabled={isRefreshing}
-            >
-              <Icons.RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
-            </Button>
-            {useInAppManagement && onConnectBroker ? (
-              connections.length > 0 && (
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="text-muted-foreground hover:text-foreground size-11 sm:size-8"
+                aria-label={t("common:refresh")}
+                onClick={onRefresh}
+                disabled={isRefreshing}
+              >
+                <Icons.RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
+              </Button>
+              {!isBrokerGated && hasBrokerData && (
                 <Button
-                  size="sm"
                   variant="outline"
-                  onClick={onConnectBroker}
-                  disabled={isCreatingPortal || !canConnectBroker}
+                  size="sm"
+                  onClick={onSyncNow}
+                  disabled={isSyncDisabled || isSyncing}
                 >
-                  {isCreatingPortal ? (
-                    <Spinner className="me-1.5 h-3.5 w-3.5" />
-                  ) : (
-                    <Icons.Plus className="me-1.5 h-3.5 w-3.5" />
-                  )}
-                  {t("connect:connections.connectBroker")}
+                  <Icons.CloudSync2 className={`h-4 w-4 ${isSyncing ? "animate-pulse" : ""}`} />
+                  {t("connect:sync.syncNow")}
                 </Button>
-              )
-            ) : showLegacyPortalLinks ? (
-              <PortalLink
-                href={`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`}
-                label={t("connect:connections.manage")}
-              />
-            ) : null}
-          </div>
-        </div>
-
-        <div className="mt-4 space-y-2">
-          {isLoading ? (
-            <>
-              <BrokerConnectionSkeleton />
-              <BrokerConnectionSkeleton />
-            </>
-          ) : connections.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-6 text-center">
-              <p className="text-muted-foreground text-sm">{t("connect:connections.empty")}</p>
-              {useInAppManagement && onConnectBroker ? (
-                <Button
-                  className="mt-3"
-                  onClick={onConnectBroker}
-                  disabled={isCreatingPortal || !canConnectBroker}
-                >
-                  {isCreatingPortal ? (
-                    <Spinner className="me-2 h-4 w-4" />
-                  ) : (
-                    <Icons.Plus className="me-2 h-4 w-4" />
-                  )}
-                  {t("connect:connections.connectBroker")}
-                </Button>
-              ) : showLegacyPortalLinks ? (
-                <Button
-                  className="mt-3"
-                  onClick={() => openUrlInBrowser(`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`)}
-                  title={t("connect:opensInBrowser")}
-                >
-                  <Icons.Plus className="h-4 w-4" />
-                  {t("connect:connections.connectBroker")}
-                  <Icons.ExternalLink className="size-4" aria-hidden="true" />
-                </Button>
-              ) : null}
-            </div>
-          ) : (
-            connections.map((connection) => {
-              const brokerageName =
-                connection.brokerage?.display_name ??
-                connection.brokerage?.name ??
-                t("connect:connections.unknownBroker");
-              const isConnected = connection.status === "connected" && !connection.disabled;
-              const isRemovingThis = removingAuthorizationId === connection.id;
-
-              return (
-                <div
-                  key={connection.id}
-                  className="bg-muted/30 flex flex-wrap items-center gap-3 rounded-lg border p-3"
-                >
-                  <BrokerageLogo brokerage={connection.brokerage} name={brokerageName} />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                    {brokerageName}
-                  </span>
-                  <Badge
-                    className={`shrink-0 ${
-                      isConnected
-                        ? "bg-success-subtle text-success-subtle-foreground"
-                        : "bg-warning-subtle text-warning-subtle-foreground"
-                    }`}
+              )}
+              {!isBrokerGated && useInAppManagement && onConnectBroker ? (
+                connections.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={onConnectBroker}
+                    disabled={isCreatingPortal || !canConnectBroker}
                   >
-                    {isConnected
-                      ? t("connect:connections.connected")
-                      : t("connect:connections.disconnected")}
-                  </Badge>
-                  {useInAppManagement && onReconnectBroker && onDisconnectBroker && (
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    {isCreatingPortal ? (
+                      <Spinner className="me-1.5 h-3.5 w-3.5" />
+                    ) : (
+                      <Icons.Plus className="me-1.5 h-3.5 w-3.5" />
+                    )}
+                    {t("connect:connections.connectBroker")}
+                  </Button>
+                )
+              ) : !isBrokerGated && showLegacyPortalLinks ? (
+                <PortalLink
+                  href={`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`}
+                  label={t("connect:connections.manage")}
+                />
+              ) : null}
+              {onEmergencyDisconnect && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
                       <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onReconnectBroker(connection.id)}
-                        disabled={isCreatingPortal || isRemovingThis || !canManageConnections}
-                      >
-                        {t("connect:connections.reconnect")}
-                      </Button>
-                      <ActionConfirm
-                        handleConfirm={() => void onDisconnectBroker(connection.id)}
-                        isPending={isRemovingThis}
-                        confirmTitle={t("connect:connections.disconnectTitle", {
-                          name: brokerageName,
-                        })}
-                        confirmMessage={t("connect:connections.disconnectMessage", {
-                          name: brokerageName,
-                        })}
-                        confirmButtonText={t("connect:connections.disconnect")}
-                        pendingText={t("connect:connections.disconnecting")}
-                        cancelButtonText={t("common:cancel")}
-                        confirmButtonVariant="destructive"
-                        button={
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-destructive hover:text-destructive"
-                            disabled={isRemovingThis || !canManageConnections}
-                          >
-                            {isRemovingThis ? (
-                              <Spinner className="h-3.5 w-3.5" />
-                            ) : (
-                              t("connect:connections.disconnect")
-                            )}
-                          </Button>
-                        }
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:text-foreground size-11 sm:size-8"
+                        data-testid="broker-connections-options-trigger"
+                        disabled={isEmergencyDisconnecting}
                       />
+                    }
+                  >
+                    <Icons.MoreVertical className="h-4 w-4" />
+                    <span className="sr-only">{t("sync:section.options")}</span>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem
+                      onClick={onEmergencyDisconnect}
+                      className="text-destructive focus:text-destructive"
+                    >
+                      <Icons.Unlink className="me-2 h-4 w-4" />
+                      {t("connect:emergencyDisconnect.button")}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-3">
+            {readinessBanner}
+            {isBrokerGated ? null : isLoading ? (
+              <>
+                <BrokerConnectionSkeleton />
+                <BrokerConnectionSkeleton />
+              </>
+            ) : connections.length === 0 && unmatchedAccounts.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-6 text-center">
+                <p className="text-muted-foreground text-sm">{t("connect:connections.empty")}</p>
+                {useInAppManagement && onConnectBroker ? (
+                  <Button
+                    className="mt-3"
+                    onClick={onConnectBroker}
+                    disabled={isCreatingPortal || !canConnectBroker}
+                  >
+                    {isCreatingPortal ? (
+                      <Spinner className="me-2 h-4 w-4" />
+                    ) : (
+                      <Icons.Plus className="me-2 h-4 w-4" />
+                    )}
+                    {t("connect:connections.connectBroker")}
+                  </Button>
+                ) : showLegacyPortalLinks ? (
+                  <Button
+                    className="mt-3"
+                    onClick={() =>
+                      openUrlInBrowser(`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`)
+                    }
+                    title={t("connect:opensInBrowser")}
+                  >
+                    <Icons.Plus className="h-4 w-4" />
+                    {t("connect:connections.connectBroker")}
+                    <Icons.ExternalLink className="size-4" aria-hidden="true" />
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                {connections.map((connection) => {
+                  const brokerageName =
+                    connection.brokerage?.display_name ??
+                    connection.brokerage?.name ??
+                    t("connect:connections.unknownBroker");
+                  const isConnected = connection.status === "connected" && !connection.disabled;
+                  const isRemovingThis = removingAuthorizationId === connection.id;
+                  const connectionAccounts = accounts.filter(
+                    (account) => account.brokerage_authorization === connection.id,
+                  );
+
+                  return (
+                    <div key={connection.id} className="overflow-hidden rounded-lg border">
+                      <div className="bg-muted/30 flex flex-wrap items-center gap-3 p-3">
+                        <BrokerageLogo brokerage={connection.brokerage} name={brokerageName} />
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                          {brokerageName}
+                        </span>
+                        <Badge
+                          className={`shrink-0 ${
+                            isConnected
+                              ? "bg-success-subtle text-success-subtle-foreground"
+                              : "bg-warning-subtle text-warning-subtle-foreground"
+                          }`}
+                        >
+                          {isConnected
+                            ? t("connect:connections.connected")
+                            : t("connect:connections.disconnected")}
+                        </Badge>
+                        {useInAppManagement && onReconnectBroker && onDisconnectBroker && (
+                          <div className="flex shrink-0 items-center gap-1">
+                            {!isConnected && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => onReconnectBroker(connection.id)}
+                                disabled={
+                                  isCreatingPortal || isRemovingThis || !canManageConnections
+                                }
+                              >
+                                {t("connect:connections.reconnect")}
+                              </Button>
+                            )}
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="text-muted-foreground hover:text-foreground size-9 sm:size-8"
+                                    data-testid={`connection-options-${connection.id}`}
+                                    disabled={isRemovingThis || !canManageConnections}
+                                  />
+                                }
+                              >
+                                {isRemovingThis ? (
+                                  <Spinner className="h-4 w-4" />
+                                ) : (
+                                  <Icons.MoreVertical className="h-4 w-4" />
+                                )}
+                                <span className="sr-only">{t("sync:section.options")}</span>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                {isConnected && (
+                                  <DropdownMenuItem
+                                    onClick={() => onReconnectBroker(connection.id)}
+                                    disabled={isCreatingPortal}
+                                  >
+                                    <Icons.RefreshCw className="me-2 h-4 w-4" />
+                                    {t("connect:connections.reconnect")}
+                                  </DropdownMenuItem>
+                                )}
+                                <DropdownMenuItem
+                                  onClick={() =>
+                                    setDisconnectTarget({ id: connection.id, name: brokerageName })
+                                  }
+                                  className="text-destructive focus:text-destructive"
+                                >
+                                  <Icons.Unlink className="me-2 h-4 w-4" />
+                                  {t("connect:connections.disconnect")}
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        )}
+                      </div>
+
+                      {isLoadingAccounts ? (
+                        <div className="border-t p-3">
+                          <Skeleton className="h-9 w-full rounded-md" />
+                        </div>
+                      ) : connectionAccounts.length > 0 ? (
+                        <div className="divide-y border-t">
+                          {connectionAccounts.map((account) => (
+                            <BrokerAccountCard
+                              key={account.id}
+                              account={account}
+                              connections={connections}
+                              nested
+                              useInAppManagement={useInAppManagement}
+                              canToggleSync={canManageConnections}
+                              isUpdatingSync={updatingAccountId === account.id}
+                              onToggleSync={onToggleAccountSync}
+                            />
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-      </CardContent>
-    </Card>
+                  );
+                })}
+
+                {unmatchedAccounts.length > 0 && (
+                  <div className="space-y-2">
+                    {unmatchedAccounts.map((account) => (
+                      <BrokerAccountCard
+                        key={account.id}
+                        account={account}
+                        connections={connections}
+                        useInAppManagement={useInAppManagement}
+                        canToggleSync={canManageConnections}
+                        isUpdatingSync={updatingAccountId === account.id}
+                        onToggleSync={onToggleAccountSync}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      <AlertDialog
+        open={disconnectTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && removingAuthorizationId) return;
+          if (!open) setDisconnectTarget(null);
+        }}
+      >
+        <AlertDialogContent data-testid="disconnect-connection-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("connect:connections.disconnectTitle", { name: disconnectTarget?.name ?? "" })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("connect:connections.disconnectMessage", { name: disconnectTarget?.name ?? "" })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={!!removingAuthorizationId}>
+              {t("common:cancel")}
+            </AlertDialogCancel>
+            <Button
+              variant="destructive"
+              onClick={async () => {
+                if (!disconnectTarget || !onDisconnectBroker) return;
+                await onDisconnectBroker(disconnectTarget.id);
+                setDisconnectTarget(null);
+              }}
+              disabled={!!removingAuthorizationId}
+            >
+              {removingAuthorizationId ? (
+                <>
+                  <Spinner className="me-2 h-4 w-4" />
+                  {t("connect:connections.disconnecting")}
+                </>
+              ) : (
+                t("connect:connections.disconnect")
+              )}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }
 
@@ -491,6 +693,7 @@ export function ConnectedView() {
   const [isRetrying, setIsRetrying] = useState(false);
   const [isSettingUpTrust, setIsSettingUpTrust] = useState(false);
   const [confirmingReauthForConnect, setConfirmingReauthForConnect] = useState(false);
+  const [showEmergencyDisconnectDialog, setShowEmergencyDisconnectDialog] = useState(false);
   const [removingAuthorizationId, setRemovingAuthorizationId] = useState<string | null>(null);
   const [updatingAccountId, setUpdatingAccountId] = useState<string | null>(null);
   const deviceSyncRef = useRef<HTMLDivElement | null>(null);
@@ -515,6 +718,7 @@ export function ConnectedView() {
   const brokerUi = getBrokerUiState(brokerReadinessQuery);
   const brokerStatus = brokerReadinessQuery.data?.status ?? null;
   const useInAppBrokerManagement = brokerUi.managedIn === "app";
+  const isBrokerGated = isBrokerAccessGated(brokerUi);
   const showLegacyPortalLinks = brokerUi.managedIn === "website";
   const showEmergencyDisconnect = !!(
     brokerStatus &&
@@ -524,6 +728,10 @@ export function ConnectedView() {
     brokerStatus.deletion_status !== "pending" &&
     brokerStatus.deletion_status !== "requested"
   );
+  const showInlineEmergencyDisconnectCard =
+    showEmergencyDisconnect && (!showBrokerSync || brokerStatus?.deletion_status === "failed");
+  const showEmergencyDisconnectMenu =
+    showBrokerSync && showEmergencyDisconnect && brokerStatus?.deletion_status !== "failed";
 
   // Hooks - only fetch broker connections and accounts when inventory access is ready
   const canFetchBrokerInventory =
@@ -795,8 +1003,8 @@ export function ConnectedView() {
         </>
       )}
 
-      {/* Broker security readiness & deletion status banner */}
-      {!isServiceUnavailable && (
+      {/* Standalone readiness banner only when Broker Connections card is not rendered (e.g. expired plan) */}
+      {!isServiceUnavailable && !showBrokerSync && brokerUi.message !== "none" && (
         <BrokerReadinessBanner
           uiState={brokerUi}
           onRetryReadiness={() => void brokerReadinessQuery.refetch()}
@@ -844,105 +1052,76 @@ export function ConnectedView() {
         </DialogContent>
       </Dialog>
 
-      {/* Broker Connections Card - Only show if user has broker sync */}
-      <CloudBackupSummary />
-      {showBrokerSync && (
-        <BrokerConnectionsCard
-          connections={connections}
-          isLoading={isLoadingConnections}
-          onRefresh={() => {
-            void connectionsQuery.refetch();
-            void brokerReadinessQuery.refetch();
-          }}
-          isRefreshing={connectionsQuery.isFetching || brokerReadinessQuery.isFetching}
-          useInAppManagement={useInAppBrokerManagement}
-          showLegacyPortalLinks={showLegacyPortalLinks}
-          canConnectBroker={brokerUi.connectAction !== "blocked"}
-          canManageConnections={brokerUi.canManageConnections}
-          isCreatingPortal={createBrokerPortalMutation.isPending || isSettingUpTrust}
-          removingAuthorizationId={removingAuthorizationId}
-          onConnectBroker={() => void handleConnectBroker()}
-          onReconnectBroker={handleReconnectBroker}
-          onDisconnectBroker={handleDisconnectBroker}
-        />
-      )}
-
-      {/* Accounts Card - Only show if user has broker sync */}
-      {showBrokerSync && (
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
-                  <WalletIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
-                </div>
-                <h3 className="text-base font-semibold">{t("connect:accounts.title")}</h3>
-              </div>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => syncToLocalMutation.mutate()}
-                  disabled={isSyncing || accountsQuery.isFetching}
-                >
-                  <Icons.CloudSync2 className={`h-4 w-4 ${isSyncing ? "animate-pulse" : ""}`} />
-                  {t("connect:sync.syncNow")}
-                </Button>
-                {showLegacyPortalLinks && (
-                  <PortalLink
-                    href={`${WEALTHFOLIO_CONNECT_PORTAL_URL}/accounts`}
-                    label={t("connect:accounts.manage")}
-                  />
-                )}
-              </div>
-            </div>
-
-            <div className="mt-4">
-              {isLoadingAccounts || isLoadingConnections ? (
-                <div className="space-y-2">
-                  <BrokerConnectionSkeleton />
-                  <BrokerConnectionSkeleton />
-                </div>
-              ) : brokerAccounts.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-6 text-center">
-                  <p className="text-muted-foreground text-sm">
-                    {t("connect:accounts.emptyTitle")}
-                  </p>
-                  <p className="text-muted-foreground mt-1 max-w-xs text-xs">
-                    {t("connect:accounts.emptyDescription")}
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {brokerAccounts.map((account) => (
-                    <BrokerAccountCard
-                      key={account.id}
-                      account={account}
-                      connections={connections}
-                      useInAppManagement={useInAppBrokerManagement}
-                      canToggleSync={brokerUi.canManageConnections}
-                      isUpdatingSync={updatingAccountId === account.id}
-                      onToggleSync={(accountId, authorizationId, syncEnabled) =>
-                        void handleToggleAccountSync(accountId, authorizationId, syncEnabled)
-                      }
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Device Sync Section - Only show if user has an active subscription */}
+      {/* Devices & Trust Section - Security foundation, shown right below Account */}
       {hasSubscription && (
         <div ref={deviceSyncRef}>
           <DeviceSyncSection />
         </div>
       )}
 
-      {/* Emergency Disconnect All Brokerages — available even when subscription expired or untrusted */}
-      {!isServiceUnavailable && showEmergencyDisconnect && (
+      {/* Unified Brokerages Card (connections + nested accounts) */}
+      {showBrokerSync && (
+        <BrokerConnectionsCard
+          connections={connections}
+          accounts={brokerAccounts}
+          isLoading={isLoadingConnections}
+          isLoadingAccounts={isLoadingAccounts}
+          onRefresh={() => {
+            void connectionsQuery.refetch();
+            void accountsQuery.refetch();
+            void brokerReadinessQuery.refetch();
+          }}
+          isRefreshing={
+            connectionsQuery.isFetching ||
+            accountsQuery.isFetching ||
+            brokerReadinessQuery.isFetching
+          }
+          onSyncNow={() => syncToLocalMutation.mutate()}
+          isSyncing={isSyncing}
+          isSyncDisabled={
+            accountsQuery.isFetching || (useInAppBrokerManagement && !brokerUi.canManageConnections)
+          }
+          readinessBanner={
+            !isServiceUnavailable && brokerUi.message !== "none" ? (
+              <BrokerReadinessBanner
+                embedded
+                uiState={brokerUi}
+                onRetryReadiness={() => void brokerReadinessQuery.refetch()}
+                isRetryingReadiness={brokerReadinessQuery.isFetching}
+                onSetUpDeviceTrust={() => void handleSetUpDeviceTrust()}
+                isSettingUpTrust={isSettingUpTrust}
+                onRequestReauth={handleSignOut}
+                isRequestingReauth={isSigningOut}
+                onRepairDevice={scrollToDeviceSync}
+              />
+            ) : undefined
+          }
+          isBrokerGated={isBrokerGated}
+          useInAppManagement={useInAppBrokerManagement}
+          showLegacyPortalLinks={showLegacyPortalLinks}
+          canConnectBroker={brokerUi.connectAction !== "blocked"}
+          canManageConnections={brokerUi.canManageConnections}
+          isCreatingPortal={createBrokerPortalMutation.isPending || isSettingUpTrust}
+          removingAuthorizationId={removingAuthorizationId}
+          updatingAccountId={updatingAccountId}
+          onConnectBroker={() => void handleConnectBroker()}
+          onReconnectBroker={handleReconnectBroker}
+          onDisconnectBroker={handleDisconnectBroker}
+          onToggleAccountSync={(accountId, authorizationId, syncEnabled) =>
+            void handleToggleAccountSync(accountId, authorizationId, syncEnabled)
+          }
+          onEmergencyDisconnect={
+            showEmergencyDisconnectMenu ? () => setShowEmergencyDisconnectDialog(true) : undefined
+          }
+          isEmergencyDisconnecting={emergencyDisconnectMutation.isPending}
+        />
+      )}
+
+      {/* Cloud Backups Summary */}
+      <CloudBackupSummary />
+
+      {/* Inline Emergency Disconnect Card — surfaced directly only for failed disconnection or expired plan */}
+      {!isServiceUnavailable && showInlineEmergencyDisconnectCard && (
         <Card className="border-destructive/20" data-testid="emergency-disconnect-card">
           <CardContent className="p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1018,6 +1197,55 @@ export function ConnectedView() {
           </CardContent>
         </Card>
       )}
+
+      {/* Controlled Emergency Disconnect dialog opened from the Broker Connections overflow menu */}
+      <AlertDialog
+        open={showEmergencyDisconnectDialog}
+        onOpenChange={(open) => {
+          if (!open && emergencyDisconnectMutation.isPending) return;
+          setShowEmergencyDisconnectDialog(open);
+        }}
+      >
+        <AlertDialogContent data-testid="emergency-disconnect-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("connect:emergencyDisconnect.confirmTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("connect:emergencyDisconnect.confirmMessage")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {brokerStatus && !brokerStatus.recent_auth_valid && (
+            <p className="text-warning text-xs leading-relaxed">
+              {t("connect:emergencyDisconnect.recentAuthHint")}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={emergencyDisconnectMutation.isPending}>
+              {t("common:cancel")}
+            </AlertDialogCancel>
+            <Button
+              variant="destructive"
+              onClick={async () => {
+                try {
+                  await emergencyDisconnectMutation.mutateAsync(undefined);
+                  setShowEmergencyDisconnectDialog(false);
+                } catch {
+                  // Error toast handled by mutation
+                }
+              }}
+              disabled={emergencyDisconnectMutation.isPending}
+            >
+              {emergencyDisconnectMutation.isPending ? (
+                <>
+                  <Spinner className="me-2 h-4 w-4" />
+                  {t("connect:emergencyDisconnect.disconnecting")}
+                </>
+              ) : (
+                t("connect:emergencyDisconnect.confirmButton")
+              )}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Privacy Footnote */}
       <footer className="border-t pt-4">

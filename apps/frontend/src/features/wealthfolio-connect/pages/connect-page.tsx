@@ -16,6 +16,7 @@ import { ConnectedView } from "../components/connected-view";
 import { ConnectEmptyState } from "@/features/wealthfolio-connect/components/connect-empty-state";
 import {
   getBrokerUiState,
+  isBrokerAccessGated,
   shouldFetchBrokerInventory,
   useAggregatedSyncStatus,
   useBrokerAccounts,
@@ -93,6 +94,7 @@ export default function ConnectPage() {
   });
   const createBrokerPortalMutation = useCreateBrokerPortal();
   const brokerUi = getBrokerUiState(brokerReadinessQuery);
+  const isBrokerGated = isBrokerAccessGated(brokerUi);
   const canFetchBrokerInventory =
     isConnected && showBrokerSync && shouldFetchBrokerInventory(brokerReadinessQuery);
   const {
@@ -305,13 +307,7 @@ export default function ConnectPage() {
             <div className="min-w-0 space-y-4">
               {showBrokerSync ? (
                 <>
-                  <BrokerReadinessBanner
-                    uiState={brokerUi}
-                    onRetryReadiness={() => void brokerReadinessQuery.refetch()}
-                    isRetryingReadiness={brokerReadinessQuery.isFetching}
-                    onOpenSettings={() => navigate("/settings/connect")}
-                  />
-                  {attentionItems.length > 0 && (
+                  {!isBrokerGated && attentionItems.length > 0 && (
                     <AttentionCard
                       items={attentionItems}
                       isSyncing={isSyncRunning}
@@ -336,6 +332,18 @@ export default function ConnectPage() {
                       (hasConnectionsError && brokerConnections.length === 0) ||
                       (hasBrokerAccountsError && brokerAccounts.length === 0)
                     }
+                    readinessBanner={
+                      brokerUi.message !== "none" ? (
+                        <BrokerReadinessBanner
+                          embedded
+                          uiState={brokerUi}
+                          onRetryReadiness={() => void brokerReadinessQuery.refetch()}
+                          isRetryingReadiness={brokerReadinessQuery.isFetching}
+                          onOpenSettings={() => navigate("/settings/connect")}
+                        />
+                      ) : undefined
+                    }
+                    isBrokerGated={isBrokerGated}
                     onRetry={() => {
                       void refetchConnections();
                       void refetchBrokerAccounts();
@@ -682,6 +690,8 @@ function BrokeragesCard({
   rows,
   isLoading,
   isUnavailable,
+  readinessBanner,
+  isBrokerGated = false,
   onRetry,
   useInAppManagement = false,
   showLegacyPortalLinks = false,
@@ -692,6 +702,8 @@ function BrokeragesCard({
   rows: BrokerageRow[];
   isLoading: boolean;
   isUnavailable: boolean;
+  readinessBanner?: ReactNode;
+  isBrokerGated?: boolean;
   onRetry: () => void;
   useInAppManagement?: boolean;
   showLegacyPortalLinks?: boolean;
@@ -710,7 +722,7 @@ function BrokeragesCard({
     <SectionCard
       icon={<BankIcon weight="duotone" className={SECTION_ICON_CLASS} />}
       title={t("connect:page.brokerages")}
-      count={!isUnavailable && rows.length > 0 ? rows.length : undefined}
+      count={!isBrokerGated && !isUnavailable && rows.length > 0 ? rows.length : undefined}
       actions={
         useInAppManagement ? (
           <Link
@@ -727,80 +739,87 @@ function BrokeragesCard({
         ) : undefined
       }
     >
-      {isLoading ? (
-        <ListSkeleton rows={2} />
-      ) : isUnavailable ? (
-        // A failed request is not "no brokerages": don't offer to connect one.
-        <EmptySection
-          icon={<BankIcon weight="duotone" className="text-muted-foreground size-6" />}
-          title={t("connect:serviceUnavailable.title")}
-          description={t("connect:serviceUnavailable.description")}
-          action={
-            <Button
-              size="sm"
-              variant="outline"
-              className="mt-4 pointer-coarse:h-11"
-              onClick={onRetry}
-            >
-              {t("connect:serviceUnavailable.tryAgain")}
-            </Button>
-          }
-        />
-      ) : rows.length === 0 ? (
-        <EmptySection
-          icon={<BankIcon weight="duotone" className="text-muted-foreground size-6" />}
-          title={t("connect:page.noBrokeragesConnected")}
-          description={t("connect:page.noBrokeragesDescription")}
-          action={
-            useInAppManagement && onConnectBroker ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="mt-4 pointer-coarse:h-11"
-                disabled={isCreatingPortal || !canConnectBroker}
-                onClick={onConnectBroker}
-              >
-                {isCreatingPortal ? <Spinner className="me-1.5 size-3.5" /> : null}
-                {t("connect:connections.connectBroker")}
-              </Button>
-            ) : showLegacyPortalLinks ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="mt-4 pointer-coarse:h-11"
-                title={t("connect:opensInBrowser")}
-                onClick={() => openUrlInBrowser(connectionsUrl)}
-              >
-                {t("connect:connections.connectBroker")}
-                <Icons.ExternalLink className="size-3.5" aria-hidden="true" />
-              </Button>
-            ) : undefined
-          }
-        />
+      {isBrokerGated ? (
+        <div className="p-4">{readinessBanner}</div>
       ) : (
         <>
-          <ul className="divide-y">
-            {visibleRows.map((row) => (
-              <BrokerageItem
-                key={row.connection.id}
-                row={row}
-                expanded={expandedId === row.connection.id}
-                onToggle={() =>
-                  setExpandedId((id) => (id === row.connection.id ? null : row.connection.id))
-                }
-              />
-            ))}
-          </ul>
-          {hiddenCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowAll((value) => !value)}
-              className="text-muted-foreground hover:bg-muted/40 hover:text-foreground flex min-h-11 w-full items-center border-t px-4 text-start text-sm"
-            >
-              {showAll
-                ? t("connect:page.showLess")
-                : t("connect:page.showMore", { count: hiddenCount })}
-            </button>
+          {readinessBanner && <div className="border-b p-4">{readinessBanner}</div>}
+          {isLoading ? (
+            <ListSkeleton rows={2} />
+          ) : isUnavailable ? (
+            // A failed request is not "no brokerages": don't offer to connect one.
+            <EmptySection
+              icon={<BankIcon weight="duotone" className="text-muted-foreground size-6" />}
+              title={t("connect:serviceUnavailable.title")}
+              description={t("connect:serviceUnavailable.description")}
+              action={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-4 pointer-coarse:h-11"
+                  onClick={onRetry}
+                >
+                  {t("connect:serviceUnavailable.tryAgain")}
+                </Button>
+              }
+            />
+          ) : rows.length === 0 ? (
+            <EmptySection
+              icon={<BankIcon weight="duotone" className="text-muted-foreground size-6" />}
+              title={t("connect:page.noBrokeragesConnected")}
+              description={t("connect:page.noBrokeragesDescription")}
+              action={
+                useInAppManagement && onConnectBroker ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="mt-4 pointer-coarse:h-11"
+                    disabled={isCreatingPortal || !canConnectBroker}
+                    onClick={onConnectBroker}
+                  >
+                    {isCreatingPortal ? <Spinner className="me-1.5 size-3.5" /> : null}
+                    {t("connect:connections.connectBroker")}
+                  </Button>
+                ) : showLegacyPortalLinks ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="mt-4 pointer-coarse:h-11"
+                    title={t("connect:opensInBrowser")}
+                    onClick={() => openUrlInBrowser(connectionsUrl)}
+                  >
+                    {t("connect:connections.connectBroker")}
+                    <Icons.ExternalLink className="size-3.5" aria-hidden="true" />
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <>
+              <ul className="divide-y">
+                {visibleRows.map((row) => (
+                  <BrokerageItem
+                    key={row.connection.id}
+                    row={row}
+                    expanded={expandedId === row.connection.id}
+                    onToggle={() =>
+                      setExpandedId((id) => (id === row.connection.id ? null : row.connection.id))
+                    }
+                  />
+                ))}
+              </ul>
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAll((value) => !value)}
+                  className="text-muted-foreground hover:bg-muted/40 hover:text-foreground flex min-h-11 w-full items-center border-t px-4 text-start text-sm"
+                >
+                  {showAll
+                    ? t("connect:page.showLess")
+                    : t("connect:page.showMore", { count: hiddenCount })}
+                </button>
+              )}
+            </>
           )}
         </>
       )}

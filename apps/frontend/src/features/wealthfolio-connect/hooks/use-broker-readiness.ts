@@ -40,6 +40,10 @@ export function getBrokerUiState(query: {
     : UNKNOWN_BROKER_UI_STATE;
 }
 
+export function isBrokerAccessGated(uiState: BrokerUiState): boolean {
+  return uiState.managedIn === "app" && !uiState.canManageConnections && uiState.message !== "none";
+}
+
 /**
  * Avoid querying signed broker inventory endpoints before readiness confirms
  * access (e.g. brand-new v2 user before device trust setup, lost signing key,
@@ -63,6 +67,12 @@ function isDisconnecting(data?: BrokerReadinessResponse | null): boolean {
   return data?.uiState.message === "disconnecting";
 }
 
+function isTrustLost(message: BrokerUiState["message"]): boolean {
+  return (
+    message === "device_revoked" || message === "key_outdated" || message === "signing_key_missing"
+  );
+}
+
 export function useBrokerReadiness(options?: {
   enabled?: boolean;
   allowSilentUpgrade?: boolean;
@@ -80,6 +90,12 @@ export function useBrokerReadiness(options?: {
         allowSilentUpgrade,
       ]);
       const next = await getBrokerReadiness({ allowSilentUpgrade });
+
+      if (isTrustLost(next.uiState.message)) {
+        // Drop cached remote broker inventory when this device loses trust (local SQLite accounts stay untouched).
+        queryClient.removeQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+        queryClient.removeQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+      }
 
       const wasPendingDeletion = isDisconnecting(previous);
       const nowPendingDeletion = isDisconnecting(next);
