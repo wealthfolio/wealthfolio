@@ -15,6 +15,7 @@ import {
   Icons,
   IntervalSelector,
   useDateFormatting,
+  useNumberFormatting,
   Spinner,
   Empty,
   EmptyHeader,
@@ -53,6 +54,7 @@ import {
   invalidateAlternativeAssetQueries,
   useAlternativeAssetMutations,
 } from "./alternative-assets/hooks/use-alternative-asset-mutations";
+import { partialOwnershipPct } from "./alternative-assets/lib/ownership";
 import { useQuoteMutations } from "./hooks/use-quote-mutations";
 import { LinkedLiabilitiesSection } from "./linked-liabilities-card";
 import type { LoanSetup } from "@/adapters/shared/alternative-assets";
@@ -499,11 +501,13 @@ const AlternativeAssetDetailCard: React.FC<AlternativeAssetDetailCardProps> = ({
   className,
 }) => {
   const dateFormatting = useDateFormatting();
+  const numberFormatting = useNumberFormatting();
 
   const { t } = useTranslation();
   const { isBalanceHidden } = useBalancePrivacy();
 
   const metadata = useMemo(() => holding.metadata || {}, [holding.metadata]);
+  const ownershipPct = partialOwnershipPct(metadata);
   const kind = holding.kind.toLowerCase();
 
   // Build detail rows based on asset type
@@ -560,6 +564,18 @@ const AlternativeAssetDetailCard: React.FC<AlternativeAssetDetailCardProps> = ({
         {showNetEquityHeader && <Separator className="my-3" />}
         {/* Summary rows */}
         <div className="space-y-4 text-sm">
+          {ownershipPct != null && (
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">{t("asset:detailsSheet.ownership_pct")}</span>
+              <span className="font-medium">
+                {numberFormatting.formatDecimal(ownershipPct / 100, {
+                  style: "percent",
+                  maximumFractionDigits: 2,
+                })}
+              </span>
+            </div>
+          )}
+
           {holding.purchasePrice && (
             <div className="flex justify-between">
               <span className="text-muted-foreground">{t("asset:altContent.purchase_price")}</span>
