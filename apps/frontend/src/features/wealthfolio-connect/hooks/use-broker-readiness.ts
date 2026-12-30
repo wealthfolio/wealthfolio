@@ -41,6 +41,25 @@ export function getBrokerUiState(query: {
     : UNKNOWN_BROKER_UI_STATE;
 }
 
+/**
+ * Avoid querying signed broker inventory endpoints before readiness confirms
+ * access (e.g. brand-new v2 user before device trust setup, lost signing key,
+ * or pending deletion) so Connect does not flash a false "Service unavailable".
+ */
+export function shouldFetchBrokerInventory(query: {
+  data?: BrokerReadinessResponse | null;
+  isLoading?: boolean;
+  isError?: boolean;
+}): boolean {
+  if (query.isLoading) return false;
+  const uiState = getBrokerUiState(query);
+  if (uiState.managedIn === "app" && !uiState.canManageConnections) {
+    const status = query.data?.status;
+    return status?.vault_schema_version === 1 && status.active_connection_count > 0;
+  }
+  return true;
+}
+
 function isDisconnecting(data?: BrokerReadinessResponse | null): boolean {
   return data?.uiState.message === "disconnecting";
 }

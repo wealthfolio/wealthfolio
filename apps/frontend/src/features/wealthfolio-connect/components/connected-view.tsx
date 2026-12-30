@@ -32,6 +32,7 @@ import { useCallback, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
   getBrokerUiState,
+  shouldFetchBrokerInventory,
   useBrokerReadiness,
   useCreateBrokerPortal,
   useEmergencyDisconnectAll,
@@ -524,9 +525,11 @@ export function ConnectedView() {
     brokerStatus.deletion_status !== "requested"
   );
 
-  // Hooks - only fetch broker connections and accounts if user has broker sync
-  const connectionsQuery = useBrokerConnections(showBrokerSync);
-  const accountsQuery = useBrokerAccountsQuery(showBrokerSync);
+  // Hooks - only fetch broker connections and accounts when inventory access is ready
+  const canFetchBrokerInventory =
+    showBrokerSync && shouldFetchBrokerInventory(brokerReadinessQuery);
+  const connectionsQuery = useBrokerConnections(canFetchBrokerInventory);
+  const accountsQuery = useBrokerAccountsQuery(canFetchBrokerInventory);
   const createBrokerPortalMutation = useCreateBrokerPortal();
   const removeBrokerConnectionMutation = useRemoveBrokerConnection();
   const updateAccountPrefsMutation = useUpdateBrokerAccountPreferences();
