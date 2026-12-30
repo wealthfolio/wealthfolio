@@ -565,9 +565,7 @@ impl AgentTool for CommitActivityImport {
                 drafts: Vec::new(),
                 failed,
             };
-            let mut content = serde_json::to_value(output)?;
-            content["committed"] = serde_json::json!(false);
-            return Ok(AgentToolResult { content });
+            return super::batch_result(&output, 0, output.failed.len());
         }
 
         let result = env
@@ -646,9 +644,7 @@ impl AgentTool for CommitActivityImport {
             drafts,
             failed,
         };
-        Ok(AgentToolResult {
-            content: serde_json::to_value(output)?,
-        })
+        super::batch_result(&output, result.persisted_rows.len(), output.failed.len())
     }
 }
 

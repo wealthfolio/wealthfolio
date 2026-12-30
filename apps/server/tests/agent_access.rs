@@ -2289,6 +2289,48 @@ async fn mcp_import_posts_free_buys_and_reports_draft_rows() {
     assert_eq!(status("ZZFEE"), "DRAFT", "{stored:?}");
 }
 
+#[tokio::test]
+async fn mcp_import_reports_an_error_when_every_write_fails() {
+    let server = spawn_server(true, true).await;
+    let cookie = login(&server).await;
+    disable_market_data_providers(&server, &cookie).await;
+    let (pat, session) = activity_writer_session(&server, &cookie).await;
+    let account = create_eur_account(&server, &cookie, "Split").await;
+    // A zero-ratio split passes preview but fails when written.
+    let args = serde_json::json!({ "activities": [{
+        "accountId": account["id"], "activityType": "SPLIT", "date": "2026-07-27",
+        "symbol": "ZZSPLIT", "exchangeMic": "XPAR", "instrumentType": "EQUITY",
+        "quoteCcy": "EUR", "quoteMode": "MANUAL", "currency": "EUR", "amount": 0
+    }] });
+    let preview = mcp_call_tool(
+        &server,
+        &pat,
+        &session,
+        "prepare_activity_import",
+        args.clone(),
+    )
+    .await;
+    assert_eq!(preview["summary"]["invalid"], 0, "{preview}");
+
+    let refused =
+        mcp_call_tool_refused(&server, &pat, &session, "commit_activity_import", args).await;
+    assert_eq!(refused["summary"]["imported"], 0, "{refused}");
+    assert_eq!(refused["failed"][0]["activityType"], "SPLIT", "{refused}");
+    assert!(stored_activities(&server, &cookie, &account)
+        .await
+        .is_empty());
+
+    let audit = category_api_get(&server, &cookie, "agent-access/audit").await;
+    assert!(
+        audit["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["tool"] == "commit_activity_import" && row["outcome"] == "error"),
+        "{audit}"
+    );
+}
+
 /// A row the check passes can still fail while being written: a split with a
 /// zero ratio fails its account's batch. The importer skips those rows and
 /// still reported success; the other accounts' rows are imported.
