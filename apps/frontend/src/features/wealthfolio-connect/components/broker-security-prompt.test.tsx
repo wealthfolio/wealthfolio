@@ -268,6 +268,22 @@ describe("BrokerSecurityLaunchPrompt", () => {
       </QueryClientProvider>,
     );
     expect(screen.queryByTestId("broker-security-launch-prompt")).not.toBeInTheDocument();
+
+    // Switching to a different user resets dismissal automatically during render.
+    mocks.connect.userInfo = {
+      id: "user-2",
+      team: { plan: "essentials", subscription_status: "active" },
+    };
+    rerender(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <BrokerSecurityLaunchPrompt />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByTestId("broker-security-launch-prompt")).toBeInTheDocument();
   });
 
   it("does not show mandatory upgrade prompt for schema-0 users with stale auth", async () => {

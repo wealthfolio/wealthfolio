@@ -1,5 +1,3 @@
-import { QueryKeys } from "@/lib/query-keys";
-import { useQueryClient } from "@tanstack/react-query";
 import { Button, Icons, Spinner } from "@wealthfolio/ui";
 import {
   Dialog,
@@ -10,7 +8,7 @@ import {
   DialogTitle,
 } from "@wealthfolio/ui/components/ui/dialog";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import {
@@ -21,14 +19,15 @@ import {
 import { hasBrokerSync } from "../lib/plan-capabilities";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 
-// At-most-once-per-app-launch tracking so dismissing "Later" stays quiet until next launch.
-let dismissedPromptForLaunch = false;
-let announcedSilentUpgradeForLaunch = false;
+// At-most-once-per-app-launch tracking per user so dismissing "Later" stays quiet
+// across remounts and offline refreshes while resetting automatically if another user signs in.
+let dismissedPromptUserId: string | null = null;
+let announcedSilentUpgradeUserId: string | null = null;
 
 /** Reset module-level launch state (for unit tests). */
 export function resetBrokerSecurityPromptLaunchState() {
-  dismissedPromptForLaunch = false;
-  announcedSilentUpgradeForLaunch = false;
+  dismissedPromptUserId = null;
+  announcedSilentUpgradeUserId = null;
 }
 
 /**
@@ -45,50 +44,31 @@ export function resetBrokerSecurityPromptLaunchState() {
 export function BrokerSecurityLaunchPrompt() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { isEnabled, isConnected, userInfo, postLoginSyncRequest } = useWealthfolioConnect();
+  const currentUserId = userInfo?.id ?? null;
   const shouldCheck = isEnabled && isConnected && hasBrokerSync(userInfo);
+  const [dismissedUserId, setDismissedUserId] = useState<string | null>(dismissedPromptUserId);
   const readinessQuery = useBrokerReadiness({
     enabled: shouldCheck,
     allowSilentUpgrade: true,
+    onSilentUpgrade: () => {
+      const userKey = currentUserId ?? "__anonymous__";
+      if (announcedSilentUpgradeUserId === userKey) return;
+      announcedSilentUpgradeUserId = userKey;
+      toast.success(t("connect:security.upgradeSuccess"));
+    },
   });
   const upgradeMutation = useUpgradeBrokerVault();
-  const [dismissed, setDismissed] = useState(dismissedPromptForLaunch);
-  const previousUserIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    const currentUserId = userInfo?.id ?? null;
-    if (!currentUserId) return;
-    if (previousUserIdRef.current && previousUserIdRef.current !== currentUserId) {
-      dismissedPromptForLaunch = false;
-      announcedSilentUpgradeForLaunch = false;
-      setDismissed(false);
-    }
-    previousUserIdRef.current = currentUserId;
-  }, [userInfo?.id]);
-
-  useEffect(() => {
-    const data = readinessQuery.data;
-    if (data?.silentUpgradeCompleted && !announcedSilentUpgradeForLaunch) {
-      announcedSilentUpgradeForLaunch = true;
-      toast.success(t("connect:security.upgradeSuccess"));
-      // Cancel any in-flight non-silent readiness query so an earlier v1 response
-      // cannot overwrite the cache, then seed the management cache directly.
-      const upgradedReadiness = { ...data, silentUpgradeCompleted: false };
-      void queryClient.cancelQueries({ queryKey: [QueryKeys.BROKER_READINESS, false] }).then(() => {
-        queryClient.setQueryData([QueryKeys.BROKER_READINESS, false], upgradedReadiness);
-      });
-      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
-      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
-    }
-  }, [queryClient, readinessQuery.data, t]);
 
   const { launchPrompt, message } = getBrokerUiState(readinessQuery);
+  const dismissed =
+    dismissedUserId !== null && (currentUserId === null || dismissedUserId === currentUserId);
   const open = shouldCheck && !postLoginSyncRequest && launchPrompt !== "none" && !dismissed;
 
   const handleDismiss = () => {
-    dismissedPromptForLaunch = true;
-    setDismissed(true);
+    const userKey = currentUserId ?? "__anonymous__";
+    dismissedPromptUserId = userKey;
+    setDismissedUserId(userKey);
   };
 
   const handleContinue = async () => {
