@@ -495,9 +495,9 @@
     "quick_start": {
       "title": "Quick start — 5 steps",
       "step1_title": "Set the plan basics",
-      "step1_desc": "In Plan inputs, set the plan type, birth month, retirement age, planning horizon, and monthly contribution.",
+      "step1_desc": "Set the plan type, birth month, retirement age and planning horizon. Enter your monthly contribution and its annual growth rate. Use 0% for a fixed contribution.",
       "step2_title": "Enter retirement spending",
-      "step2_desc": "In Retirement Spending, add the monthly spending lines you want the plan to fund. Use today's money; inflation is handled by the plan assumptions.",
+      "step2_desc": "Enter spending in today’s money. For recurring expenses and income, choose monthly or yearly amounts. The last payment is the year before the end age. Enter the full amount for a one-time payment.",
       "step3_title": "Add retirement income",
       "step3_desc": "Add retirement income such as pensions, part-time work, or annuity income. For a pension fund, the estimated monthly payout uses its projected balance and configured annual payout rate unless you enter a monthly payout.",
       "step4_title": "Check assumptions, taxes, and account shares",
@@ -523,7 +523,7 @@
     "what_if": {
       "title": "Understanding What If",
       "market_paths_title": "Market paths",
-      "market_paths_desc": "We model different market paths using your assumptions. The shading shows the 10th–90th percentile range at each age; the line shows the median across paths, not an individual path. Money lasts counts paths that cover planned spending in every year; FIRE paths must also reach financial independence.",
+      "market_paths_desc": "The shaded area shows the 10th–90th percentile range at each age. The line shows the median across simulated paths. “Money lasts” counts paths that cover all planned spending, even if the final balance is zero. FIRE paths must also reach financial independence.",
       "base_case_title": "Base case",
       "base_case_desc": "Shows the same deterministic base plan as Overview, then points to the largest stress result so you can see what matters most.",
       "stress_tests_title": "Stress tests",

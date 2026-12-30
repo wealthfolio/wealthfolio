@@ -500,9 +500,9 @@
     "quick_start": {
       "title": "Avvio rapido — 5 passaggi",
       "step1_title": "Imposta le basi del piano",
-      "step1_desc": "Nei dati del piano, imposta tipo, mese di nascita, età pensionabile, orizzonte e contributo mensile.",
+      "step1_desc": "Imposta il tipo di piano, il mese di nascita, l’età pensionabile e l’orizzonte del piano. Inserisci il contributo mensile e la sua crescita annua. Con lo 0% il contributo resta fisso.",
       "step2_title": "Inserisci la spesa pensionistica",
-      "step2_desc": "In Spesa pensionistica, aggiungi le voci di spesa mensile che vuoi che il piano finanzi. Usa il valore di oggi; l'inflazione è gestita dalle ipotesi del piano.",
+      "step2_desc": "Indica le spese al valore di oggi. Scegli importi mensili o annuali per le spese e le entrate ricorrenti. L’ultimo pagamento avviene l’anno prima dell’età di fine. Inserisci l’intero importo per i pagamenti una tantum.",
       "step3_title": "Aggiungi entrate pensionistiche",
       "step3_desc": "Aggiungi redditi pensionistici, lavoro part-time o rendite. Per un fondo pensione, il pagamento mensile stimato usa il saldo previsto e il tasso annuo configurato, salvo inserimento di un importo mensile.",
       "step4_title": "Verifica ipotesi, imposte e quote dei conti",
@@ -528,7 +528,7 @@
     "what_if": {
       "title": "Capire Simulazioni",
       "market_paths_title": "Traiettorie di mercato",
-      "market_paths_desc": "Modelliamo diversi percorsi di mercato con le tue ipotesi. L’area ombreggiata mostra il 10°–90° percentile a ogni età; la linea mostra la mediana tra i percorsi, non un percorso individuale. Si contano i percorsi che coprono le spese pianificate ogni anno; quelli FIRE devono anche raggiungere l’indipendenza finanziaria.",
+      "market_paths_desc": "Modelliamo diversi percorsi di mercato con le tue ipotesi. L’area ombreggiata mostra il 10°–90° percentile a ogni età; la linea mostra la mediana tra i percorsi, non un percorso individuale. Si contano i percorsi che coprono le spese pianificate ogni anno; quelli FIRE devono anche raggiungere l’indipendenza finanziaria. Uno scenario può concludersi con saldo zero se tutte le spese sono state coperte.",
       "base_case_title": "Caso base",
       "base_case_desc": "Mostra lo stesso piano base deterministico di Panoramica, poi indica il risultato di stress più rilevante così puoi vedere cosa conta di più.",
       "stress_tests_title": "Stress test",

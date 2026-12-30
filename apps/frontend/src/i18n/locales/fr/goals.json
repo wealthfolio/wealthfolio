@@ -500,9 +500,9 @@
     "quick_start": {
       "title": "Démarrage rapide — 5 étapes",
       "step1_title": "Définir les bases du plan",
-      "step1_desc": "Dans les paramètres du plan, définissez le type, le mois de naissance, l’âge de retraite, l’horizon du plan et la cotisation mensuelle.",
+      "step1_desc": "Définissez le type de plan, le mois de naissance, l’âge de la retraite et l’horizon du plan. Indiquez la cotisation mensuelle et sa croissance annuelle. À 0 %, la cotisation reste fixe.",
       "step2_title": "Saisir les dépenses de retraite",
-      "step2_desc": "Dans Dépenses de retraite, ajoutez les lignes de dépenses mensuelles que le plan doit financer. Utilisez la monnaie d'aujourd'hui ; l'inflation est gérée par les hypothèses du plan.",
+      "step2_desc": "Saisissez les dépenses en valeur d’aujourd’hui. Choisissez des montants mensuels ou annuels pour les dépenses et revenus récurrents. Le dernier paiement intervient l’année précédant l’âge de fin. Saisissez le montant total de chaque paiement ponctuel.",
       "step3_title": "Ajouter des revenus de retraite",
       "step3_desc": "Ajoutez des revenus de retraite : pensions, travail à temps partiel ou rentes. Pour un fonds de pension, le versement mensuel estimé utilise le solde projeté et le taux annuel configuré, sauf si vous saisissez un versement mensuel.",
       "step4_title": "Vérifier les hypothèses, les impôts et les parts de comptes",
@@ -528,7 +528,7 @@
     "what_if": {
       "title": "Comprendre Simulations",
       "market_paths_title": "Trajectoires de marché",
-      "market_paths_desc": "Nous modélisons différentes trajectoires de marché selon vos hypothèses. La zone ombrée représente les 10e à 90e percentiles à chaque âge ; la ligne montre la médiane des trajectoires, pas une trajectoire individuelle. La durée des fonds compte les trajectoires qui couvrent les dépenses prévues chaque année ; les trajectoires FIRE doivent aussi atteindre l’indépendance financière.",
+      "market_paths_desc": "Nous modélisons différentes trajectoires de marché selon vos hypothèses. La zone ombrée représente les 10e à 90e percentiles à chaque âge ; la ligne montre la médiane des trajectoires, pas une trajectoire individuelle. La durée des fonds compte les trajectoires qui couvrent les dépenses prévues chaque année ; les trajectoires FIRE doivent aussi atteindre l’indépendance financière. Une trajectoire peut se terminer avec un solde nul si toutes les dépenses ont été couvertes.",
       "base_case_title": "Cas de base",
       "base_case_desc": "Affiche le même plan de base déterministe que l'Aperçu, puis met en évidence le plus grand résultat de test de résistance afin que vous puissiez voir ce qui compte le plus.",
       "stress_tests_title": "Tests de résistance",
