@@ -530,6 +530,24 @@ describe("SidebarConfigurator income and spending timing", () => {
     });
   });
 
+  it("uses the pending From age when switching to one time before blur", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    const plan = structuredClone(DEFAULT_RETIREMENT_PLAN);
+    plan.expenses.items[0].startAge = 65;
+    renderConfigurator(plan, onSavePlan);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Living/ }));
+    fireEvent.change(screen.getByLabelText("From age"), { target: { value: "72" } });
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+    expect(onSavePlan.mock.calls[0][0].expenses.items[0]).toMatchObject({
+      startAge: 72,
+      endAge: 73,
+      monthlyAmount: plan.expenses.items[0].monthlyAmount / 12,
+    });
+  });
+
   it("moves spending that becomes one time to the retirement age", () => {
     const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
     renderConfigurator(
@@ -597,6 +615,19 @@ describe("SidebarConfigurator income and spending timing", () => {
     const [living, healthcare] = onSavePlan.mock.calls[1][0].expenses.items;
     expect(healthcare).toMatchObject({ startAge: 40, endAge: 42 });
     expect(living).toMatchObject({ startAge: currentAge, endAge: currentAge + 2 });
+  });
+
+  it("caps the income start using the pending Until age before blur", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderJob(onSavePlan);
+    fireEvent.change(screen.getByLabelText("Until age"), { target: { value: "70" } });
+    typeInto(amountInput("Start age"), "75");
+    saveIncomeSection();
+
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({
+      startAge: 68,
+      endAge: 70,
+    });
   });
 
   it("keeps ending income repeating when its start is moved", () => {
