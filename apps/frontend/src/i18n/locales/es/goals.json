@@ -500,9 +500,9 @@
     "quick_start": {
       "title": "Inicio rápido — 5 pasos",
       "step1_title": "Define los datos básicos del plan",
-      "step1_desc": "En los datos del plan, define el tipo, mes de nacimiento, edad de jubilación, horizonte y aportación mensual.",
+      "step1_desc": "Define el tipo de plan, el mes de nacimiento, la edad de jubilación y el horizonte del plan. Indica tu aportación mensual y su crecimiento anual. Usa un 0 % para una aportación fija.",
       "step2_title": "Introduce el gasto de jubilación",
-      "step2_desc": "En Gasto de jubilación, añade las líneas de gasto mensual que quieres que el plan financie. Usa dinero de hoy; la inflación la gestionan las suposiciones del plan.",
+      "step2_desc": "Indica los gastos en dinero de hoy. Elige importes mensuales o anuales para gastos e ingresos recurrentes. El último pago se realiza el año anterior a la edad final. Introduce el importe íntegro de los pagos únicos.",
       "step3_title": "Añade ingresos de jubilación",
       "step3_desc": "Añade ingresos de jubilación como pensiones, trabajo a tiempo parcial o rentas vitalicias. En un fondo de pensiones, el pago mensual estimado usa el saldo proyectado y la tasa anual configurada, salvo que introduzcas un pago mensual.",
       "step4_title": "Revisa suposiciones, impuestos y participaciones de cuenta",
@@ -528,7 +528,7 @@
     "what_if": {
       "title": "Entender Qué pasaría si",
       "market_paths_title": "Trayectorias de mercado",
-      "market_paths_desc": "Modelamos distintas trayectorias de mercado con tus supuestos. El sombreado muestra los percentiles 10–90 a cada edad; la línea muestra la mediana entre trayectorias, no una trayectoria individual. Se cuentan las trayectorias que cubren los gastos planificados todos los años; las de FIRE también deben alcanzar la independencia financiera.",
+      "market_paths_desc": "Modelamos distintas trayectorias de mercado con tus supuestos. El sombreado muestra los percentiles 10–90 a cada edad; la línea muestra la mediana entre trayectorias, no una trayectoria individual. Se cuentan las trayectorias que cubren los gastos planificados todos los años; las de FIRE también deben alcanzar la independencia financiera. Una trayectoria puede terminar con saldo cero si se han cubierto todos los gastos.",
       "base_case_title": "Caso base",
       "base_case_desc": "Muestra el mismo plan base determinista que Resumen, y luego señala el mayor resultado de estrés para que veas lo que más importa.",
       "stress_tests_title": "Pruebas de estrés",

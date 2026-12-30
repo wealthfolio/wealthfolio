@@ -495,9 +495,9 @@
     "quick_start": {
       "title": "Schnellstart — 5 Schritte",
       "step1_title": "Grundlagen des Plans festlegen",
-      "step1_desc": "Legen Sie in den Planeingaben Plantyp, Geburtsmonat, Rentenalter, Planungshorizont und monatlichen Beitrag fest.",
+      "step1_desc": "Lege Plantyp, Geburtsmonat, Rentenalter und Planungshorizont fest. Gib die monatliche Sparrate und ihre jährliche Steigerung ein. Bei 0 % bleibt die Rate gleich.",
       "step2_title": "Ausgaben im Ruhestand eingeben",
-      "step2_desc": "Fügen Sie unter Ausgaben im Ruhestand die monatlichen Ausgabenposten hinzu, die der Plan finanzieren soll. Verwenden Sie heutiges Geld; die Inflation wird durch die Plan-Annahmen berücksichtigt.",
+      "step2_desc": "Gib Ausgaben in heutiger Kaufkraft an. Wähle für regelmäßige Ausgaben und Einnahmen Monats- oder Jahresbeträge. Die letzte Zahlung erfolgt im Jahr vor dem Endalter. Gib Einmalzahlungen in voller Höhe an.",
       "step3_title": "Renteneinkommen hinzufügen",
       "step3_desc": "Fügen Sie Ruhestandseinkommen wie Renten, Teilzeitarbeit oder Leibrenten hinzu. Bei einem Pensionsfonds basiert die geschätzte monatliche Auszahlung auf dem prognostizierten Guthaben und dem eingestellten jährlichen Auszahlungssatz, sofern kein Monatsbetrag eingegeben wird.",
       "step4_title": "Annahmen, Steuern und Kontoanteile prüfen",
@@ -523,7 +523,7 @@
     "what_if": {
       "title": "Was-wäre-wenn verstehen",
       "market_paths_title": "Marktpfade",
-      "market_paths_desc": "Wir modellieren verschiedene Marktverläufe anhand Ihrer Annahmen. Die Schattierung zeigt das 10.–90. Perzentil je Alter; die Linie zeigt den Median aller Verläufe, keinen einzelnen Verlauf. Gezählt werden Verläufe, die die geplanten Ausgaben in jedem Jahr decken; FIRE-Verläufe müssen auch finanzielle Unabhängigkeit erreichen.",
+      "market_paths_desc": "Wir modellieren verschiedene Marktverläufe anhand Ihrer Annahmen. Die Schattierung zeigt das 10.–90. Perzentil je Alter; die Linie zeigt den Median aller Verläufe, keinen einzelnen Verlauf. Gezählt werden Verläufe, die die geplanten Ausgaben in jedem Jahr decken; FIRE-Verläufe müssen auch finanzielle Unabhängigkeit erreichen. Ein Verlauf kann mit einem Saldo von null enden, wenn alle Ausgaben gedeckt sind.",
       "base_case_title": "Basisfall",
       "base_case_desc": "Zeigt denselben deterministischen Basisplan wie die Übersicht und verweist dann auf das größte Stresstest-Ergebnis, damit Sie sehen, was am wichtigsten ist.",
       "stress_tests_title": "Stresstests",

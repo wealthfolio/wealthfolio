@@ -2303,6 +2303,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refreshed_summary_and_overview_count_the_same_saved_retirement_shares() {
+        let repo = Arc::new(MockGoalRepository::new(vec![
+            retirement_goal("fire", GOAL_LIFECYCLE_ACTIVE),
+            savings_goal("house", GOAL_LIFECYCLE_ACTIVE),
+        ]));
+        repo.set_funding_rules("house", vec![share_rule("house", "acct-1", 30.0)]);
+        repo.save_goal_plan(SaveGoalPlan {
+            goal_id: "fire".into(),
+            plan_kind: "retirement".into(),
+            planner_mode: Some("fire".into()),
+            settings_json: serde_json::to_string(&valid_retirement_plan()).unwrap(),
+            summary_json: None,
+        })
+        .await
+        .unwrap();
+        let service = GoalService::new(repo.clone(), Arc::new(MockAccountService::default()));
+        let valuations = HashMap::from([("acct-1".to_string(), 100_000.0)]);
+        for (share, expected) in [
+            (90.0, 70_000.0),
+            (60.0, 60_000.0),
+            (42.0, 42_000.0),
+            (0.0, 0.0),
+        ] {
+            repo.set_funding_rules("fire", vec![share_rule("fire", "acct-1", share)]);
+            let summary = service
+                .refresh_summary_with_valuations("fire", &valuations)
+                .await
+                .unwrap();
+            let overview = service
+                .compute_retirement_overview("fire", &valuations)
+                .await
+                .unwrap();
+            assert_eq!(summary.summary_current_value, Some(expected));
+            assert_eq!(overview.portfolio_now, expected);
+            assert_eq!(summary.summary_progress, Some(overview.progress));
+        }
+    }
+
+    #[tokio::test]
     async fn retirement_shares_never_block_savings_goals_but_savings_goals_still_share_capacity() {
         let repo = Arc::new(MockGoalRepository::new(vec![
             retirement_goal("fire", GOAL_LIFECYCLE_ACTIVE),
