@@ -288,6 +288,53 @@ describe("SidebarConfigurator income and spending timing", () => {
     renderFund({ streamType: "db", monthlyAmount: 1_000, currentValue: undefined }, onSavePlan);
   }
 
+  it("saves a typed end age on the first click without tabbing out", async () => {
+    const user = userEvent.setup();
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderJob(onSavePlan);
+    await user.type(screen.getByLabelText("Until age"), "70");
+    const save = screen.getAllByRole("button", { name: "Save" })[0];
+    expect(save).toBeEnabled();
+    await user.click(save);
+    expect(onSavePlan).toHaveBeenCalledTimes(1);
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0].endAge).toBe(70);
+  });
+
+  it("does not mark untouched or escaped ages dirty and commits Enter and clearing", async () => {
+    const user = userEvent.setup();
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderJob(onSavePlan);
+    const age = screen.getByLabelText("Until age");
+    const save = screen.getAllByRole("button", { name: "Save" })[0];
+    await user.click(age);
+    await user.tab();
+    expect(save).toBeDisabled();
+    await user.type(age, "70{Escape}");
+    expect(age).toHaveValue("");
+    expect(save).toBeDisabled();
+    await user.type(age, "61{Enter}");
+    expect(age).toHaveValue("67");
+    await user.clear(age);
+    await user.click(save);
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0].endAge).toBeUndefined();
+  });
+
+  it("includes a pending age if Save fires before blur and preserves it for retry", async () => {
+    const onSavePlan = vi
+      .fn<(plan: RetirementPlan) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("rejected"))
+      .mockResolvedValueOnce(undefined);
+    renderJob(onSavePlan);
+    const age = screen.getByLabelText("Until age");
+    fireEvent.change(age, { target: { value: "71" } });
+    saveIncomeSection();
+    await waitFor(() => expect(age).toBeEnabled());
+    expect(age).toHaveValue("71");
+    saveIncomeSection();
+    expect(await screen.findByRole("button", { name: "Edit Retirement Income" })).toBeVisible();
+    expect(onSavePlan.mock.calls.map(([plan]) => plan.incomeStreams[0].endAge)).toEqual([71, 71]);
+  });
+
   it("ends ordinary income at an age and shows the last year it pays", () => {
     const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
     renderJob(onSavePlan);
