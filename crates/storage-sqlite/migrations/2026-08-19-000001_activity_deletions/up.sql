@@ -20,6 +20,9 @@ CREATE TABLE activity_deletions (
     -- The deleted row, serialized, so the suppression list can describe what it
     -- is suppressing and a restore can put back exactly what was removed.
     activity_snapshot TEXT NOT NULL,
+    -- The category, splits, event and payee the user gave the row, which the
+    -- delete cascades away. Null when it had none.
+    spending_snapshot TEXT,
     deleted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 );

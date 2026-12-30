@@ -25,7 +25,15 @@ use wealthfolio_spending::activity_assignments::{
 };
 
 #[derive(
-    Queryable, Identifiable, AsChangeset, Selectable, Serialize, Deserialize, Debug, Clone,
+    Queryable,
+    Insertable,
+    Identifiable,
+    AsChangeset,
+    Selectable,
+    Serialize,
+    Deserialize,
+    Debug,
+    Clone,
 )]
 #[diesel(table_name = crate::schema::activity_taxonomy_assignments)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]

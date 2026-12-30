@@ -63,6 +63,7 @@ diesel::table! {
         source_record_id -> Nullable<Text>,
         idempotency_key -> Nullable<Text>,
         activity_snapshot -> Text,
+        spending_snapshot -> Nullable<Text>,
         deleted_at -> Text,
     }
 }

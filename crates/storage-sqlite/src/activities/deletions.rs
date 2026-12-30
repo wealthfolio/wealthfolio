@@ -11,6 +11,7 @@
 
 use diesel::prelude::*;
 use diesel::sqlite::SqliteConnection;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;
 use wealthfolio_core::activities::ActivityError;
@@ -18,7 +19,15 @@ use wealthfolio_core::{Error, Result};
 
 use super::model::ActivityDB;
 use crate::errors::StorageError;
-use crate::schema::{activities, activity_deletions, assets, import_runs};
+use crate::schema::{
+    activities, activity_deletions, activity_taxonomy_assignments, assets, import_runs,
+    spending_activity_events, spending_activity_payees, spending_activity_splits, spending_events,
+    taxonomy_categories,
+};
+use crate::spending::activity_assignments::ActivityTaxonomyAssignmentDB;
+use crate::spending::activity_events::ActivityEventDB;
+use crate::spending::activity_splits::ActivitySplitDB;
+use crate::spending::payees::ActivityPayeeDB;
 
 /// A recorded deletion, carrying the row that was removed so the suppression
 /// list can describe it and a restore can put it back unchanged.
@@ -32,7 +41,112 @@ pub struct ActivityDeletionDB {
     pub source_record_id: Option<String>,
     pub idempotency_key: Option<String>,
     pub activity_snapshot: String,
+    pub spending_snapshot: Option<String>,
     pub deleted_at: String,
+}
+
+/// What the user recorded about a row in Spending. It lives in tables that
+/// cascade with the row, so a restore can only put back what is kept here.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SpendingSnapshot {
+    assignments: Vec<ActivityTaxonomyAssignmentDB>,
+    splits: Vec<ActivitySplitDB>,
+    event: Option<ActivityEventDB>,
+    payee: Option<ActivityPayeeDB>,
+}
+
+impl SpendingSnapshot {
+    fn load_tx(conn: &mut SqliteConnection, activity_id: &str) -> Result<Self> {
+        Ok(Self {
+            assignments: activity_taxonomy_assignments::table
+                .filter(activity_taxonomy_assignments::activity_id.eq(activity_id))
+                .select(ActivityTaxonomyAssignmentDB::as_select())
+                .load(conn)
+                .map_err(StorageError::from)?,
+            splits: spending_activity_splits::table
+                .filter(spending_activity_splits::activity_id.eq(activity_id))
+                .select(ActivitySplitDB::as_select())
+                .load(conn)
+                .map_err(StorageError::from)?,
+            event: spending_activity_events::table
+                .find(activity_id)
+                .select(ActivityEventDB::as_select())
+                .first(conn)
+                .optional()
+                .map_err(StorageError::from)?,
+            payee: spending_activity_payees::table
+                .find(activity_id)
+                .select(ActivityPayeeDB::as_select())
+                .first(conn)
+                .optional()
+                .map_err(StorageError::from)?,
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.assignments.is_empty()
+            && self.splits.is_empty()
+            && self.event.is_none()
+            && self.payee.is_none()
+    }
+
+    /// Puts the rows back, leaving out any whose category or event is gone:
+    /// deleting that would have removed them from a row still there. No other
+    /// device is told, because the delete was not sent to one either.
+    fn restore_tx(&self, conn: &mut SqliteConnection) -> Result<()> {
+        for row in &self.assignments {
+            if category_exists_tx(conn, &row.taxonomy_id, &row.category_id)? {
+                diesel::insert_or_ignore_into(activity_taxonomy_assignments::table)
+                    .values(row)
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+            }
+        }
+        for row in &self.splits {
+            if category_exists_tx(conn, &row.taxonomy_id, &row.category_id)? {
+                diesel::insert_or_ignore_into(spending_activity_splits::table)
+                    .values(row)
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+            }
+        }
+        if let Some(row) = &self.event {
+            let event_exists: bool = diesel::select(diesel::dsl::exists(
+                spending_events::table.find(&row.event_id),
+            ))
+            .get_result(conn)
+            .map_err(StorageError::from)?;
+            if event_exists {
+                diesel::insert_or_ignore_into(spending_activity_events::table)
+                    .values(row)
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+            }
+        }
+        // A payee is named without a foreign key, so there is nothing to check.
+        if let Some(row) = &self.payee {
+            diesel::insert_or_ignore_into(spending_activity_payees::table)
+                .values(row)
+                .execute(conn)
+                .map_err(StorageError::from)?;
+        }
+        Ok(())
+    }
+}
+
+fn category_exists_tx(
+    conn: &mut SqliteConnection,
+    taxonomy_id: &str,
+    category_id: &str,
+) -> Result<bool> {
+    diesel::select(diesel::dsl::exists(
+        taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
+            .filter(taxonomy_categories::id.eq(category_id)),
+    ))
+    .get_result(conn)
+    .map_err(StorageError::from)
+    .map_err(Error::from)
 }
 
 /// The keys a re-sync is matched against, mirroring the order `bulk_upsert`
@@ -68,13 +182,21 @@ impl SuppressedActivityKeys {
     }
 }
 
+/// A row's source system, record id and idempotency key.
+type SuppressionKeys = (String, Option<String>, Option<String>);
+
 /// Broker-sourced rows are the only ones a re-sync can bring back. A manual or
 /// CSV row is deleted once and stays deleted, so tombstoning it would only add
 /// a row nothing ever reads.
-fn suppression_keys(activity: &ActivityDB) -> Option<(String, Option<String>, Option<String>)> {
-    let source_system = normalized_source_system(activity.source_system.as_deref())?;
+fn suppression_keys_tx(
+    conn: &mut SqliteConnection,
+    activity: &ActivityDB,
+) -> Result<Option<SuppressionKeys>> {
+    let Some(source_system) = source_system_tx(conn, activity)? else {
+        return Ok(None);
+    };
     if matches!(source_system.as_str(), "MANUAL" | "CSV") {
-        return None;
+        return Ok(None);
     }
 
     let source_record_id = normalized(activity.source_record_id.as_deref());
@@ -82,22 +204,43 @@ fn suppression_keys(activity: &ActivityDB) -> Option<(String, Option<String>, Op
         normalized(activity.idempotency_key.as_deref()).filter(|key| !key.starts_with("manual:"));
 
     if source_record_id.is_none() && idempotency_key.is_none() {
-        return None;
+        return Ok(None);
     }
 
-    Some((source_system, source_record_id, idempotency_key))
+    Ok(Some((source_system, source_record_id, idempotency_key)))
 }
 
-/// Records a user deletion. Returns `false` when the row is not one a re-sync
-/// could return.
+/// The system a row came from: its own, or its import run's when it names none.
+/// `Activity::is_broker_synced` counts such a row as synced too.
+fn source_system_tx(conn: &mut SqliteConnection, activity: &ActivityDB) -> Result<Option<String>> {
+    if let Some(source_system) = normalized_source_system(activity.source_system.as_deref()) {
+        return Ok(Some(source_system));
+    }
+    let Some(import_run_id) = normalized(activity.import_run_id.as_deref()) else {
+        return Ok(None);
+    };
+    let source_system: Option<String> = import_runs::table
+        .find(import_run_id)
+        .select(import_runs::source_system)
+        .first(conn)
+        .optional()
+        .map_err(StorageError::from)?;
+    Ok(normalized_source_system(source_system.as_deref()))
+}
+
+/// Records a user deletion. Call it before the row is deleted, while the rows
+/// that cascade with it can still be read. Returns `false` when the row is not
+/// one a re-sync could return.
 pub(crate) fn record_activity_deletion_tx(
     conn: &mut SqliteConnection,
     activity: &ActivityDB,
 ) -> Result<bool> {
-    let Some((source_system, source_record_id, idempotency_key)) = suppression_keys(activity)
+    let Some((source_system, source_record_id, idempotency_key)) =
+        suppression_keys_tx(conn, activity)?
     else {
         return Ok(false);
     };
+    let spending = SpendingSnapshot::load_tx(conn, &activity.id)?;
 
     // A second local row can share the identity of one already tombstoned (the
     // same record imported twice). Keep the newer tombstone rather than failing
@@ -128,6 +271,9 @@ pub(crate) fn record_activity_deletion_tx(
         source_record_id,
         idempotency_key,
         activity_snapshot: serde_json::to_string(activity)?,
+        spending_snapshot: (!spending.is_empty())
+            .then(|| serde_json::to_string(&spending))
+            .transpose()?,
         deleted_at: chrono::Utc::now().to_rfc3339(),
     };
 
@@ -314,6 +460,14 @@ pub(crate) fn restore_activity_deletion_tx(
         .values(&snapshot)
         .execute(conn)
         .map_err(StorageError::from)?;
+    if let Some(spending) = row.spending_snapshot.as_deref() {
+        match serde_json::from_str::<SpendingSnapshot>(spending) {
+            Ok(spending) => spending.restore_tx(conn)?,
+            // As for the row's own snapshot: one from an older version must not
+            // leave the activity impossible to restore.
+            Err(error) => log::warn!("Restoring an activity without its Spending data: {error}"),
+        }
+    }
 
     activities::table
         .find(&snapshot.id)
