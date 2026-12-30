@@ -151,7 +151,7 @@
       "unavailable": "Avec vos hypothèses actuelles et une cotisation de <contribution>{{contribution}}</contribution>, la cible de capital ne peut pas être estimée. Comparez les hypothèses dans Simulation."
     },
     "progress": {
-      "portfolio_today": "Portefeuille aujourd’hui",
+      "portfolio_today": "Montant retenu aujourd’hui",
       "required_at_age": "Requis à {{age}} ans",
       "target_at_age": "Cible à {{age}} ans",
       "capital_needed_tip_traditional": "Capital estimé nécessaire à l’âge de retraite cible selon les hypothèses de dépenses, revenus, impôts, rendements et frais du plan. Affiché en {{valueLabel}}.",
@@ -589,6 +589,9 @@
     "no_plan_yet": "Cet objectif n'a pas encore de plan détaillé."
   },
   "funding": {
+    "review_accounts": "Vérifier les comptes",
+    "requested": "Part demandée : {{percent}}",
+    "review_error": "Impossible de charger les parts des comptes.",
     "account_shares": "Parts par compte",
     "saving": "Enregistrement...",
     "edit_account_shares": "Modifier les parts par compte",

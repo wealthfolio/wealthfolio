@@ -135,7 +135,7 @@
       "funded_pct": "ممول بنسبة {{pct}}",
       "funded_pct_todays_money": "ممول بنسبة {{pct}} بقيمة اليوم",
       "not_available": "غير متاح",
-      "portfolio_today": "المحفظة اليوم",
+      "portfolio_today": "المبلغ المحتسب اليوم",
       "required_at_age": "المطلوب عند عمر {{age}}",
       "target_at_age": "الهدف عند عمر {{age}}"
     },
@@ -268,6 +268,9 @@
   "edit_goal": "تعديل الهدف",
   "edit_limit": "تعديل الحد",
   "funding": {
+    "review_accounts": "مراجعة الحسابات",
+    "requested": "النسبة المطلوبة {{percent}}",
+    "review_error": "تعذّر تحميل حصص الحسابات.",
     "account_shares": "حصص الحسابات",
     "accounts_exceed_share_few": "{{count}} حسابات تتجاوز الحصة المتاحة. استخدم القيمة القصوى المميزة قبل الحفظ.",
     "accounts_exceed_share_many": "{{count}} حسابًا يتجاوز الحصة المتاحة. استخدم القيمة القصوى المميزة قبل الحفظ.",

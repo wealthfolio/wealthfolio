@@ -151,7 +151,7 @@
       "unavailable": "Con le ipotesi attuali e un contributo di <contribution>{{contribution}}</contribution>, l’obiettivo di capitale non è stimabile. Confronta le ipotesi in Simulazioni."
     },
     "progress": {
-      "portfolio_today": "Portafoglio oggi",
+      "portfolio_today": "Totale incluso oggi",
       "required_at_age": "Richiesto all'età {{age}}",
       "target_at_age": "Obiettivo all'età {{age}}",
       "capital_needed_tip_traditional": "Capitale stimato necessario all’età pensionabile obiettivo secondo le ipotesi di spesa, reddito, imposte, rendimenti e commissioni. Mostrato in {{valueLabel}}.",
@@ -589,6 +589,9 @@
     "no_plan_yet": "Questo obiettivo non ha ancora un piano dettagliato."
   },
   "funding": {
+    "review_accounts": "Verifica conti",
+    "requested": "Quota richiesta: {{percent}}",
+    "review_error": "Impossibile caricare le quote dei conti.",
     "account_shares": "Quote dei conti",
     "saving": "Salvataggio...",
     "edit_account_shares": "Modifica quote dei conti",

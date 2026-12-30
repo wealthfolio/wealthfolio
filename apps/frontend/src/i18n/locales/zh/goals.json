@@ -147,7 +147,7 @@
       "unavailable": "根据当前假设及<contribution>{{contribution}}</contribution>的缴款，无法估算资金目标。请在假设分析中比较假设。"
     },
     "progress": {
-      "portfolio_today": "当前投资组合",
+      "portfolio_today": "当前计入金额",
       "required_at_age": "{{age}} 岁时所需",
       "target_at_age": "{{age}} 岁时目标",
       "capital_needed_tip_traditional": "根据计划的支出、收入、税收、收益率和费用假设，估算目标退休年龄所需的资金。以{{valueLabel}}显示。",
@@ -584,6 +584,9 @@
     "no_plan_yet": "此目标尚无详细计划。"
   },
   "funding": {
+    "review_accounts": "查看账户",
+    "requested": "申请比例 {{percent}}",
+    "review_error": "无法加载账户分配比例。",
     "account_shares": "账户占比",
     "saving": "正在保存……",
     "edit_account_shares": "编辑账户占比",

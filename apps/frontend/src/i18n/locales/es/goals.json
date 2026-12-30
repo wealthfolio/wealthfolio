@@ -151,7 +151,7 @@
       "unavailable": "Con tus supuestos actuales y una aportación de <contribution>{{contribution}}</contribution>, no se puede estimar el objetivo de capital. Compara supuestos en Qué pasaría si."
     },
     "progress": {
-      "portfolio_today": "Cartera hoy",
+      "portfolio_today": "Total incluido hoy",
       "required_at_age": "Requerido a la edad {{age}}",
       "target_at_age": "Objetivo a la edad {{age}}",
       "capital_needed_tip_traditional": "Capital estimado necesario a la edad objetivo según los supuestos de gastos, ingresos, impuestos, rentabilidades y comisiones. Se muestra en {{valueLabel}}.",
@@ -589,6 +589,9 @@
     "no_plan_yet": "Este objetivo aún no tiene un plan detallado."
   },
   "funding": {
+    "review_accounts": "Revisar cuentas",
+    "requested": "Solicitado: {{percent}}",
+    "review_error": "No se pudieron cargar los porcentajes de las cuentas.",
     "account_shares": "Participaciones de cuenta",
     "saving": "Guardando...",
     "edit_account_shares": "Editar participaciones de cuenta",

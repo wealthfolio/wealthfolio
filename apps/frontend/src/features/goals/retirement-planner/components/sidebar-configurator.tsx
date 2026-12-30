@@ -409,6 +409,8 @@ export function SidebarConfigurator({
   retirementOverview,
   goalId,
   dcLinkedAccountIds,
+  fundingReviewOpen,
+  onCloseFundingReview,
 }: {
   plan: RetirementPlan;
   currency: string;
@@ -417,6 +419,8 @@ export function SidebarConfigurator({
   retirementOverview?: RetirementOverview;
   goalId?: string;
   dcLinkedAccountIds?: string[];
+  fundingReviewOpen?: boolean;
+  onCloseFundingReview?: () => void;
 }) {
   const { settings } = useSettingsContext();
   const todayISO = formatZonedDateKey(new Date(), settings?.timezone);
@@ -2122,6 +2126,8 @@ export function SidebarConfigurator({
           goalId={goalId}
           goalType="retirement"
           dcLinkedAccountIds={dcLinkedAccountIds}
+          fundingReviewOpen={fundingReviewOpen}
+          onCloseFundingReview={onCloseFundingReview}
           editing={editingSection === "funding"}
           onEditingChange={(next) => setEditingSection(next ? "funding" : null)}
         />

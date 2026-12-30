@@ -147,7 +147,7 @@
       "unavailable": "根據目前假設及<contribution>{{contribution}}</contribution>的提撥，無法估算資金目標。請在假設分析中比較假設。"
     },
     "progress": {
-      "portfolio_today": "目前投資組合",
+      "portfolio_today": "目前計入金額",
       "required_at_age": "{{age}} 歲時所需",
       "target_at_age": "{{age}} 歲時目標",
       "capital_needed_tip_traditional": "估算目標退休年齡所需的資金，已計入計畫的支出、收入、稅收、報酬率和費用假設。以{{valueLabel}}顯示。",
@@ -584,6 +584,9 @@
     "no_plan_yet": "此目標尚無詳細計畫。"
   },
   "funding": {
+    "review_accounts": "檢視帳戶",
+    "requested": "申請比例 {{percent}}",
+    "review_error": "無法載入帳戶分配比例。",
     "account_shares": "帳戶占比",
     "saving": "正在儲存……",
     "edit_account_shares": "編輯帳戶占比",

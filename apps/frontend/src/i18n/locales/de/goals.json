@@ -147,7 +147,7 @@
       "unavailable": "Bei Ihren aktuellen Annahmen und einem Beitrag von <contribution>{{contribution}}</contribution> lässt sich das Kapitalziel nicht schätzen. Vergleichen Sie Annahmen unter Was wäre wenn."
     },
     "progress": {
-      "portfolio_today": "Portfolio heute",
+      "portfolio_today": "Heute berücksichtigt",
       "required_at_age": "Erforderlich mit {{age}}",
       "target_at_age": "Ziel mit {{age}}",
       "capital_needed_tip_traditional": "Geschätzter Kapitalbedarf im Zielrentenalter anhand der Annahmen zu Ausgaben, Einkommen, Steuern, Renditen und Gebühren. Angezeigt in {{valueLabel}}.",
@@ -584,6 +584,9 @@
     "no_plan_yet": "Dieses Ziel hat noch keinen detaillierten Plan."
   },
   "funding": {
+    "review_accounts": "Konten prüfen",
+    "requested": "Vorgesehen: {{percent}}",
+    "review_error": "Die Kontoanteile konnten nicht geladen werden.",
     "account_shares": "Kontoanteile",
     "saving": "Wird gespeichert...",
     "edit_account_shares": "Kontoanteile bearbeiten",

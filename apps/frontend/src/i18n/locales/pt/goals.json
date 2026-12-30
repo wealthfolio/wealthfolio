@@ -151,7 +151,7 @@
       "unavailable": "Com suas premissas atuais e uma contribuição de <contribution>{{contribution}}</contribution>, não é possível estimar a meta de capital. Compare premissas em E se."
     },
     "progress": {
-      "portfolio_today": "Carteira hoje",
+      "portfolio_today": "Total considerado hoje",
       "required_at_age": "Necessário na idade {{age}}",
       "target_at_age": "Alvo na idade {{age}}",
       "capital_needed_tip_traditional": "Capital estimado necessário na idade-alvo segundo as premissas de gastos, renda, impostos, retornos e taxas do plano. Exibido em {{valueLabel}}.",
@@ -589,6 +589,9 @@
     "no_plan_yet": "Esta meta ainda não tem um plano detalhado."
   },
   "funding": {
+    "review_accounts": "Rever contas",
+    "requested": "Percentagem solicitada: {{percent}}",
+    "review_error": "Não foi possível carregar as percentagens das contas.",
     "account_shares": "Participações de conta",
     "saving": "Salvando...",
     "edit_account_shares": "Editar participações de conta",
