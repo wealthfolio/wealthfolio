@@ -31,9 +31,11 @@ afterEach(() => {
 });
 
 function renderBanner(
-  readinessResponse: BrokerReadinessResponse,
+  readinessResponse: BrokerReadinessResponse | null,
   options?: {
     direction?: "ltr" | "rtl";
+    isReadinessError?: boolean;
+    onRetryReadiness?: () => void;
     onSetUpDeviceTrust?: () => void;
     onRequestReauth?: () => void;
     onOpenSettings?: () => void;
@@ -45,6 +47,8 @@ function renderBanner(
       <div dir={options?.direction ?? "ltr"}>
         <BrokerReadinessBanner
           readinessResponse={readinessResponse}
+          isReadinessError={options?.isReadinessError}
+          onRetryReadiness={options?.onRetryReadiness}
           onSetUpDeviceTrust={options?.onSetUpDeviceTrust}
           onRequestReauth={options?.onRequestReauth}
           onOpenSettings={options?.onOpenSettings}
@@ -198,5 +202,66 @@ describe("BrokerReadinessBanner", () => {
       { onOpenSettings },
     );
     expect(screen.getByTestId("broker-epoch-mismatch-banner")).toBeInTheDocument();
+  });
+
+  it("wires Open settings button on failed disconnection banner when provided", () => {
+    const onOpenSettings = vi.fn();
+    renderBanner(
+      {
+        ...baseResponse,
+        readiness: { state: "pending_deletion", status: "failed" },
+      },
+      { onOpenSettings },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "connect:security.openDeviceSettings" }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("suppresses recent_auth_required migration banner for schema-0 users without a brokerage vault", () => {
+    renderBanner({
+      ...baseResponse,
+      readiness: {
+        state: "recent_auth_required",
+        reason: "vault_upgrade",
+        mandatory: true,
+      },
+      status: {
+        vault_schema_version: 0,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 0,
+        deletion_status: "none",
+        recent_auth_valid: false,
+        device: {
+          trusted: true,
+          signing_key_bound: false,
+          signing_key_id: null,
+          trusted_key_version: 1,
+        },
+        destructive_reset_confirmation: null,
+      },
+    });
+    expect(screen.queryByTestId("broker-reauth-mandatory-banner")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("broker-reauth-soft-banner")).not.toBeInTheDocument();
+  });
+
+  it("shows status unavailable notice with Retry button when readiness is offline or errored", () => {
+    const onRetryReadiness = vi.fn();
+    renderBanner(
+      {
+        ...baseResponse,
+        readiness: { state: "offline" },
+        status: null,
+      },
+      { onRetryReadiness },
+    );
+    expect(screen.getByTestId("broker-status-unavailable-banner")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "common:retry" }));
+    expect(onRetryReadiness).toHaveBeenCalledTimes(1);
   });
 });

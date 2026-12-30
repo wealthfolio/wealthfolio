@@ -7,6 +7,7 @@ const sync = vi.hoisted(() => ({
   trigger: vi.fn(),
   error: vi.fn(),
   success: vi.fn(),
+  info: vi.fn(),
   loading: vi.fn(),
   enableDeviceSync: vi.fn(),
   bindDeviceSigningKey: vi.fn(),
@@ -20,7 +21,7 @@ const sync = vi.hoisted(() => ({
   listBrokerConnections: vi.fn(),
 }));
 vi.mock("@wealthfolio/ui/components/ui/use-toast", () => ({
-  toast: { error: sync.error, success: sync.success, loading: sync.loading },
+  toast: { error: sync.error, success: sync.success, info: sync.info, loading: sync.loading },
 }));
 vi.mock("i18next", () => ({ default: { t: (key: string) => key } }));
 
@@ -53,6 +54,7 @@ vi.mock("@/features/devices-sync", () => ({
   DeviceSyncSection: () => <div data-testid="device-sync" />,
 }));
 vi.mock("@/adapters", () => ({
+  isTauri: true,
   openUrlInBrowser: sync.openUrlInBrowser,
   enableDeviceSync: sync.enableDeviceSync,
   bindDeviceSigningKey: sync.bindDeviceSigningKey,
@@ -77,6 +79,7 @@ vi.mock("@wealthfolio/ui", () => ({
     ShieldAlert: () => null,
     AlertCircle: () => null,
     AlertTriangle: () => null,
+    RefreshCw: () => null,
   },
   ActionConfirm: ({
     button,

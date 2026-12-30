@@ -104,7 +104,9 @@
     "disconnecting": "연결 해제 중...",
     "disconnectTitle": "{{name}} 연결을 해제할까요?",
     "disconnectMessage": "Wealthfolio Connect에서 {{name}} 연결을 해제합니다. 로컬 포트폴리오 기록은 그대로 유지됩니다.",
-    "disconnectSuccess": "증권사 연결이 해제되었습니다"
+    "disconnectSuccess": "증권사 연결이 해제되었습니다",
+    "openBrokerPortal": "증권사 포털 열기",
+    "portalReadyToast": "증권사 포털이 준비되었습니다. 새 탭이 열리지 않으면 클릭하여 여세요."
   },
   "sync": {
     "syncNow": "지금 동기화",
@@ -376,7 +378,9 @@
     "deviceRevokedDescription": "증권사 동기화를 재개하려면 기기 동기화 설정에서 이 기기를 다시 연결하세요.",
     "epochMismatchTitle": "기기 보안 업데이트가 필요합니다",
     "epochMismatchDescription": "다른 기기에서 보안 키가 업데이트되었습니다. 설정에서 이 기기를 다시 연결하세요.",
-    "openDeviceSettings": "설정 열기"
+    "openDeviceSettings": "설정 열기",
+    "statusUnavailableTitle": "증권사 상태를 확인할 수 없습니다",
+    "statusUnavailableDescription": "상태를 확인할 수 없어 증권사 작업이 일시적으로 제한됩니다. 다시 시도해 주세요."
   },
   "deletion": {
     "pendingTitle": "연결 해제 대기 중",

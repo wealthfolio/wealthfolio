@@ -1,4 +1,7 @@
+import { QueryKeys } from "@/lib/query-keys";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePostLoginConnectSync } from "./use-post-login-connect-sync";
 
@@ -55,6 +58,20 @@ function mockConnectContext(overrides: Record<string, unknown> = {}) {
   });
 }
 
+let testQueryClient: QueryClient;
+
+function createWrapper() {
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={testQueryClient}>{children}</QueryClientProvider>
+  );
+}
+
+function renderSyncHook(enabled = true) {
+  return renderHook(() => usePostLoginConnectSync({ enabled }), {
+    wrapper: createWrapper(),
+  });
+}
+
 describe("usePostLoginConnectSync", () => {
   afterEach(() => {
     cleanup();
@@ -62,6 +79,7 @@ describe("usePostLoginConnectSync", () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
+    testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     authServiceMocks.postLoginBootstrap.mockResolvedValue(brokerStartedResult);
     mockConnectContext();
   });
@@ -69,6 +87,7 @@ describe("usePostLoginConnectSync", () => {
   it("does not call bootstrap while disabled or not ready", () => {
     const { rerender } = renderHook(({ enabled }) => usePostLoginConnectSync({ enabled }), {
       initialProps: { enabled: false },
+      wrapper: createWrapper(),
     });
 
     expect(authServiceMocks.postLoginBootstrap).not.toHaveBeenCalled();
@@ -84,20 +103,24 @@ describe("usePostLoginConnectSync", () => {
     expect(authServiceMocks.postLoginBootstrap).not.toHaveBeenCalled();
   });
 
-  it("consumes a matching login request and calls bootstrap once", async () => {
+  it("consumes a matching login request, calls bootstrap once, and invalidates broker readiness", async () => {
     const consumePostLoginSyncRequest = vi.fn();
+    const invalidateSpy = vi.spyOn(testQueryClient, "invalidateQueries");
     mockConnectContext({ consumePostLoginSyncRequest });
 
-    renderHook(() => usePostLoginConnectSync({ enabled: true }));
+    renderHook(() => usePostLoginConnectSync({ enabled: true }), {
+      wrapper: createWrapper(),
+    });
 
     await waitFor(() => {
       expect(consumePostLoginSyncRequest).toHaveBeenCalledWith("request-1");
     });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [QueryKeys.BROKER_READINESS] });
     expect(authServiceMocks.postLoginBootstrap).toHaveBeenCalledTimes(1);
   });
 
   it("does not start the same request twice across rerenders", async () => {
-    const { rerender } = renderHook(() => usePostLoginConnectSync({ enabled: true }));
+    const { rerender } = renderSyncHook();
 
     await waitFor(() => {
       expect(authServiceMocks.postLoginBootstrap).toHaveBeenCalledTimes(1);
@@ -115,7 +138,7 @@ describe("usePostLoginConnectSync", () => {
       session: { user: { id: "user-2" } },
     });
 
-    renderHook(() => usePostLoginConnectSync({ enabled: true }));
+    renderSyncHook();
 
     expect(consumePostLoginSyncRequest).toHaveBeenCalledWith("request-1");
     expect(authServiceMocks.postLoginBootstrap).not.toHaveBeenCalled();
@@ -125,7 +148,7 @@ describe("usePostLoginConnectSync", () => {
   });
 
   it("logs when broker bootstrap starts", async () => {
-    renderHook(() => usePostLoginConnectSync({ enabled: true }));
+    renderSyncHook();
 
     await waitFor(() => {
       expect(adapterMocks.logger.info).toHaveBeenCalledWith(
@@ -137,7 +160,7 @@ describe("usePostLoginConnectSync", () => {
   it("does not warn for skipped broker and device bootstrap", async () => {
     authServiceMocks.postLoginBootstrap.mockResolvedValue(skippedResult);
 
-    renderHook(() => usePostLoginConnectSync({ enabled: true }));
+    renderSyncHook();
 
     await waitFor(() => {
       expect(authServiceMocks.postLoginBootstrap).toHaveBeenCalledTimes(1);
@@ -152,7 +175,7 @@ describe("usePostLoginConnectSync", () => {
       deviceSync: { status: "skipped", reason: "error" },
     });
 
-    renderHook(() => usePostLoginConnectSync({ enabled: true }));
+    renderSyncHook();
 
     await waitFor(() => {
       expect(adapterMocks.logger.warn).toHaveBeenCalledWith(
@@ -169,7 +192,7 @@ describe("usePostLoginConnectSync", () => {
     authServiceMocks.postLoginBootstrap.mockRejectedValue(new Error("network down"));
     mockConnectContext({ consumePostLoginSyncRequest });
 
-    renderHook(() => usePostLoginConnectSync({ enabled: true }));
+    renderSyncHook();
 
     expect(consumePostLoginSyncRequest).not.toHaveBeenCalled();
     await waitFor(() => {
@@ -195,7 +218,7 @@ describe("usePostLoginConnectSync", () => {
           },
         });
       }
-      renderHook(() => usePostLoginConnectSync({ enabled: true }));
+      renderSyncHook();
       await act(() => vi.advanceTimersByTimeAsync(59_999));
       expect(authServiceMocks.postLoginBootstrap).toHaveBeenCalledTimes(1);
       expect(consume).not.toHaveBeenCalled();
@@ -212,7 +235,7 @@ describe("usePostLoginConnectSync", () => {
     async (change) => {
       vi.useFakeTimers();
       authServiceMocks.postLoginBootstrap.mockRejectedValue(new Error("offline"));
-      const { rerender, unmount } = renderHook(() => usePostLoginConnectSync({ enabled: true }));
+      const { rerender, unmount } = renderSyncHook();
       await act(() => vi.advanceTimersByTimeAsync(0));
       if (change === "unmount") {
         unmount();
@@ -241,7 +264,7 @@ describe("usePostLoginConnectSync", () => {
     );
     const consume = vi.fn();
     mockConnectContext({ consumePostLoginSyncRequest: consume });
-    const { rerender } = renderHook(() => usePostLoginConnectSync({ enabled: true }));
+    const { rerender } = renderSyncHook();
     mockConnectContext({ isConnected: false });
     rerender();
     await act(async () => {
@@ -259,7 +282,7 @@ describe("usePostLoginConnectSync", () => {
         resolve = resolvePromise;
       }),
     );
-    const { rerender } = renderHook(() => usePostLoginConnectSync({ enabled: true }));
+    const { rerender } = renderSyncHook();
     const consume = vi.fn();
     mockConnectContext({ consumePostLoginSyncRequest: consume });
     rerender();

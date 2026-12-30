@@ -109,7 +109,9 @@
     "disconnecting": "Desconectando...",
     "disconnectTitle": "¿Desconectar {{name}}?",
     "disconnectMessage": "Esto desconecta {{name}} de Wealthfolio Connect. Tu historial local de cartera permanece intacto.",
-    "disconnectSuccess": "Conexión de bróker desconectada"
+    "disconnectSuccess": "Conexión de bróker desconectada",
+    "openBrokerPortal": "Abrir portal del bróker",
+    "portalReadyToast": "Portal del bróker listo. Haz clic para abrirlo si no se abrió una pestaña nueva."
   },
   "sync": {
     "syncNow": "Sincronizar ahora",
@@ -401,7 +403,9 @@
     "deviceRevokedDescription": "Vuelve a conectar este dispositivo en ajustes de Sincronización de dispositivos para reanudar la sincronización de brókers.",
     "epochMismatchTitle": "La seguridad del dispositivo necesita actualizarse",
     "epochMismatchDescription": "Las claves de seguridad cambiaron en otro dispositivo. Vuelve a conectar este dispositivo en ajustes para reanudar la sincronización.",
-    "openDeviceSettings": "Abrir ajustes"
+    "openDeviceSettings": "Abrir ajustes",
+    "statusUnavailableTitle": "No se pudo comprobar el estado del bróker",
+    "statusUnavailableDescription": "Las acciones de bróker no están disponibles temporalmente mientras no podamos verificar el estado. Inténtalo de nuevo."
   },
   "deletion": {
     "pendingTitle": "Desconexión pendiente",

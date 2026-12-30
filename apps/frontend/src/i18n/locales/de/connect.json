@@ -104,7 +104,9 @@
     "disconnecting": "Wird getrennt...",
     "disconnectTitle": "{{name}} trennen?",
     "disconnectMessage": "Dadurch wird {{name}} von Wealthfolio Connect getrennt. Dein lokaler Portfolioverlauf bleibt erhalten.",
-    "disconnectSuccess": "Broker-Verbindung getrennt"
+    "disconnectSuccess": "Broker-Verbindung getrennt",
+    "openBrokerPortal": "Broker-Portal öffnen",
+    "portalReadyToast": "Broker-Portal bereit. Klicken Sie zum Öffnen, falls kein neuer Tab erschienen ist."
   },
   "sync": {
     "syncNow": "Jetzt synchronisieren",
@@ -378,7 +380,9 @@
     "deviceRevokedDescription": "Verbinde dieses Gerät in den Einstellungen für die Gerätesynchronisierung erneut, um Broker weiter zu synchronisieren.",
     "epochMismatchTitle": "Gerätesicherheit muss aktualisiert werden",
     "epochMismatchDescription": "Die Sicherheitsschlüssel wurden auf einem anderen Gerät aktualisiert. Verbinde dieses Gerät in den Einstellungen erneut.",
-    "openDeviceSettings": "Einstellungen öffnen"
+    "openDeviceSettings": "Einstellungen öffnen",
+    "statusUnavailableTitle": "Broker-Status konnte nicht geprüft werden",
+    "statusUnavailableDescription": "Broker-Aktionen sind vorübergehend nicht verfügbar, da der Status nicht geprüft werden konnte. Bitte erneut versuchen."
   },
   "deletion": {
     "pendingTitle": "Trennung ausstehend",

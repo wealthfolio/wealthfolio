@@ -15,6 +15,7 @@ import { PortalLink } from "../components/portal-link";
 import { ConnectedView } from "../components/connected-view";
 import { ConnectEmptyState } from "@/features/wealthfolio-connect/components/connect-empty-state";
 import {
+  canStartInitialBrokerConnect,
   isBrokerReadinessBlocking,
   shouldShowLegacyBrokerPortalLinks,
   shouldUseInAppBrokerManagement,
@@ -102,11 +103,7 @@ export default function ConnectPage() {
     brokerStatus?.deletion_status === "failed";
   const canUseSignedBrokerOps =
     !isBrokerReadinessBlocking(brokerReadinessQuery.data?.readiness) && !isDeletionActive;
-  const canConnectBroker =
-    !isDeletionActive &&
-    (canUseSignedBrokerOps ||
-      (brokerReadinessQuery.data?.readiness.state === "trust_required" &&
-        brokerReadinessQuery.data.readiness.vault_schema_version === 0));
+  const canConnectBroker = canStartInitialBrokerConnect(brokerReadinessQuery.data);
   const {
     data: brokerAccounts = [],
     isLoading: isLoadingBrokerAccounts,
@@ -319,6 +316,9 @@ export default function ConnectPage() {
                 <>
                   <BrokerReadinessBanner
                     readinessResponse={brokerReadinessQuery.data}
+                    isReadinessError={brokerReadinessQuery.isError}
+                    onRetryReadiness={() => void brokerReadinessQuery.refetch()}
+                    isRetryingReadiness={brokerReadinessQuery.isFetching}
                     onOpenSettings={() => navigate("/settings/connect")}
                   />
                   {attentionItems.length > 0 && (
@@ -356,7 +356,8 @@ export default function ConnectPage() {
                     canConnectBroker={canConnectBroker}
                     isCreatingPortal={createBrokerPortalMutation.isPending}
                     onConnectBroker={() => {
-                      if (brokerReadinessQuery.data?.readiness.state === "trust_required") {
+                      const state = brokerReadinessQuery.data?.readiness.state;
+                      if (state === "trust_required" || state === "recent_auth_required") {
                         navigate("/settings/connect");
                         return;
                       }

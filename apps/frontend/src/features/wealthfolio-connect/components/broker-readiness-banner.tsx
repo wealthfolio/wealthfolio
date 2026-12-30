@@ -7,6 +7,9 @@ import { useUpgradeBrokerVault } from "../hooks/use-broker-readiness";
 
 interface BrokerReadinessBannerProps {
   readinessResponse?: BrokerReadinessResponse | null;
+  isReadinessError?: boolean;
+  onRetryReadiness?: () => void;
+  isRetryingReadiness?: boolean;
   onSetUpDeviceTrust?: () => void;
   isSettingUpTrust?: boolean;
   onRequestReauth?: () => void | Promise<void>;
@@ -14,14 +17,32 @@ interface BrokerReadinessBannerProps {
   onOpenSettings?: () => void;
 }
 
-function DeletionBanner({ status }: { status: BrokerDeletionStatus }) {
+function DeletionBanner({
+  status,
+  onOpenSettings,
+}: {
+  status: BrokerDeletionStatus;
+  onOpenSettings?: () => void;
+}) {
   const { t } = useTranslation();
   if (status === "failed") {
     return (
       <Alert variant="destructive" role="alert" data-testid="broker-deletion-failed-banner">
         <Icons.AlertCircle className="h-4 w-4" aria-hidden="true" />
         <AlertTitle>{t("connect:deletion.failedTitle")}</AlertTitle>
-        <AlertDescription>{t("connect:deletion.failedDescription")}</AlertDescription>
+        <AlertDescription className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <span>{t("connect:deletion.failedDescription")}</span>
+          {onOpenSettings && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="shrink-0 self-start sm:self-center"
+              onClick={onOpenSettings}
+            >
+              {t("connect:security.openDeviceSettings")}
+            </Button>
+          )}
+        </AlertDescription>
       </Alert>
     );
   }
@@ -41,6 +62,9 @@ function DeletionBanner({ status }: { status: BrokerDeletionStatus }) {
  */
 export function BrokerReadinessBanner({
   readinessResponse,
+  isReadinessError = false,
+  onRetryReadiness,
+  isRetryingReadiness = false,
   onSetUpDeviceTrust,
   isSettingUpTrust = false,
   onRequestReauth,
@@ -50,7 +74,35 @@ export function BrokerReadinessBanner({
   const { t } = useTranslation();
   const upgradeMutation = useUpgradeBrokerVault();
 
-  if (!readinessResponse) return null;
+  const renderStatusUnavailable = () => (
+    <Alert role="status" className="bg-muted/30" data-testid="broker-status-unavailable-banner">
+      <Icons.AlertTriangle className="h-4 w-4" aria-hidden="true" />
+      <AlertTitle>{t("connect:security.statusUnavailableTitle")}</AlertTitle>
+      <AlertDescription className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <span>{t("connect:security.statusUnavailableDescription")}</span>
+        {onRetryReadiness && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0 self-start sm:self-center"
+            onClick={onRetryReadiness}
+            disabled={isRetryingReadiness}
+          >
+            {isRetryingReadiness ? (
+              <Spinner className="me-1.5 h-3.5 w-3.5" />
+            ) : (
+              <Icons.RefreshCw className="me-1.5 h-3.5 w-3.5" />
+            )}
+            {t("common:retry")}
+          </Button>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+
+  if (!readinessResponse) {
+    return isReadinessError ? renderStatusUnavailable() : null;
+  }
 
   const { readiness, status } = readinessResponse;
 
@@ -60,11 +112,15 @@ export function BrokerReadinessBanner({
     status?.deletion_status === "requested" ||
     status?.deletion_status === "failed"
   ) {
-    return <DeletionBanner status={status.deletion_status} />;
+    return <DeletionBanner status={status.deletion_status} onOpenSettings={onOpenSettings} />;
   }
 
   if (readiness.state === "pending_deletion") {
-    return <DeletionBanner status={readiness.status} />;
+    return <DeletionBanner status={readiness.status} onOpenSettings={onOpenSettings} />;
+  }
+
+  if (readiness.state === "offline" || readiness.state === "provider_failure") {
+    return renderStatusUnavailable();
   }
 
   if (readiness.state === "upgrade_available") {
@@ -110,7 +166,7 @@ export function BrokerReadinessBanner({
     );
   }
 
-  if (readiness.state === "recent_auth_required") {
+  if (readiness.state === "recent_auth_required" && status?.vault_schema_version !== 0) {
     const mandatory = readiness.mandatory;
     return (
       <Alert

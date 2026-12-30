@@ -109,7 +109,9 @@
     "disconnecting": "Déconnexion...",
     "disconnectTitle": "Déconnecter {{name}} ?",
     "disconnectMessage": "Cela déconnecte {{name}} de Wealthfolio Connect. Votre historique local reste intact.",
-    "disconnectSuccess": "Connexion courtier déconnectée"
+    "disconnectSuccess": "Connexion courtier déconnectée",
+    "openBrokerPortal": "Ouvrir le portail courtier",
+    "portalReadyToast": "Portail courtier prêt. Cliquez pour l’ouvrir si aucun nouvel onglet ne s’est ouvert."
   },
   "sync": {
     "syncNow": "Synchroniser maintenant",
@@ -401,7 +403,9 @@
     "deviceRevokedDescription": "Reconnectez cet appareil dans les paramètres de synchronisation d'appareils pour reprendre la synchronisation des courtiers.",
     "epochMismatchTitle": "La sécurité de l'appareil doit être mise à jour",
     "epochMismatchDescription": "Les clés de sécurité ont été mises à jour sur un autre appareil. Reconnectez cet appareil dans les paramètres pour reprendre la synchronisation.",
-    "openDeviceSettings": "Ouvrir les paramètres"
+    "openDeviceSettings": "Ouvrir les paramètres",
+    "statusUnavailableTitle": "Impossible de vérifier l’état du courtier",
+    "statusUnavailableDescription": "Les actions de courtage sont temporairement indisponibles tant que l’état n’a pas pu être vérifié. Réessayez."
   },
   "deletion": {
     "pendingTitle": "Déconnexion en cours",

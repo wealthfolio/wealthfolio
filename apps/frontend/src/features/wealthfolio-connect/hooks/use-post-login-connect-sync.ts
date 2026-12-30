@@ -1,4 +1,6 @@
 import { logger } from "@/adapters";
+import { QueryKeys } from "@/lib/query-keys";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 import { isSubscriptionStatusActive } from "../lib/plan-capabilities";
@@ -11,6 +13,7 @@ interface UsePostLoginConnectSyncOptions {
 }
 
 export function usePostLoginConnectSync({ enabled }: UsePostLoginConnectSyncOptions) {
+  const queryClient = useQueryClient();
   const {
     isConnected,
     isInitializing,
@@ -66,6 +69,8 @@ export function usePostLoginConnectSync({ enabled }: UsePostLoginConnectSyncOpti
       try {
         const result = await attempt.promise;
         if (cancelled) return;
+
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
 
         if (result.brokerSync.status === "started") {
           logger.info(`Post-login broker sync started after ${request.source}`);
