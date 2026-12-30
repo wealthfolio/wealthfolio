@@ -147,7 +147,7 @@
       "unavailable": "With your current assumptions and <contribution>{{contribution}}</contribution> contribution, the capital target cannot be estimated. Compare assumptions in What If."
     },
     "progress": {
-      "portfolio_today": "Portfolio today",
+      "portfolio_today": "Counted today",
       "required_at_age": "Required at age {{age}}",
       "target_at_age": "Target at age {{age}}",
       "capital_needed_tip_traditional": "Estimated capital needed at your target retirement age under the plan's spending, income, tax, return, and fee assumptions. Shown in {{valueLabel}}.",
@@ -584,6 +584,9 @@
     "no_plan_yet": "This goal doesn't have a detailed plan yet."
   },
   "funding": {
+    "review_accounts": "Review accounts",
+    "requested": "Requested {{percent}}",
+    "review_error": "Could not load account shares.",
     "account_shares": "Account Shares",
     "saving": "Saving...",
     "edit_account_shares": "Edit Account Shares",

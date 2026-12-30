@@ -147,7 +147,7 @@
       "unavailable": "현재 가정과 <contribution>{{contribution}}</contribution> 납입으로는 목표 자금을 추정할 수 없습니다. 만약에에서 가정을 비교하세요."
     },
     "progress": {
-      "portfolio_today": "현재 포트폴리오",
+      "portfolio_today": "현재 반영 금액",
       "required_at_age": "{{age}}세 시점 필요 금액",
       "target_at_age": "{{age}}세 시점 목표 금액",
       "capital_needed_tip_traditional": "계획의 지출, 소득, 세금, 수익률과 수수료 가정에 따른 목표 은퇴 나이의 추정 필요 자금입니다. 표시 기준: {{valueLabel}}.",
@@ -584,6 +584,9 @@
     "no_plan_yet": "이 목표에는 아직 상세 계획이 없습니다."
   },
   "funding": {
+    "review_accounts": "계좌 검토",
+    "requested": "요청 비율 {{percent}}",
+    "review_error": "계좌 배분 비율을 불러올 수 없습니다.",
     "account_shares": "계좌 비중",
     "saving": "저장 중...",
     "edit_account_shares": "계좌 비중 수정",

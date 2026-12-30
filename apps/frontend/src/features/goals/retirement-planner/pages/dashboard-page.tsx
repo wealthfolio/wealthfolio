@@ -210,6 +210,7 @@ export default function DashboardPage({
   const currency = plan.currency;
   const [chartValueMode, setChartValueMode] = useState<ChartValueMode>("real");
   const [coverageView, setCoverageView] = useState<CoverageView>("at-retirement");
+  const [reviewGoalId, setReviewGoalId] = useState<string | null>(null);
   const [showGoalMilestones, setShowGoalMilestones] = useState(true);
   const sidebarKey = useMemo(
     () => `${goalId}:${plannerMode}:${JSON.stringify(plan)}`,
@@ -542,6 +543,8 @@ export default function DashboardPage({
         retirementOverview={retirementOverview}
         goalId={goalId}
         dcLinkedAccountIds={dcLinkedAccountIds}
+        fundingReviewOpen={reviewGoalId === goalId}
+        onCloseFundingReview={() => setReviewGoalId(null)}
       />
     </div>
   );
@@ -886,13 +889,26 @@ export default function DashboardPage({
                   {/* Progress bar — portfolio vs. target with Coast FIRE marker */}
                   <div className="mt-4">
                     <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                      <div className="flex items-baseline gap-2">
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                         <span className="text-muted-foreground text-2xs tracking-wider uppercase">
                           {t("goals:dashboard.progress.portfolio_today")}
                         </span>
                         <span className="text-sm font-semibold tabular-nums">
-                          {formatting.formatCompactAmount(portfolioNow, currency)}
+                          {formatting.formatCompactAmount(
+                            retirementOverview.portfolioNow,
+                            currency,
+                          )}
                         </span>
+                        {goalId && (
+                          <button
+                            type="button"
+                            aria-haspopup="dialog"
+                            className="text-muted-foreground hover:text-foreground text-xs underline underline-offset-4"
+                            onClick={() => setReviewGoalId(goalId)}
+                          >
+                            {t("goals:funding.review_accounts")}
+                          </button>
+                        )}
                       </div>
                       <div className="flex items-baseline gap-2">
                         <Tooltip>

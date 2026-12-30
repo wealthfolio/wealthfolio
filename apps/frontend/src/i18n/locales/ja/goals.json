@@ -147,7 +147,7 @@
       "unavailable": "現在の前提条件と<contribution>{{contribution}}</contribution>の積立では、目標資金を推計できません。「シミュレーション」で前提条件を比較してください。"
     },
     "progress": {
-      "portfolio_today": "現在のポートフォリオ",
+      "portfolio_today": "本日の算入額",
       "required_at_age": "{{age}}歳時点の必要額",
       "target_at_age": "{{age}}歳時点の目標額",
       "capital_needed_tip_traditional": "支出、収入、税金、利回り、手数料の前提に基づく、目標退職年齢で必要な推計資金です。表示基準：{{valueLabel}}。",
@@ -584,6 +584,9 @@
     "no_plan_yet": "この目標には詳細なプランがまだありません。"
   },
   "funding": {
+    "review_accounts": "口座を確認",
+    "requested": "指定割合 {{percent}}",
+    "review_error": "口座の配分を読み込めませんでした。",
     "account_shares": "口座配分",
     "saving": "保存中...",
     "edit_account_shares": "口座配分を編集",
