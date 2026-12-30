@@ -337,7 +337,7 @@ export function TargetWeightEditor({
                     "flex h-6 w-6 items-center justify-center rounded transition-colors",
                     row.isLocked
                       ? "text-foreground"
-                      : "text-muted-foreground/40 hover:text-foreground opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
+                      : "text-muted-foreground/40 pointer-coarse:text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
                   )}
                   title={row.isLocked ? t("allocation:editor.unlock") : t("allocation:editor.lock")}
                 >
