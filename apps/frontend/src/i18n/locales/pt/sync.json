@@ -213,7 +213,8 @@
     "trustOnlyIssuerDescription": "Seu outro dispositivo agora é confiável. A sincronização entre dispositivos permanece desativada lá até ser ativada.",
     "deviceTrusted": "Dispositivo confiável",
     "trustOnlyClaimerDescription": "Este dispositivo é confiável para sincronização de corretoras e backups na nuvem. A sincronização entre dispositivos está desativada aqui.",
-    "setUpDeviceSync": "Configurar sincronização entre dispositivos"
+    "setUpDeviceSync": "Configurar sincronização entre dispositivos",
+    "keepPortfolioSyncOff": "Manter sincronização do portfólio desativada"
   },
   "restore": {
     "dialogTitle": "Concluir a configuração deste dispositivo",
@@ -289,7 +290,10 @@
     "sourceConfirm": {
       "title": "Configurar sincronização entre dispositivos",
       "description": "Use o portfólio deste dispositivo para iniciar a sincronização ou configure a partir de outro dispositivo que já contenha seu portfólio.",
-      "confirm": "Usar este portfólio"
+      "confirm": "Usar este portfólio",
+      "emptyTitle": "Este dispositivo não tem dados de portfólio",
+      "emptyDescription": "Ative primeiro a sincronização do portfólio no dispositivo que contém seu portfólio. Continue aqui apenas se quiser começar com um portfólio vazio.",
+      "confirmEmpty": "Usar este portfólio vazio"
     }
   },
   "errors": {
@@ -404,6 +408,7 @@
     "recoverableFailedTitle": "Falha ao redefinir confiança do dispositivo",
     "destructiveTitle": "Redefinir confiança e desconectar corretoras",
     "destructiveDescription": "Nenhum dispositivo confiável está disponível. Redefinir a confiança desconecta suas corretoras e apaga os dados de sincronização na nuvem mantendo seus portfólios locais intactos.",
+    "registeredFallbackDescription": "Não consegue acessar nenhum dos seus dispositivos confiáveis? Redefinir a confiança desconecta suas corretoras e apaga os dados de sincronização na nuvem mantendo seus portfólios locais intactos.",
     "destructiveButton": "Redefinir confiança e desconectar corretoras",
     "destructiveConfirmTitle": "Redefinir confiança e desconectar todas as corretoras?",
     "destructiveConfirmDescription": "Como não há nenhum dispositivo confiável disponível, suas conexões de corretora serão desconectadas e o histórico e os snapshots da sincronização na nuvem serão apagados. Seus portfólios locais permanecem intactos. Você poderá reconectar as corretoras após a conclusão e reiniciar a sincronização a partir de um dispositivo com seu portfólio completo.",

@@ -208,7 +208,8 @@
     "trustOnlyIssuerDescription": "Your other device is now trusted. Device Sync stays off there until enabled.",
     "deviceTrusted": "Device trusted",
     "trustOnlyClaimerDescription": "This device is now trusted for Broker Sync and Cloud Backups. Device Sync is off on this device.",
-    "setUpDeviceSync": "Set up Device Sync"
+    "setUpDeviceSync": "Set up Device Sync",
+    "keepPortfolioSyncOff": "Keep portfolio sync off"
   },
   "restore": {
     "dialogTitle": "Finish setting up this device",
@@ -283,7 +284,10 @@
     "sourceConfirm": {
       "title": "Set up Device Sync",
       "description": "Use the portfolio on this device to initialize Device Sync, or set it up from another device that already contains your portfolio.",
-      "confirm": "Use this portfolio"
+      "confirm": "Use this portfolio",
+      "emptyTitle": "This device has no portfolio data",
+      "emptyDescription": "Turn on portfolio sync from the device that has your portfolio first. Only continue here if you want to start with an empty portfolio.",
+      "confirmEmpty": "Use this empty portfolio"
     }
   },
   "errors": {
@@ -397,6 +401,7 @@
     "recoverableFailedTitle": "Failed to reset device trust",
     "destructiveTitle": "Reset trust & disconnect brokerages",
     "destructiveDescription": "No trusted device is available. Resetting trust disconnects your brokerage connections and clears cloud sync data while keeping local portfolios intact.",
+    "registeredFallbackDescription": "Can't access any of your trusted devices? Resetting trust disconnects your brokerage connections and clears cloud sync data while keeping local portfolios intact.",
     "destructiveButton": "Reset trust & disconnect brokerages",
     "destructiveConfirmTitle": "Reset trust and disconnect all brokerages?",
     "destructiveConfirmDescription": "Because no trusted device is available, your brokerage connections will be disconnected and cloud sync history and snapshots will be cleared. Your local portfolios stay intact. You can reconnect brokerages once disconnection finishes and start Device Sync again from a device with your complete portfolio.",

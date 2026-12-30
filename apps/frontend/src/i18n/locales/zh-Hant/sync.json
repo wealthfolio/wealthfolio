@@ -208,7 +208,8 @@
     "trustOnlyIssuerDescription": "另一台裝置現已受信任。在開啟前，該裝置的裝置同步維持關閉。",
     "deviceTrusted": "裝置已受信任",
     "trustOnlyClaimerDescription": "此裝置現已受信任，可用於券商同步與雲端備份。此裝置目前已關閉裝置同步。",
-    "setUpDeviceSync": "設定裝置同步"
+    "setUpDeviceSync": "設定裝置同步",
+    "keepPortfolioSyncOff": "保持投資組合同步關閉"
   },
   "restore": {
     "dialogTitle": "完成此裝置的設定",
@@ -283,7 +284,10 @@
     "sourceConfirm": {
       "title": "設定裝置同步",
       "description": "使用此裝置上的投資組合初始化裝置同步，或在已包含投資組合的另一台裝置上進行設定。",
-      "confirm": "使用此投資組合"
+      "confirm": "使用此投資組合",
+      "emptyTitle": "此裝置沒有投資組合資料",
+      "emptyDescription": "請先在包含您投資組合的裝置上開啟投資組合同步。僅在您希望從空投資組合開始時才在此繼續。",
+      "confirmEmpty": "使用此空投資組合"
     }
   },
   "errors": {
@@ -397,6 +401,7 @@
     "recoverableFailedTitle": "重設裝置信任失敗",
     "destructiveTitle": "重設信任並中斷券商",
     "destructiveDescription": "沒有可用的受信任裝置。重設信任會中斷券商連線並清除雲端同步資料，同時保持本機投資組合完整。",
+    "registeredFallbackDescription": "無法存取您的任何受信任裝置？重設信任會中斷券商連線並清除雲端同步資料，同時保持本機投資組合完整。",
     "destructiveButton": "重設信任並中斷券商",
     "destructiveConfirmTitle": "重設信任並中斷所有券商？",
     "destructiveConfirmDescription": "由於沒有可用的受信任裝置，您的券商連線將被中斷，雲端同步歷史與快照也會被清除。您的本機投資組合保持不變。中斷完成後可重新連線券商，並從包含完整投資組合的裝置重新開啟裝置同步。",

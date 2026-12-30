@@ -213,7 +213,8 @@
     "trustOnlyIssuerDescription": "L'altro dispositivo è ora attendibile. La sincronizzazione dispositivi resta disattivata finché non viene attivata.",
     "deviceTrusted": "Dispositivo attendibile",
     "trustOnlyClaimerDescription": "Questo dispositivo è attendibile per la sincronizzazione broker e i backup cloud. La sincronizzazione dispositivi è disattivata qui.",
-    "setUpDeviceSync": "Configura sincronizzazione dispositivi"
+    "setUpDeviceSync": "Configura sincronizzazione dispositivi",
+    "keepPortfolioSyncOff": "Mantieni disattivata la sincronizzazione del portafoglio"
   },
   "restore": {
     "dialogTitle": "Completa la configurazione di questo dispositivo",
@@ -289,7 +290,10 @@
     "sourceConfirm": {
       "title": "Configura sincronizzazione dispositivi",
       "description": "Usa il portafoglio su questo dispositivo per inizializzare la sincronizzazione, oppure configurala da un altro dispositivo che contiene già il tuo portafoglio.",
-      "confirm": "Usa questo portafoglio"
+      "confirm": "Usa questo portafoglio",
+      "emptyTitle": "Questo dispositivo non ha dati del portafoglio",
+      "emptyDescription": "Attiva prima la sincronizzazione del portafoglio dal dispositivo che contiene il tuo portafoglio. Continua qui solo se desideri iniziare con un portafoglio vuoto.",
+      "confirmEmpty": "Usa questo portafoglio vuoto"
     }
   },
   "errors": {
@@ -404,6 +408,7 @@
     "recoverableFailedTitle": "Impossibile ripristinare l'affidabilità del dispositivo",
     "destructiveTitle": "Ripristina affidabilità e disconnetti i broker",
     "destructiveDescription": "Nessun dispositivo autorizzato disponibile. Il ripristino disconnette i broker ed elimina i dati di sincronizzazione cloud mantenendo intatti i portafogli locali.",
+    "registeredFallbackDescription": "Non riesci ad accedere a nessuno dei tuoi dispositivi autorizzati? Il ripristino disconnette i broker ed elimina i dati di sincronizzazione cloud mantenendo intatti i portafogli locali.",
     "destructiveButton": "Ripristina affidabilità e disconnetti i broker",
     "destructiveConfirmTitle": "Ripristinare l'affidabilità e disconnettere tutti i broker?",
     "destructiveConfirmDescription": "Poiché non ci sono dispositivi autorizzati disponibili, le connessioni broker saranno disconnesse e la cronologia e gli snapshot di sincronizzazione cloud verranno eliminati. I tuoi portafogli locali restano intatti. Potrai riconnettere i broker al termine e riavviare la sincronizzazione da un dispositivo con il tuo portafoglio completo.",

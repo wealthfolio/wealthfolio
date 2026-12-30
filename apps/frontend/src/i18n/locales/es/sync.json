@@ -213,7 +213,8 @@
     "trustOnlyIssuerDescription": "Tu otro dispositivo ahora es de confianza. La sincronización entre dispositivos permanece desactivada allí hasta que la actives.",
     "deviceTrusted": "Dispositivo de confianza",
     "trustOnlyClaimerDescription": "Este dispositivo es de confianza para sincronización de brókeres y copias en la nube. La sincronización entre dispositivos está desactivada aquí.",
-    "setUpDeviceSync": "Configurar sincronización entre dispositivos"
+    "setUpDeviceSync": "Configurar sincronización entre dispositivos",
+    "keepPortfolioSyncOff": "Mantener desactivada la sincronización de cartera"
   },
   "restore": {
     "dialogTitle": "Terminar de configurar este dispositivo",
@@ -289,7 +290,10 @@
     "sourceConfirm": {
       "title": "Configurar sincronización entre dispositivos",
       "description": "Usa la cartera de este dispositivo para iniciar la sincronización, o configúrala desde otro dispositivo que ya contenga tu cartera.",
-      "confirm": "Usar esta cartera"
+      "confirm": "Usar esta cartera",
+      "emptyTitle": "Este dispositivo no tiene datos de cartera",
+      "emptyDescription": "Activa primero la sincronización de cartera desde el dispositivo que ya tiene tu cartera. Continúa aquí solo si deseas empezar con una cartera vacía.",
+      "confirmEmpty": "Usar esta cartera vacía"
     }
   },
   "errors": {
@@ -404,6 +408,7 @@
     "recoverableFailedTitle": "Error al restablecer la confianza del dispositivo",
     "destructiveTitle": "Restablecer confianza y desconectar brókers",
     "destructiveDescription": "No hay ningún dispositivo de confianza disponible. Restablecer la confianza desconecta tus brókers y borra los datos de sincronización en la nube manteniendo intactas tus carteras locales.",
+    "registeredFallbackDescription": "¿No puedes acceder a ninguno de tus dispositivos de confianza? Restablecer la confianza desconecta tus brókers y borra los datos de sincronización en la nube manteniendo intactas tus carteras locales.",
     "destructiveButton": "Restablecer confianza y desconectar brókers",
     "destructiveConfirmTitle": "¿Restablecer confianza y desconectar todos los brókers?",
     "destructiveConfirmDescription": "Como no hay ningún dispositivo de confianza disponible, tus conexiones de bróker se desconectarán y se borrarán el historial y las copias de sincronización en la nube. Tus carteras locales permanecen intactas. Podrás reconectar brókers cuando finalice la desconexión y volver a iniciar la sincronización desde un dispositivo con tu cartera completa.",
