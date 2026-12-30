@@ -8,12 +8,15 @@ import {
   createBrokerPortalUrl,
   emergencyDisconnectAllBrokerages,
   getBrokerReadiness,
+  listBrokerConnections,
   removeBrokerConnection,
+  syncBrokerData,
   updateBrokerAccountPreferences,
   upgradeBrokerVault,
 } from "../services/broker-service";
 import type {
   BrokerAccount,
+  BrokerConnection,
   BrokerReadinessResponse,
   BrokerUiState,
   CreateBrokerPortalRequest,
@@ -159,56 +162,141 @@ export function useUpgradeBrokerVault() {
 }
 
 const PORTAL_RETURN_REFRESH_WINDOW_MS = 5 * 60 * 1000;
+const WEB_POPUP_FALLBACK_DELAY_MS = 500;
 let stopRefreshingOnReturn: (() => void) | null = null;
 
+interface PortalReturnBaseline {
+  knownIds: Set<string>;
+  reconnectingDisabledId: string | null;
+}
+
 /**
- * Refresh brokerages whenever the window regains focus over the next 5 minutes. Tied to the
- * window and not to a component, so it keeps working when the user opens another page before
- * coming back from the portal.
+ * Refresh brokerages whenever the window regains focus or becomes visible over the next
+ * 5 minutes. Tied to the window and not to a component, so it keeps working when the user
+ * opens another page before coming back from the portal. When a confirmed new connection
+ * (or repaired disabled connection) appears, triggers one automatic broker import without
+ * altering Device Sync consent.
  */
-function refreshBrokersOnReturn(queryClient: QueryClient) {
+function refreshBrokersOnReturn(queryClient: QueryClient, baseline: PortalReturnBaseline | null) {
   stopRefreshingOnReturn?.();
+  let isCheckingReturn = false;
+
+  const checkAndAutoSync = async () => {
+    if (!baseline || isCheckingReturn) return;
+    isCheckingReturn = true;
+    try {
+      const latestConnections = await queryClient.fetchQuery<BrokerConnection[]>({
+        queryKey: [QueryKeys.BROKER_CONNECTIONS],
+        queryFn: listBrokerConnections,
+        staleTime: 0,
+      });
+      const hasNewConnection = latestConnections.some((conn) => !baseline.knownIds.has(conn.id));
+      const repairedReconnected =
+        baseline.reconnectingDisabledId !== null &&
+        latestConnections.some(
+          (conn) => conn.id === baseline.reconnectingDisabledId && !conn.disabled,
+        );
+
+      if (hasNewConnection || repairedReconnected) {
+        for (const conn of latestConnections) {
+          baseline.knownIds.add(conn.id);
+        }
+        if (repairedReconnected) {
+          baseline.reconnectingDisabledId = null;
+        }
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+        void syncBrokerData().catch(() => undefined);
+      }
+    } catch {
+      // Transient fetch failures are handled by the query UI; retry on next return.
+    } finally {
+      isCheckingReturn = false;
+    }
+  };
+
   const handleReturn = () => {
     void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
     void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
     void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+    void checkAndAutoSync();
   };
+
+  const handleVisibilityChange = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      handleReturn();
+    }
+  };
+
   const stop = () => {
     window.removeEventListener("focus", handleReturn);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    }
     window.clearTimeout(timeoutId);
     stopRefreshingOnReturn = null;
   };
   const timeoutId = window.setTimeout(stop, PORTAL_RETURN_REFRESH_WINDOW_MS);
   window.addEventListener("focus", handleReturn);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
   stopRefreshingOnReturn = stop;
 }
 
 /**
  * Create a signed SnapTrade Connect/Reconnect portal URL, open it in the browser,
- * provide a manual fallback toast on web in case popup blockers suppress the delayed
- * `window.open`, and refresh brokerage state whenever the window regains focus over
- * the next 5 minutes.
+ * provide a manual fallback toast on web only when popup blockers likely kept focus
+ * on the app tab, and refresh/auto-import brokerage state when returning from the portal.
  */
 export function useCreateBrokerPortal() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
 
   return useMutation({
+    onMutate: (request?: CreateBrokerPortalRequest): PortalReturnBaseline | null => {
+      const existingConnections = queryClient.getQueryData<BrokerConnection[]>([
+        QueryKeys.BROKER_CONNECTIONS,
+      ]);
+      if (Array.isArray(existingConnections)) {
+        return {
+          knownIds: new Set(existingConnections.map((c) => c.id)),
+          reconnectingDisabledId:
+            request?.reconnectAuthorizationId &&
+            existingConnections.some((c) => c.id === request.reconnectAuthorizationId && c.disabled)
+              ? request.reconnectAuthorizationId
+              : null,
+        };
+      }
+      const readiness =
+        queryClient.getQueryData<BrokerReadinessResponse>([QueryKeys.BROKER_READINESS, false]) ??
+        queryClient.getQueryData<BrokerReadinessResponse>([QueryKeys.BROKER_READINESS, true]);
+      if (readiness?.status?.active_connection_count === 0) {
+        return { knownIds: new Set(), reconnectingDisabledId: null };
+      }
+      return null;
+    },
     mutationFn: async (request?: CreateBrokerPortalRequest) => {
       const response = await createBrokerPortalUrl(request);
       await openUrlInBrowser(response.redirectUrl);
       if (!isTauri) {
-        toast.info?.(t("connect:connections.portalReadyToast"), {
-          duration: 15_000,
-          action: {
-            label: t("connect:connections.openBrokerPortal"),
-            onClick: () => void openUrlInBrowser(response.redirectUrl),
-          },
-        });
+        // When a browser opens the new tab normally, this tab loses focus immediately.
+        // Only show the manual fallback toast if this tab still has focus shortly after.
+        window.setTimeout(() => {
+          if (typeof document !== "undefined" && document.hasFocus()) {
+            toast.info?.(t("connect:connections.portalReadyToast"), {
+              duration: 15_000,
+              action: {
+                label: t("connect:connections.openBrokerPortal"),
+                onClick: () => void openUrlInBrowser(response.redirectUrl),
+              },
+            });
+          }
+        }, WEB_POPUP_FALLBACK_DELAY_MS);
       }
       return response;
     },
-    onSuccess: () => refreshBrokersOnReturn(queryClient),
+    onSuccess: (_response, _variables, baseline) =>
+      refreshBrokersOnReturn(queryClient, baseline ?? null),
     onError: (error) => {
       const normalized = backendError(error);
       toast.error(

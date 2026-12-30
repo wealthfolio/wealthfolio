@@ -265,6 +265,7 @@ export function JoinDeviceWizard({
             description={t("sync:result.trustOnlyClaimerDescription")}
             primaryActionLabel={primaryCompletionLabel}
             onPrimaryAction={onPrimaryCompletion}
+            doneLabel={onPrimaryCompletion ? t("sync:result.keepPortfolioSyncOff") : undefined}
             onDone={onComplete}
           />
         );
