@@ -84,8 +84,8 @@ export function AddonStoreCard({
           />
         )}
 
-        {/* Mobile Action Buttons - Always visible on mobile, hidden on desktop */}
-        <div className="flex gap-2 pt-2 sm:hidden">
+        {/* Mobile Action Buttons - Always visible on mobile and touch, hidden on desktop */}
+        <div className="flex flex-wrap gap-2 pt-2 sm:hidden pointer-coarse:flex">
           <Dialog>
             <DialogTrigger render={<Button variant="outline" size="sm" className="flex-1" />}>
               <Icons.Eye className="me-2 h-4 w-4" />
@@ -281,8 +281,8 @@ export function AddonStoreCard({
         </div>
       </CardContent>
 
-      {/* Desktop Overlay Actions - Show on Hover (hidden on mobile) */}
-      <div className="absolute inset-0 hidden items-center justify-center gap-2 bg-black/60 opacity-0 transition-opacity duration-200 group-hover:opacity-100 sm:flex">
+      {/* Desktop Overlay Actions - Show on Hover (hidden on mobile and touch) */}
+      <div className="absolute inset-0 hidden items-center justify-center gap-2 bg-black/60 opacity-0 transition-opacity duration-200 group-hover:opacity-100 sm:flex pointer-coarse:hidden">
         {/* View Details Button */}
         <Dialog>
           <DialogTrigger

@@ -450,7 +450,7 @@ export default function AddonSettingsPage() {
                               size="icon"
                               disabled={isRemoving}
                               onClick={() => handleViewPermissions(addon)}
-                              className="text-muted-foreground hover:bg-accent hover:text-foreground h-9 w-9 p-0 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100"
+                              className="text-muted-foreground hover:bg-accent hover:text-foreground h-9 w-9 p-0 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 pointer-coarse:opacity-100"
                             >
                               <Icons.Eye className="h-4 w-4" />
                               <span className="sr-only">
@@ -466,7 +466,7 @@ export default function AddonSettingsPage() {
                               onClick={() =>
                                 handleRateAddon(addon.metadata.id, addon.metadata.name)
                               }
-                              className="text-muted-foreground hover:bg-accent hover:text-foreground h-9 w-9 p-0 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100"
+                              className="text-muted-foreground hover:bg-accent hover:text-foreground h-9 w-9 p-0 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 pointer-coarse:opacity-100"
                             >
                               <Icons.Star className="h-4 w-4" />
                               <span className="sr-only">{t("settings:addons_rate_addon")}</span>
@@ -499,7 +499,7 @@ export default function AddonSettingsPage() {
                                   // Keeps focus somewhere to return to when the confirmation closes.
                                   focusableWhenDisabled
                                   className={cn(
-                                    "text-muted-foreground h-9 w-9 p-0 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:focus:opacity-100",
+                                    "text-muted-foreground h-9 w-9 p-0 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:focus:opacity-100 pointer-coarse:opacity-100",
                                     // Focusable while disabled, so the :disabled styles don't apply.
                                     isRemoving
                                       ? "pointer-events-none sm:opacity-100"
