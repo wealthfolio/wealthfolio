@@ -87,6 +87,19 @@ export function isExpenseActiveAtAge(item: ExpenseItem, age: number) {
   );
 }
 
+/**
+ * Paid in a single year. The plan works in whole years, so that is one payment.
+ * Same rule as `is_single_year` in the core retirement model.
+ */
+export function isOneTime(item: { startAge?: number; endAge?: number }) {
+  return item.startAge !== undefined && item.endAge === item.startAge + 1;
+}
+
+/** Over before retirement starts. The plan reads spending and income from then on. */
+export function endsBeforeRetirement(item: { endAge?: number }, retirementStartAge: number) {
+  return item.endAge !== undefined && item.endAge <= retirementStartAge;
+}
+
 export function expenseAgeRangeLabel(
   item: ExpenseItem,
   horizonAge: number,
@@ -94,6 +107,9 @@ export function expenseAgeRangeLabel(
 ) {
   const startAge = normalizeOptionalAge(item.startAge);
   const endAge = normalizeOptionalAge(item.endAge);
+  if (isOneTime({ startAge, endAge })) {
+    return t("goals:sidebar.once_at_age", { age: startAge });
+  }
   const start =
     startAge === undefined
       ? t("goals:type.retirement")

@@ -167,10 +167,19 @@ pub fn run_monte_carlo_with_mode_and_seed(
                         Some(cumulative_inflation),
                         default_post_payout_return,
                     );
+                    let one_time_income = one_time_income_at_age(
+                        &streams_clone,
+                        payouts,
+                        age,
+                        i,
+                        inflation_rate,
+                        Some(cumulative_inflation),
+                    );
                     let outcome = apply_planned_spending_withdrawal(
                         &grown_buckets,
                         total_expenses,
                         income,
+                        one_time_income,
                         &tax_clone,
                         age,
                     );
@@ -821,10 +830,19 @@ pub fn run_sorr(
                     returns[i]
                 };
                 let grown_buckets = apply_growth(buckets, effective_return);
+                let one_time_income = one_time_income_at_age(
+                    &plan.income_streams,
+                    &resolved_payouts,
+                    age,
+                    years_from_now,
+                    inflation,
+                    None,
+                );
                 let outcome = apply_planned_spending_withdrawal(
                     &grown_buckets,
                     total_expenses,
                     income,
+                    one_time_income,
                     &plan.tax,
                     age,
                 );
@@ -1135,7 +1153,8 @@ fn active_monthly_expense_today(plan: &RetirementPlan, age: u32) -> f64 {
         .all_buckets()
         .into_iter()
         .filter(|(bucket, _)| {
-            bucket.start_age.is_none_or(|start| age >= start)
+            !bucket.is_single_year()
+                && bucket.start_age.is_none_or(|start| age >= start)
                 && bucket.end_age.is_none_or(|end| age < end)
         })
         .map(|(bucket, _)| bucket.monthly_amount)
@@ -1401,6 +1420,31 @@ mod tests {
         assert_eq!(contribution_return.baseline_column, Some(2));
         assert_eq!(retirement_age_spending.baseline_row, Some(2));
         assert_eq!(retirement_age_spending.baseline_column, Some(2));
+    }
+
+    #[test]
+    fn spending_axis_leaves_out_a_one_time_bill() {
+        let p = base_plan();
+        let at = p.personal.target_retirement_age;
+        let mut with_bill = p.clone();
+        with_bill.expenses.items.push(ExpenseBucket {
+            monthly_amount: 10_000.0,
+            start_age: Some(at),
+            end_age: Some(at + 1),
+            ..p.expenses.items[0].clone()
+        });
+        let axis = |plan: &RetirementPlan| {
+            run_decision_sensitivity_matrix_with_mode(
+                plan,
+                100_000.0,
+                RetirementTimingMode::Fire,
+                DecisionSensitivityMap::RetirementAgeSpending,
+                AS_OF,
+            )
+            .row_values
+        };
+
+        assert_eq!(axis(&with_bill), axis(&p));
     }
 
     #[test]
@@ -1780,11 +1824,71 @@ mod tests {
         let mut part_pension = two_year_plan();
         part_pension.income_streams = pension(684.61);
 
+        // Income that ends. A job pays the budget through 69 and a pension from 72.
+        let income = |id: &str, start: u32, end: Option<u32>, monthly: f64| {
+            serde_json::json!({
+                "id": id,
+                "label": id,
+                "streamType": "db",
+                "startAge": start,
+                "endAge": end,
+                "adjustForInflation": false,
+                "monthlyAmount": monthly
+            })
+        };
+        let mut bridged = two_year_plan();
+        bridged.personal.planning_horizon_age = 75;
+        bridged.income_streams = serde_json::from_value(serde_json::json!([
+            income("job", 65, Some(70), 1_000.0),
+            income("pension", 72, None, 1_000.0)
+        ]))
+        .unwrap();
+        // Part of the budget for three years, while the money grows.
+        let mut ending_job = two_year_plan();
+        ending_job.personal.planning_horizon_age = 72;
+        ending_job.investment.retirement_annual_return = 0.03;
+        ending_job.income_streams =
+            serde_json::from_value(serde_json::json!([income("job", 65, Some(68), 600.0)]))
+                .unwrap();
+        // A receipt and a bill that each fall in one year.
+        let mut single_years = two_year_plan();
+        single_years.personal.planning_horizon_age = 75;
+        single_years.investment.retirement_annual_return = 0.03;
+        single_years.income_streams =
+            serde_json::from_value(serde_json::json!([income("receipt", 67, Some(68), 500.07)]))
+                .unwrap();
+        single_years.expenses.items.push(ExpenseBucket {
+            monthly_amount: 2_000.0 / 12.0,
+            start_age: Some(69),
+            end_age: Some(70),
+            ..single_years.expenses.items[0].clone()
+        });
+
+        // A receipt of five years' spending at 67: what that year leaves is kept, and
+        // it is not enough for the rest. Once more with taxed withdrawals.
+        let mut windfall = two_year_plan();
+        windfall.personal.planning_horizon_age = 75;
+        windfall.investment.retirement_annual_return = 0.03;
+        windfall.income_streams = serde_json::from_value(serde_json::json!([income(
+            "receipt",
+            67,
+            Some(68),
+            5_000.07
+        )]))
+        .unwrap();
+        let mut taxed_windfall = windfall.clone();
+        taxed_windfall.tax = taxed.tax.clone();
+
         assert_eq!(
             compute_required_capital(&flat, 65).map(|required| (required * 100.0).round()),
             Some(2_400_000.0)
         );
         assert!(compute_required_capital(&nearly_covered, 65).unwrap() > 1.0);
+        // Ages 70 and 71, between the job and the pension.
+        assert_eq!(
+            compute_required_capital(&bridged, 65).map(|required| (required * 100.0).round()),
+            Some(2_400_000.0)
+        );
 
         for (name, plan) in [
             ("flat", flat),
@@ -1795,6 +1899,11 @@ mod tests {
             ("on a dollar", on_a_dollar),
             ("on a cent", on_a_cent),
             ("part pension", part_pension),
+            ("bridged", bridged),
+            ("ending job", ending_job),
+            ("single years", single_years),
+            ("windfall", windfall),
+            ("taxed windfall", taxed_windfall),
         ] {
             let required = compute_required_capital(&plan, 65).unwrap();
             let cent_below = (required * 100.0).floor() / 100.0;

@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "Passa a chiaro",
   "appearance_theme_suggests": "{{theme}} suggerisce {{value}}",
   "appearance_use_theme_defaults": "Usa le impostazioni del tema",
+  "appearance_haptics_title": "Feedback aptico",
+  "appearance_haptics_description": "Vibra leggermente quando tocchi, scorri o esplori un grafico.",
   "appearance_menu_bar": "Mostra barra dei menu",
   "appearance_menu_bar_description": "Attiva per visualizzare la barra dei menu dell'applicazione.",
   "appearance_gain_colors_title": "Colori di guadagni e perdite",

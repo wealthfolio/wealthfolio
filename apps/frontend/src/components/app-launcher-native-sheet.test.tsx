@@ -1,5 +1,5 @@
 import { nativeNavigation } from "@/test/fake-native-navigation";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppLauncher } from "./app-launcher";
@@ -182,6 +182,9 @@ describe("AppLauncher in the iOS app", () => {
     renderLauncher();
     await openNativeLauncher();
     expect(screen.queryByRole("dialog")).toBeNull();
+    // They change the sidebar and the floating bar, which a phone has at no width.
+    expect(nativeNavigation.rowIds()).not.toContain("action:#toggle-focus-mode");
+    expect(nativeNavigation.rowIds()).not.toContain("action:#use-launchbar-navigation");
   });
 
   it("keeps the search when the native sheet fails halfway", async () => {
@@ -240,4 +243,20 @@ describe("AppLauncher outside the iOS app", () => {
     expect(await screen.findByRole("dialog", { name: "Quick launch" })).toBeInTheDocument();
     expect(nativeNavigation.presentations).toBe(0);
   });
+});
+
+it("offers the navigation style and focus mode on a desktop, not on an Android tablet", async () => {
+  state.platform = { isIOS: false, isTauri: true };
+  state.isMobileViewport = false;
+  renderLauncher({ isPhoneLayout: false });
+  pressShortcut();
+  expect(await screen.findByText("Toggle Focus Mode")).toBeInTheDocument();
+  expect(screen.getByText("Switch to Floating Navigation")).toBeInTheDocument();
+  cleanup();
+
+  renderLauncher({ isPhoneLayout: true });
+  pressShortcut();
+  expect(await screen.findByText("Dashboard")).toBeInTheDocument();
+  expect(screen.queryByText("Toggle Focus Mode")).not.toBeInTheDocument();
+  expect(screen.queryByText("Switch to Floating Navigation")).not.toBeInTheDocument();
 });

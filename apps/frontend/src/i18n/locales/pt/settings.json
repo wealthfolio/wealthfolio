@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "Mudar para claro",
   "appearance_theme_suggests": "{{theme}} sugere {{value}}",
   "appearance_use_theme_defaults": "Usar padrões do tema",
+  "appearance_haptics_title": "Feedback tátil",
+  "appearance_haptics_description": "Vibra levemente ao tocar, deslizar ou percorrer um gráfico.",
   "appearance_menu_bar": "Mostrar barra de menu",
   "appearance_menu_bar_description": "Ative para exibir a barra de menu do aplicativo.",
   "appearance_gain_colors_title": "Cores de ganhos e perdas",

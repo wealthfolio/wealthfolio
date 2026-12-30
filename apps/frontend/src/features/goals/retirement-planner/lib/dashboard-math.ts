@@ -1,6 +1,6 @@
 import i18next, { type TFunction } from "i18next";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "./constants";
-import { activeExpenseItems } from "./expense-items";
+import { activeExpenseItems, isOneTime } from "./expense-items";
 import type { RetirementIncomeStream, RetirementPlan } from "../types";
 
 export type PlannerMode = "fire" | "traditional";
@@ -103,7 +103,7 @@ export function projectedAnnualIncomeNominalAtAge(
   const yearsFromNow = Math.max(0, age - plan.personal.currentAge);
 
   return plan.incomeStreams.reduce((sum, stream) => {
-    if (age < stream.startAge) return sum;
+    if (!isIncomeActiveAtAge(stream, age)) return sum;
 
     // A fund's payout is a share of its balance at the start age, so it grows from there.
     const growthYears =
@@ -169,11 +169,24 @@ export function incomeAgeRangeLabel(
   horizonAge: number,
   t: TFunction = i18next.t,
 ) {
-  return t("goals:dashboard.coverage.age_range", { start: stream.startAge, end: horizonAge });
+  const endAge = incomeEndAge(stream);
+  if (isOneTime({ startAge: stream.startAge, endAge })) {
+    return t("goals:sidebar.once_at_age", { age: stream.startAge });
+  }
+  return t("goals:dashboard.coverage.age_range", {
+    start: stream.startAge,
+    end: endAge ?? horizonAge,
+  });
+}
+
+/** Ordinary income stops at its end age. A fund stops by its own payout rules. */
+export function incomeEndAge(stream: RetirementIncomeStream) {
+  return stream.streamType === "dc" ? undefined : stream.endAge;
 }
 
 export function isIncomeActiveAtAge(stream: RetirementIncomeStream, age: number) {
-  return age >= stream.startAge;
+  const endAge = incomeEndAge(stream);
+  return age >= stream.startAge && (endAge === undefined || age < endAge);
 }
 
 export function coverageTimingLabel(
@@ -186,8 +199,8 @@ export function coverageTimingLabel(
   if (isActive) return null;
   if (startAge !== undefined && age < startAge)
     return t("goals:dashboard.coverage.starts_at", { age: startAge });
-  if (endAge !== undefined && age >= endAge)
-    return t("goals:dashboard.coverage.ended_at", { age: endAge });
+  // The snapshot is the year retirement starts, so an item already over is never read.
+  if (endAge !== undefined && age >= endAge) return t("goals:sidebar.before_retirement");
   return t("goals:dashboard.coverage.not_active");
 }
 

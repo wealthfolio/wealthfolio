@@ -23,6 +23,7 @@ final class PullToRefresh: NSObject {
   private var pan: UIPanGestureRecognizer?
   private weak var scrollView: UIScrollView?
   private var start = CGPoint.zero
+  private var vibrates = true
   private var isArmed = false
   private var isRefreshing = false
 
@@ -40,6 +41,7 @@ final class PullToRefresh: NSObject {
     guard let scrollView = pageScrollView(at: point, in: webview) else { return false }
     self.scrollView = scrollView
     start = webview.convert(point, to: host)
+    vibrates = args.vibrates
     pan = scrollView.panGestureRecognizer
     pan?.addTarget(self, action: #selector(panChanged))
 
@@ -111,8 +113,8 @@ final class PullToRefresh: NSObject {
     let isVertical = finger.y - start.y > 2 * abs(finger.x - start.x)
     let pull = isVertical ? max(0, distance - Self.deadZone) : 0
     let progress = min(1, pull / (Self.threshold - Self.deadZone))
-    if progress > 0, spinner.isHidden { feedback.prepare() }
-    if progress == 1, !isArmed { feedback.impactOccurred() }
+    if vibrates, progress > 0, spinner.isHidden { feedback.prepare() }
+    if vibrates, progress == 1, !isArmed { feedback.impactOccurred() }
     isArmed = progress == 1
     spinner.show(progress: progress)
   }

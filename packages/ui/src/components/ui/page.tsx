@@ -170,7 +170,7 @@ export function PageHeader({
         "transition-all duration-300 ease-out",
         // Border animation on scroll
         showBorderOnScroll && ["border-b", isScrolled ? "border-border shadow-sm" : "border-transparent shadow-none"],
-        "pt-safe md:pt-2",
+        "pt-safe md:pt-[max(0.5rem,var(--inset-top,0px))]",
         className,
       )}
       {...props}

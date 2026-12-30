@@ -53,7 +53,7 @@
   /* The body blocks scroll chaining, so long forms need their own viewport. */
   height: 100dvh;
   overflow-y: auto;
-  padding-top: calc(2rem + env(safe-area-inset-top, 0px));
+  padding-top: calc(2rem + var(--inset-top));
   padding-bottom: calc(7rem + var(--inset-bottom));
 }
 

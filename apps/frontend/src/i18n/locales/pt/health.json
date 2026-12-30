@@ -98,7 +98,7 @@
     },
     "cash_and_holdings_went_negative": {
       "title": "Dinheiro e posições ficaram abaixo de zero",
-      "explanation": "As atividades desse dia usaram dinheiro e ações que a conta não tinha. Adicione os depósitos, compras ou transferências que faltam, com data nesse dia ou antes."
+      "explanation": "As atividades desse dia ou anteriores usaram dinheiro e ações que a conta não tinha. Adicione os depósitos, compras ou transferências que faltam, com data nesse dia ou antes."
     },
     "transfer_date_needs_review": {
       "title": "Transferência precisa de revisão",

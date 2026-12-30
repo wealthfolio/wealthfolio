@@ -876,9 +876,22 @@ pub fn compute_retirement_overview_with_mode(
     };
 
     let fire_age_for_budget = retirement_start_age.unwrap_or(plan.personal.target_retirement_age);
-    let budget = compute_budget_breakdown(plan, fire_age_for_budget);
+    // What a year of retirement costs and pays, without amounts that land once.
+    let recurring = plan.recurring_only();
+    // The budget is the recurring one when the first retirement year is paid in full:
+    // the page lists that year's one-time amounts beside it. A year that is short, or
+    // a plan that never retires, is shown whole, so its budget keeps them.
+    let first_year_paid = projection.year_by_year.iter().any(|year| {
+        year.age == fire_age_for_budget
+            && year.phase == "fire"
+            && year.annual_shortfall.is_none_or(|unpaid| unpaid <= 0.0)
+    });
+    let budget = compute_budget_breakdown(
+        if first_year_paid { &recurring } else { plan },
+        fire_age_for_budget,
+    );
     let target_reconciliation = compute_target_reconciliation(
-        plan,
+        &recurring,
         plan.personal.target_retirement_age,
         required_capital,
         portfolio_at_goal,
@@ -1091,6 +1104,7 @@ mod tests {
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: Some(500.0),
@@ -1184,6 +1198,7 @@ mod tests {
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 55,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: Some(3_500.0),
@@ -1328,6 +1343,224 @@ mod tests {
         }
     }
 
+    fn income(
+        id: &str,
+        start_age: u32,
+        end_age: Option<u32>,
+        monthly: f64,
+    ) -> RetirementIncomeStream {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "label": id,
+            "streamType": "db",
+            "startAge": start_age,
+            "endAge": end_age,
+            "adjustForInflation": false,
+            "monthlyAmount": monthly
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn income_stops_at_its_end_age() {
+        // A job pays the 12,000 budget from 60 through 64. The pension starts at 67.
+        let mut p = flat_plan(70);
+        p.personal.current_age = 60;
+        p.personal.target_retirement_age = 60;
+        p.income_streams = vec![
+            income("job", 60, Some(65), 1_000.0),
+            income("pension", 67, None, 1_000.0),
+        ];
+
+        let empty = compute_retirement_overview(&p, 0.0, "traditional", AS_OF);
+        for year in &empty.trajectory {
+            let paid = !(65..67).contains(&year.age);
+            assert_eq!(
+                year.annual_income,
+                if paid { 12_000.0 } else { 0.0 },
+                "age {}",
+                year.age
+            );
+            assert_eq!(
+                year.annual_shortfall,
+                Some(if paid { 0.0 } else { 12_000.0 })
+            );
+        }
+        assert_eq!(empty.spending_shortfall_age, Some(65));
+
+        // 24,000 bridges the two years between the job and the pension.
+        let bridged = compute_retirement_overview(&p, 24_000.0, "traditional", AS_OF);
+        assert_eq!(bridged.spending_shortfall_age, None);
+        assert_eq!(bridged.required_capital_at_goal_age.round(), 24_000.0);
+        assert!(bridged.trajectory.last().unwrap().portfolio_end.abs() < 0.01);
+
+        // Retiring at 66, after the job ended and before the pension starts, counts neither.
+        let mut later = p.clone();
+        later.personal.target_retirement_age = 66;
+        let at_66 = compute_retirement_overview(&later, 0.0, "traditional", AS_OF);
+        assert!(at_66.budget_breakdown.income_streams.is_empty());
+        assert_eq!(at_66.target_reconciliation.annual_income_nominal, 0.0);
+
+        // A plan saved before end ages existed keeps paying through the last age.
+        let saved: RetirementIncomeStream = serde_json::from_value(serde_json::json!({
+            "id": "job", "label": "Job", "streamType": "db", "startAge": 60,
+            "adjustForInflation": false, "monthlyAmount": 1000.0
+        }))
+        .unwrap();
+        assert_eq!(saved.end_age, None);
+        assert!(saved.pays_at(70));
+
+        // A fund stops by its own payout rules, not by an end age left on it.
+        let mut fund = income("fund", 60, Some(65), 0.0);
+        fund.stream_type = StreamKind::DefinedContribution;
+        assert!(fund.pays_at(69));
+    }
+
+    #[test]
+    fn one_time_receipt_and_bill_land_in_their_year_only() {
+        // At 65 a 6,000 receipt and a 2,000 bill meet the 12,000 budget: 8,000 is drawn.
+        let mut p = flat_plan(67);
+        p.income_streams = vec![income("inheritance", 65, Some(66), 500.0)];
+        p.expenses.items.push(ExpenseBucket {
+            monthly_amount: 2_000.0 / 12.0,
+            start_age: Some(65),
+            end_age: Some(66),
+            ..p.expenses.items[0].clone()
+        });
+
+        let overview = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+        let draws: Vec<f64> = overview
+            .trajectory
+            .iter()
+            .map(|year| year.net_withdrawal_from_portfolio.round())
+            .collect();
+
+        assert_eq!(draws, vec![8_000.0, 12_000.0, 12_000.0]);
+
+        // The recurring figures leave both out: 1,000 a month, covered by the portfolio.
+        assert_eq!(overview.budget_breakdown.total_monthly_budget, 1_000.0);
+        assert!(overview.budget_breakdown.income_streams.is_empty());
+        let target = &overview.target_reconciliation;
+        assert_eq!(target.planned_annual_expenses_today_value, 12_000.0);
+        assert_eq!(target.annual_income_nominal, 0.0);
+    }
+
+    #[test]
+    fn a_year_shown_whole_keeps_its_one_time_amounts_in_the_budget() {
+        // 12,000 a year, plus a 6,000 receipt and a 2,000 bill at 65.
+        let mut p = flat_plan(67);
+        p.income_streams = vec![income("inheritance", 65, Some(66), 500.0)];
+        p.expenses.items.push(ExpenseBucket {
+            monthly_amount: 2_000.0 / 12.0,
+            start_age: Some(65),
+            end_age: Some(66),
+            ..p.expenses.items[0].clone()
+        });
+        let with_one_time = |overview: &RetirementOverview| {
+            let budget = &overview.budget_breakdown;
+            (
+                (budget.total_monthly_budget * 12.0).round(),
+                budget.income_streams.len(),
+            )
+        };
+
+        // Paid in full: the recurring budget, with the one-time amounts listed apart.
+        let paid = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+        assert_eq!(with_one_time(&paid), (12_000.0, 0));
+        // A first year that is short is shown whole.
+        let short = compute_retirement_overview(&p, 1_000.0, "traditional", AS_OF);
+        assert_eq!(short.spending_shortfall_age, Some(65));
+        assert_eq!(with_one_time(&short), (14_000.0, 1));
+        // So is the desired age of a FIRE plan that never retires.
+        let never = compute_retirement_overview(&p, 1_000.0, "fire", AS_OF);
+        assert_eq!(never.retirement_start_age, None);
+        assert_eq!(with_one_time(&never), (14_000.0, 1));
+        // The headline's yearly spending stays the recurring one in every case.
+        for overview in [&paid, &short, &never] {
+            let target = &overview.target_reconciliation;
+            assert_eq!(target.planned_annual_expenses_today_value, 12_000.0);
+        }
+    }
+
+    #[test]
+    fn one_time_income_above_the_years_spending_is_kept() {
+        // 12,000 a year from 65 to 84 with 100,000 saved. What a one-time receipt
+        // at 65 leaves after that year's spending stays in the portfolio.
+        for (receipt, required, short_at) in [
+            (0.0, 240_000.0, Some(73)),
+            (12_000.0, 228_000.0, Some(74)),
+            (100_000.0, 140_000.0, Some(81)),
+            (500_000.0, 0.0, None),
+        ] {
+            let mut p = flat_plan(84);
+            if receipt > 0.0 {
+                p.income_streams = vec![income("inheritance", 65, Some(66), receipt / 12.0)];
+            }
+            let overview = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+            assert!(
+                (overview.required_capital_at_goal_age - required).abs() < 1.0,
+                "receipt {receipt}: required {}",
+                overview.required_capital_at_goal_age
+            );
+            assert_eq!(
+                overview.spending_shortfall_age, short_at,
+                "receipt {receipt}"
+            );
+        }
+
+        // Income that repeats is still used only up to the year's spending.
+        let mut p = flat_plan(84);
+        p.income_streams = vec![income("job", 65, Some(67), 50_000.0 / 12.0)];
+        let overview = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+        assert_eq!(overview.spending_shortfall_age, Some(75));
+
+        // With a 10,000 pension, a 100,000 receipt at 67 covers that year's last 2,000.
+        // The row shows the other 98,000 as money added, and adds up.
+        let mut p = flat_plan(84);
+        p.income_streams = vec![
+            income("pension", 65, None, 10_000.0 / 12.0),
+            income("inheritance", 67, Some(68), 100_000.0 / 12.0),
+        ];
+        let overview = compute_retirement_overview(&p, 100_000.0, "traditional", AS_OF);
+        for year in &overview.trajectory {
+            let kept = if year.age == 67 { 98_000.0 } else { 0.0 };
+            assert!(
+                (year.annual_contribution - kept).abs() < 0.01,
+                "age {}",
+                year.age
+            );
+            assert!(
+                year.annual_contribution.is_sign_positive(),
+                "age {}",
+                year.age
+            );
+            let end = year.portfolio_start - year.gross_withdrawal.unwrap() + kept;
+            assert!((year.portfolio_end - end).abs() < 0.01, "age {}", year.age);
+        }
+    }
+
+    #[test]
+    fn only_a_one_year_item_counts_as_one_time() {
+        // The editor's `isOneTime` is tested against the same table.
+        let bucket = |start_age, end_age| ExpenseBucket {
+            start_age,
+            end_age,
+            ..flat_plan(67).expenses.items[0].clone()
+        };
+        assert!(bucket(Some(65), Some(66)).is_single_year());
+        assert!(!bucket(Some(65), Some(67)).is_single_year());
+        assert!(!bucket(None, Some(66)).is_single_year());
+        assert!(!bucket(Some(65), None).is_single_year());
+
+        assert!(income("once", 65, Some(66), 1.0).is_single_year());
+        assert!(!income("two years", 65, Some(67), 1.0).is_single_year());
+        assert!(!income("open", 65, None, 1.0).is_single_year());
+        // A fund stops by its own rules, whatever end age it carries.
+        let mut fund = income("fund", 65, Some(66), 1.0);
+        fund.stream_type = StreamKind::DefinedContribution;
+        assert!(!fund.is_single_year());
+    }
+
     #[test]
     fn required_line_stops_when_retirement_starts() {
         // After the first withdrawal the balance left is taxed differently from the
@@ -1362,6 +1595,7 @@ mod tests {
             label: "Pension".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1601,6 +1835,7 @@ mod tests {
             label: "Drawdown".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 55,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,

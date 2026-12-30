@@ -356,7 +356,7 @@ pub(crate) fn plan_income_at_age_with_drawdown(
 ) -> f64 {
     streams
         .iter()
-        .filter(|s| age >= s.start_age)
+        .filter(|s| s.pays_at(age))
         .map(|s| {
             stream_income_at_age(
                 s,
@@ -367,6 +367,31 @@ pub(crate) fn plan_income_at_age_with_drawdown(
                 inflation_rate,
                 cumulative_inflation,
                 default_post_payout_return,
+            )
+        })
+        .sum()
+}
+
+/// The part of this year's income that is paid once. What the year's spending leaves of
+/// it is kept in the portfolio; see `apply_planned_spending_withdrawal`.
+pub(crate) fn one_time_income_at_age(
+    streams: &[RetirementIncomeStream],
+    resolved_payouts: &HashMap<String, f64>,
+    age: u32,
+    years_from_now: u32,
+    inflation_rate: f64,
+    cumulative_inflation: Option<f64>,
+) -> f64 {
+    streams
+        .iter()
+        .filter(|s| s.is_single_year() && s.pays_at(age))
+        .map(|s| {
+            scheduled_stream_annual_income(
+                s,
+                resolved_payouts,
+                years_from_now,
+                inflation_rate,
+                cumulative_inflation,
             )
         })
         .sum()
@@ -407,7 +432,7 @@ pub(crate) fn plan_income_by_stream_at_retirement(
     );
     plan.income_streams
         .iter()
-        .filter(|s| retirement_age >= s.start_age)
+        .filter(|s| s.pays_at(retirement_age))
         .map(|s| {
             let annual_income = stream_income_at_age(
                 s,
@@ -774,10 +799,24 @@ fn retirement_feasible_from_capital(
             None,
             default_post_payout_return,
         );
+        let one_time_income = one_time_income_at_age(
+            &plan.income_streams,
+            &resolved_payouts,
+            age,
+            years_from_now,
+            inflation,
+            None,
+        );
         // Required capital is a target-sizing problem: can the portfolio fund
         // the planned spending schedule? This drives the dashed "need" path.
-        let outcome =
-            apply_planned_spending_withdrawal(&grown_buckets, expenses, income, &plan.tax, age);
+        let outcome = apply_planned_spending_withdrawal(
+            &grown_buckets,
+            expenses,
+            income,
+            one_time_income,
+            &plan.tax,
+            age,
+        );
         if is_material_shortfall(unpaid_spending(expenses, income, outcome.spending_funded)) {
             return false;
         }
@@ -1060,11 +1099,15 @@ pub(crate) fn project_retirement_with_mode_cached(
                 plan_retirement_return(plan),
             );
 
+            let one_time_income =
+                one_time_income_at_age(&plan.income_streams, payouts, age, i, inflation, None);
+
             let grown_buckets = apply_growth(buckets, r);
             let outcome = apply_planned_spending_withdrawal(
                 &grown_buckets,
                 total_expenses,
                 income,
+                one_time_income,
                 &plan.tax,
                 age,
             );
@@ -1079,7 +1122,8 @@ pub(crate) fn project_retirement_with_mode_cached(
                 phase: "fire".to_string(),
                 portfolio_value: portfolio.max(0.0),
                 portfolio_end_value,
-                annual_contribution: 0.0,
+                // The only money added in retirement: one-time income the year did not spend.
+                annual_contribution: outcome.one_time_income_kept,
                 annual_withdrawal: outcome.spending_funded + income,
                 annual_income: income,
                 net_withdrawal_from_portfolio: outcome.spending_funded,
@@ -1374,6 +1418,7 @@ mod tests {
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: Some(1_200.0),
@@ -1402,6 +1447,7 @@ mod tests {
             label: "DC Fund".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1435,6 +1481,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1460,6 +1507,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1487,6 +1535,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1514,6 +1563,7 @@ mod tests {
             label: "Active RRIF".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1541,6 +1591,7 @@ mod tests {
             label: "Active RRIF".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: Some(1_250.0),
@@ -1570,6 +1621,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1631,6 +1683,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: indexed,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1913,6 +1966,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -2019,6 +2073,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -2056,6 +2111,7 @@ mod tests {
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -2114,6 +2170,7 @@ mod tests {
             label: "Late Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: Some(2_000.0),
@@ -2313,6 +2370,7 @@ mod tests {
             stream_type: StreamKind::DefinedBenefit,
             monthly_amount: Some(1500.0),
             start_age: 67,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             linked_account_id: None,

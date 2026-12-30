@@ -38,11 +38,12 @@ export function MobileSyncAttentionBanner() {
     return null;
   }
 
+  // The page below no longer reaches the status bar, so it must not leave room for it too.
   return (
     <div
       role="status"
       data-testid="mobile-sync-attention-banner"
-      className="bg-warning-subtle/90 text-foreground border-warning/30 flex items-center justify-between gap-2 border-b px-3 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2 text-xs"
+      className="bg-warning-subtle/90 text-foreground border-warning/30 flex items-center justify-between gap-2 border-b px-3 pt-[calc(0.5rem+var(--inset-top))] pb-2 text-xs [&~*]:[--inset-top:0px]"
     >
       <Link
         to="/settings/connect"

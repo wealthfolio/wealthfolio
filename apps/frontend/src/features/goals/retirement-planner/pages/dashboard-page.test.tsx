@@ -145,6 +145,33 @@ describe("retirement spending milestones", () => {
   });
 });
 
+it("leaves today's amounts, progress and Coast FIRE alone in Nominal mode", () => {
+  const formatting = createAmountFormatting("en-US");
+  const coast = formatting.formatCompactAmount(150_000, "USD");
+  // Prices double by the goal age. 100,000 today is short of the 150,000 Coast FIRE
+  // amount, and is half of the 200,000 target in today's money.
+  renderOverview(null, null, { coastAmountToday: 150_000, coastReached: false });
+
+  const coastStaysPut = () => {
+    expect(milestone("Coast FIRE").getByText(coast)).toBeInTheDocument();
+    expect(milestone("Coast FIRE").queryByText("DONE")).not.toBeInTheDocument();
+    expect(
+      screen.getByText((_, element) => element?.textContent === `▲ Coast FIRE ${coast}`),
+    ).toBeInTheDocument();
+    expect(screen.getByTitle("Coast FIRE").getAttribute("style")).toContain("75%");
+  };
+
+  coastStaysPut();
+  expect(screen.getByText("50.0% funded")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Nominal", { exact: true }));
+  coastStaysPut();
+  expect(screen.getByText("50.0% funded in today's money")).toBeInTheDocument();
+  expect(
+    milestone("FI").getByText(formatting.formatCompactAmount(400_000, "USD")),
+  ).toBeInTheDocument();
+});
+
 it("does not claim FIRE is reached when the plan never gets to retire", () => {
   renderOverview(null, null, {
     status: "off_track",
@@ -257,6 +284,210 @@ it("shows the coverage rows in the same money as their total", () => {
   expect(row("Pension")).toContain(nominal(1_000));
 });
 
+it("lists a one-time amount on its own and keeps it out of the monthly budget", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: age,
+      // The year itself pays the roof too.
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "fire",
+          portfolioStart: 1_000_000,
+          portfolioEnd: 800_000,
+          annualContribution: 0,
+          annualIncome: 0,
+          annualExpenses: 168_000,
+          plannedExpenses: 168_000,
+          netWithdrawalFromPortfolio: 168_000,
+        },
+      ],
+      // The recurring budget, as the backend reports it.
+      budgetBreakdown: {
+        totalMonthlyBudget: 4_000,
+        monthlyPortfolioWithdrawal: 4_000,
+        incomeStreams: [],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0 },
+      expenses: {
+        items: [
+          { id: "living", label: "Living", monthlyAmount: 4_000 },
+          { id: "roof", label: "Roof", monthlyAmount: 10_000, startAge: age, endAge: age + 1 },
+          { id: "car", label: "Car", monthlyAmount: 500, startAge: age - 5, endAge: age },
+        ],
+      },
+      incomeStreams: [],
+    },
+  );
+  const row = (name: string) => screen.getByText(name).closest(".justify-between")!.textContent;
+
+  expect(screen.getByText(/^At age \d+ —/).textContent).toContain("$4K/mo");
+  expect(row("Roof")).toContain("$120K");
+  expect(row("Roof")).not.toContain("/mo");
+  expect(row("Car")).toContain("Before retirement, not counted");
+});
+
+it.each([
+  [
+    "a retirement year that is short",
+    { retirementStartAge: DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge, phase: "fire" },
+  ],
+  ["a FIRE plan that never retires", { retirementStartAge: null, phase: "accumulation" }],
+])("keeps the gap visible when a one-time amount lands in %s", (_name, year) => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: year.retirementStartAge,
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: year.phase,
+          portfolioStart: 10_000,
+          portfolioEnd: 0,
+          annualContribution: 0,
+          annualIncome: 0,
+          // A saving year carries no spending figures; the card reads the budget.
+          annualExpenses: year.phase === "fire" ? 168_000 : 0,
+          plannedExpenses: year.phase === "fire" ? 168_000 : undefined,
+          netWithdrawalFromPortfolio: year.phase === "fire" ? 10_000 : 0,
+          annualShortfall: year.phase === "fire" ? 158_000 : undefined,
+        },
+      ],
+      // A year the card keeps whole comes with its one-time amounts in the budget.
+      budgetBreakdown: {
+        totalMonthlyBudget: 14_000,
+        monthlyPortfolioWithdrawal: 14_000,
+        incomeStreams: [],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0 },
+      expenses: {
+        items: [
+          { id: "living", label: "Living", monthlyAmount: 4_000 },
+          { id: "roof", label: "Roof", monthlyAmount: 10_000, startAge: age, endAge: age + 1 },
+        ],
+      },
+      incomeStreams: [],
+    },
+  );
+
+  expect(screen.getAllByText(/Unfunded/).length).toBeGreaterThan(0);
+});
+
+it("measures income against the spending shown when the card keeps a short year", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: age,
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "fire",
+          portfolioStart: 10_000,
+          portfolioEnd: 0,
+          annualContribution: 0,
+          annualIncome: 24_000,
+          annualExpenses: 168_000,
+          plannedExpenses: 168_000,
+          netWithdrawalFromPortfolio: 10_000,
+          annualShortfall: 134_000,
+        },
+      ],
+      // Core measures the pension against the recurring budget: half of it.
+      budgetBreakdown: {
+        totalMonthlyBudget: 4_000,
+        monthlyPortfolioWithdrawal: 2_000,
+        incomeStreams: [
+          { streamId: "a", label: "Pension", monthlyAmount: 2_000, percentageOfBudget: 0.5 },
+        ],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0 },
+      expenses: {
+        items: [
+          { id: "living", label: "Living", monthlyAmount: 4_000 },
+          { id: "roof", label: "Roof", monthlyAmount: 10_000, startAge: age, endAge: age + 1 },
+        ],
+      },
+      incomeStreams: [
+        {
+          id: "a",
+          label: "Pension",
+          streamType: "db",
+          startAge: age,
+          adjustForInflation: false,
+          monthlyAmount: 2_000,
+        },
+      ],
+    },
+  );
+
+  // 24,000 of the 168,000 the card shows for that year.
+  expect(screen.getByText("Pension").closest(".justify-between")!.textContent).toContain("14%");
+});
+
+it("shows a one-time receipt in the same money as a one-time bill", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: age,
+      trajectory: [],
+      budgetBreakdown: {
+        totalMonthlyBudget: 4_000,
+        monthlyPortfolioWithdrawal: 4_000,
+        incomeStreams: [],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0.02 },
+      expenses: {
+        items: [
+          { id: "living", label: "Living", monthlyAmount: 4_000 },
+          { id: "roof", label: "Roof", monthlyAmount: 10_000, startAge: age, endAge: age + 1 },
+        ],
+      },
+      incomeStreams: [
+        {
+          id: "sale",
+          label: "Sale",
+          streamType: "db",
+          startAge: age,
+          endAge: age + 1,
+          adjustForInflation: true,
+          monthlyAmount: 10_000,
+        },
+      ],
+    },
+  );
+  const amount = (name: string) =>
+    /\$[\d.,]+K/.exec(screen.getByText(name).closest(".justify-between")!.textContent ?? "")?.[0];
+
+  expect(amount("Sale")).toBe("$120K");
+  fireEvent.click(screen.getByText("Nominal"));
+  expect(amount("Sale")).not.toBe("$120K");
+  expect(amount("Sale")).toBe(amount("Roof"));
+});
+
 it("takes financial independence from the backend, not from its own comparison", () => {
   // The fixture's portfolio is 100,000 against a retire-today target of 500,000.
   renderOverview(null, null, { status: "achieved", fiReached: true });
@@ -328,4 +559,111 @@ describe("hidden balances", () => {
     expect(document.body.textContent).not.toMatch(/\$\s?\d/);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("age 50");
   });
+});
+
+it("shows the unfunded bill at the desired age when FIRE never starts", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  // Accumulation points omit plannedExpenses and annualShortfall. The recurring
+  // budget starts the next year, so only the one-time bill is due at this age, and
+  // the budget of a plan that never retires keeps it.
+  renderOverview(
+    null,
+    null,
+    {
+      retirementStartAge: null,
+      fiAge: null,
+      portfolioNow: 0,
+      status: "off_track",
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "accumulation",
+          portfolioStart: 0,
+          portfolioEnd: 0,
+          annualContribution: 0,
+          annualIncome: 0,
+          annualExpenses: 0,
+          netWithdrawalFromPortfolio: 0,
+        },
+      ],
+      budgetBreakdown: {
+        totalMonthlyBudget: 10_000,
+        monthlyPortfolioWithdrawal: 10_000,
+        incomeStreams: [],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: {
+        ...DEFAULT_RETIREMENT_PLAN.investment,
+        inflationRate: 0,
+        monthlyContribution: 0,
+      },
+      expenses: {
+        items: [
+          { id: "roof", label: "Roof", monthlyAmount: 10000, startAge: age, endAge: age + 1 },
+          { id: "living", label: "Living", startAge: age + 1, monthlyAmount: 1000 },
+        ],
+      },
+      incomeStreams: [],
+    },
+  );
+  expect(screen.queryByText("Unfunded 100%")).toBeVisible();
+});
+
+it("includes one-time income in the funding legend for a short year", () => {
+  const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  renderOverview(
+    null,
+    null,
+    {
+      analysisMode: "traditional",
+      retirementStartAge: age,
+      portfolioNow: 0,
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "fire",
+          portfolioStart: 0,
+          portfolioEnd: 0,
+          annualContribution: 0,
+          annualIncome: 12000,
+          annualExpenses: 24000,
+          plannedExpenses: 24000,
+          annualShortfall: 12000,
+          netWithdrawalFromPortfolio: 0,
+        },
+      ],
+      // A short year is kept whole, so its budget lists the one-time receipt.
+      budgetBreakdown: {
+        totalMonthlyBudget: 2000,
+        monthlyPortfolioWithdrawal: 1000,
+        incomeStreams: [{ streamId: "gift", label: "Gift", monthlyAmount: 1000 }],
+      },
+    },
+    {
+      ...DEFAULT_RETIREMENT_PLAN,
+      investment: {
+        ...DEFAULT_RETIREMENT_PLAN.investment,
+        inflationRate: 0,
+        monthlyContribution: 0,
+      },
+      expenses: { items: [{ id: "living", label: "Living", monthlyAmount: 2000 }] },
+      incomeStreams: [
+        {
+          id: "gift",
+          label: "Gift",
+          streamType: "db",
+          monthlyAmount: 1000,
+          startAge: age,
+          endAge: age + 1,
+          adjustForInflation: false,
+        },
+      ],
+    },
+  );
+  expect(screen.queryByText("Unfunded 50%")).toBeVisible();
+  expect(screen.queryByText("Income 50%")).toBeVisible();
 });

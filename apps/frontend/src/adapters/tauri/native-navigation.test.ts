@@ -114,7 +114,7 @@ describe("setNativeTabBar", () => {
 
 describe("followNativePull", () => {
   it("opens the channel first, and refreshes through the last touch's handler", async () => {
-    const pull = { x: 1, y: 2, top: 0, dark: false, label: "Refreshing" };
+    const pull = { x: 1, y: 2, top: 0, dark: false, label: "Refreshing", vibrates: true };
     const [replaced, onRefresh] = [vi.fn(), vi.fn()];
     tauri.invoke.mockImplementation((command: string) =>
       Promise.resolve((command === LISTEN ? undefined : { isFollowed: true }) as undefined),

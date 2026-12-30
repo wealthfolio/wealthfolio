@@ -35,6 +35,7 @@ import {
   AlternativeAssetKind,
 } from "@/lib/types";
 import { canAddHoldings } from "@/lib/activity-restrictions";
+import type { HoldingPerformanceMode } from "@/lib/holding-performance";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { HoldingsTable } from "./components/holdings-table";
 import { HoldingsTableMobile } from "./components/holdings-table-mobile";
@@ -132,7 +133,7 @@ export const HoldingsPage = () => {
     "holdings-sort-by",
     "marketValue",
   );
-  const [performanceMode, setPerformanceMode] = usePersistentState<"daily" | "pnl" | "return">(
+  const [performanceMode, setPerformanceMode] = usePersistentState<HoldingPerformanceMode>(
     "holdings-performance-mode",
     "pnl",
   );

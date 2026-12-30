@@ -428,6 +428,12 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
         if stream.start_age > p.planning_horizon_age {
             return invalid_input("Income start age must be within the planning horizon");
         }
+        if stream
+            .end_age
+            .is_some_and(|end_age| end_age <= stream.start_age)
+        {
+            return invalid_input("Income Until age must be after its start age");
+        }
         if let Some(value) = stream.monthly_amount {
             validate_non_negative_amount("Income amount", value)?;
         }
@@ -1454,6 +1460,7 @@ mod tests {
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 55,
+            end_age: None,
             annual_growth_rate: None,
             adjust_for_inflation: false,
             monthly_amount: Some(1_500.0),
@@ -1942,6 +1949,28 @@ mod tests {
     }
 
     #[test]
+    fn retirement_plan_validation_rejects_income_that_ends_before_it_starts() {
+        let mut plan = valid_retirement_plan();
+        plan.income_streams = serde_json::from_value(serde_json::json!([{
+            "id": "job",
+            "label": "Job",
+            "streamType": "db",
+            "startAge": 60,
+            "endAge": 61,
+            "adjustForInflation": false,
+            "monthlyAmount": 1000.0
+        }]))
+        .unwrap();
+        validate_retirement_plan(&plan).expect("a one-year income is valid");
+
+        plan.income_streams[0].end_age = Some(60);
+        let err = validate_retirement_plan(&plan).expect_err("end age should be rejected");
+        assert!(err
+            .to_string()
+            .contains("Until age must be after its start age"));
+    }
+
+    #[test]
     fn retirement_plan_validation_rejects_bad_numeric_assumptions() {
         let mut plan = valid_retirement_plan();
         plan.investment.monthly_contribution = -1.0;
@@ -1970,6 +1999,7 @@ mod tests {
             label: "CPP".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: Some(-10.0),
@@ -2023,6 +2053,7 @@ mod tests {
                 label: "RRSP".into(),
                 stream_type: StreamKind::DefinedContribution,
                 start_age: 65,
+                end_age: None,
                 adjust_for_inflation: false,
                 annual_growth_rate: None,
                 monthly_amount: None,
@@ -2068,6 +2099,7 @@ mod tests {
             label: "Defined contribution".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 45,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,

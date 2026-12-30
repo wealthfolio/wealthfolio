@@ -202,6 +202,8 @@ export interface RetirementIncomeStream {
   label: string;
   streamType: "db" | "dc";
   startAge: number;
+  /** The first age ordinary income no longer pays. A fund stops by its own payout rules. */
+  endAge?: number;
   adjustForInflation: boolean;
   annualGrowthRate?: number;
   monthlyAmount?: number;

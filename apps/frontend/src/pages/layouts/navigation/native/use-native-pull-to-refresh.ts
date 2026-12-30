@@ -1,4 +1,5 @@
 import { finishNativeRefresh, followNativePull } from "@/adapters";
+import { isHapticFeedbackOff } from "@/hooks/use-haptic-feedback";
 import { useCallback, useEffect, useRef, useState, type TouchEvent } from "react";
 
 type TouchHandler = (event: TouchEvent<HTMLElement>) => void;
@@ -89,7 +90,11 @@ export function useNativePullToRefresh({
       const top = pullTop(scroller);
       // Measured now, as the page is out of place when it is let go.
       const bottomBars = findBottomBars(scroller);
-      followNativePull({ x, y, top, dark, label }, () => void refresh(scroller, bottomBars))
+      const vibrates = !isHapticFeedbackOff();
+      followNativePull(
+        { x, y, top, dark, label, vibrates },
+        () => void refresh(scroller, bottomBars),
+      )
         .catch((error: unknown) => {
           warn(error);
           return { isFollowed: false };

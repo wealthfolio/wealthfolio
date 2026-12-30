@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   platform: { isIOS: true, isTauri: true },
   location: { pathname: "/holdings", key: "1" },
   updatePortfolio: vi.fn(() => Promise.resolve()),
+  isHapticFeedbackOff: vi.fn(() => false),
 }));
 
 vi.mock("@/adapters", async () => ({
@@ -22,6 +23,7 @@ vi.mock("@/hooks/use-calculate-portfolio", () => ({
   useUpdatePortfolioMutation: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("@/hooks/use-haptic-feedback", () => ({
+  isHapticFeedbackOff: mocks.isHapticFeedbackOff,
   useHapticFeedback: () => ({ triggerHaptic: vi.fn() }),
 }));
 vi.mock("@tanstack/react-query", () => ({
@@ -223,6 +225,15 @@ describe("pull to refresh in the iOS app", () => {
     rerender(<MobileNavigationContainer />);
     expect(nativeNavigation.isSpinning).toBe(false);
     expect(gap.reverse).toHaveBeenCalledOnce();
+  });
+
+  it("tells the native side at each pull whether it may vibrate", async () => {
+    render(<MobileNavigationContainer />);
+    await touch("In the page");
+    expect(nativeNavigation.pull?.vibrates).toBe(true);
+    mocks.isHapticFeedbackOff.mockReturnValueOnce(true);
+    await touch("In the page");
+    expect(nativeNavigation.pull?.vibrates).toBe(false);
   });
 
   it("doesn't leave the spinner behind when the pages go away during the refresh", async () => {
