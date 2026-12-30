@@ -6,7 +6,9 @@ import type { RetirementOverview } from "@/lib/types";
 import { DEFAULT_RETIREMENT_PLAN } from "../lib/plan-adapter";
 import DashboardPage from "./dashboard-page";
 
-vi.mock("../components/sidebar-configurator", () => ({ SidebarConfigurator: () => null }));
+vi.mock("../components/sidebar-configurator", () => ({
+  SidebarConfigurator: () => <input aria-label="Draft spending" />,
+}));
 vi.mock("../components/retirement-snapshot-table", () => ({ RetirementSnapshotTable: () => null }));
 
 const privacy = vi.hoisted(() => ({ hidden: false }));
@@ -58,6 +60,42 @@ function renderOverview(
     </FormattingProvider>,
   );
 }
+
+it("preserves a draft while loading and refreshing, then resets it for a different goal", () => {
+  const overview = {
+    portfolioNow: 100_000,
+    trajectory: [],
+    status: "on_track",
+    requiredCapitalAtGoalAge: 400_000,
+    portfolioAtGoalAge: 400_000,
+  } as unknown as RetirementOverview;
+  const page = (goalId: string, result?: RetirementOverview, fetching = false) => (
+    <FormattingProvider locale="en-US">
+      <TooltipProvider>
+        <DashboardPage
+          goalId={goalId}
+          plan={DEFAULT_RETIREMENT_PLAN}
+          isLoading={!result}
+          portfolioData={{ totalValue: 100_000, holdings: [], isLoading: false, error: null }}
+          retirementOverview={result}
+          retirementOverviewIsFetching={fetching}
+        />
+      </TooltipProvider>
+    </FormattingProvider>
+  );
+  const draft = () => screen.getByLabelText("Draft spending");
+  const { rerender } = render(page("first"));
+  fireEvent.change(draft(), { target: { value: "2400" } });
+  rerender(page("first", overview));
+  expect(draft()).toHaveValue("2400");
+  rerender(page("first", overview, true));
+  fireEvent.change(draft(), { target: { value: "2500" } });
+  rerender(page("first", { ...overview }));
+  expect(draft()).toHaveValue("2500");
+  rerender(page("second", overview));
+  expect(draft()).toHaveValue("");
+});
+
 function renderWithGoalMilestones() {
   const trajectory = [34, 35, 36, 37].map((age) => ({
     age,

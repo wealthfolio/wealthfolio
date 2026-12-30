@@ -211,7 +211,10 @@ export default function DashboardPage({
   const [chartValueMode, setChartValueMode] = useState<ChartValueMode>("real");
   const [coverageView, setCoverageView] = useState<CoverageView>("at-retirement");
   const [showGoalMilestones, setShowGoalMilestones] = useState(true);
-  const sidebarKey = useMemo(() => `${plannerMode}:${JSON.stringify(plan)}`, [plan, plannerMode]);
+  const sidebarKey = useMemo(
+    () => `${goalId}:${plannerMode}:${JSON.stringify(plan)}`,
+    [goalId, plan, plannerMode],
+  );
   const valueModeLabel =
     chartValueMode === "real"
       ? t("goals:dashboard.value_mode.todays_value")
@@ -527,32 +530,29 @@ export default function DashboardPage({
       : (retirementOverview?.status ?? "not_applicable");
   const heroGuidance = readiness.body;
 
-  if (!retirementOverview) {
+  // Keep the editor in the same keyed grid when the status banner or analysis changes.
+  const sidebar = (
+    <div className="space-y-4 lg:col-span-1 lg:self-start">
+      <SidebarConfigurator
+        key={sidebarKey}
+        plan={plan}
+        currency={currency}
+        plannerMode={plannerMode}
+        onSavePlan={onSavePlan}
+        retirementOverview={retirementOverview}
+        goalId={goalId}
+        dcLinkedAccountIds={dcLinkedAccountIds}
+      />
+    </div>
+  );
+
+  if (!retirementOverview || error) {
     return (
       <div className="space-y-6">
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div key="planner" className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <RetirementAnalysisPendingColumn error={retirementOverviewError ?? error} />
-          <div className="space-y-4 lg:col-span-1 lg:self-start">
-            <SidebarConfigurator
-              key={sidebarKey}
-              plan={plan}
-              currency={currency}
-              plannerMode={plannerMode}
-              onSavePlan={onSavePlan}
-              retirementOverview={retirementOverview}
-              goalId={goalId}
-              dcLinkedAccountIds={dcLinkedAccountIds}
-            />
-          </div>
+          {sidebar}
         </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="text-destructive p-4 text-sm">
-        {t("goals:dashboard.failed_to_load_portfolio", { message: error.message })}
       </div>
     );
   }
@@ -567,7 +567,7 @@ export default function DashboardPage({
       )}
 
       {/* Two-column layout: main + sidebar */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div key="planner" className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* ── Main column ── */}
         <div className="space-y-6 lg:col-span-2">
           {/* Verdict — the hero. Sentence-style headline with inline status. */}
@@ -1705,19 +1705,7 @@ export default function DashboardPage({
           </Card>
         </div>
 
-        {/* ── Sidebar ── */}
-        <div className="space-y-4 lg:col-span-1 lg:self-start">
-          <SidebarConfigurator
-            key={sidebarKey}
-            plan={plan}
-            currency={currency}
-            plannerMode={plannerMode}
-            onSavePlan={onSavePlan}
-            retirementOverview={retirementOverview}
-            goalId={goalId}
-            dcLinkedAccountIds={dcLinkedAccountIds}
-          />
-        </div>
+        {sidebar}
       </div>
 
       {portfolioNow === 0 && (
