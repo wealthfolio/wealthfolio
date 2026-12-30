@@ -106,9 +106,7 @@
       "nominal_tip": "Zeigt den künftigen Betrag nach Inflation. Das ist der Betrag, den Sie in jenem künftigen Jahr sehen würden."
     },
     "age_label": "Alter {{age}}",
-    "failed_to_load_portfolio": "Portfoliodaten konnten nicht geladen werden: {{message}}",
     "recalculating": "Ruhestandsprognose wird neu berechnet…",
-    "no_portfolio_data": "Keine Portfoliodaten gefunden. Fügen Sie Konten und Positionen hinzu, um Ihre Ruhestandsprognose zu sehen.",
     "badge": {
       "runs_short": "Reicht nicht",
       "shortfall": "Fehlbetrag",
@@ -495,9 +493,9 @@
     "quick_start": {
       "title": "Schnellstart — 5 Schritte",
       "step1_title": "Grundlagen des Plans festlegen",
-      "step1_desc": "Lege Plantyp, Geburtsmonat, Rentenalter und Planungshorizont fest. Gib die monatliche Sparrate und ihre jährliche Steigerung ein. Bei 0 % bleibt die Rate gleich.",
+      "step1_desc": "Legen Sie den Plantyp, Ihren Geburtsmonat, das Rentenalter und den Planungshorizont fest. Geben Sie Ihren monatlichen Beitrag und die jährliche Steigerung ein. Bei 0 % bleibt der Beitrag gleich.",
       "step2_title": "Ausgaben im Ruhestand eingeben",
-      "step2_desc": "Gib Ausgaben in heutiger Kaufkraft an. Wähle für regelmäßige Ausgaben und Einnahmen Monats- oder Jahresbeträge. Die letzte Zahlung erfolgt im Jahr vor dem Endalter. Gib Einmalzahlungen in voller Höhe an.",
+      "step2_desc": "Geben Sie Ihre Ausgaben in heutiger Kaufkraft an. Wählen Sie für regelmäßige Ausgaben und Einnahmen Monats- oder Jahresbeträge. Die letzte Zahlung erfolgt im Jahr vor dem Endalter. Geben Sie Einmalzahlungen in voller Höhe an.",
       "step3_title": "Renteneinkommen hinzufügen",
       "step3_desc": "Fügen Sie Ruhestandseinkommen wie Renten, Teilzeitarbeit oder Leibrenten hinzu. Bei einem Pensionsfonds basiert die geschätzte monatliche Auszahlung auf dem prognostizierten Guthaben und dem eingestellten jährlichen Auszahlungssatz, sofern kein Monatsbetrag eingegeben wird.",
       "step4_title": "Annahmen, Steuern und Kontoanteile prüfen",

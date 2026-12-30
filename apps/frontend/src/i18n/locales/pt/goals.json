@@ -109,9 +109,7 @@
       "nominal_tip": "Mostra o valor futuro após a inflação. É o valor que você veria naquele ano futuro."
     },
     "age_label": "Idade {{age}}",
-    "failed_to_load_portfolio": "Erro ao carregar os dados da carteira: {{message}}",
     "recalculating": "Recalculando a projeção de aposentadoria…",
-    "no_portfolio_data": "Nenhum dado de carteira encontrado. Adicione contas e posições para ver sua projeção de aposentadoria.",
     "badge": {
       "runs_short": "Fica a descoberto",
       "shortfall": "Déficit",
@@ -500,9 +498,9 @@
     "quick_start": {
       "title": "Início rápido — 5 passos",
       "step1_title": "Defina os dados básicos do plano",
-      "step1_desc": "Defina o tipo de plano, o mês de nascimento, a idade de aposentadoria e o horizonte do plano. Indique a contribuição mensal e o seu crescimento anual. Com 0%, a contribuição mantém-se fixa.",
+      "step1_desc": "Defina o tipo de plano, o mês de nascimento, a idade de aposentadoria e o horizonte do plano. Informe o valor do aporte mensal e o percentual de aumento anual. Se o aumento for de 0%, o aporte permanece igual.",
       "step2_title": "Insira os gastos de aposentadoria",
-      "step2_desc": "Indique as despesas a preços de hoje. Escolha valores mensais ou anuais para despesas e rendimentos recorrentes. O último pagamento ocorre no ano anterior à idade final. Indique o valor total de cada pagamento único.",
+      "step2_desc": "Informe os gastos em valores de hoje. Escolha valores mensais ou anuais para gastos e rendimentos recorrentes. O último pagamento ocorre no ano anterior à idade final. Informe o valor total de cada pagamento único.",
       "step3_title": "Adicione rendimentos de aposentadoria",
       "step3_desc": "Adicione renda de aposentadoria, trabalho parcial ou anuidades. Para um fundo de pensão, o pagamento mensal estimado usa o saldo projetado e a taxa anual configurada, salvo se você informar um pagamento mensal.",
       "step4_title": "Revise premissas, impostos e participações de conta",
@@ -589,9 +587,9 @@
     "no_plan_yet": "Esta meta ainda não tem um plano detalhado."
   },
   "funding": {
-    "review_accounts": "Rever contas",
-    "requested": "Percentagem solicitada: {{percent}}",
-    "review_error": "Não foi possível carregar as percentagens das contas.",
+    "review_accounts": "Revisar contas",
+    "requested": "Percentual solicitado: {{percent}}",
+    "review_error": "Não foi possível carregar os percentuais das contas.",
     "account_shares": "Participações de conta",
     "saving": "Salvando...",
     "edit_account_shares": "Editar participações de conta",

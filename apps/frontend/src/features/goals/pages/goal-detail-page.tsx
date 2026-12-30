@@ -122,6 +122,7 @@ export default function GoalDetailPage() {
 
   // Retirement pages land on Overview because all primary settings live in the dashboard sidebar.
   const [activeTab, setActiveTab] = useState("overview");
+  // Returning to What If on recovery would discard edits made during the outage.
   useEffectOnChange(() => {
     if (projectionUnavailable) setActiveTab("overview");
   }, [projectionUnavailable]);
@@ -398,6 +399,7 @@ export default function GoalDetailPage() {
                 retirementOverview={retirementOverview}
                 retirementOverviewError={retirementOverviewQuery.error}
                 retirementOverviewIsFetching={retirementOverviewQuery.isFetching}
+                onRetryOverview={() => void retirementOverviewQuery.refetch()}
               />
             </>
           ) : (
@@ -446,6 +448,7 @@ function RetirementDetail({
   retirementOverview,
   retirementOverviewError,
   retirementOverviewIsFetching,
+  onRetryOverview,
 }: {
   onTabChange: (tab: string) => void;
   plan: RetirementPlan;
@@ -458,6 +461,7 @@ function RetirementDetail({
   retirementOverview?: RetirementOverview;
   retirementOverviewError?: Error | null;
   retirementOverviewIsFetching?: boolean;
+  onRetryOverview?: () => void;
 }) {
   const navigate = useNavigate();
   const { goals } = useGoals();
@@ -485,6 +489,7 @@ function RetirementDetail({
           retirementOverview={retirementOverview}
           retirementOverviewError={retirementOverviewError}
           retirementOverviewIsFetching={retirementOverviewIsFetching}
+          onRetryOverview={onRetryOverview}
           goalId={goalId}
           dcLinkedAccountIds={dcLinkedAccountIds}
           goalMilestones={goalMilestones}

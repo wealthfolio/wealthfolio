@@ -106,9 +106,7 @@
       "nominal_tip": "インフレ後の将来の金額をそのまま表示します。その将来の年に実際に目にする金額です。"
     },
     "age_label": "{{age}}歳",
-    "failed_to_load_portfolio": "ポートフォリオデータの読み込みに失敗しました: {{message}}",
     "recalculating": "退職後の予測を再計算中…",
-    "no_portfolio_data": "ポートフォリオデータが見つかりません。口座と保有銘柄を追加すると退職後の予測が表示されます。",
     "badge": {
       "runs_short": "資金不足",
       "shortfall": "不足",

@@ -109,9 +109,7 @@
       "nominal_tip": "Mostra l'importo futuro dopo l'inflazione. È l'importo che vedresti in quell'anno futuro."
     },
     "age_label": "Età {{age}}",
-    "failed_to_load_portfolio": "Impossibile caricare i dati del portafoglio: {{message}}",
     "recalculating": "Ricalcolo della proiezione pensionistica in corso…",
-    "no_portfolio_data": "Nessun dato del portafoglio trovato. Aggiungi conti e posizioni per vedere la tua proiezione pensionistica.",
     "badge": {
       "runs_short": "Si esaurisce",
       "shortfall": "Deficit",

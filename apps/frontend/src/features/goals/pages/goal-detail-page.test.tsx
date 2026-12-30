@@ -11,6 +11,8 @@ import GoalDetailPage from "./goal-detail-page";
 const mocks = vi.hoisted(() => ({
   useDeleteGoal: (() => undefined) as () => unknown,
   overviewError: null as Error | null,
+  overviewFetching: false,
+  refetchOverview: vi.fn(),
   saveUpOverview: undefined as SaveUpOverviewDTO | undefined,
   save: vi.fn((_content: Blob, _name: string) => Promise.resolve(true)),
 }));
@@ -38,6 +40,8 @@ vi.mock("../hooks/use-goal-detail", () => ({
   useGoalPlanMutations: () => ({ savePlanMutation: { mutate: vi.fn() } }),
   useRetirementOverview: () => ({
     error: mocks.overviewError,
+    isFetching: mocks.overviewFetching,
+    refetch: mocks.refetchOverview,
     data: {
       portfolioNow: 1000,
       status: "on_track",
@@ -264,7 +268,7 @@ it("keeps the draft and account review available during an incomplete valuation"
   }
 });
 
-it("returns from What If to account review when the overview refresh fails", () => {
+it("keeps the Overview draft when retrying a failed refresh from What If", () => {
   mocks.useDeleteGoal = () => ({ isSuccess: false, isPending: false, mutate: vi.fn() });
   const page = retirementPage();
   const original = { ...goal };
@@ -278,10 +282,25 @@ it("returns from What If to account review when the overview refresh fails", () 
     expect(screen.getByText("Projection refresh failed")).toBeVisible();
     expect(screen.queryByText("Market paths")).toBeNull();
     expect(screen.getByRole("button", { name: "Review accounts" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Living/ }));
+    const endAge = () => screen.getByRole("textbox", { name: /^To age/ });
+    fireEvent.change(endAge(), { target: { value: "78" } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mocks.refetchOverview).toHaveBeenCalledTimes(1);
+    mocks.overviewFetching = true;
+    rerender(page());
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+
+    mocks.overviewFetching = false;
     mocks.overviewError = null;
     rerender(page());
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(screen.getByText("Counted today")).toBeVisible();
+    expect(endAge()).toHaveValue("78");
   } finally {
+    mocks.overviewFetching = false;
     mocks.overviewError = null;
     Object.assign(goal, original);
   }

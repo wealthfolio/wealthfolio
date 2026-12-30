@@ -109,9 +109,7 @@
       "nominal_tip": "Affiche le montant futur après inflation. C’est le montant que vous verriez cette année-là."
     },
     "age_label": "Âge {{age}}",
-    "failed_to_load_portfolio": "Échec du chargement des données du portefeuille : {{message}}",
     "recalculating": "Recalcul de la projection de retraite…",
-    "no_portfolio_data": "Aucune donnée de portefeuille trouvée. Ajoutez des comptes et des positions pour voir votre projection de retraite.",
     "badge": {
       "runs_short": "Insuffisant",
       "shortfall": "Déficit",
