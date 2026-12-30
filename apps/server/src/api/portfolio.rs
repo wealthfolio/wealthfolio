@@ -1,7 +1,7 @@
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use crate::{
-    api::shared::{enqueue_portfolio_job, PortfolioRequestBody},
+    api::shared::{enqueue_load_update, enqueue_portfolio_job, PortfolioRequestBody},
     error::ApiResult,
     main_lib::AppState,
 };
@@ -22,6 +22,10 @@ async fn update_portfolio(
     // Web-mode callers typically omit the body; preserve desktop behavior by defaulting
     // to an explicit market sync policy (the job runner performs no implicit sync).
     let mut request = body.map(|Json(inner)| inner).unwrap_or_default();
+    if request.on_load {
+        enqueue_load_update(state);
+        return Ok(StatusCode::ACCEPTED);
+    }
     if matches!(request.market_sync_mode, MarketSyncMode::None) {
         request.market_sync_mode = MarketSyncMode::Incremental { asset_ids: None };
     }

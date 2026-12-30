@@ -77,6 +77,10 @@ pub struct PortfolioRequestBody {
     /// Rebuild from the first activity even when the accounts are fresh.
     #[serde(default)]
     pub force_full: bool,
+    /// The app was opened, rather than the user asking for an update: leave out
+    /// what is already up to date. The other fields don't apply.
+    #[serde(default)]
+    pub on_load: bool,
 }
 
 impl PortfolioRequestBody {
@@ -103,6 +107,20 @@ pub fn enqueue_portfolio_job(state: Arc<AppState>, config: PortfolioJobConfig) {
         ServerJobObserver::new(&state),
         config,
     );
+}
+
+/// Enqueue the update for a client that just opened the app.
+pub fn enqueue_load_update(state: Arc<AppState>) {
+    let observer = ServerJobObserver::new(&state);
+    tokio::spawn(async move {
+        if let Err(err) = state
+            .portfolio_coordinator
+            .run_load_update(&observer, RetryPolicy::default())
+            .await
+        {
+            tracing::error!("Portfolio job failed: {}", err);
+        }
+    });
 }
 
 /// [`enqueue_portfolio_job`] from its parts, for callers built before
@@ -242,6 +260,14 @@ impl JobObserver for ServerJobObserver {
         };
         self.event_bus
             .publish(ServerEvent::with_payload(PORTFOLIO_UPDATE_ERROR, payload));
+    }
+
+    /// Clients that already have this data can keep it, and so can the caches.
+    async fn update_skipped(&self, unchanged_for: chrono::Duration) {
+        self.event_bus.publish(ServerEvent::with_payload(
+            PORTFOLIO_UPDATE_COMPLETE,
+            json!({ "unchangedForMs": unchanged_for.num_milliseconds() }),
+        ));
     }
 
     async fn update_completed(&self) {

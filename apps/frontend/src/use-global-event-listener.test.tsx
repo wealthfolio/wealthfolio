@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   calculatePerformanceHistory: vi.fn(),
   calculatePerformanceSummary: vi.fn(),
   updatePortfolio: vi.fn(),
+  updatePortfolioOnLoad: vi.fn(),
   getAccounts: vi.fn(async (): Promise<unknown[]> => []),
   error: vi.fn(),
   toast: {
@@ -38,6 +39,7 @@ vi.mock("@/adapters", () => {
     calculatePerformanceSummary: mocks.calculatePerformanceSummary,
     isTauri: false,
     updatePortfolio: mocks.updatePortfolio,
+    updatePortfolioOnLoad: mocks.updatePortfolioOnLoad,
     getAccounts: mocks.getAccounts,
     logger: { error: mocks.error },
     ...Object.fromEntries(
@@ -92,9 +94,9 @@ async function setup() {
     ),
   });
   await waitFor(() => expect(hook.result.current).toBe(true));
-  expect(mocks.updatePortfolio).toHaveBeenCalledTimes(1);
+  expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(1);
+  expect(mocks.updatePortfolio).not.toHaveBeenCalled();
   fire("listenPortfolioUpdateComplete");
-  mocks.updatePortfolio.mockClear();
   return { client, ...hook };
 }
 
@@ -103,6 +105,7 @@ describe("day-advance recovery through the existing portfolio job", () => {
     vi.clearAllMocks();
     mocks.listeners.clear();
     mocks.updatePortfolio.mockResolvedValue(undefined);
+    mocks.updatePortfolioOnLoad.mockResolvedValue(undefined);
   });
 
   it("refreshes uncached account reads when completion beats the pending responses", async () => {
@@ -212,11 +215,57 @@ describe("day-advance recovery through the existing portfolio job", () => {
   });
 });
 
+describe("refetching after a portfolio update", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listeners.clear();
+    mocks.updatePortfolio.mockResolvedValue(undefined);
+    mocks.updatePortfolioOnLoad.mockResolvedValue(undefined);
+  });
+
+  async function openPage() {
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const hook = renderHook(() => useGlobalEventListener(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(hook.result.current).toBe(true));
+    return invalidate;
+  }
+  const sincePageOpened = () => Date.now() - performance.timeOrigin;
+
+  it("keeps what the page read when nothing changed since it opened", async () => {
+    const invalidate = await openPage();
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: sincePageOpened() + 60_000 });
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith("portfolio-update-start");
+  });
+
+  it("refetches a change it was not told about, once", async () => {
+    const invalidate = await openPage();
+    // A job ended after the first reads began and before the page was listening.
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: 0 });
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: 60_000 });
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it("refetches after every update that ran", async () => {
+    const invalidate = await openPage();
+    fire("listenPortfolioUpdateComplete", null);
+    fire("listenPortfolioUpdateComplete", null);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("broker sync toast lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.listeners.clear();
     mocks.updatePortfolio.mockResolvedValue(undefined);
+    mocks.updatePortfolioOnLoad.mockResolvedValue(undefined);
   });
 
   it("shows loading toast on broker:sync-start and dismisses it on complete or error", async () => {
@@ -266,6 +315,7 @@ describe("new accounts after a broker sync", () => {
     vi.clearAllMocks();
     mocks.listeners.clear();
     mocks.updatePortfolio.mockResolvedValue(undefined);
+    mocks.updatePortfolioOnLoad.mockResolvedValue(undefined);
   });
 
   it.each(["/connect", "/settings/connect"])("opens the review from %s", async (pathname) => {

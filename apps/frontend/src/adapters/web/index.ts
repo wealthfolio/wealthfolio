@@ -217,6 +217,7 @@ export {
   recalculatePortfolio,
   saveManualHoldings,
   updatePortfolio,
+  updatePortfolioOnLoad,
 } from "../shared/portfolio";
 
 // Market Data Commands

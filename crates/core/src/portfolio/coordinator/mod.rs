@@ -13,9 +13,9 @@ mod persist;
 pub mod rows;
 mod run;
 
-use chrono::NaiveDate;
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use std::collections::{BTreeSet, HashSet};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use async_trait::async_trait;
 use log::{error, info, warn};
@@ -33,6 +33,7 @@ use crate::portfolio::snapshot::{
     reconcile_quote_sync_from_latest_account_snapshots, SnapshotServiceTrait,
 };
 use crate::quotes::{MarketSyncMode, ScheduledPass, SyncMode, SyncResult, DEFAULT_HISTORY_DAYS};
+use crate::utils::clock;
 use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
 
 #[cfg(test)]
@@ -127,6 +128,9 @@ const RETRYABLE_CODES: [&str; 3] = [
     "PROJECTION_PERSIST_FAILED",
 ];
 
+/// A client opening the app does not refetch prices synced more recently than this.
+const LOAD_SYNC_MAX_AGE: Duration = Duration::minutes(15);
+
 /// Host-side progress hooks. Completion is awaited under the job guard so hosts
 /// can refresh derived summaries before another job starts. Hooks cannot fail
 /// the portfolio job; runtime implementations isolate their own errors.
@@ -138,6 +142,11 @@ pub trait JobObserver: Send + Sync {
     fn update_started(&self) {}
     fn update_failed(&self, _failure: &AccountFailure) {}
     async fn update_completed(&self) {}
+    /// An update found nothing to do; the last job that ran ended `unchanged_for`
+    /// ago. Hosts that can't tell their clients so report an ordinary completion.
+    async fn update_skipped(&self, _unchanged_for: Duration) {
+        self.update_completed().await
+    }
 }
 
 /// Observer that reports nothing.
@@ -194,6 +203,16 @@ pub struct PortfolioCoordinator {
     deps: CoordinatorDeps,
     /// One job at a time: a later job sees every marker an earlier one left.
     job: tokio::sync::Mutex<()>,
+    activity: Mutex<JobActivity>,
+}
+
+/// When this process last did what [`PortfolioCoordinator::run_load_update`]
+/// can then leave out.
+struct JobActivity {
+    /// The last market sync over every asset ended.
+    synced_at: Option<DateTime<Utc>>,
+    /// The last job ended: what clients read before may be out of date.
+    ran_at: DateTime<Utc>,
 }
 
 impl PortfolioCoordinator {
@@ -201,6 +220,10 @@ impl PortfolioCoordinator {
         Self {
             deps,
             job: tokio::sync::Mutex::new(()),
+            activity: Mutex::new(JobActivity {
+                synced_at: None,
+                ran_at: clock::now(),
+            }),
         }
     }
 
@@ -243,6 +266,61 @@ impl PortfolioCoordinator {
     ) -> Result<PortfolioJobReport> {
         let _job = self.job.lock().await;
         self.run_locked(&request, observer).await
+    }
+
+    /// The update a client asks for when it opens the app. On the web that is
+    /// every page load, so prices synced moments ago are not fetched again, and
+    /// when nothing else is due either, no job runs: the observer only hears how
+    /// long the data has been as it is.
+    pub async fn run_load_update(
+        &self,
+        observer: &dyn JobObserver,
+        policy: RetryPolicy,
+    ) -> Result<PortfolioJobReport> {
+        let market_sync = {
+            // Waits for a running job, whose sync and rebuild then count.
+            let _job = self.job.lock().await;
+            let (synced_at, ran_at) = {
+                let activity = self.activity();
+                (activity.synced_at, activity.ran_at)
+            };
+            let now = clock::now();
+            let recently_synced =
+                synced_at.is_some_and(|at| at <= now && now - at < LOAD_SYNC_MAX_AGE);
+            if recently_synced && self.is_up_to_date()? {
+                observer
+                    .update_skipped((now - ran_at).max(Duration::zero()))
+                    .await;
+                return Ok(PortfolioJobReport::default());
+            }
+            if recently_synced {
+                MarketSyncMode::None
+            } else {
+                MarketSyncMode::Incremental { asset_ids: None }
+            }
+        };
+        let request = PortfolioJobRequest {
+            market_sync,
+            ..PortfolioJobRequest::default()
+        };
+        self.run_job_with_retry(request, observer, policy).await
+    }
+
+    fn activity(&self) -> std::sync::MutexGuard<'_, JobActivity> {
+        self.activity.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Whether a job would find no marker and no account valued before today.
+    fn is_up_to_date(&self) -> Result<bool> {
+        if !self.deps.projections.pending_markers()?.is_empty() {
+            return Ok(false);
+        }
+        let last_valued = self.deps.projections.last_valued_days()?;
+        let today = self.today();
+        Ok(!self
+            .non_archived_account_ids()?
+            .iter()
+            .any(|id| last_valued.get(id).is_some_and(|day| *day < today)))
     }
 
     /// `run_job` with retry and backoff for in-process failures (storage or
@@ -321,6 +399,7 @@ impl PortfolioCoordinator {
             }
         }
         self.report_failures(&report.failures, observer);
+        self.activity().ran_at = clock::now();
         observer.update_completed().await;
         // Position status from the fresh holdings feeds quote-sync planning.
         self.reconcile_quote_sync().await;
@@ -373,6 +452,14 @@ impl PortfolioCoordinator {
         self.sync_fx_pivot_pairs().await;
         match result {
             Ok(result) => {
+                // A scheduled pass leaves out assets that are not due.
+                let every_asset =
+                    mode.asset_ids().is_none() && !matches!(mode, MarketSyncMode::Scheduled(_));
+                // Offline, every fetch fails: the next load should try again.
+                let all_failed = result.synced == 0 && result.failed > 0;
+                if every_asset && !all_failed {
+                    self.activity().synced_at = Some(clock::now());
+                }
                 observer.market_sync_completed(&result);
                 Ok(result)
             }

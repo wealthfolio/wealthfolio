@@ -4423,3 +4423,141 @@ async fn the_periodic_sync_does_not_report_that_it_started() {
         ]
     );
 }
+
+/// Records whether an update ran or was skipped, and for how long nothing had changed.
+#[derive(Default)]
+struct LoadRecorder(std::sync::Mutex<Vec<String>>);
+
+#[async_trait]
+impl JobObserver for LoadRecorder {
+    fn update_started(&self) {
+        self.0.lock().unwrap().push("started".into());
+    }
+    async fn update_completed(&self) {
+        self.0.lock().unwrap().push("completed".into());
+    }
+    async fn update_skipped(&self, unchanged_for: chrono::Duration) {
+        let minutes = unchanged_for.num_minutes();
+        self.0.lock().unwrap().push(format!("skipped {minutes}m"));
+    }
+}
+
+impl Harness {
+    /// Opens the app: what the client hears, and how many market syncs that took.
+    async fn open_app(&self) -> (Vec<String>, usize) {
+        let syncs = &self.quote_service.syncs;
+        let before = syncs.load(std::sync::atomic::Ordering::Relaxed);
+        let recorder = LoadRecorder::default();
+        self.coordinator
+            .run_load_update(&recorder, RetryPolicy::immediate(1))
+            .await
+            .unwrap();
+        let after = syncs.load(std::sync::atomic::Ordering::Relaxed);
+        (recorder.0.into_inner().unwrap(), after - before)
+    }
+}
+
+fn wait(minutes: i64) {
+    crate::utils::clock::set_frozen(
+        crate::utils::clock::now() + chrono::Duration::minutes(minutes),
+    );
+}
+
+fn heard(events: &[&str], syncs: usize) -> (Vec<String>, usize) {
+    (
+        events.iter().map(|event| event.to_string()).collect(),
+        syncs,
+    )
+}
+
+#[tokio::test]
+async fn opening_the_app_again_soon_runs_no_job() {
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    assert_eq!(h.open_app().await, heard(&["started", "completed"], 1));
+    wait(5);
+    assert_eq!(h.open_app().await, heard(&["skipped 5m"], 0));
+    // Skipping is not syncing: the prices still age from the first time.
+    wait(10);
+    assert_eq!(h.open_app().await, heard(&["started", "completed"], 1));
+}
+
+#[tokio::test]
+async fn opening_the_app_applies_what_changed_without_another_sync() {
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    h.open_app().await;
+    wait(5);
+    h.projections
+        .invalidate(MarkerScope::All, GENESIS)
+        .await
+        .unwrap();
+    assert_eq!(h.open_app().await, heard(&["started", "completed"], 0));
+    wait(1);
+    assert_eq!(h.open_app().await, heard(&["skipped 1m"], 0));
+}
+
+#[tokio::test]
+async fn opening_the_app_on_a_new_day_updates_it() {
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    h.open_app().await;
+    wait(24 * 60);
+    // Synced by something else moments ago, but valued before today.
+    h.coordinator.activity().synced_at = Some(crate::utils::clock::now());
+    assert_eq!(h.open_app().await, heard(&["started", "completed"], 0));
+}
+
+#[tokio::test]
+async fn only_a_sync_of_every_asset_counts_as_recent() {
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    // A scheduled pass leaves out assets that are not due.
+    h.coordinator
+        .update_all(
+            MarketSyncMode::Scheduled(ScheduledPass::Full),
+            &SilentObserver,
+        )
+        .await;
+    let sync = |asset_ids| PortfolioJobRequest {
+        market_sync: MarketSyncMode::Incremental { asset_ids },
+        ..PortfolioJobRequest::default()
+    };
+    let run = async |request| {
+        h.coordinator
+            .run_job(request, &SilentObserver)
+            .await
+            .unwrap()
+    };
+    run(sync(Some(vec!["some-asset".into()]))).await;
+    assert_eq!(h.open_app().await, heard(&["started", "completed"], 1));
+
+    // An update the user asks for always syncs, and counts for the next load.
+    wait(1);
+    let before = h
+        .quote_service
+        .syncs
+        .load(std::sync::atomic::Ordering::Relaxed);
+    run(sync(None)).await;
+    let after = h
+        .quote_service
+        .syncs
+        .load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(after - before, 1);
+    wait(14);
+    assert_eq!(h.open_app().await, heard(&["skipped 14m"], 0));
+}
+
+#[tokio::test]
+async fn a_sync_that_fetched_nothing_is_tried_again_on_the_next_load() {
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    let report = |synced, failed| {
+        let mut result = h.quote_service.sync_result.write().unwrap();
+        result.synced = synced;
+        result.failed = failed;
+    };
+    report(0, 2);
+    h.open_app().await;
+    wait(1);
+    // One asset that always fails must not bring the sync back on every load.
+    report(1, 1);
+    assert_eq!(h.open_app().await, heard(&["started", "completed"], 1));
+    wait(1);
+    assert_eq!(h.open_app().await, heard(&["skipped 1m"], 0));
+}
