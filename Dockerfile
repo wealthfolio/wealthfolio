@@ -99,9 +99,9 @@ RUN --mount=type=secret,id=connect-storage-hosts \
     cp target/$(xx-cargo --print-target-triple)/release/wealthfolio-server /wealthfolio-server
 
 # Final stage
-# Docker Hardened Image runtime (defaults to USER 65532; root only for setup RUN)
+# Docker Hardened Image runtime (defaults to USER 65532; UID/GID 0 for setup RUN)
 FROM dhi.io/alpine-base:3.24 AS runtime
-USER root
+USER 0:0
 WORKDIR /app
 # Copy from backend (which is now build platform, but binary is target platform)
 COPY --from=backend /wealthfolio-server /usr/local/bin/wealthfolio-server

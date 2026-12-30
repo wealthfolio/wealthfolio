@@ -11,7 +11,7 @@ class DockerRuntimeTests(unittest.TestCase):
             runtime.startswith("dhi.io/alpine-base:3.24 AS runtime\n"),
             "the final runtime stage must use the DHI Alpine 3.24 base",
         )
-        self.assertLess(runtime.index("USER root"), runtime.index("RUN addgroup"))
+        self.assertLess(runtime.index("USER 0:0"), runtime.index("RUN addgroup"))
         self.assertLess(runtime.index("RUN addgroup"), runtime.index("USER 1000:1000"))
 
 
