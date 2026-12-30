@@ -529,7 +529,7 @@ describe("authenticated subscription view", () => {
     expect(screen.queryByText("connect:connections.manage")).toBeNull();
     expect(screen.queryByText("connect:accounts.manage")).toBeNull();
     expect(
-      screen.getByRole("button", { name: "connect:connections.connectBroker" }),
+      await screen.findByRole("button", { name: "connect:connections.connectBroker" }),
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: "connect:connections.reconnect" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "connect:connections.disconnect" })).toBeDisabled();
@@ -611,5 +611,43 @@ describe("authenticated subscription view", () => {
     await waitFor(() => expect(refreshButton).not.toBeDisabled());
     fireEvent.click(refreshButton);
     await waitFor(() => expect(sync.getBrokerReadiness).toHaveBeenCalledTimes(2));
+  });
+
+  it("skips broker inventory queries for brand-new v2 users before device trust is set up", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.getBrokerReadiness.mockResolvedValue({
+      uiState: brokerUi({
+        managedIn: "app",
+        connectAction: "set_up_trust",
+        canManageConnections: false,
+        message: "none",
+        needsAttention: false,
+      }),
+      status: {
+        connect_in: "app",
+        vault_schema_version: 0,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 0,
+        e2ee_enabled: false,
+        trusted_device_count: 0,
+        broker_plan_active: true,
+        active_connection_count: 0,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: null,
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderView();
+
+    await waitFor(() => expect(sync.getBrokerReadiness).toHaveBeenCalledTimes(1));
+    expect(sync.listBrokerConnections).not.toHaveBeenCalled();
+    expect(sync.listBrokerAccounts).not.toHaveBeenCalled();
   });
 });

@@ -16,6 +16,7 @@ import { ConnectedView } from "../components/connected-view";
 import { ConnectEmptyState } from "@/features/wealthfolio-connect/components/connect-empty-state";
 import {
   getBrokerUiState,
+  shouldFetchBrokerInventory,
   useAggregatedSyncStatus,
   useBrokerAccounts,
   useBrokerReadiness,
@@ -92,12 +93,14 @@ export default function ConnectPage() {
   });
   const createBrokerPortalMutation = useCreateBrokerPortal();
   const brokerUi = getBrokerUiState(brokerReadinessQuery);
+  const canFetchBrokerInventory =
+    isConnected && showBrokerSync && shouldFetchBrokerInventory(brokerReadinessQuery);
   const {
     data: brokerAccounts = [],
     isLoading: isLoadingBrokerAccounts,
     isError: hasBrokerAccountsError,
     refetch: refetchBrokerAccounts,
-  } = useBrokerAccounts({ enabled: showBrokerSync });
+  } = useBrokerAccounts({ enabled: canFetchBrokerInventory });
   const { mutate: syncBrokerData, isPending: isSyncing } = useSyncBrokerData();
   const deviceSyncStatus = useSyncStatus();
   const showConnectDeviceAction =
@@ -139,7 +142,7 @@ export default function ConnectPage() {
   } = useQuery({
     queryKey: [QueryKeys.BROKER_CONNECTIONS],
     queryFn: listBrokerConnections,
-    enabled: isConnected && showBrokerSync,
+    enabled: canFetchBrokerInventory,
     staleTime: 30000,
   });
 
