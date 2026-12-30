@@ -118,7 +118,8 @@ export function performanceViewReason(
  * The return to show for the chosen method. When the scope cannot support it
  * (a holdings account over its full history, a mixed portfolio under TWR), the
  * next available view stands in, labelled by `view`: return on cost first,
- * then the other method.
+ * then the other method. The iOS and macOS widgets port this in
+ * `apps/tauri/src/widget.rs`.
  */
 export function presentedReturn(
   result: PerformanceResult | null | undefined,

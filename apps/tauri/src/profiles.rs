@@ -343,7 +343,28 @@ impl NativeProfiles {
         Ok(session)
     }
 
+    /// Locks the active profile and hides it from the widgets.
     pub async fn lock<R: tauri::Runtime>(&self, handle: &AppHandle<R>) -> Result<(), String> {
+        let result = self.release(handle).await;
+        // After the release has joined the profile's portfolio jobs, so no
+        // update in flight can write the snapshot back.
+        crate::widget::clear();
+        result
+    }
+
+    /// Whether the open profile has a password. A profile the registry can't
+    /// read counts as protected.
+    fn active_is_protected(&self) -> bool {
+        self.active().ok().flatten().is_some_and(|runtime| {
+            self.registry
+                .profile(runtime.profile_id)
+                .map_or(true, |profile| profile.lock_enabled)
+        })
+    }
+
+    /// Closes the active profile but leaves the widgets' last numbers in
+    /// place.
+    pub async fn release<R: tauri::Runtime>(&self, handle: &AppHandle<R>) -> Result<(), String> {
         self.lock_epoch.fetch_add(1, Ordering::SeqCst);
         self.registry
             .sessions
@@ -537,6 +558,9 @@ pub async fn delete_profile(
         if let Some(runtime) = state.active()? {
             if runtime.profile_id == profile_id {
                 runtime.shutdown(&handle).await?;
+                // After shutdown has joined the portfolio jobs, so none can
+                // write the deleted profile's snapshot back.
+                crate::widget::clear();
             }
         }
         if state.active()?.is_some_and(|r| r.profile_id == profile_id) {
@@ -759,7 +783,7 @@ pub fn start_lock_monitor(handle: AppHandle) {
     });
 }
 
-/// Locks the active profile before the process exits, so its database is
+/// Releases the active profile before the process exits, so its database is
 /// closed and its ownership released first.
 ///
 /// Tauri ends the process with `std::process::exit` right after
@@ -779,7 +803,14 @@ fn release_within<R: tauri::Runtime>(handle: &AppHandle<R>, limit: std::time::Du
     let handle = handle.clone();
     tauri::async_runtime::spawn(async move {
         if let Some(profiles) = handle.try_state::<NativeProfiles>() {
-            if let Err(error) = profiles.lock(&handle).await {
+            // The desktop widgets keep the last numbers after Quit, unless the
+            // profile has a password: its numbers stay behind its lock.
+            let released = if profiles.active_is_protected() {
+                profiles.lock(&handle).await
+            } else {
+                profiles.release(&handle).await
+            };
+            if let Err(error) = released {
                 log::warn!("Profile database was not released before exit: {error}");
             }
         }
@@ -1464,6 +1495,21 @@ mod sync_state_tests {
             DatabaseOwner::acquire(database.path()).expect("quitting must release the database");
             maintenance::check_sqlite_locks(&database).unwrap();
             assert!(app.state::<NativeProfiles>().active().unwrap().is_none());
+        }
+
+        #[test]
+        fn quitting_treats_only_an_open_password_profile_as_protected() {
+            let (_directory, profiles, runtime, _scope) = connect_profile();
+            assert!(!profiles.active_is_protected());
+
+            profiles
+                .registry
+                .set_password(runtime.profile_id, None, Some("password"))
+                .unwrap();
+            assert!(profiles.active_is_protected());
+
+            *profiles.active.lock().unwrap() = None;
+            assert!(!profiles.active_is_protected());
         }
 
         #[test]

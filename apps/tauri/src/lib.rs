@@ -17,6 +17,7 @@ mod profiles;
 mod scheduler;
 mod secret_store;
 mod services;
+mod widget;
 
 #[cfg(desktop)]
 mod menu;
@@ -837,6 +838,15 @@ pub fn run() {
                     tauri::WindowEvent::Resumed => Some(false),
                     _ => None,
                 };
+                #[cfg(target_os = "ios")]
+                if suspended == Some(true) {
+                    if let Some(context) = _handle
+                        .try_state::<profiles::NativeProfiles>()
+                        .and_then(|profiles| profiles.try_context())
+                    {
+                        listeners::refresh_widgets(_handle.clone(), context);
+                    }
+                }
                 if let Some(suspended) = suspended {
                     if let Some(startup) = _handle.try_state::<profile_startup::ProfileStartup>() {
                         startup
@@ -863,6 +873,10 @@ pub fn run() {
                     .and_then(|profiles| profiles.try_context())
                 {
                     listeners::refresh_portfolio_on_resume(_handle.clone(), context.clone());
+                    // That skips a recent portfolio, but a widget added since
+                    // is still waiting for its first numbers.
+                    #[cfg(target_os = "ios")]
+                    listeners::refresh_widgets(_handle.clone(), context.clone());
                     #[cfg(feature = "device-sync")]
                     tauri::async_runtime::spawn(async move {
                         if context.is_active() {
@@ -884,6 +898,25 @@ pub fn run() {
                             }
                         }
                     });
+                }
+            }
+
+            // The desktop widgets show while the app's windows are behind other
+            // apps, so leaving the app refreshes them, as suspending does on iOS.
+            // Opening it does too, for a widget added in the meantime.
+            #[cfg(target_os = "macos")]
+            if matches!(
+                &event,
+                tauri::RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::Focused(_),
+                    ..
+                }
+            ) {
+                if let Some(context) = _handle
+                    .try_state::<profiles::NativeProfiles>()
+                    .and_then(|profiles| profiles.try_context())
+                {
+                    listeners::refresh_widgets(_handle.clone(), context);
                 }
             }
 
