@@ -3,6 +3,7 @@ import { BASE_URL, completeOnboardingIfNeeded, gotoAppPath } from "./helpers";
 
 const api = `${BASE_URL}/api/v1`;
 const HOLDING_COUNT = 15;
+const runId = Date.now().toString(36).toUpperCase();
 let holdingsAccountId: string | undefined;
 
 // One account with enough manually priced holdings that its tables are taller than the window,
@@ -10,7 +11,6 @@ let holdingsAccountId: string | undefined;
 async function createHoldings(page: Page) {
   await completeOnboardingIfNeeded(page);
   if (holdingsAccountId) return holdingsAccountId;
-  const runId = Date.now().toString(36).toUpperCase();
   const accountResponse = await page.request.post(`${api}/accounts`, {
     data: {
       name: `Sticky holdings ${runId}`,
@@ -247,8 +247,8 @@ test.describe("wide Android screen", () => {
     test.setTimeout(180_000);
     await createHoldings(page);
     const table = await openTable(page, "/holdings", "Position");
-    // The page lists every account, so make sure this file's holdings are among the rows.
-    await expect(table.getByText("Sticky header asset 0").first()).toBeAttached();
+    // The page lists every account, so make sure this run's holdings are among the rows.
+    await expect(table.getByText(`STICKY0X${runId}`).first()).toBeAttached();
     const nav = page.getByRole("navigation", { name: "Primary navigation" });
     await expect(nav).toBeVisible();
 
