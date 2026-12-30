@@ -41,7 +41,21 @@ vi.mock("../hooks/use-goal-detail", () => ({
     data: {
       portfolioNow: 1000,
       status: "on_track",
-      trajectory: [],
+      trajectory: [
+        {
+          age: 30,
+          year: 2026,
+          phase: "accumulation",
+          portfolioStart: 1000,
+          portfolioEnd: 2200,
+          annualContribution: 1200,
+          annualIncome: 0,
+          annualExpenses: 0,
+          netWithdrawalFromPortfolio: 0,
+          requiredCapital: 10000,
+          pensionAssets: 0,
+        },
+      ],
       portfolioAtGoalAge: 8000,
       requiredCapitalAtGoalAge: 10000,
     },
@@ -223,6 +237,7 @@ it("keeps the draft and account review available during an incomplete valuation"
     fireEvent.click(screen.getByRole("button", { name: /^Living/ }));
     const endAge = () => screen.getByRole("textbox", { name: /^To age/ });
     fireEvent.change(endAge(), { target: { value: "78" } });
+    expect(screen.getByRole("button", { name: "Export projection" })).toBeVisible();
     goal.summaryCurrentValue = undefined;
     rerender(page());
     expect(screen.getByText("N/A")).toBeVisible();
@@ -236,6 +251,7 @@ it("keeps the draft and account review available during an incomplete valuation"
     rerender(page());
     expect(endAge()).toHaveValue("78");
     expect(screen.getByText("Counted today")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Export projection" })).toBeVisible();
     mocks.overviewError = new Error("Projection refresh failed");
     rerender(page());
     expect(screen.getByText("Projection refresh failed")).toBeVisible();

@@ -500,7 +500,7 @@
     "quick_start": {
       "title": "Início rápido — 5 passos",
       "step1_title": "Defina os dados básicos do plano",
-      "step1_desc": "Defina o tipo de plano, o mês de nascimento, a idade da reforma e o horizonte do plano. Indique a contribuição mensal e o seu crescimento anual. Com 0%, a contribuição mantém-se fixa.",
+      "step1_desc": "Defina o tipo de plano, o mês de nascimento, a idade de aposentadoria e o horizonte do plano. Indique a contribuição mensal e o seu crescimento anual. Com 0%, a contribuição mantém-se fixa.",
       "step2_title": "Insira os gastos de aposentadoria",
       "step2_desc": "Indique as despesas a preços de hoje. Escolha valores mensais ou anuais para despesas e rendimentos recorrentes. O último pagamento ocorre no ano anterior à idade final. Indique o valor total de cada pagamento único.",
       "step3_title": "Adicione rendimentos de aposentadoria",
