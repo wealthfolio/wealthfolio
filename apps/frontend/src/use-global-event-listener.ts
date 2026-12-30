@@ -86,10 +86,13 @@ function getSyncSkips(payload?: MarketSyncCompletePayload | null): [string, stri
 const useGlobalEventListener = () => {
   // Everything on screen was read after this: the page opened, or last refreshed.
   const readSinceRef = useRef(performance.timeOrigin);
+  // Refreshed since the event stream last broke: any later change comes as its own event.
+  const followsEventsRef = useRef(false);
   usePortfolioResumeCheck(() => {
     // Other clients may have changed what no portfolio job covers, such as names:
     // refresh after the update even if it had nothing to do.
     readSinceRef.current = 0;
+    followsEventsRef.current = false;
   });
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -126,6 +129,11 @@ const useGlobalEventListener = () => {
     let portfolioUpdateRunning = false;
     let dayAdvanceRequested = false;
     setAreListenersReady(false);
+
+    const handleStreamError = () => {
+      followsEventsRef.current = false;
+    };
+    window.addEventListener("wealthfolio:event-stream-error", handleStreamError);
 
     const handleMarketSyncStart = () => {
       if (isMobileViewportRef.current && syncContextRef.current) {
@@ -277,8 +285,15 @@ const useGlobalEventListener = () => {
       }
       const now = Date.now();
       const unchangedForMs = event.payload?.unchangedForMs;
-      if (unchangedForMs !== undefined && now - unchangedForMs < readSinceRef.current) return;
+      // A request that waited for a running job is answered right after that job's own
+      // completion, which already refreshed the page.
+      if (
+        unchangedForMs !== undefined &&
+        (followsEventsRef.current || now - unchangedForMs < readSinceRef.current)
+      )
+        return;
       readSinceRef.current = now;
+      followsEventsRef.current = true;
       // Invalidation reuses an in-flight first read. Discard it first so a late
       // pending response cannot swallow the only post-calculation refresh.
       void queryClientRef.current.cancelQueries({
@@ -622,6 +637,7 @@ const useGlobalEventListener = () => {
 
     return () => {
       isMounted = false;
+      window.removeEventListener("wealthfolio:event-stream-error", handleStreamError);
       setAreListenersReady(false);
       toast.dismiss(TOAST_IDS.brokerSyncStart);
       cleanupFn?.();

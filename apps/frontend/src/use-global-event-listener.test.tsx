@@ -254,6 +254,25 @@ describe("refetching after a portfolio update", () => {
     expect(invalidate).toHaveBeenCalledTimes(1);
   });
 
+  it("refetches once when its request waited for a running job", async () => {
+    const invalidate = await openPage();
+    // The running job ends, then the request that waited for it finds nothing to do.
+    fire("listenPortfolioUpdateComplete", null);
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: 0 });
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    // The next job is news again.
+    fire("listenPortfolioUpdateComplete", null);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
+  it("refetches a change it may have missed while the event stream was down", async () => {
+    const invalidate = await openPage();
+    fire("listenPortfolioUpdateComplete", null);
+    window.dispatchEvent(new Event("wealthfolio:event-stream-error"));
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: 0 });
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
   it("refetches once after returning to the page, even if no job had anything to do", async () => {
     const invalidate = await openPage();
     const visibility = vi.spyOn(document, "visibilityState", "get");
