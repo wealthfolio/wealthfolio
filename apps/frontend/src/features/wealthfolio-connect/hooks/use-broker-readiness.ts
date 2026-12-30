@@ -3,7 +3,6 @@ import { backendError, backendErrorText } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
-import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
   createBrokerPortalUrl,
@@ -64,35 +63,58 @@ function isDisconnecting(data?: BrokerReadinessResponse | null): boolean {
   return data?.uiState.message === "disconnecting";
 }
 
-export function useBrokerReadiness(options?: { enabled?: boolean; allowSilentUpgrade?: boolean }) {
+export function useBrokerReadiness(options?: {
+  enabled?: boolean;
+  allowSilentUpgrade?: boolean;
+  onSilentUpgrade?: (data: BrokerReadinessResponse) => void;
+}) {
   const allowSilentUpgrade = options?.allowSilentUpgrade ?? false;
+  const onSilentUpgrade = options?.onSilentUpgrade;
   const queryClient = useQueryClient();
-  const query = useQuery<BrokerReadinessResponse, Error>({
+
+  return useQuery<BrokerReadinessResponse, Error>({
     queryKey: [QueryKeys.BROKER_READINESS, allowSilentUpgrade],
-    queryFn: () => getBrokerReadiness({ allowSilentUpgrade }),
+    queryFn: async () => {
+      const previous = queryClient.getQueryData<BrokerReadinessResponse>([
+        QueryKeys.BROKER_READINESS,
+        allowSilentUpgrade,
+      ]);
+      const next = await getBrokerReadiness({ allowSilentUpgrade });
+
+      const wasPendingDeletion = isDisconnecting(previous);
+      const nowPendingDeletion = isDisconnecting(next);
+      const deletionStatus = next.status?.deletion_status;
+      if (
+        wasPendingDeletion &&
+        !nowPendingDeletion &&
+        (deletionStatus === "confirmed" || deletionStatus === "none")
+      ) {
+        // Deletion finished: clear/refresh remote broker inventory (local accounts stay untouched).
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+      }
+
+      if (allowSilentUpgrade && next.silentUpgradeCompleted) {
+        // Cancel any in-flight non-silent readiness query so an earlier v1 response
+        // cannot overwrite the cache, then seed the management cache directly.
+        const upgradedReadiness = { ...next, silentUpgradeCompleted: false };
+        void queryClient
+          .cancelQueries({ queryKey: [QueryKeys.BROKER_READINESS, false] })
+          .then(() => {
+            queryClient.setQueryData([QueryKeys.BROKER_READINESS, false], upgradedReadiness);
+          });
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+        onSilentUpgrade?.(next);
+      }
+
+      return next;
+    },
     enabled: options?.enabled ?? true,
     staleTime: 30_000,
     retry: false,
     refetchInterval: (q) => (isDisconnecting(q.state.data) ? 5_000 : false),
   });
-
-  const wasPendingDeletionRef = useRef(false);
-  const isPendingDeletion = isDisconnecting(query.data);
-  const deletionStatus = query.data?.status?.deletion_status;
-  useEffect(() => {
-    if (
-      wasPendingDeletionRef.current &&
-      !isPendingDeletion &&
-      (deletionStatus === "confirmed" || deletionStatus === "none")
-    ) {
-      // Deletion finished: clear/refresh remote broker inventory (local accounts stay untouched).
-      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
-      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
-    }
-    wasPendingDeletionRef.current = isPendingDeletion;
-  }, [deletionStatus, isPendingDeletion, queryClient]);
-
-  return query;
 }
 
 export function useUpgradeBrokerVault() {
