@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use serde_json::json;
 
 use super::addon_traits::AddonServiceTrait;
+use super::github_releases::{GitHubReleases, GITHUB_API_BASE_URL, GITHUB_REQUEST_TIMEOUT};
 use super::models::*;
 use super::network::{perform_addon_network_request, AddonNetworkRequest, AddonNetworkResponse};
 use super::storage_repository::AddonStorageRepositoryTrait;
@@ -1182,7 +1183,7 @@ fn parse_installed_manifest_json_metadata(manifest_content: &str) -> Result<Addo
 
 fn parse_manifest_json_metadata_with_options(
     manifest_content: &str,
-    enforce_canonical_id: bool,
+    is_package: bool,
 ) -> Result<AddonManifest, String> {
     // First, parse as a raw JSON value to handle the legacy format
     let raw_manifest: serde_json::Value = serde_json::from_str(manifest_content)
@@ -1206,6 +1207,10 @@ fn parse_manifest_json_metadata_with_options(
     let author = raw_manifest["author"].as_str().map(|s| s.to_string());
     let sdk_version = raw_manifest["sdkVersion"].as_str().map(|s| s.to_string());
     let enabled = raw_manifest["enabled"].as_bool();
+    // The user's choice, so only the copy this app wrote is read.
+    let update_check_enabled = raw_manifest["updateCheckEnabled"]
+        .as_bool()
+        .filter(|_| !is_package);
     let homepage = raw_manifest["homepage"].as_str().map(|s| s.to_string());
     let repository = raw_manifest["repository"].as_str().map(|s| s.to_string());
     let license = raw_manifest["license"].as_str().map(|s| s.to_string());
@@ -1337,7 +1342,7 @@ fn parse_manifest_json_metadata_with_options(
     if main.is_none() {
         return Err("Missing 'main' field in manifest.json".to_string());
     }
-    if enforce_canonical_id {
+    if is_package {
         validate_addon_id(&id)?;
     } else {
         validate_addon_id(&id.to_ascii_lowercase())?;
@@ -1433,6 +1438,7 @@ fn parse_manifest_json_metadata_with_options(
         updated_at: None,
         source: None,
         size: None,
+        update_check_enabled,
     })
 }
 
@@ -1692,14 +1698,15 @@ fn index_addon_assets(addon_dir: &Path) -> Result<Vec<IndexedAddonAsset>, String
 }
 
 /// Check for addon updates from the API server
-pub async fn check_addon_update_from_api(
+async fn check_addon_update_from_api(
+    api_base_url: &str,
     addon_id: &str,
     current_version: &str,
 ) -> Result<AddonUpdateCheckResult, String> {
     validate_addon_id(addon_id)?;
     let api_url = format!(
         "{}/update-check?addonId={}&currentVersion={}",
-        ADDON_STORE_API_BASE_URL, addon_id, current_version
+        api_base_url, addon_id, current_version
     );
 
     let client = wealthfolio_http::client();
@@ -2299,6 +2306,8 @@ pub struct AddonService {
     /// Manifests of addons served by a local dev server, keyed by addon id.
     /// Only populated in debug builds; never persisted.
     dev_manifests: RwLock<HashMap<String, AddonManifest>>,
+    store_api_base_url: String,
+    github_releases: GitHubReleases,
 }
 
 impl AddonService {
@@ -2314,7 +2323,22 @@ impl AddonService {
             package_access: RwLock::new(()),
             asset_indexes: Mutex::new(HashMap::new()),
             dev_manifests: RwLock::new(HashMap::new()),
+            store_api_base_url: ADDON_STORE_API_BASE_URL.to_string(),
+            github_releases: GitHubReleases::new(GITHUB_API_BASE_URL, GITHUB_REQUEST_TIMEOUT),
         }
+    }
+
+    /// Sends update checks to a local server.
+    #[cfg(test)]
+    pub(crate) fn with_update_sources(
+        mut self,
+        store_api_base_url: &str,
+        github_api_base_url: &str,
+        github_timeout: std::time::Duration,
+    ) -> Self {
+        self.store_api_base_url = store_api_base_url.to_string();
+        self.github_releases = GitHubReleases::new(github_api_base_url, github_timeout);
+        self
     }
 
     /// Registers the manifest of an addon loaded from a dev server so brokered
@@ -2672,17 +2696,21 @@ impl AddonService {
         Ok(())
     }
 
+    /// Installs a package over any earlier version of the add-on, and returns
+    /// the manifest as written.
     fn replace_addon_directory(
         &self,
         addon_id: &str,
         files: &[AddonArchiveFile],
-        metadata: &AddonManifest,
-    ) -> Result<(), String> {
+        mut metadata: AddonManifest,
+    ) -> Result<AddonManifest, String> {
         let _package_guard = self
             .package_access
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let addon_dir = get_addon_path(&self.addons_root, addon_id)?;
+        let previous = self.read_manifest_if_exists(&addon_dir).ok().flatten();
+        metadata.update_check_enabled = Self::kept_update_check(&metadata, previous.as_ref());
         let addons_dir = ensure_addons_directory(&self.addons_root)?;
         let nonce = uuid::Uuid::new_v4();
         let temp_dir = addons_dir.join(format!(".{addon_id}.tmp-{nonce}"));
@@ -2697,7 +2725,7 @@ impl AddonService {
 
         let write_result = (|| -> Result<(), String> {
             self.write_addon_archive_files(&temp_dir, files)?;
-            self.write_manifest(&temp_dir, metadata)?;
+            self.write_manifest(&temp_dir, &metadata)?;
             Ok(())
         })();
 
@@ -2718,7 +2746,7 @@ impl AddonService {
                     let _ = fs::remove_dir_all(&backup_dir);
                 }
                 self.invalidate_addon_asset_indexes(&addon_dir);
-                Ok(())
+                Ok(metadata)
             }
             Err(err) => {
                 let _ = fs::remove_dir_all(&temp_dir);
@@ -2942,6 +2970,28 @@ impl AddonService {
         }
         manifest
     }
+
+    /// The update check a newly installed package starts with. The user turned
+    /// it on for one repository, so a package naming another one starts off.
+    fn kept_update_check(next: &AddonManifest, previous: Option<&AddonManifest>) -> Option<bool> {
+        let checked = previous?.checked_repository()?;
+        next.github_repository()?.is_same(&checked).then_some(true)
+    }
+
+    /// Checks the add-on's GitHub repository, if the user asked for it. Reads
+    /// the choice right before asking: it can change while the store answers.
+    async fn check_github_release(&self, addon_id: &str) -> Option<AddonUpdateCheckResult> {
+        let (repository, version) = {
+            let (_package_guard, addon_dir) = self.package_read_guard(addon_id).ok()?;
+            let manifest = self.read_manifest_if_exists(&addon_dir).ok()??;
+            (manifest.checked_repository()?, manifest.version)
+        };
+        let release = self
+            .github_releases
+            .check_update(&repository, addon_id, &version)
+            .await;
+        Some(release)
+    }
 }
 
 #[async_trait]
@@ -2959,9 +3009,7 @@ impl AddonServiceTrait for AddonService {
             extracted.metadata.to_installed(enable_after_install)?,
             &approved_network_hosts,
         );
-        self.replace_addon_directory(&addon_id, &extracted.files, &metadata)?;
-
-        Ok(metadata)
+        self.replace_addon_directory(&addon_id, &extracted.files, metadata)
     }
 
     async fn install_addon_from_staging(
@@ -2994,7 +3042,8 @@ impl AddonServiceTrait for AddonService {
             extracted.metadata.to_installed(enable_after_install)?,
             &approved_network_hosts,
         );
-        self.replace_addon_directory(&installed_addon_id, &extracted.files, &metadata)?;
+        let metadata =
+            self.replace_addon_directory(&installed_addon_id, &extracted.files, metadata)?;
 
         // Clean staging file
         let _ = remove_addon_from_staging(addon_id, &self.addons_root);
@@ -3055,6 +3104,9 @@ impl AddonServiceTrait for AddonService {
                     .count();
                 let is_zip_addon = files_count > 2;
                 installed.push(InstalledAddon {
+                    update_check_repository: manifest
+                        .github_repository()
+                        .map(|repository| repository.slug()),
                     metadata: manifest,
                     file_path: dir.to_string_lossy().to_string(),
                     is_zip_addon,
@@ -3174,7 +3226,15 @@ impl AddonServiceTrait for AddonService {
             let (_package_guard, addon_dir) = self.package_read_guard(addon_id)?;
             self.read_manifest_or_error(&addon_dir)?.version
         };
-        check_addon_update_from_api(addon_id, &version).await
+        let store = check_addon_update_from_api(&self.store_api_base_url, addon_id, &version).await;
+        // A store update wins: it can be installed from the app.
+        if store
+            .as_ref()
+            .is_ok_and(|result| result.update_info.update_available)
+        {
+            return store;
+        }
+        self.check_github_release(addon_id).await.map_or(store, Ok)
     }
 
     async fn check_all_addon_updates(&self) -> Result<Vec<AddonUpdateCheckResult>, String> {
@@ -3209,30 +3269,43 @@ impl AddonServiceTrait for AddonService {
         };
 
         let mut results = Vec::new();
-        for manifest in manifests {
+        for manifest in &manifests {
             let addon_id = manifest.id.clone();
-            match check_addon_update_from_api(&addon_id, &manifest.version).await {
+            match check_addon_update_from_api(
+                &self.store_api_base_url,
+                &addon_id,
+                &manifest.version,
+            )
+            .await
+            {
                 Ok(result) => results.push(result),
                 Err(err) => {
                     log::error!("Failed to check update for addon {}: {}", addon_id, err);
                     results.push(AddonUpdateCheckResult {
                         addon_id,
-                        update_info: AddonUpdateInfo {
-                            current_version: manifest.version,
-                            latest_version: "unknown".to_string(),
-                            update_available: false,
-                            download_url: None,
-                            sha256: None,
-                            release_notes: None,
-                            release_date: None,
-                            changelog_url: None,
-                            is_critical: None,
-                            has_breaking_changes: None,
-                            min_wealthfolio_version: None,
-                        },
+                        update_info: AddonUpdateInfo::none_available(&manifest.version, "unknown"),
                         error: Some(err),
                     });
                 }
+            }
+        }
+
+        // Together, so an unreachable GitHub delays the results by one timeout
+        // only. A store update wins: it can be installed from the app.
+        let mut release_checks = Vec::new();
+        for (manifest, result) in manifests.iter().zip(&results) {
+            let has_store_update = result.update_info.update_available;
+            release_checks.push(async move {
+                match has_store_update {
+                    true => None,
+                    false => self.check_github_release(&manifest.id).await,
+                }
+            });
+        }
+        let releases = futures::future::join_all(release_checks).await;
+        for (result, release) in results.iter_mut().zip(releases) {
+            if let Some(release) = release {
+                *result = release;
             }
         }
         Ok(results)
@@ -3266,9 +3339,7 @@ impl AddonServiceTrait for AddonService {
             extracted.metadata.to_installed(was_enabled)?,
             previous_manifest.as_ref(),
         );
-        self.replace_addon_directory(addon_id, &extracted.files, &metadata)?;
-
-        Ok(metadata)
+        self.replace_addon_directory(addon_id, &extracted.files, metadata)
     }
 
     async fn addon_network_request(
@@ -3329,6 +3400,25 @@ impl AddonServiceTrait for AddonService {
         manifest.enabled = Some(enabled);
         self.write_manifest(&addon_dir, &manifest)?;
         Ok(())
+    }
+
+    fn set_addon_update_check(
+        &self,
+        addon_id: &str,
+        enabled: bool,
+    ) -> Result<AddonManifest, String> {
+        let _package_guard = self
+            .package_access
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let addon_dir = self.existing_addon_dir(addon_id)?;
+        let mut manifest = self.read_manifest_or_error(&addon_dir)?;
+        if enabled && manifest.github_repository().is_none() {
+            return Err("Addon manifest does not name a GitHub repository".to_string());
+        }
+        manifest.update_check_enabled = enabled.then_some(true);
+        self.write_manifest(&addon_dir, &manifest)?;
+        Ok(manifest)
     }
 
     async fn get_addon_storage_item(

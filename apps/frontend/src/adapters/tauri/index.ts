@@ -205,6 +205,7 @@ export {
   getEnabledAddons,
   checkAddonUpdate,
   checkAllAddonUpdates,
+  setAddonUpdateCheck,
   updateAddon,
   downloadAddonForReview,
   installFromStaging,

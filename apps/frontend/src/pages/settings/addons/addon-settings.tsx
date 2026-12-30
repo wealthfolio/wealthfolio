@@ -3,6 +3,7 @@ import { useAddonNavigationPins } from "@/pages/layouts/navigation/addon-navigat
 import { PermissionDialog } from "@/pages/settings/addons/components/addon-permission-dialog";
 import { AddonStoreBrowser } from "@/pages/settings/addons/components/addon-store-browser";
 import { AddonUpdateCard } from "@/pages/settings/addons/components/addon-update-card";
+import { AddonUpdateCheck } from "@/pages/settings/addons/components/addon-update-check";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { cn } from "@/lib/utils";
 import { RatingDialog } from "@/pages/settings/addons/components/rating-dialog";
@@ -69,6 +70,8 @@ export default function AddonSettingsPage() {
   const {
     isCheckingUpdates,
     checkAllUpdates,
+    savingUpdateCheckAddonId,
+    handleSetUpdateCheck,
     getUpdateResult,
     hasUpdates,
     getUpdateCount,
@@ -570,6 +573,19 @@ export default function AddonSettingsPage() {
                           </div>
                         </div>
                       </div>
+
+                      {addon.updateCheckRepository && (
+                        <AddonUpdateCheck
+                          addonId={addon.metadata.id}
+                          repository={addon.updateCheckRepository}
+                          enabled={addon.metadata.updateCheckEnabled ?? false}
+                          error={getUpdateResult(addon.metadata.id)?.error}
+                          disabled={savingUpdateCheckAddonId === addon.metadata.id || isRemoving}
+                          onEnabledChange={(enabled) =>
+                            handleSetUpdateCheck({ addonId: addon.metadata.id, enabled })
+                          }
+                        />
+                      )}
 
                       {/* Update Card - Show if update is available */}
                       {(() => {

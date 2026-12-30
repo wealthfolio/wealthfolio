@@ -42,6 +42,14 @@ pub trait AddonServiceTrait: Send + Sync {
 
     async fn check_all_addon_updates(&self) -> Result<Vec<AddonUpdateCheckResult>, String>;
 
+    /// Turns the check for new releases in the add-on's GitHub repository on or
+    /// off. Fails to turn it on when the manifest names no such repository.
+    fn set_addon_update_check(
+        &self,
+        addon_id: &str,
+        enabled: bool,
+    ) -> Result<AddonManifest, String>;
+
     async fn update_addon_from_store(&self, addon_id: &str) -> Result<AddonManifest, String>;
 
     // Brokered network operations

@@ -620,6 +620,9 @@ Optional fields:
 
 - `description`: What the addon does
 - `author`: Creator information
+- `repository`: Public source repository. With
+  `https://github.com/<owner>/<repo>`, users can turn on a
+  [check for new releases](./addon-getting-started.md#tell-users-about-new-versions)
 - `contributes`: Declared `routes` and `links` (sidebar navigation) the host can
   render before booting the addon
 - `permissions`: Declared data access (array of

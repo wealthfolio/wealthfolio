@@ -656,6 +656,7 @@ pub fn run() {
             commands::addon::get_enabled_addons_on_startup,
             commands::addon::check_addon_update,
             commands::addon::check_all_addon_updates,
+            commands::addon::set_addon_update_check,
             commands::addon::update_addon_from_store_by_id,
             commands::addon::fetch_addon_store_listings,
             commands::addon::download_addon_to_staging,

@@ -209,6 +209,14 @@ export function AddonUpdateCard({
               )}
             </div>
 
+            {updateInfo.releaseUrl && (
+              <p className="text-warning-subtle-foreground text-sm">
+                {t("settings:addon_update_install_by_hand", {
+                  action: t("settings:addons_install_from_file"),
+                })}
+              </p>
+            )}
+
             {updateInfo.releaseNotes && (
               <p className="text-warning-subtle-foreground line-clamp-2 text-sm">
                 {updateInfo.releaseNotes}
@@ -217,39 +225,51 @@ export function AddonUpdateCard({
           </div>
 
           <div className="ms-4 flex items-center gap-2">
-            {(updateInfo.releaseNotes || updateInfo.changelogUrl) && (
+            {(updateInfo.releaseUrl || updateInfo.releaseNotes || updateInfo.changelogUrl) && (
               <ExternalLink
-                href={addonDetailUrl}
+                href={updateInfo.releaseUrl ?? addonDetailUrl}
                 aria-disabled={disabled || undefined}
                 tabIndex={disabled ? -1 : undefined}
                 onClick={(event) => {
                   if (disabled) event.preventDefault();
                 }}
                 className={cn(
-                  buttonVariants({ variant: "ghost", size: "sm" }),
+                  buttonVariants({
+                    variant: updateInfo.releaseUrl ? "default" : "ghost",
+                    size: "sm",
+                  }),
                   disabled && "pointer-events-none opacity-50",
                 )}
               >
                 <span className="inline-flex items-center">
-                  <Icons.FileText className="me-1 h-3 w-3" />
-                  {t("settings:addon_update_release_notes")}
+                  {updateInfo.releaseUrl ? (
+                    <Icons.ExternalLink className="me-1 h-3 w-3" />
+                  ) : (
+                    <Icons.FileText className="me-1 h-3 w-3" />
+                  )}
+                  {updateInfo.releaseUrl
+                    ? t("settings:addon_update_view_release")
+                    : t("settings:addon_update_release_notes")}
                 </span>
               </ExternalLink>
             )}
 
-            <Button onClick={handleUpdate} disabled={isUpdating || disabled} size="sm">
-              {isUpdating ? (
-                <>
-                  <Spinner className="me-1 h-3 w-3" />
-                  {t("settings:addon_update_updating")}
-                </>
-              ) : (
-                <>
-                  <Icons.Download className="me-1 h-3 w-3" />
-                  {t("settings:addon_update_update_button")}
-                </>
-              )}
-            </Button>
+            {/* A GitHub release is installed by hand, from the downloaded file. */}
+            {!updateInfo.releaseUrl && (
+              <Button onClick={handleUpdate} disabled={isUpdating || disabled} size="sm">
+                {isUpdating ? (
+                  <>
+                    <Spinner className="me-1 h-3 w-3" />
+                    {t("settings:addon_update_updating")}
+                  </>
+                ) : (
+                  <>
+                    <Icons.Download className="me-1 h-3 w-3" />
+                    {t("settings:addon_update_update_button")}
+                  </>
+                )}
+              </Button>
+            )}
           </div>
         </div>
 

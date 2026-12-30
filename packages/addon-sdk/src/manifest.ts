@@ -86,7 +86,10 @@ export interface AddonManifest {
   permissions?: Permission[];
   /** Addon homepage or documentation URL */
   homepage?: string;
-  /** Support or issues URL */
+  /**
+   * Source repository. When it is `https://github.com/<owner>/<repo>`, users can
+   * turn on a check that tells them about new releases published there.
+   */
   repository?: string;
   /** License identifier (e.g., "MIT", "Apache-2.0") */
   license?: string;
@@ -115,6 +118,11 @@ export interface AddonManifest {
   source?: 'local' | 'store' | 'sideload';
   /** File size in bytes */
   size?: number;
+  /**
+   * Whether the user turned on the check for new releases in `repository`. Only
+   * the user sets it: a value shipped in a package is ignored.
+   */
+  updateCheckEnabled?: boolean;
 }
 
 /**
@@ -136,7 +144,7 @@ export function isInstalledManifest(
  */
 export type DevelopmentManifest = Omit<
   AddonManifest,
-  'installedAt' | 'updatedAt' | 'source' | 'size'
+  'installedAt' | 'updatedAt' | 'source' | 'size' | 'updateCheckEnabled'
 >;
 
 /**
@@ -249,6 +257,8 @@ export interface AddonUpdateInfo {
   hasBreakingChanges?: boolean;
   /** Minimum Wealthfolio version required for this update */
   minWealthfolioVersion?: string;
+  /** GitHub page of a release the user installs from a file */
+  releaseUrl?: string;
 }
 
 /**

@@ -116,6 +116,17 @@ async fn toggle_addon_web(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn set_addon_update_check_web(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<ToggleBody>,
+) -> ApiResult<Json<AddonManifest>> {
+    let metadata = state
+        .addon_service
+        .set_addon_update_check(&body.addon_id, body.enabled)
+        .map_err(|e| anyhow::anyhow!(e))?;
+    Ok(Json(metadata))
+}
+
 async fn uninstall_addon_web(
     Path(id): Path<String>,
     axum::Extension(state): axum::Extension<Arc<AppState>>,
@@ -393,6 +404,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
             post(install_addon_zip_web).layer(DefaultBodyLimit::max(ADDON_ZIP_BODY_LIMIT)),
         )
         .route("/addons/toggle", post(toggle_addon_web))
+        .route("/addons/update-check", post(set_addon_update_check_web))
         .route("/addons/{id}", delete(uninstall_addon_web))
         .route("/addons/runtime/{id}", get(load_addon_for_runtime_web))
         .route(

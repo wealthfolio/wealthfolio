@@ -5,7 +5,7 @@ vi.mock("./core", () => ({ invoke: mocks.tauriInvoke, tauriInvoke: mocks.tauriIn
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ BaseDirectory: {}, open: vi.fn() }));
 
-import { extractAddonZip, installAddonZip } from "./addons";
+import { extractAddonZip, installAddonZip, setAddonUpdateCheck } from "./addons";
 
 // Large enough to cross the encoder's 32 KiB chunks, with a view that does not
 // start at the buffer's first byte.
@@ -32,5 +32,14 @@ describe("add-on zip commands", () => {
       enableAfterInstall: false,
       approvedNetworkHosts: ["api.example.com"],
     });
+  });
+});
+
+it("sends the update check choice to set_addon_update_check", async () => {
+  await setAddonUpdateCheck("my-addon", true);
+
+  expect(mocks.tauriInvoke).toHaveBeenCalledWith("set_addon_update_check", {
+    addonId: "my-addon",
+    enabled: true,
   });
 });

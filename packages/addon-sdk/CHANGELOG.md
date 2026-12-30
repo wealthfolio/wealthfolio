@@ -12,6 +12,12 @@ and this project adheres to
   which have `isArchived: true`. An add-on that keeps a link to an account can
   then tell an archived account from a deleted one. Without the argument,
   archived accounts are left out, as before.
+- Users can be told about new versions of an add-on they installed from a file.
+  When `repository` in the manifest is `https://github.com/<owner>/<repo>`,
+  Settings → Add-ons offers a "Check for updates" switch, off by default, that
+  reads the latest published release there. Tag releases with the add-on's
+  version, as `v1.2.0` or `1.2.0`. The host records the choice as
+  `updateCheckEnabled` and ignores a value shipped in a package.
 
 ### Changed
 

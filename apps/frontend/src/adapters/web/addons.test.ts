@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { installProfileSession } from "@/features/profiles/session";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { extractAddonZip, installAddonZip } from "./addons";
+import { extractAddonZip, installAddonZip, setAddonUpdateCheck } from "./addons";
 import { invoke } from "./core";
 
 vi.mock("./core", async (importOriginal) => {
@@ -75,4 +75,15 @@ describe("web add-on ZIP uploads", () => {
       });
     },
   );
+});
+
+it("sends the update check choice to its own route", async () => {
+  const fetchMock = stubFetch();
+
+  await setAddonUpdateCheck("my-addon", true);
+
+  const [url, options] = fetchMock.mock.calls[0];
+  expect(url).toBe("/api/v1/addons/update-check");
+  expect(options).toMatchObject({ method: "POST" });
+  expect(JSON.parse(options?.body as string)).toEqual({ addonId: "my-addon", enabled: true });
 });

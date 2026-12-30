@@ -543,6 +543,7 @@ export {
   loadAddonForRuntime,
   loadAddonAsset,
   setAddonStorageItem,
+  setAddonUpdateCheck,
   submitAddonRating,
   toggleAddon,
   uninstallAddon,

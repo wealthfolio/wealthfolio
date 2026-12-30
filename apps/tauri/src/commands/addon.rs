@@ -6,8 +6,8 @@ use tauri::AppHandle;
 // Import addon modules
 use crate::context::ServiceContext;
 use wealthfolio_core::addons::{
-    self, AddonManifest, AddonService, AddonServiceTrait, AddonUpdateCheckResult, AddonUpdateInfo,
-    ExtractedAddon, InstalledAddon,
+    self, AddonManifest, AddonService, AddonServiceTrait, AddonUpdateCheckResult, ExtractedAddon,
+    InstalledAddon,
 };
 use wealthfolio_core::errors::PublicError;
 
@@ -136,43 +136,17 @@ pub async fn extract_addon_zip(
     addons::extract_addon_zip_internal(decode_zip_data(zip_data_b64)?).map_err(addon_error)
 }
 
-/// Check for updates for a specific addon from the addon store
+/// Check for updates for a specific addon
 #[tauri::command]
 pub async fn check_addon_update(
+    app_handle: AppHandle,
     addon_id: String,
-    current_version: String,
+    state: ProfileAccess,
 ) -> Result<AddonUpdateCheckResult, String> {
-    // Check for updates from addon store
-    match addons::check_addon_update_from_api(&addon_id, &current_version).await {
-        Ok(update_check_result) => {
-            // The API already provides the complete result, just return it
-            Ok(update_check_result)
-        }
-        Err(error) => {
-            log::error!(
-                "Failed to fetch addon store info for {}: {}",
-                addon_id,
-                error
-            );
-            Ok(AddonUpdateCheckResult {
-                addon_id,
-                update_info: AddonUpdateInfo {
-                    current_version,
-                    latest_version: "unknown".to_string(),
-                    update_available: false,
-                    download_url: None,
-                    sha256: None,
-                    release_notes: None,
-                    release_date: None,
-                    changelog_url: None,
-                    is_critical: None,
-                    has_breaking_changes: None,
-                    min_wealthfolio_version: None,
-                },
-                error: Some(error),
-            })
-        }
-    }
+    let context = state.context()?;
+    addon_service(&app_handle, &context)?
+        .check_addon_update(&addon_id)
+        .await
 }
 
 /// Check for updates for all installed addons
@@ -182,42 +156,21 @@ pub async fn check_all_addon_updates(
     state: ProfileAccess,
 ) -> Result<Vec<AddonUpdateCheckResult>, String> {
     let context = state.context()?;
-    let mut results = Vec::new();
-    let installed_addons = addon_service(&app_handle, &context)?.list_installed_addons()?;
+    addon_service(&app_handle, &context)?
+        .check_all_addon_updates()
+        .await
+}
 
-    for addon in installed_addons {
-        match addons::check_addon_update_from_api(&addon.metadata.id, &addon.metadata.version).await
-        {
-            Ok(result) => results.push(result),
-            Err(error) => {
-                log::error!(
-                    "Failed to check update for addon {}: {}",
-                    addon.metadata.id,
-                    error
-                );
-                // Create a fallback result with error
-                results.push(AddonUpdateCheckResult {
-                    addon_id: addon.metadata.id,
-                    update_info: AddonUpdateInfo {
-                        current_version: addon.metadata.version,
-                        latest_version: "unknown".to_string(),
-                        update_available: false,
-                        download_url: None,
-                        sha256: None,
-                        release_notes: None,
-                        release_date: None,
-                        changelog_url: None,
-                        is_critical: None,
-                        has_breaking_changes: None,
-                        min_wealthfolio_version: None,
-                    },
-                    error: Some(error),
-                });
-            }
-        }
-    }
-
-    Ok(results)
+/// Turn the check for new releases in an addon's GitHub repository on or off
+#[tauri::command]
+pub async fn set_addon_update_check(
+    app_handle: AppHandle,
+    addon_id: String,
+    enabled: bool,
+    state: ProfileAccess,
+) -> Result<AddonManifest, String> {
+    let context = state.context()?;
+    addon_service(&app_handle, &context)?.set_addon_update_check(&addon_id, enabled)
 }
 
 /// Download and update an addon from the store by ID

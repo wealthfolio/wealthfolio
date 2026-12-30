@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use super::github_releases::GitHubRepository;
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AddonFile {
@@ -134,6 +136,10 @@ pub struct AddonManifest {
     pub source: Option<String>, // 'local' | 'store' | 'sideload'
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// Whether the user asked to be told about new releases in `repository`.
+    /// Their choice alone: a value shipped in a package is ignored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_check_enabled: Option<bool>,
 }
 
 impl AddonManifest {
@@ -163,6 +169,17 @@ impl AddonManifest {
     pub fn is_enabled(&self) -> bool {
         self.enabled.unwrap_or(true)
     }
+
+    /// The GitHub repository this manifest names, if any.
+    pub(crate) fn github_repository(&self) -> Option<GitHubRepository> {
+        GitHubRepository::parse(self.repository.as_deref()?)
+    }
+
+    /// The repository to check for new releases, when the user asked for it.
+    pub(crate) fn checked_repository(&self) -> Option<GitHubRepository> {
+        self.github_repository()
+            .filter(|_| self.update_check_enabled == Some(true))
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -180,6 +197,10 @@ pub struct InstalledAddon {
     pub metadata: AddonManifest,
     pub file_path: String,
     pub is_zip_addon: bool,
+    /// `<owner>/<repo>` when the manifest names a GitHub repository whose
+    /// releases can be checked; the update check is only offered then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_check_repository: Option<String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -212,6 +233,29 @@ pub struct AddonUpdateInfo {
     pub is_critical: Option<bool>,
     pub has_breaking_changes: Option<bool>,
     pub min_wealthfolio_version: Option<String>,
+    /// Page of a release on GitHub, for an update to install by hand. Only this
+    /// app sets it: it is not read from the store's answer.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub release_url: Option<String>,
+}
+
+impl AddonUpdateInfo {
+    pub(crate) fn none_available(current_version: &str, latest_version: &str) -> Self {
+        Self {
+            current_version: current_version.to_string(),
+            latest_version: latest_version.to_string(),
+            update_available: false,
+            download_url: None,
+            sha256: None,
+            release_notes: None,
+            release_date: None,
+            changelog_url: None,
+            is_critical: None,
+            has_breaking_changes: None,
+            min_wealthfolio_version: None,
+            release_url: None,
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]

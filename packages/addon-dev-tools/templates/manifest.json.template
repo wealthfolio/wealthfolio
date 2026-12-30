@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "{{description}}",
   "author": "{{author}}",
+  "repository": "",
   "main": "dist/addon.js",
   "sdkVersion": "3.14.1",
   "minWealthfolioVersion": "3.14.0",

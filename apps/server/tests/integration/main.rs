@@ -3,6 +3,7 @@
 //! test that sets environment variables belongs in its own file beside this folder.
 
 mod activity_import_body_limit;
+mod addon_update_check_api;
 mod addon_zip_body_limit;
 mod asset_pricing_mode_api;
 mod cloud_backup_restore;

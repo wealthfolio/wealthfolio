@@ -132,6 +132,13 @@ export const checkAllAddonUpdates = async (): Promise<AddonUpdateCheckResult[]> 
   return invoke<AddonUpdateCheckResult[]>("check_all_addon_updates");
 };
 
+export const setAddonUpdateCheck = async (
+  addonId: string,
+  enabled: boolean,
+): Promise<AddonManifest> => {
+  return invoke<AddonManifest>("set_addon_update_check", { addonId, enabled });
+};
+
 export const updateAddon = async (addonId: string): Promise<AddonManifest> => {
   return invoke<AddonManifest>("update_addon_from_store_by_id", { addonId });
 };

@@ -106,6 +106,13 @@ export const checkAllAddonUpdates = async (): Promise<AddonUpdateCheckResult[]> 
   return tauriInvoke<AddonUpdateCheckResult[]>("check_all_addon_updates");
 };
 
+export const setAddonUpdateCheck = async (
+  addonId: string,
+  enabled: boolean,
+): Promise<AddonManifest> => {
+  return tauriInvoke<AddonManifest>("set_addon_update_check", { addonId, enabled });
+};
+
 export const updateAddon = async (addonId: string): Promise<AddonManifest> => {
   return tauriInvoke<AddonManifest>("update_addon_from_store_by_id", { addonId });
 };

@@ -8915,6 +8915,7 @@ dependencies = [
  "rust_decimal",
  "rust_decimal_macros",
  "scraper",
+ "semver",
  "serde",
  "serde_json",
  "serde_yaml",

@@ -1,4 +1,5 @@
 mod addon_traits;
+mod github_releases;
 pub mod models;
 pub mod network;
 pub mod redirect_flows;

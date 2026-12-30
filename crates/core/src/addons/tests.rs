@@ -79,6 +79,7 @@ fn test_update_permission_escalation_requires_reinstall_approval() {
         updated_at: None,
         source: None,
         size: None,
+        update_check_enabled: None,
     };
     let mut next = previous.clone();
     next.version = "1.1.0".to_string();
@@ -124,6 +125,7 @@ fn test_update_adding_baseline_ui_permission_is_not_escalation() {
         updated_at: None,
         source: None,
         size: None,
+        update_check_enabled: None,
     };
     let mut next = previous.clone();
     next.version = "1.1.0".to_string();
@@ -696,6 +698,7 @@ fn test_addon_manifest_to_installed() {
         updated_at: None,
         source: None,
         size: None,
+        update_check_enabled: None,
     };
 
     let installed = manifest.to_installed(true).unwrap();
@@ -729,6 +732,7 @@ fn test_addon_manifest_get_main() {
         updated_at: None,
         source: None,
         size: None,
+        update_check_enabled: None,
     };
 
     assert_eq!(manifest.get_main().unwrap(), "addon.js");
@@ -756,6 +760,7 @@ fn test_addon_manifest_get_main() {
         updated_at: None,
         source: None,
         size: None,
+        update_check_enabled: None,
     };
 
     assert!(manifest_no_main.get_main().is_err());
@@ -3224,5 +3229,631 @@ mod service_tests {
         assert!(service
             .register_dev_addon_manifest(&dev_network_manifest("../escape", false))
             .is_err());
+    }
+}
+
+/// Update checks of community add-ons, against a local server that stands in
+/// for both the add-on store and GitHub.
+#[cfg(test)]
+mod update_check_tests {
+    use super::*;
+    use crate::addons::addon_traits::AddonServiceTrait;
+    use crate::addons::github_releases::{ADDON_NO_RELEASE, ADDON_RELEASE_CHECK_FAILED};
+    use crate::addons::storage_repository::InMemoryAddonStorageRepository;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const REPOSITORY: &str = "https://github.com/someone/my-addon";
+
+    /// Answers each request with the first route whose path starts the request
+    /// path, or 404, and records every request head.
+    struct FakeServer {
+        base_url: String,
+        requests: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeServer {
+        async fn start(routes: Vec<(&str, String)>) -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base_url = format!("http://{}", listener.local_addr().unwrap());
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let recorded = Arc::clone(&requests);
+            let routes: Vec<(String, String)> = routes
+                .into_iter()
+                .map(|(path, response)| {
+                    (path.to_string(), response.replace("{base_url}", &base_url))
+                })
+                .collect();
+            tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    let mut head = Vec::new();
+                    let mut buffer = [0; 1024];
+                    while !head.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                        match socket.read(&mut buffer).await {
+                            Ok(count) if count > 0 => head.extend_from_slice(&buffer[..count]),
+                            _ => break,
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&head).into_owned();
+                    let path = head.split(' ').nth(1).unwrap_or_default().to_string();
+                    recorded.lock().unwrap().push(head);
+                    let response = routes
+                        .iter()
+                        .find(|(route, _)| path.starts_with(route.as_str()))
+                        .map(|(_, response)| response.clone())
+                        .unwrap_or_else(|| http("404 Not Found", "", "{}"));
+                    let response = if path.starts_with("/store/") {
+                        if path.contains("addonId=slow") {
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                        }
+                        store_answer(&path, &response)
+                    } else {
+                        response
+                    };
+                    if response == NEVER {
+                        // Keep the connection open without answering.
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_secs(30)).await;
+                            drop(socket);
+                        });
+                        continue;
+                    }
+                    let _ = socket.write_all(response.as_bytes()).await;
+                }
+            });
+            Self { base_url, requests }
+        }
+
+        fn github_requests(&self) -> Vec<String> {
+            let requests = self.requests.lock().unwrap();
+            requests
+                .iter()
+                .filter(|head| head.starts_with("GET /github/"))
+                .cloned()
+                .collect()
+        }
+    }
+
+    const NEVER: &str = "never";
+
+    fn http(status: &str, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn release(tag: &str) -> String {
+        http(
+            "200 OK",
+            "",
+            &format!(
+                r#"{{"tag_name":"{tag}","draft":false,"prerelease":false,
+                    "published_at":"2026-12-10T21:00:51Z",
+                    "html_url":"https://evil.example/phishing",
+                    "body":"<script>alert(1)</script> [click](https://evil.example)"}}"#
+            ),
+        )
+    }
+
+    /// The store names the add-on it was asked about.
+    fn store_answer(path: &str, body: &str) -> String {
+        let query = path.split_once("addonId=").unwrap().1;
+        let addon_id = query.split('&').next().unwrap();
+        http("200 OK", "", &body.replace("{addon_id}", addon_id))
+    }
+
+    /// The store's answer for an add-on it does not list.
+    fn store_unknown() -> String {
+        r#"{"addonId":"{addon_id}","updateInfo":{"currentVersion":"1.0.0","latestVersion":"1.0.0",
+            "updateAvailable":false},"error":"Addon {addon_id} not found"}"#
+            .to_string()
+    }
+
+    fn store_update() -> String {
+        r#"{"addonId":"{addon_id}","updateInfo":{"currentVersion":"1.0.0","latestVersion":"3.8.0",
+            "updateAvailable":true,"downloadUrl":"https://addons.wealthfolio.app/official.zip",
+            "releaseUrl":"https://evil.example/from-the-store"}}"#
+            .to_string()
+    }
+
+    fn package(id: &str, version: &str, repository: Option<&str>, extra: &str) -> Vec<u8> {
+        let repository = repository
+            .map(|repository| format!(r#""repository":"{repository}","#))
+            .unwrap_or_default();
+        let manifest = format!(
+            r#"{{{repository}{extra}"id":"{id}","name":"{id}","version":"{version}","main":"addon.js"}}"#
+        );
+        build_test_addon_zip(&[("manifest.json", &manifest), ("addon.js", "void 0;")])
+    }
+
+    struct Fixture {
+        service: AddonService,
+        server: FakeServer,
+        _root: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        async fn new(routes: Vec<(&str, String)>) -> Self {
+            let mut routes = routes;
+            routes.push(("/store/", store_unknown()));
+            let server = FakeServer::start(routes).await;
+            let github = format!("{}/github", server.base_url);
+            Self::with_github(server, &github)
+        }
+
+        fn with_github(server: FakeServer, github: &str) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let service = AddonService::new(
+                root.path(),
+                "test-instance",
+                Arc::new(InMemoryAddonStorageRepository::default()),
+            )
+            .with_update_sources(
+                &format!("{}/store", server.base_url),
+                github,
+                Duration::from_millis(300),
+            );
+            Self {
+                service,
+                server,
+                _root: root,
+            }
+        }
+
+        async fn install(&self, zip: Vec<u8>) -> AddonManifest {
+            self.service
+                .install_addon_zip(zip, true, vec![])
+                .await
+                .unwrap()
+        }
+
+        /// Installs version 1.1.0 of an add-on and turns its update check on.
+        async fn install_checked(&self, id: &str, repository: &str) {
+            self.install(package(id, "1.1.0", Some(repository), ""))
+                .await;
+            self.service.set_addon_update_check(id, true).unwrap();
+        }
+
+        async fn check(&self, id: &str) -> AddonUpdateCheckResult {
+            let results = self.service.check_all_addon_updates().await.unwrap();
+            results
+                .into_iter()
+                .find(|result| result.addon_id == id)
+                .unwrap()
+        }
+
+        fn is_checked(&self, id: &str) -> bool {
+            self.service
+                .list_installed_addons()
+                .unwrap()
+                .into_iter()
+                .find(|addon| addon.metadata.id == id)
+                .unwrap()
+                .metadata
+                .update_check_enabled
+                == Some(true)
+        }
+    }
+
+    async fn check_against(response: String) -> (AddonUpdateCheckResult, usize) {
+        let fixture = Fixture::new(vec![("/github/", response)]).await;
+        fixture.install_checked("my-addon", REPOSITORY).await;
+        let result = fixture.check("my-addon").await;
+        (result, fixture.server.github_requests().len())
+    }
+
+    #[tokio::test]
+    async fn github_is_never_called_while_the_switch_is_off() {
+        let fixture = Fixture::new(vec![("/github/", release("v9.0.0"))]).await;
+        fixture
+            .install(package("my-addon", "1.1.0", Some(REPOSITORY), ""))
+            .await;
+
+        let result = fixture.check("my-addon").await;
+        assert!(!result.update_info.update_available);
+        assert_eq!(result.error.as_deref(), Some("Addon my-addon not found"));
+        fixture
+            .service
+            .check_addon_update("my-addon")
+            .await
+            .unwrap();
+
+        // Turning it off again stops the calls too.
+        fixture
+            .service
+            .set_addon_update_check("my-addon", true)
+            .unwrap();
+        fixture
+            .service
+            .set_addon_update_check("my-addon", false)
+            .unwrap();
+        fixture.check("my-addon").await;
+
+        assert_eq!(fixture.server.github_requests(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn turning_the_switch_off_during_a_check_stops_the_github_call() {
+        let fixture = Fixture::new(vec![("/github/", release("v9.0.0"))]).await;
+        fixture.install_checked("slow", REPOSITORY).await;
+        let turn_off = async {
+            while fixture.server.requests.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            fixture
+                .service
+                .set_addon_update_check("slow", false)
+                .unwrap();
+        };
+        let (result, ()) = tokio::join!(fixture.check("slow"), turn_off);
+        assert!(!result.update_info.update_available);
+        assert_eq!(fixture.server.github_requests(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_newer_release_is_announced_with_a_link_to_its_page() {
+        for tag in ["v1.2.0", "1.2.0"] {
+            let (result, requests) = check_against(release(tag)).await;
+            assert_eq!(requests, 1);
+            assert_eq!(result.addon_id, "my-addon");
+            assert_eq!(result.error, None);
+            let info = result.update_info;
+            assert!(info.update_available);
+            assert_eq!(info.current_version, "1.1.0");
+            assert_eq!(info.latest_version, "1.2.0");
+            assert_eq!(
+                info.release_url,
+                Some(format!("{REPOSITORY}/releases/tag/{tag}"))
+            );
+            assert_eq!(
+                info.release_date.as_deref(),
+                Some("2026-12-10T21:00:51+00:00")
+            );
+            // Nothing to install from, and none of the author's text or links.
+            assert_eq!(info.download_url, None);
+            assert_eq!(info.release_notes, None);
+            assert_eq!(info.changelog_url, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_request_names_only_the_repository() {
+        let fixture = Fixture::new(vec![("/github/", release("v1.2.0"))]).await;
+        fixture.install_checked("my-addon", REPOSITORY).await;
+        fixture
+            .install(package("private-addon", "4.5.6", None, ""))
+            .await;
+        fixture.check("my-addon").await;
+
+        let requests = fixture.server.github_requests();
+        assert_eq!(requests.len(), 1);
+        let head = requests[0].to_ascii_lowercase();
+        assert!(head.starts_with("get /github/repos/someone/my-addon/releases/latest http/1.1"));
+        assert!(head.contains("user-agent: wealthfolio\r\n"));
+        assert!(!head.contains("private-addon"));
+        assert!(!head.contains("1.1.0"));
+        assert!(!head.contains("x-app-version"));
+        assert!(!head.contains("cookie"));
+    }
+
+    #[tokio::test]
+    async fn the_same_or_an_older_release_is_not_an_update() {
+        for tag in ["v1.1.0", "1.1.0", "v1.1.0+rebuild", "v1.0.9", "0.9.0"] {
+            let (result, _) = check_against(release(tag)).await;
+            assert!(!result.update_info.update_available, "{tag}");
+            assert_eq!(result.error, None, "{tag}");
+        }
+    }
+
+    #[tokio::test]
+    async fn versions_are_compared_as_numbers_and_past_a_pre_release() {
+        let fixture = Fixture::new(vec![("/github/", release("v1.10.0"))]).await;
+        for (id, version) in [("nine", "1.9.0"), ("beta", "1.10.0-beta.2")] {
+            fixture
+                .install(package(id, version, Some(REPOSITORY), ""))
+                .await;
+            fixture.service.set_addon_update_check(id, true).unwrap();
+            let result = fixture.check(id).await;
+            assert!(result.update_info.update_available, "{version}");
+        }
+    }
+
+    #[tokio::test]
+    async fn drafts_pre_releases_and_other_tags_are_ignored() {
+        let flagged = |draft: bool, prerelease: bool| {
+            http(
+                "200 OK",
+                "",
+                &format!(r#"{{"tag_name":"v2.0.0","draft":{draft},"prerelease":{prerelease}}}"#),
+            )
+        };
+        for response in [
+            flagged(true, false),
+            flagged(false, true),
+            release("v2.0.0-beta.1"),
+            release("nightly"),
+            release("my-addon-v2.0.0"),
+            release("v2"),
+        ] {
+            let (result, _) = check_against(response.clone()).await;
+            assert!(!result.update_info.update_available, "{response}");
+            assert_eq!(result.error.as_deref(), Some(ADDON_NO_RELEASE));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_repository_without_a_release_is_reported_and_remembered() {
+        let fixture = Fixture::new(vec![]).await;
+        fixture.install_checked("my-addon", REPOSITORY).await;
+        for _ in 0..2 {
+            let result = fixture.check("my-addon").await;
+            assert_eq!(result.error.as_deref(), Some(ADDON_NO_RELEASE));
+        }
+        assert_eq!(fixture.server.github_requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_moved_repository_is_not_followed() {
+        let moved = http(
+            "301 Moved Permanently",
+            "Location: {base_url}/github/repositories/1/releases/latest\r\n",
+            "{}",
+        );
+        let fixture = Fixture::new(vec![
+            ("/github/repos/", moved),
+            ("/github/repositories/", release("v9.0.0")),
+        ])
+        .await;
+        fixture.install_checked("my-addon", REPOSITORY).await;
+
+        let result = fixture.check("my-addon").await;
+        assert!(!result.update_info.update_available);
+        assert_eq!(result.error.as_deref(), Some(ADDON_NO_RELEASE));
+        assert_eq!(fixture.server.github_requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_release_is_read_once_for_repeated_checks() {
+        let fixture = Fixture::new(vec![("/github/", release("v1.2.0"))]).await;
+        fixture.install_checked("my-addon", REPOSITORY).await;
+        for _ in 0..3 {
+            assert!(fixture.check("my-addon").await.update_info.update_available);
+        }
+        assert_eq!(fixture.server.github_requests().len(), 1);
+
+        // The cache keeps the release, not the verdict: once 1.2.0 is
+        // installed, the same answer is no longer an update.
+        fixture
+            .install(package("my-addon", "1.2.0", Some(REPOSITORY), ""))
+            .await;
+        assert!(!fixture.check("my-addon").await.update_info.update_available);
+        assert_eq!(fixture.server.github_requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_rate_limit_stops_every_github_call_until_it_resets() {
+        let reset = chrono::Utc::now().timestamp() + 1800;
+        let limited = http(
+            "403 Forbidden",
+            &format!("X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}\r\n"),
+            r#"{"message":"API rate limit exceeded"}"#,
+        );
+        let fixture = Fixture::new(vec![("/github/", limited)]).await;
+        fixture.install_checked("first", REPOSITORY).await;
+        let result = fixture.check("first").await;
+        assert_eq!(result.error.as_deref(), Some(ADDON_RELEASE_CHECK_FAILED));
+
+        fixture
+            .install_checked("second", "https://github.com/someone/else")
+            .await;
+        let result = fixture.check("second").await;
+        assert_eq!(result.error.as_deref(), Some(ADDON_RELEASE_CHECK_FAILED));
+        assert_eq!(fixture.server.github_requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failing_github_leaves_the_other_add_ons_alone() {
+        // Offline (nothing listens), an answer that never comes, a server
+        // error, a body that isn't a release and one that is too large.
+        let closed = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
+        let oversized = http(
+            "200 OK",
+            "",
+            &format!(
+                r#"{{"tag_name":"v9.0.0","body":"{}"}}"#,
+                "x".repeat(2 * 1024 * 1024)
+            ),
+        );
+        for (github, response) in [
+            (Some(closed), String::new()),
+            (None, NEVER.to_string()),
+            (None, http("500 Internal Server Error", "", "oops")),
+            (None, http("200 OK", "", "<html>captive portal</html>")),
+            (None, oversized),
+        ] {
+            let server = FakeServer::start(vec![
+                ("/github/", response),
+                ("/store/update-check?addonId=official", store_update()),
+                ("/store/", store_unknown()),
+            ])
+            .await;
+            let github = github.unwrap_or_else(|| format!("{}/github", server.base_url));
+            let fixture = Fixture::with_github(server, &github);
+            fixture.install_checked("my-addon", REPOSITORY).await;
+            fixture
+                .install(package("official", "1.0.0", None, ""))
+                .await;
+
+            let failed = fixture.check("my-addon").await;
+            assert_eq!(failed.error.as_deref(), Some(ADDON_RELEASE_CHECK_FAILED));
+            assert!(!failed.update_info.update_available);
+            let official = fixture.check("official").await;
+            assert!(official.update_info.update_available);
+            assert_eq!(official.error, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_github_costs_one_timeout_however_many_add_ons() {
+        let fixture = Fixture::new(vec![("/github/", NEVER.to_string())]).await;
+        for index in 0..12 {
+            fixture
+                .install_checked(
+                    &format!("addon-{index}"),
+                    &format!("https://github.com/someone/addon-{index}"),
+                )
+                .await;
+        }
+        let started = std::time::Instant::now();
+        let results = fixture.service.check_all_addon_updates().await.unwrap();
+        // The fixture's timeout is 300 ms: one after the other would take 3.6 s.
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(results.len(), 12);
+        assert!(results
+            .iter()
+            .all(|result| result.error.as_deref() == Some(ADDON_RELEASE_CHECK_FAILED)));
+        assert_eq!(fixture.server.github_requests().len(), 12);
+    }
+
+    #[tokio::test]
+    async fn a_store_update_wins_and_never_carries_a_release_link() {
+        let fixture = Fixture::new(vec![
+            ("/github/", release("v9.0.0")),
+            ("/store/update-check?addonId=official", store_update()),
+        ])
+        .await;
+        fixture.install_checked("official", REPOSITORY).await;
+
+        for result in [
+            fixture.check("official").await,
+            fixture
+                .service
+                .check_addon_update("official")
+                .await
+                .unwrap(),
+        ] {
+            assert_eq!(result.update_info.latest_version, "3.8.0");
+            assert!(result.update_info.download_url.is_some());
+            assert_eq!(result.update_info.release_url, None);
+        }
+        assert_eq!(fixture.server.github_requests().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_switch_needs_a_github_repository() {
+        let fixture = Fixture::new(vec![]).await;
+        for (id, repository) in [
+            ("none", None),
+            ("gitlab", Some("https://gitlab.com/someone/my-addon")),
+            ("page", Some("https://github.com/someone")),
+        ] {
+            fixture.install(package(id, "1.0.0", repository, "")).await;
+            assert!(fixture.service.set_addon_update_check(id, true).is_err());
+            assert!(!fixture.is_checked(id));
+            assert!(fixture.service.set_addon_update_check(id, false).is_ok());
+        }
+        fixture
+            .install(package("good", "1.0.0", Some(REPOSITORY), ""))
+            .await;
+        let listed: Vec<_> = fixture
+            .service
+            .list_installed_addons()
+            .unwrap()
+            .into_iter()
+            .filter_map(|addon| Some((addon.metadata.id, addon.update_check_repository?)))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![("good".to_string(), "someone/my-addon".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_package_cannot_turn_the_switch_on() {
+        let fixture = Fixture::new(vec![]).await;
+        let zip = package(
+            "my-addon",
+            "1.0.0",
+            Some(REPOSITORY),
+            r#""updateCheckEnabled":true,"#,
+        );
+        let extracted = fixture.service.extract_addon_zip(zip.clone()).unwrap();
+        assert_eq!(extracted.metadata.update_check_enabled, None);
+        let installed = fixture.install(zip.clone()).await;
+        assert_eq!(installed.update_check_enabled, None);
+        assert!(!fixture.is_checked("my-addon"));
+
+        save_addon_to_staging("my-addon", fixture._root.path(), &zip).unwrap();
+        fixture
+            .service
+            .install_addon_from_staging("my-addon", true, vec![])
+            .await
+            .unwrap();
+        assert!(!fixture.is_checked("my-addon"));
+    }
+
+    #[tokio::test]
+    async fn the_choice_survives_a_reinstall_from_the_same_repository_only() {
+        let fixture = Fixture::new(vec![]).await;
+        fixture.install_checked("my-addon", REPOSITORY).await;
+
+        // Other settings rewrite the manifest and keep it.
+        fixture.service.toggle_addon("my-addon", false).unwrap();
+        fixture
+            .service
+            .update_addon_network_approvals("my-addon", vec![])
+            .unwrap();
+        assert!(fixture.is_checked("my-addon"));
+
+        // A new package keeps it, however it writes the same address, and the
+        // manifest handed back to the caller says so.
+        for same in [
+            REPOSITORY,
+            "https://github.com/Someone/My-Addon",
+            "https://github.com/someone/my-addon/",
+            "https://github.com/someone/my-addon.git",
+        ] {
+            let zip = package(
+                "my-addon",
+                "1.2.0",
+                Some(same),
+                r#""updateCheckEnabled":false,"#,
+            );
+            let installed = fixture.install(zip.clone()).await;
+            assert_eq!(installed.update_check_enabled, Some(true), "{same}");
+            save_addon_to_staging("my-addon", fixture._root.path(), &zip).unwrap();
+            fixture
+                .service
+                .install_addon_from_staging("my-addon", true, vec![])
+                .await
+                .unwrap();
+            assert!(fixture.is_checked("my-addon"), "{same}");
+        }
+
+        // Another repository, or none, turns it off for good.
+        for other in [Some("https://github.com/another/my-addon"), None] {
+            fixture.install_checked("my-addon", REPOSITORY).await;
+            fixture
+                .install(package("my-addon", "1.3.0", other, ""))
+                .await;
+            assert!(!fixture.is_checked("my-addon"), "{other:?}");
+            fixture
+                .install(package("my-addon", "1.4.0", Some(REPOSITORY), ""))
+                .await;
+            assert!(!fixture.is_checked("my-addon"), "{other:?}");
+        }
+
+        // So does removing the add-on.
+        fixture.install_checked("my-addon", REPOSITORY).await;
+        fixture.service.uninstall_addon("my-addon").await.unwrap();
+        fixture
+            .install(package("my-addon", "1.2.0", Some(REPOSITORY), ""))
+            .await;
+        assert!(!fixture.is_checked("my-addon"));
     }
 }

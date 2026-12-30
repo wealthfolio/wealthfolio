@@ -222,6 +222,11 @@ export interface InstalledAddon {
   filePath: string;
   /** Whether this is a ZIP-based addon (Tauri-specific) */
   isZipAddon: boolean;
+  /**
+   * `<owner>/<repo>` when the manifest names a GitHub repository whose releases
+   * can be checked; the update check is only offered then.
+   */
+  updateCheckRepository?: string;
 }
 
 export interface AddonNetworkRequest {

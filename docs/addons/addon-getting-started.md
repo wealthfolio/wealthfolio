@@ -471,6 +471,38 @@ pnpm bundle
 
 Creates `dist/hello-world-addon.zip` for installation.
 
+## Tell Users About New Versions
+
+People who install your addon from a file can ask Wealthfolio to tell them when
+a new version is out. For that:
+
+1. Name the public GitHub repository in `manifest.json`, exactly as
+   `https://github.com/<owner>/<repo>`:
+
+   ```json
+   "repository": "https://github.com/your-name/hello-world-addon"
+   ```
+
+2. Publish each version as a GitHub release whose tag is the manifest `version`,
+   with or without a `v`: `v1.2.0` or `1.2.0`. Attach the zip to it.
+
+Settings → Add-ons then shows a **Check for updates** switch on your addon. It
+is off by default, and Wealthfolio asks GitHub nothing until the user turns it
+on. After that, opening the page reads the release GitHub shows as latest, at
+most once an hour. GitHub leaves out drafts and releases marked as pre-releases,
+so mark betas that way: when the latest release has a beta tag, or a tag that is
+not a version, no update is shown.
+
+A newer version shows a link to the release page. Nothing is downloaded or
+installed: the user gets the zip there and uses **Install from file**, where
+they review its permissions and hosts as usual.
+
+The switch belongs to the user and to that repository. A value shipped in a
+package is ignored, a new version from the same repository keeps the choice, and
+a package that names another repository starts with the check off. If you rename
+or transfer the repository, publish a version with the new address: Wealthfolio
+does not follow GitHub's redirect to the new one.
+
 ## Debugging and Development Tools
 
 ### Browser Developer Tools

@@ -310,6 +310,7 @@ export const COMMANDS: CommandMap = {
   list_installed_addons: { method: "GET", path: "/addons/installed" },
   install_addon_zip: { method: "POST", path: "/addons/install-zip" },
   toggle_addon: { method: "POST", path: "/addons/toggle" },
+  set_addon_update_check: { method: "POST", path: "/addons/update-check" },
   uninstall_addon: { method: "DELETE", path: "/addons" },
   load_addon_for_runtime: { method: "GET", path: "/addons/runtime" },
   get_enabled_addons_on_startup: { method: "GET", path: "/addons/enabled-on-startup" },
@@ -1838,7 +1839,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify({ zipDataB64, enableAfterInstall, approvedNetworkHosts });
       break;
     }
-    case "toggle_addon": {
+    case "toggle_addon":
+    case "set_addon_update_check": {
       const { addonId, enabled } = payload as { addonId: string; enabled: boolean };
       body = JSON.stringify({ addonId, enabled });
       break;
