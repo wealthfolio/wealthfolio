@@ -1,0 +1,631 @@
+//! One year of a retirement plan.
+//!
+//! The projection, the search for the capital a retirement needs, each simulated path
+//! and each crash scenario all walk a plan a year at a time. They differ in when they
+//! decide to retire and in where a year's return comes from. What a year then does to
+//! the money is the same for all of them, and is here.
+
+use std::collections::HashMap;
+
+use super::dto::unpaid_spending;
+use super::engine::{
+    annual_expenses_at_year, annual_expenses_at_year_stochastic, drawdown_income_at_age,
+    drawdown_ledger_entering_retirement, end_of_year_value_of_monthly_contributions,
+    one_time_income_at_age, open_due_drawdown_funds, plan_accumulation_return,
+    plan_income_at_age_with_drawdown, plan_retirement_return, DrawdownLedger,
+};
+use super::model::{RetirementPlan, TaxBucketBalances};
+use super::withdrawal::{
+    add_contribution, apply_growth, apply_planned_spending_withdrawal, initial_withdrawal_buckets,
+};
+
+/// What a year is given from outside.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct YearDraw {
+    pub annual_return: f64,
+    /// Inflation compounded from today to the start of this year, on a sampled path.
+    /// `None` uses the plan's own rates.
+    pub cumulative_inflation: Option<f64>,
+}
+
+/// What one year did to the money.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct YearRow {
+    /// Paid in during a saving year, before any return on it.
+    pub deposits: f64,
+    /// A retirement year's planned spending.
+    pub planned_spending: f64,
+    /// A retirement year's income. In a saving year, what the funds already paying
+    /// paid out, which nothing spends.
+    pub income: f64,
+    /// One-time income the year's spending left, kept in the portfolio.
+    pub one_time_income_kept: f64,
+    /// Spending the portfolio paid, after tax.
+    pub paid_from_portfolio: f64,
+    pub gross_withdrawal: f64,
+    pub taxes: f64,
+    /// Spending that neither income nor the portfolio paid, unrounded.
+    /// `is_material_shortfall` says whether it counts.
+    pub unpaid: f64,
+    /// The portfolio after the year.
+    pub close: f64,
+}
+
+/// A plan's money as one path carries it from year to year: the portfolio by tax bucket
+/// and the funds being drawn down.
+pub(crate) struct Timeline<'a> {
+    plan: &'a RetirementPlan,
+    age: u32,
+    years_from_now: u32,
+    retired_at: Option<u32>,
+    buckets: TaxBucketBalances,
+    funds: DrawdownLedger,
+    accumulation_return: f64,
+    post_payout_return: f64,
+    contribution_growth: f64,
+}
+
+impl<'a> Timeline<'a> {
+    /// Today's balance, with every year of the plan still to come.
+    pub(crate) fn from_today(plan: &'a RetirementPlan, portfolio: f64) -> Self {
+        Self::starting(
+            plan,
+            plan.personal.current_age,
+            0,
+            None,
+            portfolio,
+            DrawdownLedger::default(),
+        )
+    }
+
+    /// A retirement that begins at `retirement_age` with `capital`, to ask how such a
+    /// retirement would go. A fund that started paying earlier arrives part-drawn.
+    pub(crate) fn from_hypothetical_capital(
+        plan: &'a RetirementPlan,
+        retirement_age: u32,
+        capital: f64,
+        payouts: &HashMap<String, f64>,
+    ) -> Self {
+        let current_age = plan.personal.current_age;
+        let funds = drawdown_ledger_entering_retirement(
+            &plan.income_streams,
+            payouts,
+            current_age,
+            retirement_age,
+            plan_accumulation_return(plan),
+            plan.investment.inflation_rate,
+            plan_retirement_return(plan),
+        );
+        Self::starting(
+            plan,
+            retirement_age,
+            (retirement_age as i32 - current_age as i32).max(0) as u32,
+            Some(retirement_age),
+            capital,
+            funds,
+        )
+    }
+
+    fn starting(
+        plan: &'a RetirementPlan,
+        age: u32,
+        years_from_now: u32,
+        retired_at: Option<u32>,
+        portfolio: f64,
+        funds: DrawdownLedger,
+    ) -> Self {
+        Self {
+            plan,
+            age,
+            years_from_now,
+            retired_at,
+            buckets: initial_withdrawal_buckets(&plan.tax, portfolio),
+            funds,
+            accumulation_return: plan_accumulation_return(plan),
+            post_payout_return: plan_retirement_return(plan),
+            contribution_growth: plan
+                .personal
+                .salary_growth_rate
+                .unwrap_or(plan.investment.contribution_growth_rate),
+        }
+    }
+
+    /// The age of the year about to be settled.
+    pub(crate) fn age(&self) -> u32 {
+        self.age
+    }
+
+    pub(crate) fn years_from_now(&self) -> u32 {
+        self.years_from_now
+    }
+
+    pub(crate) fn retired_at(&self) -> Option<u32> {
+        self.retired_at
+    }
+
+    /// The portfolio as the year opens.
+    pub(crate) fn total(&self) -> f64 {
+        self.buckets.total()
+    }
+
+    pub(crate) fn funds(&self) -> &DrawdownLedger {
+        &self.funds
+    }
+
+    /// Retirement begins with the year about to be settled. The caller decides when.
+    ///
+    /// The balance is split again by the plan's mix, which is how the required amount
+    /// is worked out, so both do the same sums from here on. The mix does not change
+    /// while saving.
+    pub(crate) fn retire(&mut self) {
+        self.retired_at = Some(self.age);
+        self.buckets = initial_withdrawal_buckets(&self.plan.tax, self.buckets.total());
+    }
+
+    /// Hand over every fund whose payouts are due by this year, at the balance saving
+    /// left it. Called once a year, before `step`: a fund can start paying years
+    /// before retirement, and what it holds here is its balance before this year's
+    /// payment. Returns whether a fund was handed over this year.
+    pub(crate) fn open_due_funds(&mut self) -> bool {
+        open_due_drawdown_funds(
+            &mut self.funds,
+            &self.plan.income_streams,
+            self.age,
+            self.plan.personal.current_age,
+            // Contributions stop at the earlier of the fund's start and retirement.
+            self.retired_at.unwrap_or(self.age),
+            self.accumulation_return,
+        )
+    }
+
+    /// Settle this year and move to the next.
+    ///
+    /// `payouts` is what each fund pays, as resolved for the retirement age. A saving
+    /// year before any fund is due has none to give.
+    pub(crate) fn step(
+        &mut self,
+        draw: YearDraw,
+        payouts: Option<&HashMap<String, f64>>,
+    ) -> YearRow {
+        let row = if self.retired_at.is_some() {
+            self.retirement_year(
+                draw,
+                payouts.expect("payouts are resolved when retirement starts"),
+            )
+        } else {
+            self.saving_year(draw, payouts)
+        };
+        self.age += 1;
+        self.years_from_now += 1;
+        row
+    }
+
+    fn saving_year(&mut self, draw: YearDraw, payouts: Option<&HashMap<String, f64>>) -> YearRow {
+        let plan = self.plan;
+        // No modelled spending uses this income yet, but a fund paying since 65 still
+        // has to be smaller, and its payout indexed, when retirement begins at 70.
+        let income = match payouts {
+            Some(payouts) => drawdown_income_at_age(
+                &plan.income_streams,
+                payouts,
+                &mut self.funds,
+                self.age,
+                self.years_from_now,
+                plan.investment.inflation_rate,
+                draw.cumulative_inflation,
+                self.post_payout_return,
+            ),
+            None => 0.0,
+        };
+        let monthly_contribution = plan.investment.monthly_contribution
+            * (1.0 + self.contribution_growth).powi(self.years_from_now as i32);
+        let contribution_end_value =
+            end_of_year_value_of_monthly_contributions(monthly_contribution, draw.annual_return);
+        let grown_buckets = apply_growth(self.buckets, draw.annual_return);
+        self.buckets = add_contribution(grown_buckets, contribution_end_value, &plan.tax);
+        YearRow {
+            deposits: monthly_contribution * 12.0,
+            planned_spending: 0.0,
+            income,
+            one_time_income_kept: 0.0,
+            paid_from_portfolio: 0.0,
+            gross_withdrawal: 0.0,
+            taxes: 0.0,
+            unpaid: 0.0,
+            close: self.buckets.total(),
+        }
+    }
+
+    fn retirement_year(&mut self, draw: YearDraw, payouts: &HashMap<String, f64>) -> YearRow {
+        let plan = self.plan;
+        let inflation = plan.investment.inflation_rate;
+        let (planned_spending, _) = match draw.cumulative_inflation {
+            Some(cumulative) => annual_expenses_at_year_stochastic(
+                &plan.expenses,
+                self.age,
+                self.years_from_now,
+                inflation,
+                cumulative,
+            ),
+            None => {
+                annual_expenses_at_year(&plan.expenses, self.age, self.years_from_now, inflation)
+            }
+        };
+        let income = plan_income_at_age_with_drawdown(
+            &plan.income_streams,
+            payouts,
+            &mut self.funds,
+            self.age,
+            self.years_from_now,
+            inflation,
+            draw.cumulative_inflation,
+            self.post_payout_return,
+        );
+        let one_time_income = one_time_income_at_age(
+            &plan.income_streams,
+            payouts,
+            self.age,
+            self.years_from_now,
+            inflation,
+            draw.cumulative_inflation,
+        );
+        let grown_buckets = apply_growth(self.buckets, draw.annual_return);
+        let outcome = apply_planned_spending_withdrawal(
+            &grown_buckets,
+            planned_spending,
+            income,
+            one_time_income,
+            &plan.tax,
+            self.age,
+        );
+        self.buckets = outcome.remaining_buckets;
+        YearRow {
+            deposits: 0.0,
+            planned_spending,
+            income,
+            one_time_income_kept: outcome.one_time_income_kept,
+            paid_from_portfolio: outcome.spending_funded,
+            gross_withdrawal: outcome.gross_withdrawal,
+            taxes: outcome.tax_amount,
+            unpaid: unpaid_spending(planned_spending, income, outcome.spending_funded),
+            close: self.buckets.total(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::planning::retirement::*;
+
+    const STEADY: YearDraw = YearDraw {
+        annual_return: 0.0,
+        cumulative_inflation: None,
+    };
+
+    /// 12,000 a year of spending from `retirement_age`, and nothing else: no growth,
+    /// inflation, fees, taxes or saving.
+    fn plan(current_age: u32, retirement_age: u32, last_age: u32) -> RetirementPlan {
+        RetirementPlan {
+            version: None,
+            personal: PersonalProfile {
+                birth_year_month: None,
+                current_age,
+                target_retirement_age: retirement_age,
+                planning_horizon_age: last_age,
+                current_annual_salary: None,
+                salary_growth_rate: None,
+            },
+            expenses: ExpenseBudget {
+                items: vec![ExpenseBucket {
+                    id: None,
+                    label: None,
+                    monthly_amount: 1_000.0,
+                    inflation_rate: None,
+                    start_age: None,
+                    end_age: None,
+                    essential: None,
+                }],
+            },
+            income_streams: vec![],
+            investment: InvestmentAssumptions {
+                pre_retirement_annual_return: 0.0,
+                retirement_annual_return: 0.0,
+                annual_investment_fee_rate: 0.0,
+                annual_volatility: 0.0,
+                inflation_rate: 0.0,
+                monthly_contribution: 0.0,
+                contribution_growth_rate: 0.0,
+                glide_path: None,
+            },
+            tax: None,
+            currency: "USD".to_string(),
+        }
+    }
+
+    fn stream(json: serde_json::Value) -> RetirementIncomeStream {
+        serde_json::from_value(json).unwrap()
+    }
+
+    fn mix(taxable: f64, deferred: f64, deferred_rate: f64) -> Option<TaxProfile> {
+        Some(TaxProfile {
+            taxable_withdrawal_rate: 0.0,
+            tax_deferred_withdrawal_rate: deferred_rate,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: None,
+            early_withdrawal_penalty_age: None,
+            country_code: None,
+            withdrawal_buckets: TaxBucketBalances {
+                taxable,
+                tax_deferred: deferred,
+                tax_free: 0.0,
+            },
+        })
+    }
+
+    fn no_payouts() -> HashMap<String, f64> {
+        HashMap::new()
+    }
+
+    fn assert_money(actual: f64, expected: f64, what: &str) {
+        assert!(
+            (actual - expected).abs() < 0.005,
+            "{what}: expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn a_saving_year_grows_the_balance_then_adds_the_deposits() {
+        let mut p = plan(40, 65, 90);
+        p.investment.monthly_contribution = 100.0;
+        p.investment.contribution_growth_rate = 0.02;
+        let mut timeline = Timeline::from_today(&p, 10_000.0);
+
+        // 10,000 and twelve deposits of 100.
+        let row = timeline.step(STEADY, None);
+        assert_eq!(row.deposits, 1_200.0);
+        assert_eq!(row.close, 11_200.0);
+        assert_eq!(
+            (row.planned_spending, row.income, row.unpaid),
+            (0.0, 0.0, 0.0)
+        );
+        assert_eq!((timeline.age(), timeline.years_from_now()), (41, 1));
+        assert_eq!(timeline.total(), 11_200.0);
+
+        // The next year's deposits are 2% larger: 1,224. At 10% the balance grows to
+        // 12,320, and deposits made through the year earn part of it:
+        // 102 x 0.10 / (1.10^(1/12) - 1) = 1,279.13.
+        let row = timeline.step(
+            YearDraw {
+                annual_return: 0.10,
+                cumulative_inflation: None,
+            },
+            None,
+        );
+        assert_money(row.deposits, 1_224.0, "deposits");
+        assert_money(row.close, 12_320.0 + 1_279.13, "close");
+    }
+
+    #[test]
+    fn deposits_follow_the_plans_tax_mix() {
+        let mut p = plan(40, 65, 90);
+        p.investment.monthly_contribution = 100.0;
+        p.tax = mix(75_000.0, 25_000.0, 0.4);
+        let mut timeline = Timeline::from_today(&p, 10_000.0);
+        assert_eq!(timeline.buckets.taxable, 7_500.0);
+
+        timeline.step(STEADY, None);
+        // 1,200 of deposits, three quarters of it taxable.
+        assert_eq!(timeline.buckets.taxable, 8_400.0);
+        assert_eq!(timeline.buckets.tax_deferred, 2_800.0);
+    }
+
+    #[test]
+    fn a_retirement_year_pays_spending_from_income_then_the_portfolio() {
+        let mut p = plan(65, 65, 90);
+        p.income_streams = vec![stream(serde_json::json!({
+            "id": "pension", "label": "Pension", "streamType": "db", "startAge": 65,
+            "adjustForInflation": false, "monthlyAmount": 400.0
+        }))];
+        let payouts = no_payouts();
+        let mut timeline = Timeline::from_hypothetical_capital(&p, 65, 50_000.0, &payouts);
+        assert_eq!(timeline.retired_at(), Some(65));
+
+        // 12,000 of spending less 4,800 of pension leaves 7,200 for the portfolio.
+        let row = timeline.step(STEADY, Some(&payouts));
+        assert_eq!(row.planned_spending, 12_000.0);
+        assert_eq!(row.income, 4_800.0);
+        assert_eq!(row.paid_from_portfolio, 7_200.0);
+        assert_eq!((row.gross_withdrawal, row.taxes), (7_200.0, 0.0));
+        assert_eq!(row.unpaid, 0.0);
+        assert_eq!(row.close, 42_800.0);
+        assert_eq!(timeline.age(), 66);
+
+        // The balance grows before the year's spending comes out: 42,800 at 5% is
+        // 44,940, less 7,200.
+        let row = timeline.step(
+            YearDraw {
+                annual_return: 0.05,
+                cumulative_inflation: None,
+            },
+            Some(&payouts),
+        );
+        assert_money(row.close, 37_740.0, "close");
+    }
+
+    #[test]
+    fn a_year_the_money_cannot_pay_reports_what_is_missing() {
+        let p = plan(65, 65, 90);
+        let payouts = no_payouts();
+        let mut timeline = Timeline::from_hypothetical_capital(&p, 65, 5_000.0, &payouts);
+
+        let row = timeline.step(STEADY, Some(&payouts));
+        assert_eq!(row.paid_from_portfolio, 5_000.0);
+        assert_eq!(row.unpaid, 7_000.0);
+        assert_eq!(row.close, 0.0);
+    }
+
+    #[test]
+    fn a_withdrawal_pays_its_tax_out_of_the_bucket_it_comes_from() {
+        let mut p = plan(65, 65, 90);
+        p.tax = mix(0.0, 40_000.0, 0.4);
+        let payouts = no_payouts();
+        let mut timeline = Timeline::from_hypothetical_capital(&p, 65, 40_000.0, &payouts);
+
+        // 60 cents of each deferred dollar is spendable: 12,000 takes 20,000.
+        let row = timeline.step(STEADY, Some(&payouts));
+        assert_money(row.gross_withdrawal, 20_000.0, "gross");
+        assert_money(row.taxes, 8_000.0, "tax");
+        assert_money(row.paid_from_portfolio, 12_000.0, "paid");
+        assert_money(row.close, 20_000.0, "close");
+    }
+
+    #[test]
+    fn one_time_income_left_over_stays_in_the_portfolio() {
+        let mut p = plan(65, 65, 90);
+        p.income_streams = vec![stream(serde_json::json!({
+            "id": "sale", "label": "Sale", "streamType": "db", "startAge": 65, "endAge": 66,
+            "adjustForInflation": false, "monthlyAmount": 2_500.0
+        }))];
+        let payouts = no_payouts();
+        let mut timeline = Timeline::from_hypothetical_capital(&p, 65, 10_000.0, &payouts);
+
+        // 30,000 arrives once. 12,000 of it pays the year, 18,000 is kept.
+        let row = timeline.step(STEADY, Some(&payouts));
+        assert_eq!(row.income, 30_000.0);
+        assert_eq!(row.one_time_income_kept, 18_000.0);
+        assert_eq!(row.paid_from_portfolio, 0.0);
+        assert_eq!(row.close, 28_000.0);
+    }
+
+    #[test]
+    fn a_sampled_path_prices_spending_at_its_own_inflation() {
+        let mut p = plan(65, 65, 90);
+        p.expenses.items.push(ExpenseBucket {
+            monthly_amount: 100.0,
+            inflation_rate: Some(0.0),
+            ..p.expenses.items[0].clone()
+        });
+        let payouts = no_payouts();
+        let mut timeline = Timeline::from_hypothetical_capital(&p, 65, 100_000.0, &payouts);
+
+        // Prices are up by half on this path. 12,000 becomes 18,000; the item with a
+        // rate of its own stays 1,200.
+        let row = timeline.step(
+            YearDraw {
+                annual_return: 0.0,
+                cumulative_inflation: Some(1.5),
+            },
+            Some(&payouts),
+        );
+        assert_eq!(row.planned_spending, 19_200.0);
+        assert_eq!(row.close, 80_800.0);
+    }
+
+    #[test]
+    fn retiring_splits_the_balance_by_the_plans_mix() {
+        let mut p = plan(64, 65, 90);
+        p.tax = mix(75_000.0, 25_000.0, 0.4);
+        let mut timeline = Timeline::from_today(&p, 40_000.0);
+        timeline.step(STEADY, None);
+        assert_eq!(timeline.retired_at(), None);
+
+        timeline.retire();
+        assert_eq!(timeline.retired_at(), Some(65));
+        assert_eq!(timeline.buckets.taxable, 30_000.0);
+        assert_eq!(timeline.buckets.tax_deferred, 10_000.0);
+    }
+
+    /// A 100,000 fund paying 12,000 a year from 65, in a plan that retires at 70.
+    fn plan_with_early_fund() -> RetirementPlan {
+        let mut p = plan(60, 70, 80);
+        p.income_streams = vec![stream(serde_json::json!({
+            "id": "fund", "label": "Fund", "streamType": "dc", "startAge": 65,
+            "adjustForInflation": false, "currentValue": 100_000.0,
+            "accumulationReturn": 0.0, "payoutRate": 0.12, "payoutMode": "drawdown",
+            "postPayoutReturn": 0.0
+        }))];
+        p
+    }
+
+    fn payouts_at(p: &RetirementPlan, retirement_age: u32) -> HashMap<String, f64> {
+        resolve_plan_dc_payouts(
+            &p.income_streams,
+            p.personal.current_age,
+            retirement_age,
+            plan_accumulation_return(p),
+        )
+    }
+
+    #[test]
+    fn a_fund_is_handed_over_once_and_drawn_from_its_own_start_age() {
+        let p = plan_with_early_fund();
+        let mut timeline = Timeline::from_today(&p, 500_000.0);
+        let mut payouts = None;
+        let mut handed_over = Vec::new();
+        let mut before_the_draw = HashMap::new();
+        let mut paid = HashMap::new();
+
+        for age in 60..=80 {
+            if age == 70 {
+                timeline.retire();
+                payouts = Some(payouts_at(&p, 70));
+            }
+            if timeline.open_due_funds() {
+                handed_over.push(age);
+                if timeline.retired_at().is_none() {
+                    payouts = Some(payouts_at(&p, age));
+                }
+            }
+            before_the_draw.insert(age, timeline.funds().balance("fund"));
+            let row = timeline.step(STEADY, payouts.as_ref());
+            // In retirement the fund's payment is the year's whole income.
+            paid.insert(age, row.income);
+        }
+
+        assert_eq!(handed_over, vec![65]);
+        assert_eq!(before_the_draw[&64], 0.0);
+        assert_eq!(before_the_draw[&65], 100_000.0);
+        // Five payments of 12,000 before retirement.
+        assert_eq!(before_the_draw[&70], 40_000.0);
+        assert_eq!(paid[&64], 0.0);
+        assert_eq!(paid[&65], 12_000.0);
+        assert_eq!(paid[&72], 12_000.0);
+        // 100,000 less eight payments leaves 4,000 for the ninth, and none after.
+        assert_eq!(before_the_draw[&73], 4_000.0);
+        assert_eq!(paid[&73], 4_000.0);
+        assert_eq!(before_the_draw[&74], 0.0);
+        assert_eq!(paid[&74], 0.0);
+        assert_eq!(timeline.funds().exhausted_ages().get("fund"), Some(&73));
+    }
+
+    #[test]
+    fn a_trial_retirement_leaves_the_live_funds_alone() {
+        let p = plan_with_early_fund();
+        let mut live = Timeline::from_today(&p, 500_000.0);
+        let mut payouts = None;
+        for age in 60..70 {
+            if live.open_due_funds() {
+                payouts = Some(payouts_at(&p, age));
+            }
+            live.step(STEADY, payouts.as_ref());
+        }
+        live.open_due_funds();
+        assert_eq!(live.funds().balance("fund"), 40_000.0);
+
+        // A trial of retiring at 70 arrives with the fund drawn down the same way.
+        let trial_payouts = payouts_at(&p, 70);
+        let mut trial = Timeline::from_hypothetical_capital(&p, 70, 0.0, &trial_payouts);
+        assert_eq!((trial.age(), trial.years_from_now()), (70, 10));
+        trial.open_due_funds();
+        assert_eq!(trial.funds().balance("fund"), 40_000.0);
+        for _ in 70..=80 {
+            trial.open_due_funds();
+            trial.step(STEADY, Some(&trial_payouts));
+        }
+        assert_eq!(trial.funds().balance("fund"), 0.0);
+
+        assert_eq!(live.funds().balance("fund"), 40_000.0);
+        assert!(live.funds().exhausted_ages().is_empty());
+    }
+}
