@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useMutation } from "@tanstack/react-query";
+import { FormattingProvider } from "@wealthfolio/ui";
+import { TooltipProvider } from "@wealthfolio/ui/components/ui/tooltip";
 import { Activity } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { expect, it, vi } from "vitest";
@@ -8,6 +10,7 @@ import GoalDetailPage from "./goal-detail-page";
 
 const mocks = vi.hoisted(() => ({
   useDeleteGoal: (() => undefined) as () => unknown,
+  overviewError: null as Error | null,
   saveUpOverview: undefined as SaveUpOverviewDTO | undefined,
   save: vi.fn((_content: Blob, _name: string) => Promise.resolve(true)),
 }));
@@ -25,9 +28,24 @@ const goal: Goal = {
 } as Goal;
 
 vi.mock("../hooks/use-goal-detail", () => ({
-  useGoalDetail: () => ({ goal, plan: null, fundingRules: [], isLoading: false, error: null }),
+  useGoalDetail: () => ({
+    goal,
+    plan: goal.goalType === "retirement" ? { planKind: "retirement", settingsJson: "{}" } : null,
+    fundingRules: [],
+    isLoading: false,
+    error: null,
+  }),
   useGoalPlanMutations: () => ({ savePlanMutation: { mutate: vi.fn() } }),
-  useRetirementOverview: () => ({}),
+  useRetirementOverview: () => ({
+    error: mocks.overviewError,
+    data: {
+      portfolioNow: 1000,
+      status: "on_track",
+      trajectory: [],
+      portfolioAtGoalAge: 8000,
+      requiredCapitalAtGoalAge: 10000,
+    },
+  }),
   useSaveUpOverview: () => ({ data: mocks.saveUpOverview }),
 }));
 vi.mock("../hooks/use-goals", () => ({
@@ -38,19 +56,22 @@ vi.mock("@/adapters", async (original) => ({
   ...(await original<typeof import("@/adapters")>()),
   openFileSaveDialog: mocks.save,
 }));
+vi.mock("@/hooks/use-balance-privacy", () => ({
+  useBalancePrivacy: () => ({ isBalanceHidden: false }),
+}));
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: { timezone: "UTC", baseCurrency: "USD" } }),
 }));
 vi.mock("@/features/goals/retirement-planner/hooks/use-portfolio", () => ({
-  usePortfolioData: () => ({}),
+  usePortfolioData: () => ({ holdings: [], totalValue: 1000, isLoading: false, error: null }),
 }));
-vi.mock("@/features/goals/retirement-planner/pages/dashboard-page", () => ({
-  default: () => null,
+vi.mock("@/features/goals/retirement-planner/pages/risk-lab-page", () => ({
+  default: () => <p>Market paths</p>,
 }));
-vi.mock("@/features/goals/retirement-planner/pages/risk-lab-page", () => ({ default: () => null }));
 vi.mock("../save-up/components/save-up-detail", () => ({ default: () => null }));
 vi.mock("../components/goal-funding-editor", () => ({
-  GoalFundingEditor: () => <button>Change funding</button>,
+  GoalFundingEditor: ({ fundingReviewOpen }: { fundingReviewOpen?: boolean }) =>
+    fundingReviewOpen ? <div>Reviewing saved shares</div> : <button>Change funding</button>,
 }));
 vi.mock("../components/goal-edit-dialog", () => ({ GoalEditDialog: () => null }));
 // The page's actions, as plain buttons.
@@ -170,5 +191,82 @@ it("shows an unavailable goal with a Health Center link and keeps editing access
     expect(screen.getByRole("button", { name: "Edit goal" })).toBeInTheDocument();
   } finally {
     goal.summaryCurrentValue = 1000;
+  }
+});
+
+function retirementPage() {
+  const client = new QueryClient();
+  const page = () => (
+    <QueryClientProvider client={client}>
+      <FormattingProvider locale="en-US">
+        <TooltipProvider>
+          <MemoryRouter initialEntries={["/goals/goal-1"]}>
+            <Routes>
+              <Route path="/goals/:goalId" element={<GoalDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </FormattingProvider>
+    </QueryClientProvider>
+  );
+  return page;
+}
+
+it("keeps the draft and account review available during an incomplete valuation", () => {
+  mocks.useDeleteGoal = () => ({ isSuccess: false, isPending: false, mutate: vi.fn() });
+  const page = retirementPage();
+  const original = { ...goal };
+  try {
+    goal.goalType = "retirement";
+    const { rerender } = render(page());
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Living/ }));
+    const endAge = () => screen.getByRole("textbox", { name: /^To age/ });
+    fireEvent.change(endAge(), { target: { value: "78" } });
+    goal.summaryCurrentValue = undefined;
+    rerender(page());
+    expect(screen.getByText("N/A")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Export projection" })).toBeNull();
+    expect(screen.queryByText("Counted today")).toBeNull();
+    expect(screen.getByRole("link", { name: /Health Center/ })).toHaveAttribute("href", "/health");
+    expect(endAge()).toHaveValue("78");
+    fireEvent.click(screen.getByRole("button", { name: "Review accounts" }));
+    expect(screen.getByText("Reviewing saved shares")).toBeVisible();
+    goal.summaryCurrentValue = 1000;
+    rerender(page());
+    expect(endAge()).toHaveValue("78");
+    expect(screen.getByText("Counted today")).toBeVisible();
+    mocks.overviewError = new Error("Projection refresh failed");
+    rerender(page());
+    expect(screen.getByText("Projection refresh failed")).toBeVisible();
+    expect(screen.queryByText("Counted today")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Export projection" })).toBeNull();
+    expect(endAge()).toHaveValue("78");
+  } finally {
+    mocks.overviewError = null;
+    Object.assign(goal, original);
+  }
+});
+
+it("returns from What If to account review when the overview refresh fails", () => {
+  mocks.useDeleteGoal = () => ({ isSuccess: false, isPending: false, mutate: vi.fn() });
+  const page = retirementPage();
+  const original = { ...goal };
+  try {
+    goal.goalType = "retirement";
+    const { rerender } = render(page());
+    fireEvent.click(screen.getAllByText("What If")[0]);
+    expect(screen.getByText("Market paths")).toBeVisible();
+    mocks.overviewError = new Error("Projection refresh failed");
+    rerender(page());
+    expect(screen.getByText("Projection refresh failed")).toBeVisible();
+    expect(screen.queryByText("Market paths")).toBeNull();
+    expect(screen.getByRole("button", { name: "Review accounts" })).toBeVisible();
+    mocks.overviewError = null;
+    rerender(page());
+    expect(screen.getByText("Counted today")).toBeVisible();
+  } finally {
+    mocks.overviewError = null;
+    Object.assign(goal, original);
   }
 });
