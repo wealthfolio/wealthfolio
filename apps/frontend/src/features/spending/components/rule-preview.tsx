@@ -90,7 +90,10 @@ export function RulePreview({ control }: { control: Control<RuleFormValues> }) {
                 <td className="text-muted-foreground py-1.5 pe-3 whitespace-nowrap tabular-nums">
                   {formatDate(row.date)}
                 </td>
-                <td className="w-full max-w-0 py-1.5">
+                {/* `max-w-0!` lets this column truncate instead of widening the
+                    table. globals.css caps every element at `100vw` below
+                    1024px from outside a cascade layer, beating plain `max-w-0`. */}
+                <td className="w-full max-w-0! py-1.5">
                   <code dir="auto" className="block truncate font-mono">
                     {row.text ?? "—"}
                   </code>
