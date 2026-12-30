@@ -106,9 +106,7 @@
       "nominal_tip": "顯示通膨後的未來名目金額，也就是你在該年度實際看到的金額。"
     },
     "age_label": "{{age}} 歲",
-    "failed_to_load_portfolio": "載入投資組合資料失敗：{{message}}",
     "recalculating": "正在重新計算退休預測……",
-    "no_portfolio_data": "找不到投資組合資料。請新增帳戶與持有部位，以查看退休預測。",
     "badge": {
       "runs_short": "資金不足",
       "shortfall": "缺口",

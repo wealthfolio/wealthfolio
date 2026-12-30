@@ -106,9 +106,7 @@
       "nominal_tip": "인플레이션을 반영한 미래 시점의 금액을 보여줍니다. 해당 연도에 실제로 보게 될 금액입니다."
     },
     "age_label": "{{age}}세",
-    "failed_to_load_portfolio": "포트폴리오 데이터를 불러오지 못했습니다: {{message}}",
     "recalculating": "은퇴 예측을 다시 계산하는 중…",
-    "no_portfolio_data": "포트폴리오 데이터가 없습니다. 계좌와 보유 종목을 추가하면 은퇴 예측을 확인할 수 있습니다.",
     "badge": {
       "runs_short": "자금 부족",
       "shortfall": "부족액",

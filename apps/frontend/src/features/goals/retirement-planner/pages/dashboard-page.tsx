@@ -2,6 +2,7 @@ import type { Holding, RetirementOverview, RetirementTrajectoryPoint } from "@/l
 import {
   AnimatedToggleGroup,
   Badge,
+  Button,
   Card,
   CardContent,
   CardHeader,
@@ -76,6 +77,7 @@ interface Props {
   retirementOverview?: RetirementOverview;
   retirementOverviewError?: Error | null;
   retirementOverviewIsFetching?: boolean;
+  onRetryOverview?: () => void;
   goalId?: string;
   dcLinkedAccountIds?: string[];
   goalMilestones?: GoalMilestone[];
@@ -197,6 +199,7 @@ export default function DashboardPage({
   retirementOverview,
   retirementOverviewError,
   retirementOverviewIsFetching,
+  onRetryOverview,
   goalId,
   dcLinkedAccountIds,
   goalMilestones = [],
@@ -571,7 +574,21 @@ export default function DashboardPage({
               <RetirementAnalysisPendingColumn error={retirementOverviewError ?? error} />
             )}
             {(valuationNotice || retirementOverviewError || error) && (
-              <div className="text-center">{reviewAccounts}</div>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                {!valuationNotice && retirementOverviewError && onRetryOverview && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onRetryOverview}
+                    disabled={retirementOverviewIsFetching}
+                  >
+                    {retirementOverviewIsFetching && <Spinner className="size-3" />}
+                    {t("common:retry")}
+                  </Button>
+                )}
+                {reviewAccounts}
+              </div>
             )}
           </div>
           {sidebar}

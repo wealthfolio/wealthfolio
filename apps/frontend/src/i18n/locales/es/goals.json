@@ -109,9 +109,7 @@
       "nominal_tip": "Muestra el importe futuro después de la inflación. Es el importe que verías en ese año futuro."
     },
     "age_label": "Edad {{age}}",
-    "failed_to_load_portfolio": "Error al cargar los datos de la cartera: {{message}}",
     "recalculating": "Recalculando la proyección de jubilación…",
-    "no_portfolio_data": "No se encontraron datos de la cartera. Añade cuentas y posiciones para ver tu proyección de jubilación.",
     "badge": {
       "runs_short": "Se queda corto",
       "shortfall": "Déficit",

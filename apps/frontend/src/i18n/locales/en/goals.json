@@ -106,9 +106,7 @@
       "nominal_tip": "Shows the future dollar amount after inflation. This is the amount you would see in that future year."
     },
     "age_label": "Age {{age}}",
-    "failed_to_load_portfolio": "Failed to load portfolio data: {{message}}",
     "recalculating": "Recalculating retirement projection…",
-    "no_portfolio_data": "No portfolio data found. Add accounts and holdings to see your retirement projection.",
     "badge": {
       "runs_short": "Runs short",
       "shortfall": "Shortfall",

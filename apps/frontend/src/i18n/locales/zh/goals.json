@@ -106,9 +106,7 @@
       "nominal_tip": "显示计入通胀后的未来名义金额。这是您在未来那一年将看到的金额。"
     },
     "age_label": "{{age}} 岁",
-    "failed_to_load_portfolio": "加载投资组合数据失败：{{message}}",
     "recalculating": "正在重新计算退休预测……",
-    "no_portfolio_data": "未找到投资组合数据。请添加账户和持仓以查看您的退休预测。",
     "badge": {
       "runs_short": "资金不足",
       "shortfall": "缺口",
