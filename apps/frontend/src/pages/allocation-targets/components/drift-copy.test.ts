@@ -13,7 +13,9 @@ async function translate(locale: string) {
     lng: locale,
     fallbackLng: false,
     resources: {
-      [locale]: { allocation: catalogs[`/src/i18n/locales/${locale}/allocation.json`] },
+      [locale]: {
+        allocation: catalogs[`/src/i18n/locales/${locale}/allocation.json`],
+      },
     },
   });
   return i18n.t;
@@ -26,6 +28,7 @@ it.each([
   ["es", "clase de activos", "clases de activos"],
   ["it", "classe di attività", "classi di attività"],
   ["pt", "classe de ativos", "classes de ativos"],
+  ["nl", "beleggingscategorie", "beleggingscategorieën"],
 ])("uses singular and general plural asset-class nouns in %s", async (locale, one, plural) => {
   const t = await translate(locale);
   expect(categoryNoun(t, "asset_classes", "Asset Classes", 1)).toBe(one);

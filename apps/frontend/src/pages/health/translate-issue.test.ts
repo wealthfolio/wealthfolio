@@ -7,6 +7,7 @@ import frHealth from "@/i18n/locales/fr/health.json";
 import itHealth from "@/i18n/locales/it/health.json";
 import jaHealth from "@/i18n/locales/ja/health.json";
 import koHealth from "@/i18n/locales/ko/health.json";
+import nlHealth from "@/i18n/locales/nl/health.json";
 import zhHealth from "@/i18n/locales/zh/health.json";
 import zhHantHealth from "@/i18n/locales/zh-Hant/health.json";
 import type { EngineActivityIssue } from "@/lib/types";
@@ -14,6 +15,7 @@ import enSettings from "@/i18n/locales/en/settings.json";
 import frSettings from "@/i18n/locales/fr/settings.json";
 import itSettings from "@/i18n/locales/it/settings.json";
 import koSettings from "@/i18n/locales/ko/settings.json";
+import nlSettings from "@/i18n/locales/nl/settings.json";
 import zhHantSettings from "@/i18n/locales/zh-Hant/settings.json";
 import {
   translateActivityReason,
@@ -77,7 +79,11 @@ describe("activity reason translations", () => {
     const formatting = createFormatter("fr-FR", "America/Toronto");
     const fx = translateActivityReason(
       t,
-      activity("MISSING_FX_RATE", { from: "USD", to: "EUR", date: "2025-01-06" }),
+      activity("MISSING_FX_RATE", {
+        from: "USD",
+        to: "EUR",
+        date: "2025-01-06",
+      }),
       formatting,
     );
     expect(fx).toContain("Aucun taux de change");
@@ -134,7 +140,9 @@ describe("single-asset Health issue titles", () => {
       resources: {
         en: { health: enHealth },
         ja: {
-          health: { issues: { quote_sync_warning: { title_other: "資産{{count}}件" } } },
+          health: {
+            issues: { quote_sync_warning: { title_other: "資産{{count}}件" } },
+          },
         },
       },
     });
@@ -209,6 +217,7 @@ describe("diagnostic copy translations", () => {
   it.each([
     ["it", itHealth, itSettings],
     ["ko", koHealth, koSettings],
+    ["nl", nlHealth, nlSettings],
     ["zh-Hant", zhHantHealth, zhHantSettings],
   ])("uses the actual Settings button name in %s", (_locale, health, settings) => {
     expect(health.diagnostics.preferred_provider_turned_off.explanation).toContain(

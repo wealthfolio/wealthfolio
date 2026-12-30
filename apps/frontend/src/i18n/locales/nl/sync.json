@@ -1,0 +1,353 @@
+{
+  "section": {
+    "deviceSync": "Apparaatsynchronisatie",
+    "connectedDevices": "Verbonden apparaten",
+    "otherConnectedDevices": "Andere verbonden apparaten",
+    "manageDevices": "Apparaten beheren",
+    "options": "Opties",
+    "deviceActions": "Apparaatacties"
+  },
+  "setup": {
+    "cardDescription": "Synchroniseer je gegevens veilig tussen al je apparaten.",
+    "connectToSync": "Verbind dit apparaat om te synchroniseren",
+    "keepInSync": "Houd je apparaten gelijk",
+    "foundOtherDevices": "Er zijn andere verbonden apparaten in je account gevonden. Ga verder om dit apparaat te verbinden.",
+    "encryptedInfo": "Je gegevens zijn end-to-end versleuteld. Alleen jouw apparaten kunnen ze lezen.",
+    "morePreview": "+{{count}} meer",
+    "settingUp": "Instellen...",
+    "connectThisDevice": "Dit apparaat verbinden",
+    "enableDeviceSync": "Apparaatsynchronisatie inschakelen",
+    "morePreview_one": "+{{count}} meer",
+    "morePreview_other": "+{{count}} meer"
+  },
+  "status": {
+    "syncError": "Synchronisatiefout",
+    "updateNeeded": "Update nodig",
+    "syncPaused": "Synchronisatie gepauzeerd",
+    "synced": "Gesynchroniseerd",
+    "syncing": "Synchroniseren",
+    "connected": "Verbonden",
+    "needsSetup": "Nog instellen",
+    "revoked": "Ingetrokken",
+    "notConnected": "Niet verbonden",
+    "online": "Online",
+    "never": "Nooit",
+    "minutesAgo": "{{count}} min geleden",
+    "hoursAgo": "{{count}} u geleden",
+    "daysAgo": "{{count}} d geleden",
+    "thisDevice": "Dit apparaat",
+    "thisDeviceSuffix": "· Dit apparaat",
+    "minutesAgo_one": "{{count}} min geleden",
+    "minutesAgo_other": "{{count}} min geleden",
+    "hoursAgo_one": "{{count}} u geleden",
+    "hoursAgo_other": "{{count}} u geleden",
+    "daysAgo_one": "{{count}} d geleden",
+    "daysAgo_other": "{{count}} d geleden"
+  },
+  "engine": {
+    "pauseSync": "Synchronisatie pauzeren",
+    "resumeSync": "Synchronisatie hervatten",
+    "updating": "Bijwerken...",
+    "backgroundPaused": "Achtergrondsynchronisatie gepauzeerd",
+    "backgroundResumed": "Achtergrondsynchronisatie hervat",
+    "updateFailed": "Achtergrondsynchronisatie kon niet worden bijgewerkt"
+  },
+  "errorState": {
+    "failedToInitialize": "Apparaatsynchronisatie kon niet worden gestart.",
+    "initializationFailed": "Starten mislukt",
+    "failedToLoadDevices": "Apparaten konden niet worden geladen",
+    "tryRefreshing": "Probeer de pagina te vernieuwen."
+  },
+  "stale": {
+    "keysNeedUpdating": "Sleutels moeten worden bijgewerkt",
+    "keysNeedUpdatingDescription": "De beveiligingsinstellingen zijn op een ander apparaat gewijzigd. Verbind dit apparaat opnieuw om te blijven synchroniseren.",
+    "updateThisDevice": "Dit apparaat bijwerken"
+  },
+  "orphaned": {
+    "restoreTitle": "Synchronisatie herstellen vanaf dit apparaat",
+    "restoreDescription": "Er is geen ander verbonden apparaat beschikbaar. We starten de synchronisatie opnieuw met de gegevens op dit apparaat.",
+    "confirmDescription": "We starten de synchronisatie opnieuw met de gegevens op dit apparaat. Je opgeslagen back-ups blijven bewaard, maar apparaten zonder toegang tot de back-ups hebben misschien je herstelcode nodig.",
+    "restarting": "Opnieuw starten..."
+  },
+  "untrusted": {
+    "notConnectedYet": "Dit apparaat is nog niet verbonden",
+    "enterCodeFromDevices_one": "Vul de code in van je andere verbonden apparaat ({{count}}).",
+    "enterCodeFromDevices_other": "Vul de code in van een van je {{count}} andere verbonden apparaten.",
+    "enterCodeGeneric": "Vul de code van je andere verbonden apparaat in om je gegevens te synchroniseren.",
+    "connectThisDevice": "Dit apparaat verbinden",
+    "connectToStartSyncing": "Verbind dit apparaat om te beginnen met synchroniseren."
+  },
+  "connect": {
+    "connectAnotherDevice": "Ander apparaat verbinden",
+    "connectThisDevice": "Dit apparaat verbinden",
+    "pair": "Koppelen",
+    "unpair": "Ontkoppelen",
+    "revoke": "Intrekken",
+    "rename": "Naam wijzigen",
+    "disconnect": "Verbinding verbreken"
+  },
+  "waitingSnapshot": {
+    "otherDeviceFinishing": "Je andere apparaat is nog bezig met instellen.",
+    "setupAlmostDone": "Je bent bijna klaar met instellen.",
+    "trustedHint": "Je kunt het nu versnellen, of wachten tot we automatisch op de achtergrond verdergaan.",
+    "untrustedHint": "Rond eerst het instellen af op je andere verbonden apparaat. Deze pagina wordt automatisch bijgewerkt.",
+    "checking": "Controleren...",
+    "checkAgain": "Opnieuw controleren",
+    "preparing": "Voorbereiden...",
+    "speedUpSetup": "Instellen versnellen"
+  },
+  "bootstrap": {
+    "couldNotRetryTitle": "Synchronisatie kon niet opnieuw worden geprobeerd"
+  },
+  "snapshot": {
+    "uploadedTitle": "Momentopname geüpload",
+    "uploadedDescription": "Nieuw verbonden apparaten kunnen de synchronisatie nu afronden met deze momentopname.",
+    "skippedTitle": "Uploaden van momentopname overgeslagen",
+    "cancelledTitle": "Uploaden van momentopname geannuleerd",
+    "resultTitle": "Resultaat van uploaden van momentopname",
+    "failedTitle": "Uploaden van momentopname mislukt"
+  },
+  "reinit": {
+    "title": "Synchronisatie opnieuw instellen vanaf dit apparaat?",
+    "description": "We starten de synchronisatie opnieuw met de gegevens op dit apparaat. Andere apparaten moeten opnieuw worden gekoppeld. Je opgeslagen back-ups blijven bewaard, maar apparaten zonder toegang tot de back-ups hebben misschien je herstelcode nodig.",
+    "notNow": "Niet nu",
+    "continue": "Doorgaan"
+  },
+  "recovery": {
+    "title": "Dit apparaat opnieuw instellen",
+    "description": "De synchronisatie voor dit apparaat is uitgezet. Stel het opnieuw in om je gegevens op al je apparaten bij te houden.",
+    "notNow": "Niet nu",
+    "settingUp": "Instellen...",
+    "setUpAgain": "Dit apparaat opnieuw instellen"
+  },
+  "disconnectDialog": {
+    "title": "Verbinding met dit apparaat verbreken?",
+    "description": "De synchronisatie wordt van dit apparaat verwijderd. Je kunt die later opnieuw instellen.",
+    "disconnecting": "Verbinding verbreken...",
+    "disconnect": "Verbinding verbreken"
+  },
+  "unpairDialog": {
+    "titleLast": "Je laatste apparaat ontkoppelen?",
+    "title": "Apparaat ontkoppelen?",
+    "descriptionLast": "Dit is je enige verbonden apparaat. Door te ontkoppelen wordt de synchronisatie van je account gereset en de vertrouwde toegang tot back-ups in de cloud gewist (je lokale gegevens en opgeslagen back-ups blijven bewaard). Je moet de synchronisatie opnieuw instellen om verder te synchroniseren.",
+    "description": "\"{{name}}\" wordt uit je account verwijderd. Het apparaat moet opnieuw worden verbonden om gegevens te synchroniseren.",
+    "unpairing": "Ontkoppelen...",
+    "unpair": "Ontkoppelen"
+  },
+  "toasts": {
+    "reinitFailed": "Synchronisatie kon niet opnieuw worden gestart",
+    "disconnectFailed": "Verbinding kon niet worden verbroken",
+    "unpairFailed": "Apparaat kon niet worden ontkoppeld"
+  },
+  "pairing": {
+    "connectThisDeviceTitle": "Dit apparaat verbinden",
+    "enterCodeDescription": "Vul de code in die op je andere apparaat staat.",
+    "connectAnotherTitle": "Ander apparaat verbinden",
+    "scanOrEnterDescription": "Scan deze code met je nieuwe apparaat of typ hem daar in.",
+    "gettingReadyTitle": "Dit apparaat klaarmaken",
+    "gettingReadyDescription": "Dit duurt maar even.",
+    "prepareFailed": "We konden dit apparaat niet klaarmaken.",
+    "verifySecurityCode": "Controleer de beveiligingscode",
+    "transferringData": "Je gegevens overzetten",
+    "transferringDataDescription": "Een kopie van je gegevens versleutelen voor je nieuwe apparaat. Dit kan een minuut duren.",
+    "preparingData": "Je gegevens voorbereiden",
+    "preparingDataDescription": "Verbinding bevestigd. Houd Wealthfolio op beide apparaten open terwijl je gegevens worden voorbereid.",
+    "securingConnection": "De verbinding beveiligen",
+    "securingConnectionDescription": "Versleutelingssleutels uitwisselen met je andere apparaat."
+  },
+  "displayCode": {
+    "generating": "Code maken",
+    "copyCode": "Code kopiëren",
+    "copied": "Gekopieerd",
+    "expiresIn": "Verloopt over {{time}}",
+    "expiredTitle": "Deze code is verlopen",
+    "expiredDescription": "Codes werken een paar minuten, zodat het koppelen veilig blijft. Vraag een nieuwe aan om door te gaan.",
+    "newCode": "Nieuwe code aanvragen"
+  },
+  "enterCode": {
+    "openingCamera": "Camera openen…",
+    "scanQrCode": "QR-code scannen",
+    "scanInstructions": "Houd de QR-code binnen het kader.",
+    "or": "Of",
+    "paste": "Plakken",
+    "connecting": "Verbinden…",
+    "connect": "Verbinden",
+    "cameraOpenError": "Camera kon niet worden geopend. Probeer het opnieuw.",
+    "cameraCloseError": "Camera kon niet worden gesloten. Probeer het opnieuw.",
+    "cameraUnavailable": "Er is geen camera beschikbaar. Gebruik een echt apparaat om te scannen of vul hieronder de koppelcode in.",
+    "scanHint": "Richt je camera op de code op je andere apparaat.",
+    "codeLabel": "Koppelcode"
+  },
+  "sas": {
+    "description": "Controleer of je andere apparaat dezelfde code toont. Zo kan niemand anders verbinding maken.",
+    "codesMatch": "Codes komen overeen",
+    "codesDontMatch": "Ze komen niet overeen",
+    "waitingDescription": "Controleer of je andere apparaat deze code toont en bevestig het daar.",
+    "mismatchTitle": "Koppelen gestopt",
+    "mismatchDescription": "De codes kwamen niet overeen, dus er is niets gedeeld. Probeer het opnieuw met een nieuwe code."
+  },
+  "waiting": {
+    "waitingForConfirmation": "Wachten op bevestiging van je andere apparaat…"
+  },
+  "result": {
+    "allSet": "Alles is klaar!",
+    "connectedSuccessfully": "Apparaat verbonden",
+    "done": "Klaar",
+    "connectionFailed": "Verbinden mislukt",
+    "tryAgain": "Opnieuw proberen",
+    "devicesConnected": "Apparaten verbonden",
+    "finishOnOtherDevice": "Rond het instellen af op je andere apparaat. Daar staat Klaar zodra je gegevens zijn overgezet."
+  },
+  "restore": {
+    "dialogTitle": "Instellen van dit apparaat afronden",
+    "transferring": {
+      "title": "Je gegevens overzetten",
+      "description": "De versleutelde kopie van je andere apparaat downloaden en controleren."
+    },
+    "waiting": {
+      "title": "Wachten op een actuele kopie",
+      "description": "Er is nog geen actuele versleutelde kopie beschikbaar. Het instellen gaat automatisch verder zodra die klaar is."
+    },
+    "consent": {
+      "title": "De gegevens in dit profiel vervangen?",
+      "titleNamed": "De gegevens in \"{{profile}}\" vervangen?",
+      "description": "De gegevens van je andere apparaat vervangen de gegevens op dit apparaat.",
+      "descriptionDated": "De gegevens van je andere apparaat (gekopieerd op {{date}}) vervangen de gegevens op dit apparaat.",
+      "replace": "Gegevens vervangen",
+      "backupLabel": "Eerst een back-up van dit profiel maken",
+      "backupAndReplace": "Back-up maken en vervangen",
+      "descriptionEmpty": "Je andere apparaat heeft een lege portefeuille. Als je doorgaat, wordt de portefeuille op dit apparaat vervangen door die lege portefeuille.",
+      "unsentChangesWarning_one": "Je hebt {{count}} lokale wijziging die nog niet is gesynchroniseerd. Bij het vervangen gaat die verloren, tenzij je eerst een back-up maakt.",
+      "unsentChangesWarning_other": "Je hebt {{count}} lokale wijzigingen die nog niet zijn gesynchroniseerd. Bij het vervangen gaan die verloren, tenzij je eerst een back-up maakt."
+    },
+    "backingUp": {
+      "title": "Back-up van dit profiel maken",
+      "description": "Een kopie van dit profiel opslaan voordat er iets wordt vervangen."
+    },
+    "replacing": {
+      "title": "Gegevens op dit apparaat vervangen",
+      "description": "De gegevens van je andere apparaat op hun plek zetten."
+    },
+    "ready": {
+      "title": "Klaar",
+      "description": "Dit apparaat is ingesteld en gesynchroniseerd."
+    },
+    "cancelled": {
+      "title": "Instellen geannuleerd",
+      "description": "Er is niets vervangen. Je kunt het instellen altijd afronden."
+    },
+    "cancelSetup": "Instellen annuleren",
+    "hide": "Verbergen",
+    "continueInBackground": "Doorgaan op de achtergrond",
+    "tryAgain": "Opnieuw proberen",
+    "startAgain": "Opnieuw beginnen",
+    "finishSetup": "Instellen afronden",
+    "retryHint": {
+      "transfer": "Er is niets vervangen. Je kunt het overzetten opnieuw proberen.",
+      "consent": "Er is niets vervangen. Als je het opnieuw probeert, wordt weer om je toestemming gevraagd.",
+      "new_attempt": "Er is niets vervangen. Begin opnieuw om de nieuwste kopie van je andere apparaat te gebruiken.",
+      "schema_older": "Er is niets vervangen. Werk Wealthfolio bij op je andere apparaat, ontkoppel daarna dit apparaat en koppel het opnieuw."
+    },
+    "errors": {
+      "SUBSCRIPTION_REQUIRED": "Voor apparaatsynchronisatie is een actief abonnement nodig",
+      "DEVICE_NOT_READY": "Dit apparaat is nog niet klaar om te synchroniseren",
+      "SNAPSHOT_WAIT_TIMED_OUT": "Er kwam niet op tijd een actuele kopie beschikbaar",
+      "SNAPSHOT_UNAVAILABLE": "De kopie van je andere apparaat is niet meer beschikbaar",
+      "SNAPSHOT_SCHEMA_NEWER": "Werk deze app bij om het instellen af te ronden",
+      "SNAPSHOT_SCHEMA_OLDER": "Dit apparaat heeft een nieuwere kopie nodig",
+      "SNAPSHOT_INVALID": "De overgezette gegevens konden niet worden geverifieerd",
+      "TRANSFER_FAILED": "Het overzetten is niet voltooid",
+      "BACKUP_FAILED": "De back-up is niet voltooid",
+      "RESTORE_FAILED": "De gegevens konden niet worden vervangen"
+    },
+    "banner": {
+      "title": "Het instellen van dit apparaat is niet afgerond",
+      "running": "Het instellen gaat op de achtergrond verder.",
+      "needsApproval": "Je toestemming is nodig om de gegevens van dit profiel te vervangen.",
+      "failed": "Het instellen is gestopt voordat het klaar was.",
+      "cancelled": "Het instellen is geannuleerd. Rond het af wanneer je zover bent.",
+      "show": "Voortgang tonen"
+    }
+  },
+  "errors": {
+    "portfolioRepair": "Een portefeuille bevat een koppeling met een verwijderde rekening. Open Instellingen > Portefeuilles, bewerk de portefeuille en sla op.",
+    "fallback": "Er ging iets mis. Probeer het opnieuw.",
+    "restoreRequired": "De synchronisatie moet vanaf dit apparaat worden hersteld voordat je een ander apparaat kunt verbinden.",
+    "invalidCode": "Ongeldige code. Controleer de code en probeer het opnieuw.",
+    "expired": "Sessie verlopen. Begin opnieuw.",
+    "cancelled": "Koppelen is geannuleerd.",
+    "network": "Netwerkfout. Controleer je verbinding.",
+    "timeout": "De verbinding duurde te lang.",
+    "notFound": "Sessie niet gevonden of verlopen.",
+    "security": "Beveiligingscontrole mislukt.",
+    "technical": "De synchronisatie kon niet worden afgerond. Probeer het opnieuw. Blijft dit gebeuren, bekijk dan de logboeken van de app.",
+    "namedPortfolioRepair": "Portefeuille \"{{name}}\" bevat een koppeling met een verwijderde rekening. Open Instellingen > Portefeuilles, bewerk de portefeuille en sla op."
+  },
+  "wizard": {
+    "progressLabel": "Voortgang van het instellen",
+    "steps": {
+      "connect": "Verbinden",
+      "transfer": "Overzetten",
+      "download": "Downloaden",
+      "apply": "Toepassen",
+      "done": "Klaar"
+    },
+    "encryptedNote": "End-to-end versleuteld. Alleen jouw apparaten kunnen je gegevens lezen.",
+    "backgroundNote": "Je kunt dit venster sluiten. Het instellen gaat op de achtergrond verder.",
+    "details": {
+      "encrypt": "Je gegevens versleutelen",
+      "upload": "De versleutelde kopie uploaden",
+      "sendKeys": "De sleutels naar je nieuwe apparaat sturen",
+      "waitForUpload": "Wachten op een actuele kopie",
+      "downloadAndVerify": "De versleutelde kopie downloaden en verifiëren",
+      "replace": "De gegevens op dit apparaat vervangen",
+      "backup": "Een back-up van dit profiel maken"
+    }
+  },
+  "quietStatus": {
+    "upToDate": "Bijgewerkt",
+    "syncing": "Synchroniseren…",
+    "pausedDescription": "De synchronisatie op dit apparaat is gepauzeerd. Hervat wanneer je wilt om wijzigingen te delen.",
+    "offline": "Offline, wacht op verbinding",
+    "offlineDescription": "Je wijzigingen blijven op dit apparaat bewaard en worden automatisch gesynchroniseerd zodra je weer online bent.",
+    "updateNeeded": "Werk Wealthfolio bij om verder te synchroniseren",
+    "updateNeededDescription": "Een ander apparaat gebruikt een nieuwere versie van Wealthfolio. Werk deze app bij om te blijven synchroniseren.",
+    "unresolvedChanges": "Sommige wijzigingen konden niet worden gesynchroniseerd",
+    "unresolvedChangesDescription_one": "{{count}} wijziging kon nog niet worden gesynchroniseerd. Probeer het opnieuw of kopieer een synchronisatierapport voor de helpdesk.",
+    "unresolvedChangesDescription_other": "{{count}} wijzigingen konden nog niet worden gesynchroniseerd. Probeer het opnieuw of kopieer een synchronisatierapport voor de helpdesk.",
+    "needsReconnect": "Dit apparaat moet opnieuw verbinding maken",
+    "needsReconnectDescription": "Open de instellingen voor apparaatsynchronisatie om dit apparaat opnieuw te verbinden.",
+    "restoreNeeded": "De synchronisatie moet nog verder worden ingesteld",
+    "restoreNeededDescription": "Open de instellingen voor apparaatsynchronisatie om het instellen van dit apparaat af te ronden.",
+    "errorDescription": "Wealthfolio kon nu niet synchroniseren. Er wordt automatisch opnieuw geprobeerd."
+  },
+  "unresolved": {
+    "retrying": "Opnieuw proberen…",
+    "retryingToast": "Niet-gesynchroniseerde wijzigingen opnieuw proberen",
+    "retryFailed": "Die wijzigingen konden niet opnieuw worden geprobeerd",
+    "dismiss": "Negeren",
+    "dismissing": "Negeren…",
+    "dismissedToast": "Niet-gesynchroniseerde wijzigingen genegeerd",
+    "dismissFailed": "Die wijzigingen konden niet worden genegeerd",
+    "nothingToRetryToast": "Deze wijzigingen konden niet opnieuw worden geprobeerd. Je kunt ze negeren of het synchronisatierapport kopiëren."
+  },
+  "peerProgress": {
+    "upToDate": "Heeft al je wijzigingen ontvangen",
+    "catchUp": "Open Wealthfolio op dit apparaat om bij te werken",
+    "catchUpDated": "Open Wealthfolio op dit apparaat om bij te werken (laatst: {{time}})"
+  },
+  "report": {
+    "action": "Synchronisatierapport kopiëren",
+    "title": "Synchronisatierapport",
+    "privacyNote": "Alleen veilige gegevens over de synchronisatiestatus worden opgenomen. Rekeningen, saldi, transacties, wachtwoorden en versleutelingssleutels worden nooit gedeeld.",
+    "copy": "Rapport kopiëren",
+    "copied": "Synchronisatierapport gekopieerd",
+    "copyFailed": "Synchronisatierapport kon niet worden gekopieerd",
+    "download": "JSON downloaden"
+  },
+  "troubleshooting": {
+    "heading": "Als de synchronisatie niet te herstellen is",
+    "description": "Gebruik deze opties als de helpdesk om een rapport vraagt of als een ander apparaat een nieuwe momentopname nodig heeft.",
+    "uploadFreshCopy": "Nieuwe kopie uploaden"
+  }
+}

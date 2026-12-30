@@ -8,6 +8,7 @@ import korean from "@/i18n/locales/ko/taxonomies.json";
 import french from "@/i18n/locales/fr/taxonomies.json";
 import italian from "@/i18n/locales/it/taxonomies.json";
 import japanese from "@/i18n/locales/ja/taxonomies.json";
+import dutch from "@/i18n/locales/nl/taxonomies.json";
 import portuguese from "@/i18n/locales/pt/taxonomies.json";
 import { getCategoryLabel } from "./taxonomy-labels";
 
@@ -27,6 +28,7 @@ beforeAll(async () => {
       de: { taxonomies: german },
       es: { taxonomies: spanish },
       ko: { taxonomies: korean },
+      nl: { taxonomies: dutch },
     },
   });
 });
@@ -99,6 +101,7 @@ describe("financial taxonomy terminology", () => {
       "Warrant / Right",
       "Bônus de subscrição / Direito de subscrição",
     ],
+    ["nl", "instrument_type", "EQUITY_WARRANT_RIGHT", "Warrant / Right", "Warrant / Claimrecht"],
     ["ar", "asset_classes", "DA_STABLECOIN_FIAT", "Fiat-Backed", "مدعومة بالعملات الورقية"],
     ["it", "asset_classes", "DA_STABLECOIN_FIAT", "Fiat-Backed", "Garantite da valuta fiat"],
     ["pt", "asset_classes", "DA_STABLECOIN_FIAT", "Fiat-Backed", "Lastreadas em moeda fiduciária"],
@@ -108,6 +111,7 @@ describe("financial taxonomy terminology", () => {
     ["ar", "asset_classes", "COMM_ENERGY_POWER", "Power", "الكهرباء"],
     ["ja", "asset_classes", "COMM_ENERGY_POWER", "Power", "電力"],
     ["ko", "asset_classes", "COMM_ENERGY_POWER", "Power", "전력"],
+    ["nl", "asset_classes", "COMM_ENERGY_POWER", "Power", "Elektriciteit"],
     [
       "ar",
       "asset_classes",

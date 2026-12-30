@@ -3,6 +3,7 @@ import enActivity from "./locales/en/activity.json";
 import esActivity from "./locales/es/activity.json";
 import frActivity from "./locales/fr/activity.json";
 import itActivity from "./locales/it/activity.json";
+import nlActivity from "./locales/nl/activity.json";
 import ptActivity from "./locales/pt/activity.json";
 import zhHantActivity from "./locales/zh-Hant/activity.json";
 import zhHantAi from "./locales/zh-Hant/ai.json";
@@ -14,6 +15,7 @@ import frCommon from "./locales/fr/common.json";
 import itCommon from "./locales/it/common.json";
 import jaCommon from "./locales/ja/common.json";
 import koCommon from "./locales/ko/common.json";
+import nlCommon from "./locales/nl/common.json";
 import ptCommon from "./locales/pt/common.json";
 import zhHantSettings from "./locales/zh-Hant/settings.json";
 import zhCommon from "./locales/zh/common.json";
@@ -28,6 +30,7 @@ const resources = {
   es: { activity: esActivity },
   fr: { activity: frActivity },
   it: { activity: itActivity },
+  nl: { activity: nlActivity },
   pt: { activity: ptActivity },
 };
 
@@ -38,6 +41,7 @@ describe("singular translations", () => {
     ["de", "Es gibt Probleme mit 1 Aktivitätseintrag."],
     ["es", "Hay problemas con 1 entrada de actividad."],
     ["it", "È presente un problema con 1 voce di movimento."],
+    ["nl", "Er zijn problemen met 1 transactie."],
     ["pt", "Há problemas com 1 entrada de atividade."],
   ])("uses the singular activity form for %s", async (locale, expected) => {
     const i18n = i18next.createInstance();
@@ -67,6 +71,7 @@ describe("global event translations", () => {
     ["it", itCommon],
     ["pt", ptCommon],
     ["ar", arCommon],
+    ["nl", nlCommon],
   ])("resolves asset-count messages for %s", async (locale, common) => {
     const i18n = i18next.createInstance();
     await i18n.init({
