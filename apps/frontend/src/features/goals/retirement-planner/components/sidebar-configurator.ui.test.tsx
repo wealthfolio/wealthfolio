@@ -320,6 +320,32 @@ describe("SidebarConfigurator income and spending timing", () => {
     expect(onSavePlan.mock.calls[0][0].incomeStreams[0].endAge).toBeUndefined();
   });
 
+  it("keeps a removal made before the age field blurs", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderConfigurator(structuredClone(DEFAULT_RETIREMENT_PLAN), onSavePlan);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Living/ }));
+    fireEvent.change(screen.getByLabelText(/^To age/), { target: { value: "80" } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Healthcare" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+    expect(onSavePlan.mock.calls[0][0].expenses.items).toEqual([
+      expect.objectContaining({ id: "living", endAge: 80 }),
+    ]);
+  });
+
+  it("keeps a conversion to a fund made before the age field blurs", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderJob(onSavePlan);
+    fireEvent.change(screen.getByLabelText("Until age"), { target: { value: "70" } });
+    fireEvent.click(screen.getByRole("button", { name: "Fund" }));
+    saveIncomeSection();
+
+    const stream = onSavePlan.mock.calls[0][0].incomeStreams[0];
+    expect(stream.streamType).toBe("dc");
+    expect(stream.endAge).toBeUndefined();
+  });
+
   it("includes a pending age if Save fires before blur and preserves it for retry", async () => {
     const onSavePlan = vi
       .fn<(plan: RetirementPlan) => Promise<void>>()

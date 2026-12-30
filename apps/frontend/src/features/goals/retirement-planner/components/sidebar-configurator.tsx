@@ -221,7 +221,7 @@ function highContributionGrowthWarning(value: number, t: TFunction) {
 function AgeBoundInput({
   label,
   value,
-  onChange,
+  onCommit,
   onPendingChange,
   placeholder,
   min,
@@ -231,7 +231,7 @@ function AgeBoundInput({
 }: {
   label: string;
   value?: number;
-  onChange: (value: number | undefined) => void;
+  onCommit: () => void;
   onPendingChange: (age: number | undefined | null) => void;
   placeholder: string;
   min: number;
@@ -277,9 +277,7 @@ function AgeBoundInput({
           }
         }}
         onBlur={() => {
-          const age = pendingAge(displayValue);
-          if (age !== null) onChange(age);
-          onPendingChange(null);
+          onCommit();
           setDraftValue(null);
         }}
         onKeyDown={(e) => {
@@ -413,6 +411,8 @@ function SidebarCard({
   );
 }
 
+type PlanEdit = (plan: RetirementPlan) => RetirementPlan;
+
 /** Complete sidebar configurator — each section is its own card */
 export function SidebarConfigurator({
   plan,
@@ -451,8 +451,7 @@ export function SidebarConfigurator({
   const [draft, setDraft] = useState<RetirementPlan>(() => structuredClone(plan));
   const [draftMode, setDraftMode] = useState<PlannerMode>(plannerMode);
   const [dirty, setDirty] = useState(false);
-  // Some browsers and assistive controls activate Save before the input blurs.
-  const [pendingAgeEdit, setPendingAgeEdit] = useState<RetirementPlan | null>(null);
+  const [pendingAgeEdit, setPendingAgeEdit] = useState<PlanEdit | null>(null);
   const [saving, setSaving] = useState(false);
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [expandedExpenseId, setExpandedExpenseId] = useState<string | null>(null);
@@ -517,15 +516,21 @@ export function SidebarConfigurator({
   const goalsMonthlyAmount =
     goalsMonthly > 0 ? amountFormatting.formatAmount(goalsMonthly, currency) : null;
 
-  const update = useCallback((updater: (d: RetirementPlan) => RetirementPlan) => {
-    setDraft((prev) => updater(prev));
+  // A tap can edit another field before the age blurs. Queue both edits in input order.
+  const update = (edit?: PlanEdit) => {
+    if (!pendingAgeEdit && !edit) return;
+    if (pendingAgeEdit) {
+      setDraft(pendingAgeEdit);
+      setPendingAgeEdit(null);
+    }
+    if (edit) setDraft(edit);
     setDirty(true);
-  }, []);
+  };
 
   const saveDraft = useCallback(async () => {
     setSaving(true);
     try {
-      const submitted = normalizeDashboardRetirementPlan(pendingAgeEdit ?? draft, today);
+      const submitted = normalizeDashboardRetirementPlan(pendingAgeEdit?.(draft) ?? draft, today);
       await onSavePlan?.(submitted, draftMode);
       setDraft(submitted);
     } catch {
@@ -640,12 +645,10 @@ export function SidebarConfigurator({
   const updateStream = (id: string, patch: Partial<RetirementIncomeStream>) =>
     update(patchStream(id, patch));
 
-  const ageEdit = (
-    patch: (age: number | undefined) => (plan: RetirementPlan) => RetirementPlan,
-  ) => ({
+  const ageEdit = (patch: (age: number | undefined) => PlanEdit) => ({
     onPendingChange: (age: number | undefined | null) =>
-      setPendingAgeEdit(age === null ? null : patch(age)(draft)),
-    onChange: (age: number | undefined) => update(patch(age)),
+      setPendingAgeEdit(() => (age === null ? null : patch(age))),
+    onCommit: () => update(),
   });
 
   const removeStream = (id: string) => {
