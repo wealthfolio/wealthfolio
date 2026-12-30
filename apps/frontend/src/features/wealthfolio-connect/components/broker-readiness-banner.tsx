@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { ActionConfirm, Icons, Spinner } from "@wealthfolio/ui";
@@ -7,6 +8,8 @@ import { useUpgradeBrokerVault } from "../hooks/use-broker-readiness";
 
 interface BrokerReadinessBannerProps {
   uiState: BrokerUiState;
+  /** Render with softer inset styling when nested inside a card. */
+  embedded?: boolean;
   onRetryReadiness?: () => void;
   isRetryingReadiness?: boolean;
   onSetUpDeviceTrust?: () => void;
@@ -20,15 +23,22 @@ interface BrokerReadinessBannerProps {
 
 function DeletionBanner({
   failed,
+  embedded,
   onOpenSettings,
 }: {
   failed: boolean;
+  embedded?: boolean;
   onOpenSettings?: () => void;
 }) {
   const { t } = useTranslation();
   if (failed) {
     return (
-      <Alert variant="destructive" role="alert" data-testid="broker-deletion-failed-banner">
+      <Alert
+        variant="destructive"
+        role="alert"
+        className={cn(embedded && "shadow-none")}
+        data-testid="broker-deletion-failed-banner"
+      >
         <Icons.AlertCircle className="h-4 w-4" aria-hidden="true" />
         <AlertTitle>{t("connect:deletion.failedTitle")}</AlertTitle>
         <AlertDescription className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -48,7 +58,11 @@ function DeletionBanner({
     );
   }
   return (
-    <Alert role="status" className="bg-muted/30" data-testid="broker-deletion-pending-banner">
+    <Alert
+      role="status"
+      className={cn("bg-muted/30", embedded && "shadow-none")}
+      data-testid="broker-deletion-pending-banner"
+    >
       <Spinner className="h-4 w-4" aria-hidden="true" />
       <AlertTitle>{t("connect:deletion.pendingTitle")}</AlertTitle>
       <AlertDescription>{t("connect:deletion.pendingDescription")}</AlertDescription>
@@ -63,6 +77,7 @@ function DeletionBanner({
  */
 export function BrokerReadinessBanner({
   uiState,
+  embedded = false,
   onRetryReadiness,
   isRetryingReadiness = false,
   onSetUpDeviceTrust,
@@ -74,9 +89,19 @@ export function BrokerReadinessBanner({
 }: BrokerReadinessBannerProps) {
   const { t } = useTranslation();
   const upgradeMutation = useUpgradeBrokerVault();
+  const warningSurfaceClass = cn(
+    "bg-warning-subtle/60 text-warning-subtle-foreground border-warning-subtle-border",
+    embedded && "shadow-none",
+  );
+  const softSurfaceClass = cn("border-primary/20 bg-primary/5", embedded && "shadow-none");
+  const mutedSurfaceClass = cn("bg-muted/40", embedded && "shadow-none");
 
   const renderStatusUnavailable = () => (
-    <Alert role="status" className="bg-muted/30" data-testid="broker-status-unavailable-banner">
+    <Alert
+      role="status"
+      className={mutedSurfaceClass}
+      data-testid="broker-status-unavailable-banner"
+    >
       <Icons.AlertTriangle className="h-4 w-4" aria-hidden="true" />
       <AlertTitle>{t("connect:security.statusUnavailableTitle")}</AlertTitle>
       <AlertDescription className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -105,7 +130,11 @@ export function BrokerReadinessBanner({
 
   if (message === "disconnecting" || message === "disconnect_failed") {
     return (
-      <DeletionBanner failed={message === "disconnect_failed"} onOpenSettings={onOpenSettings} />
+      <DeletionBanner
+        failed={message === "disconnect_failed"}
+        embedded={embedded}
+        onOpenSettings={onOpenSettings}
+      />
     );
   }
 
@@ -117,8 +146,8 @@ export function BrokerReadinessBanner({
     return (
       <Alert
         role="status"
-        variant={mandatory ? "destructive" : "default"}
-        className={mandatory ? undefined : "border-primary/20 bg-primary/5"}
+        variant="default"
+        className={mandatory ? warningSurfaceClass : softSurfaceClass}
         data-testid={mandatory ? "broker-upgrade-mandatory-banner" : "broker-upgrade-soft-banner"}
       >
         <Icons.ShieldCheck className="h-4 w-4" aria-hidden="true" />
@@ -159,12 +188,8 @@ export function BrokerReadinessBanner({
     return (
       <Alert
         role="status"
-        variant={mandatory ? "destructive" : "default"}
-        className={
-          mandatory
-            ? undefined
-            : "bg-warning-subtle text-warning-subtle-foreground border-warning-subtle-border"
-        }
+        variant="default"
+        className={mandatory ? warningSurfaceClass : mutedSurfaceClass}
         data-testid={mandatory ? "broker-reauth-mandatory-banner" : "broker-reauth-soft-banner"}
       >
         <Icons.ShieldAlert className="h-4 w-4" aria-hidden="true" />
@@ -220,12 +245,8 @@ export function BrokerReadinessBanner({
     return (
       <Alert
         role="status"
-        variant={mandatory ? "destructive" : "default"}
-        className={
-          mandatory
-            ? undefined
-            : "bg-warning-subtle text-warning-subtle-foreground border-warning-subtle-border"
-        }
+        variant="default"
+        className={mandatory ? warningSurfaceClass : mutedSurfaceClass}
         data-testid={mandatory ? "broker-trust-mandatory-banner" : "broker-trust-soft-banner"}
       >
         <Icons.ShieldAlert className="h-4 w-4" aria-hidden="true" />
@@ -275,7 +296,12 @@ export function BrokerReadinessBanner({
   if (message === "signing_key_missing") {
     const onRepair = onRepairDevice ?? onOpenSettings;
     return (
-      <Alert variant="destructive" role="alert" data-testid="broker-signing-key-missing-banner">
+      <Alert
+        variant="destructive"
+        role="alert"
+        className={cn(embedded && "shadow-none")}
+        data-testid="broker-signing-key-missing-banner"
+      >
         <Icons.AlertTriangle className="h-4 w-4" aria-hidden="true" />
         <AlertTitle>{t("connect:security.signingKeyMissingTitle")}</AlertTitle>
         <AlertDescription className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -296,18 +322,24 @@ export function BrokerReadinessBanner({
   }
 
   if (message === "device_revoked") {
+    const onAction = onRepairDevice ?? onOpenSettings;
     return (
-      <Alert variant="destructive" role="alert" data-testid="broker-device-revoked-banner">
+      <Alert
+        variant="destructive"
+        role="alert"
+        className={cn(embedded && "shadow-none")}
+        data-testid="broker-device-revoked-banner"
+      >
         <Icons.AlertTriangle className="h-4 w-4" aria-hidden="true" />
         <AlertTitle>{t("connect:security.deviceRevokedTitle")}</AlertTitle>
         <AlertDescription className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <span>{t("connect:security.deviceRevokedDescription")}</span>
-          {onOpenSettings && (
+          {onAction && (
             <Button
               size="sm"
               variant="outline"
               className="shrink-0 self-start sm:self-center"
-              onClick={onOpenSettings}
+              onClick={onAction}
             >
               {t("connect:security.openDeviceSettings")}
             </Button>
@@ -318,18 +350,24 @@ export function BrokerReadinessBanner({
   }
 
   if (message === "key_outdated") {
+    const onAction = onRepairDevice ?? onOpenSettings;
     return (
-      <Alert variant="destructive" role="alert" data-testid="broker-epoch-mismatch-banner">
+      <Alert
+        variant="destructive"
+        role="alert"
+        className={cn(embedded && "shadow-none")}
+        data-testid="broker-epoch-mismatch-banner"
+      >
         <Icons.AlertTriangle className="h-4 w-4" aria-hidden="true" />
         <AlertTitle>{t("connect:security.epochMismatchTitle")}</AlertTitle>
         <AlertDescription className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <span>{t("connect:security.epochMismatchDescription")}</span>
-          {onOpenSettings && (
+          {onAction && (
             <Button
               size="sm"
               variant="outline"
               className="shrink-0 self-start sm:self-center"
-              onClick={onOpenSettings}
+              onClick={onAction}
             >
               {t("connect:security.openDeviceSettings")}
             </Button>

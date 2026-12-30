@@ -51,6 +51,7 @@ interface SyncActionsMock {
   reinitializeSync: MutationMock;
   resetSync: MutationMock;
   resetPortfolioSync: MutationMock;
+  handleRecovery: MutationMock;
   resetTrustRecoverable?: MutationMock;
   resetTrustDestructive?: MutationMock;
   clearSyncData?: MutationMock;
@@ -344,7 +345,7 @@ describe("DeviceSyncSection", () => {
     );
 
     renderWithQueryClient(<DeviceSyncSection />);
-    const heading = await screen.findByRole("heading", { name: "Connected Devices" });
+    const heading = await screen.findByRole("heading", { name: "Trusted Devices" });
     await userEvent.setup().hover(heading.nextElementSibling as HTMLElement);
 
     expect(await findTooltip()).toHaveTextContent("Update Wealthfolio to continue syncing");
@@ -950,6 +951,10 @@ function createActions(overrides?: Partial<SyncActionsMock>): SyncActionsMock {
       }),
       isPending: false,
     },
+    handleRecovery: {
+      mutateAsync: vi.fn().mockResolvedValue(undefined),
+      isPending: false,
+    },
     resetTrustRecoverable: {
       mutateAsync: vi.fn().mockResolvedValue({ success: true, keyVersion: 2 }),
       isPending: false,
@@ -1318,6 +1323,28 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
         expectedVaultRevision: 3,
         reason: "all_devices_lost",
       });
+    });
+  });
+
+  it("renders a dedicated recovery card instead of a stuck skeleton when in RECOVERY state with no device", async () => {
+    const actions = createActions();
+    hookMocks.useSyncActions.mockReturnValue(actions);
+    hookMocks.useSyncStatus.mockReturnValue({
+      ...readyStatus(),
+      syncState: "RECOVERY",
+      device: null,
+    });
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    const card = await screen.findByTestId("device-sync-recovery-card");
+    const setupAgainButton = within(card).getByRole("button", {
+      name: /Set up this device again/i,
+    });
+    fireEvent.click(setupAgainButton);
+
+    await waitFor(() => {
+      expect(actions.handleRecovery.mutateAsync).toHaveBeenCalledTimes(1);
     });
   });
 });

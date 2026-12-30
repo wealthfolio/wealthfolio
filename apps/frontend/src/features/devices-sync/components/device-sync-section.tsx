@@ -694,7 +694,7 @@ export function DeviceSyncSection() {
               <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
                 <DevicesIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
               </div>
-              <h3 className="text-base font-semibold">{t("sync:section.deviceSync")}</h3>
+              <h3 className="text-base font-semibold">{t("sync:section.connectedDevices")}</h3>
             </div>
             <PairAgainPrompt
               onPairAgain={() => void handlePairAgain()}
@@ -724,7 +724,7 @@ export function DeviceSyncSection() {
               <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
                 <DevicesIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
               </div>
-              <h3 className="text-base font-semibold">{t("sync:section.deviceSync")}</h3>
+              <h3 className="text-base font-semibold">{t("sync:section.connectedDevices")}</h3>
             </div>
             <OrphanedKeysPrompt
               brokerStatus={brokerStatus}
@@ -803,7 +803,7 @@ export function DeviceSyncSection() {
               <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
                 <DevicesIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
               </div>
-              <h3 className="text-base font-semibold">{t("sync:section.deviceSync")}</h3>
+              <h3 className="text-base font-semibold">{t("sync:section.connectedDevices")}</h3>
             </div>
 
             <div className="flex flex-col items-center justify-center py-4 text-center sm:py-6">
@@ -835,6 +835,48 @@ export function DeviceSyncSection() {
                 )}
                 <Button variant="ghost" onClick={() => setShowReportDialog(true)}>
                   {t("sync:report.action")}
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      );
+    }
+
+    // RECOVERY state - Device was removed or revoked on the server
+    if (status.syncState === SyncStates.RECOVERY) {
+      const isRecovering = actions.handleRecovery?.isPending ?? false;
+      return (
+        <Card data-testid="device-sync-recovery-card">
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2">
+              <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+                <DevicesIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
+              </div>
+              <h3 className="text-base font-semibold">{t("sync:section.connectedDevices")}</h3>
+            </div>
+
+            <div className="flex flex-col items-center justify-center py-4 text-center sm:py-6">
+              <div className="bg-warning-subtle mb-3 rounded-full p-2.5 sm:mb-4 sm:p-3">
+                <Icons.AlertTriangle className="text-warning h-5 w-5 sm:h-6 sm:w-6" />
+              </div>
+              <p className="text-foreground text-sm font-medium">{t("sync:recovery.title")}</p>
+              <p className="text-muted-foreground mt-1 max-w-xs text-xs">
+                {t("sync:recovery.description")}
+              </p>
+              <div className="mt-3 flex flex-wrap justify-center gap-2 sm:mt-4">
+                <Button
+                  onClick={() => void actions.handleRecovery?.mutateAsync()}
+                  disabled={isRecovering}
+                >
+                  {isRecovering ? (
+                    <>
+                      <Spinner className="me-2 h-4 w-4" />
+                      {t("sync:recovery.settingUp")}
+                    </>
+                  ) : (
+                    t("sync:recovery.setUpAgain")
+                  )}
                 </Button>
               </div>
             </div>
@@ -940,35 +982,36 @@ export function DeviceSyncSection() {
               {isTrusted && !isPortfolioSyncEnabled && (
                 <div
                   data-testid="sync-portfolio-off-banner"
-                  className="bg-muted/60 text-muted-foreground mb-3 rounded-md border px-3 py-3 text-xs"
+                  className="bg-muted/40 mb-3 rounded-lg border px-3 py-3 text-xs"
                 >
-                  <div className="flex items-start gap-2">
-                    <Icons.ShieldCheck className="text-foreground mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-foreground font-medium">
-                        {t("sync:status.portfolioSyncOff")}
-                      </p>
-                      <p className="mt-1 leading-relaxed">
-                        {t("sync:quietStatus.portfolioSyncOffDescription")}
-                      </p>
-                      <div className="mt-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void handleSetPortfolioSyncEnabled(true)}
-                          disabled={isUpdatingPortfolioConsent}
-                        >
-                          {isUpdatingPortfolioConsent ? (
-                            <>
-                              <Spinner className="me-2 h-3.5 w-3.5" />
-                              {t("sync:engine.updating")}
-                            </>
-                          ) : (
-                            t("sync:engine.turnOnPortfolioSync")
-                          )}
-                        </Button>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-2.5">
+                      <Icons.ShieldCheck className="text-foreground mt-0.5 h-4 w-4 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-foreground font-medium">
+                          {t("sync:status.portfolioSyncOff")}
+                        </p>
+                        <p className="text-muted-foreground mt-0.5 leading-relaxed">
+                          {t("sync:quietStatus.portfolioSyncOffDescription")}
+                        </p>
                       </div>
                     </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-foreground shrink-0 self-start sm:self-center"
+                      onClick={() => void handleSetPortfolioSyncEnabled(true)}
+                      disabled={isUpdatingPortfolioConsent}
+                    >
+                      {isUpdatingPortfolioConsent ? (
+                        <>
+                          <Spinner className="me-2 h-3.5 w-3.5" />
+                          {t("sync:engine.updating")}
+                        </>
+                      ) : (
+                        t("sync:engine.turnOnPortfolioSync")
+                      )}
+                    </Button>
                   </div>
                 </div>
               )}
@@ -1413,9 +1456,6 @@ export function DeviceSyncSection() {
             </AlertDialogContent>
           </AlertDialog>
         </Card>
-
-        {/* Recovery Dialog */}
-        <RecoveryDialog open={showRecoveryDialog} onOpenChange={setShowRecoveryDialog} />
       </>
     );
   })();
@@ -1424,6 +1464,7 @@ export function DeviceSyncSection() {
     <>
       {card}
       {setupDialog}
+      <RecoveryDialog open={showRecoveryDialog} onOpenChange={setShowRecoveryDialog} />
       <SyncReportDialog open={showReportDialog} onOpenChange={setShowReportDialog} />
       <AlertDialog
         open={showDestructiveTrustResetDialog}
@@ -1815,10 +1856,10 @@ function ConnectedDevicesList({
         ))}
       </div>
 
-      {/* Link Device button - matches "Sync to Local" pattern */}
+      {/* Link Device button - secondary outline so required actions stand out */}
       {mode === "trusted" && (
         <div className="mt-4">
-          <Button onClick={onLinkDevice} size="sm">
+          <Button variant="outline" onClick={onLinkDevice} size="sm">
             <Icons.Link className="me-2 h-4 w-4" />
             {t("sync:connect.connectAnotherDevice")}
           </Button>

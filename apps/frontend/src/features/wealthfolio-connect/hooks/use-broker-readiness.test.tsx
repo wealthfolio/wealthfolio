@@ -218,4 +218,37 @@ describe("useBrokerReadiness", () => {
     );
     expect(serviceMocks.emergencyDisconnectAllBrokerages).toHaveBeenCalledWith(undefined);
   });
+
+  it("removes cached remote broker connections and accounts when the device loses trust", async () => {
+    serviceMocks.getBrokerReadiness.mockResolvedValueOnce({
+      uiState: brokerUi({
+        managedIn: "app",
+        connectAction: "blocked",
+        canManageConnections: false,
+        message: "device_revoked",
+        messageRequired: true,
+      }),
+      status: null,
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData([QueryKeys.BROKER_CONNECTIONS], [{ id: "stale-conn" }]);
+    client.setQueryData([QueryKeys.BROKER_ACCOUNTS], [{ id: "stale-acct" }]);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    renderHook(() => useBrokerReadiness(), { wrapper });
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(client.getQueryData([QueryKeys.BROKER_CONNECTIONS])).toBeUndefined();
+    expect(client.getQueryData([QueryKeys.BROKER_ACCOUNTS])).toBeUndefined();
+  });
 });

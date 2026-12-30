@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { brokerUi } from "../lib/broker-ui-state.fixture";
 import { ConnectedView } from "./connected-view";
@@ -153,11 +154,20 @@ describe("authenticated subscription view", () => {
     "uses translated plan-denial errors for the Connect page Sync button (%s)",
     async (direction) => {
       context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+      sync.listBrokerConnections.mockResolvedValue([
+        {
+          id: "auth-sync",
+          status: "connected",
+          disabled: false,
+          brokerage: { display_name: "Questrade" },
+        },
+      ]);
+      sync.listBrokerAccounts.mockResolvedValue([]);
       sync.trigger.mockRejectedValueOnce(
         "API error 403: PLAN_UPGRADE_REQUIRED: Denied (requestId=synthetic)",
       );
       renderView(direction);
-      const button = screen.getByRole("button", { name: "connect:sync.syncNow" });
+      const button = await screen.findByRole("button", { name: "connect:sync.syncNow" });
       await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(button);
       await waitFor(() =>
@@ -314,11 +324,15 @@ describe("authenticated subscription view", () => {
       });
 
       renderView(direction);
+      const user = userEvent.setup();
 
-      const reconnectButton = await screen.findByRole("button", {
-        name: "connect:connections.reconnect",
-      });
-      fireEvent.click(reconnectButton);
+      // Healthy connected brokerage hides Reconnect/Disconnect inside its row overflow menu.
+      expect(screen.queryByRole("button", { name: "connect:connections.reconnect" })).toBeNull();
+      const optionsTrigger = await screen.findByTestId("connection-options-auth-1");
+      await user.click(optionsTrigger);
+      await user.click(
+        await screen.findByRole("menuitem", { name: "connect:connections.reconnect" }),
+      );
       await waitFor(() =>
         expect(sync.createBrokerPortalUrl).toHaveBeenCalledWith({
           reconnectAuthorizationId: "auth-1",
@@ -339,12 +353,74 @@ describe("authenticated subscription view", () => {
         ),
       );
 
-      fireEvent.click(screen.getByRole("button", { name: "connect:connections.disconnect" }));
+      await user.click(screen.getByTestId("connection-options-auth-1"));
+      await user.click(
+        await screen.findByRole("menuitem", { name: "connect:connections.disconnect" }),
+      );
+      const confirmDialog = await screen.findByTestId("disconnect-connection-dialog");
+      fireEvent.click(
+        within(confirmDialog).getByRole("button", { name: "connect:connections.disconnect" }),
+      );
       await waitFor(() =>
         expect(sync.removeBrokerConnection).toHaveBeenCalledWith("auth-1", undefined),
       );
     },
   );
+
+  it("shows Reconnect inline when a brokerage connection is disconnected", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.listBrokerConnections.mockResolvedValue([
+      {
+        id: "auth-broken",
+        status: "disconnected",
+        disabled: true,
+        brokerage: { display_name: "Wealthsimple" },
+      },
+    ]);
+    sync.listBrokerAccounts.mockResolvedValue([]);
+    sync.getBrokerReadiness.mockResolvedValue({
+      uiState: brokerUi(),
+      status: {
+        connect_in: "app",
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: {
+          trusted: true,
+          signing_key_bound: true,
+          signing_key_id: "key-1",
+          trusted_key_version: 1,
+        },
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: true,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+    sync.createBrokerPortalUrl.mockResolvedValue({
+      redirectUrl: "https://app.snaptrade.com/portal/reconnect",
+    });
+
+    renderView();
+
+    const reconnectButton = await screen.findByRole("button", {
+      name: "connect:connections.reconnect",
+    });
+    fireEvent.click(reconnectButton);
+    await waitFor(() =>
+      expect(sync.createBrokerPortalUrl).toHaveBeenCalledWith({
+        reconnectAuthorizationId: "auth-broken",
+      }),
+    );
+  });
 
   it("enrolls trust-only (portfolioSyncEnabled: false) before opening Connect portal for new v2 users even when trust_required is mandatory", async () => {
     context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
@@ -528,11 +604,12 @@ describe("authenticated subscription view", () => {
     expect(await screen.findByTestId("broker-upgrade-mandatory-banner")).toBeInTheDocument();
     expect(screen.queryByText("connect:connections.manage")).toBeNull();
     expect(screen.queryByText("connect:accounts.manage")).toBeNull();
-    expect(
-      await screen.findByRole("button", { name: "connect:connections.connectBroker" }),
-    ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "connect:connections.reconnect" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "connect:connections.disconnect" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "connect:connections.connectBroker" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "connect:connections.reconnect" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "connect:connections.disconnect" })).toBeNull();
+    expect(screen.queryByText("connect:accounts.title")).toBeNull();
+    expect(screen.queryByTestId("emergency-disconnect-card")).toBeNull();
+    expect(screen.getByTestId("broker-connections-options-trigger")).toBeInTheDocument();
   });
 
   it("binds signing key directly when an already-trusted legacy device has fresh auth", async () => {
@@ -649,5 +726,89 @@ describe("authenticated subscription view", () => {
     await waitFor(() => expect(sync.getBrokerReadiness).toHaveBeenCalledTimes(1));
     expect(sync.listBrokerConnections).not.toHaveBeenCalled();
     expect(sync.listBrokerAccounts).not.toHaveBeenCalled();
+  });
+
+  it("hides stale connections and accounts on device_revoked and surfaces repair action plus overflow disconnect", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.getBrokerReadiness.mockResolvedValue({
+      uiState: brokerUi({
+        managedIn: "app",
+        connectAction: "blocked",
+        canManageConnections: false,
+        message: "device_revoked",
+        messageRequired: true,
+      }),
+      status: {
+        connect_in: "app",
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 2,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: {
+          trusted: false,
+          signing_key_bound: false,
+          signing_key_id: null,
+          trusted_key_version: null,
+        },
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderView();
+
+    expect(await screen.findByTestId("broker-device-revoked-banner")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "connect:security.openDeviceSettings" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("connect:connections.empty")).toBeNull();
+    expect(screen.queryByText("connect:accounts.title")).toBeNull();
+    expect(screen.queryByTestId("emergency-disconnect-card")).toBeNull();
+    expect(screen.getByTestId("broker-connections-options-trigger")).toBeInTheDocument();
+  });
+
+  it("shows inline emergency disconnect card when deletion failed or subscription expired", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "canceled" } };
+    sync.getBrokerReadiness.mockResolvedValue({
+      uiState: brokerUi({
+        managedIn: "app",
+        connectAction: "blocked",
+        canManageConnections: false,
+        message: "disconnect_failed",
+      }),
+      status: {
+        connect_in: "app",
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 0,
+        broker_plan_active: false,
+        active_connection_count: 1,
+        deletion_status: "failed",
+        recent_auth_valid: true,
+        device: null,
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderView();
+
+    expect(await screen.findByTestId("broker-deletion-failed-banner")).toBeInTheDocument();
+    expect(screen.getByTestId("emergency-disconnect-card")).toBeInTheDocument();
   });
 });
