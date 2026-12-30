@@ -164,13 +164,14 @@ export function GoalFundingEditor({
   const { isBalanceHidden } = useBalancePrivacy();
   const accountIds = useMemo(() => activeAccounts.map((account) => account.id), [activeAccounts]);
   // The same current values core computes goal values from, in base currency.
-  const { currentValuation, isLoading: valuationLoading } = useCurrentValuation(
-    { type: "accounts", accountIds },
-    { includeAccounts: true },
-  );
+  const {
+    currentValuation,
+    isLoading: valuationLoading,
+    error: valuationError,
+  } = useCurrentValuation({ type: "accounts", accountIds }, { includeAccounts: true });
   const amountForShare = useCallback(
     (accountId: string, percent: number): string | null => {
-      if (isBalanceHidden) return null;
+      if (isBalanceHidden || valuationError) return null;
       const valuation = currentValuation?.accounts.find((v) => v.accountId === accountId);
       if (
         !valuation ||
@@ -183,7 +184,7 @@ export function GoalFundingEditor({
         valuation.baseCurrency,
       );
     },
-    [amountFormatting, currentValuation, isBalanceHidden],
+    [amountFormatting, currentValuation, isBalanceHidden, valuationError],
   );
 
   const [sharePercents, setSharePercents] = useState<Map<string, number>>(new Map());

@@ -705,3 +705,9 @@ it("includes one-time income in the funding legend for a short year", () => {
   expect(screen.queryByText("Unfunded 50%")).toBeVisible();
   expect(screen.queryByText("Income 50%")).toBeVisible();
 });
+
+it("treats zero counted shares as a valid projection", () => {
+  renderOverview(null, null, { portfolioNow: 0 });
+  expect(screen.getByText("Counted today")).toBeVisible();
+  expect(screen.queryByText(/No portfolio data found/)).toBeNull();
+});

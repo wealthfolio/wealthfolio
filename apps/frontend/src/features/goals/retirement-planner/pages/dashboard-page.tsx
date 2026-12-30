@@ -72,6 +72,7 @@ interface Props {
   plannerMode?: PlannerMode;
   onSavePlan?: (plan: RetirementPlan, plannerMode?: PlannerMode) => Promise<unknown> | void;
   onNavigateToTab?: (tab: string) => void;
+  valuationNotice?: React.ReactNode;
   retirementOverview?: RetirementOverview;
   retirementOverviewError?: Error | null;
   retirementOverviewIsFetching?: boolean;
@@ -99,7 +100,7 @@ function RetirementAnalysisPendingColumn({ error }: { error: Error | null }) {
   const { t } = useTranslation();
   if (error) {
     return (
-      <div className="space-y-6 lg:col-span-2">
+      <div className="space-y-6">
         <Alert variant="destructive">
           <Icons.AlertTriangle />
           <AlertTitle>{t("goals:dashboard.pending.failed_to_load")}</AlertTitle>
@@ -110,7 +111,7 @@ function RetirementAnalysisPendingColumn({ error }: { error: Error | null }) {
   }
 
   return (
-    <div className="space-y-6 lg:col-span-2">
+    <div className="space-y-6">
       <Card className="overflow-hidden">
         <CardContent className="px-7 py-6">
           <div className="mb-5 flex items-start gap-3">
@@ -192,6 +193,7 @@ export default function DashboardPage({
   portfolioData,
   plannerMode = "fire",
   onSavePlan,
+  valuationNotice,
   retirementOverview,
   retirementOverviewError,
   retirementOverviewIsFetching,
@@ -531,6 +533,17 @@ export default function DashboardPage({
       : (retirementOverview?.status ?? "not_applicable");
   const heroGuidance = readiness.body;
 
+  const reviewAccounts = goalId && (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      className="text-muted-foreground hover:text-foreground text-xs underline underline-offset-4"
+      onClick={() => setReviewGoalId(goalId)}
+    >
+      {t("goals:funding.review_accounts")}
+    </button>
+  );
+
   // Keep the editor in the same keyed grid when the status banner or analysis changes.
   const sidebar = (
     <div className="space-y-4 lg:col-span-1 lg:self-start">
@@ -549,11 +562,18 @@ export default function DashboardPage({
     </div>
   );
 
-  if (!retirementOverview || error) {
+  if (valuationNotice || !retirementOverview || retirementOverviewError || error) {
     return (
       <div className="space-y-6">
         <div key="planner" className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <RetirementAnalysisPendingColumn error={retirementOverviewError ?? error} />
+          <div className="space-y-3 lg:col-span-2">
+            {valuationNotice ?? (
+              <RetirementAnalysisPendingColumn error={retirementOverviewError ?? error} />
+            )}
+            {(valuationNotice || retirementOverviewError || error) && (
+              <div className="text-center">{reviewAccounts}</div>
+            )}
+          </div>
           {sidebar}
         </div>
       </div>
@@ -899,16 +919,7 @@ export default function DashboardPage({
                             currency,
                           )}
                         </span>
-                        {goalId && (
-                          <button
-                            type="button"
-                            aria-haspopup="dialog"
-                            className="text-muted-foreground hover:text-foreground text-xs underline underline-offset-4"
-                            onClick={() => setReviewGoalId(goalId)}
-                          >
-                            {t("goals:funding.review_accounts")}
-                          </button>
-                        )}
+                        {reviewAccounts}
                       </div>
                       <div className="flex items-baseline gap-2">
                         <Tooltip>
@@ -1723,14 +1734,6 @@ export default function DashboardPage({
 
         {sidebar}
       </div>
-
-      {portfolioNow === 0 && (
-        <Card>
-          <CardContent className="text-muted-foreground py-8 text-center text-sm">
-            {t("goals:dashboard.no_portfolio_data")}
-          </CardContent>
-        </Card>
-      )}
     </div>
   );
 }

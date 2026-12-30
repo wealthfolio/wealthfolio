@@ -92,7 +92,10 @@ export default function GoalDetailPage() {
 
   // Fetch backend-computed retirement overview when a retirement plan exists
   const retirementOverviewQuery = useRetirementOverview(isRetirement && plan ? goalId : undefined);
-  const { data: retirementOverview } = retirementOverviewQuery;
+  const valuationIncomplete = goal?.summaryCurrentValue == null;
+  // A failed refresh can leave a previous projection in the query cache.
+  const projectionUnavailable = valuationIncomplete || Boolean(retirementOverviewQuery.error);
+  const retirementOverview = projectionUnavailable ? undefined : retirementOverviewQuery.data;
 
   // Fetch backend-computed save-up overview when this is a save-up goal
   const { data: saveUpOverview } = useSaveUpOverview(isSaveUp ? goalId : undefined);
@@ -119,6 +122,9 @@ export default function GoalDetailPage() {
 
   // Retirement pages land on Overview because all primary settings live in the dashboard sidebar.
   const [activeTab, setActiveTab] = useState("overview");
+  useEffectOnChange(() => {
+    if (projectionUnavailable) setActiveTab("overview");
+  }, [projectionUnavailable]);
 
   const handleSaveRetirementPlan = useCallback(
     async (updated: RetirementPlan, nextPlannerMode?: PlannerMode) => {
@@ -221,6 +227,16 @@ export default function GoalDetailPage() {
     },
   ] satisfies ActionPaletteGroup[];
   const hasRetirementTabs = isRetirement && Boolean(plan);
+  const valuationNotice = valuationIncomplete ? (
+    <div className="flex flex-col items-center gap-3 py-12 text-center">
+      <p className="text-2xl font-semibold">N/A</p>
+      <p className="text-muted-foreground text-sm">{t("common:valuation_incomplete")}</p>
+      <Link to="/health" className="text-sm underline underline-offset-4">
+        {t("common:notifications.review_the_details_in_the_health_center")}
+      </Link>
+    </div>
+  ) : null;
+  const showRetirementTabs = hasRetirementTabs && !projectionUnavailable;
   const retirementTabItems = [
     {
       value: "overview",
@@ -241,7 +257,7 @@ export default function GoalDetailPage() {
       ),
     },
   ];
-  const retirementTabs = hasRetirementTabs ? (
+  const retirementTabs = showRetirementTabs ? (
     <div className="hidden md:block">
       <AnimatedToggleGroup
         variant="default"
@@ -267,7 +283,7 @@ export default function GoalDetailPage() {
         <Icons.HelpCircle className="size-4" />
       </Button>
     ) : null;
-  const mobileRetirementTabs = hasRetirementTabs ? (
+  const mobileRetirementTabs = showRetirementTabs ? (
     <div className="mb-4 flex overflow-x-auto pb-1 md:hidden">
       <AnimatedToggleGroup
         variant="default"
@@ -357,15 +373,9 @@ export default function GoalDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
       <PageContent>
-        {goal.summaryCurrentValue == null ? (
+        {valuationNotice && !hasRetirementTabs ? (
           <div className="space-y-6">
-            <div className="flex flex-col items-center gap-3 py-12 text-center">
-              <p className="text-2xl font-semibold">N/A</p>
-              <p className="text-muted-foreground text-sm">{t("common:valuation_incomplete")}</p>
-              <Link to="/health" className="text-sm underline underline-offset-4">
-                {t("common:notifications.review_the_details_in_the_health_center")}
-              </Link>
-            </div>
+            {valuationNotice}
             <GoalFundingEditor
               goalId={goal.id}
               goalType={goal.goalType}
@@ -384,6 +394,7 @@ export default function GoalDetailPage() {
                 plannerMode={plan.plannerMode ?? "traditional"}
                 goalId={goalId!}
                 dcLinkedAccountIds={dcLinkedAccountIds}
+                valuationNotice={valuationNotice}
                 retirementOverview={retirementOverview}
                 retirementOverviewError={retirementOverviewQuery.error}
                 retirementOverviewIsFetching={retirementOverviewQuery.isFetching}
@@ -409,7 +420,11 @@ export default function GoalDetailPage() {
   return (
     <Page>
       {hasRetirementTabs ? (
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="contents">
+        <Tabs
+          value={projectionUnavailable ? "overview" : activeTab}
+          onValueChange={setActiveTab}
+          className="contents"
+        >
           {content}
         </Tabs>
       ) : (
@@ -427,6 +442,7 @@ function RetirementDetail({
   plannerMode,
   goalId,
   dcLinkedAccountIds,
+  valuationNotice,
   retirementOverview,
   retirementOverviewError,
   retirementOverviewIsFetching,
@@ -438,6 +454,7 @@ function RetirementDetail({
   plannerMode: PlannerMode;
   goalId: string;
   dcLinkedAccountIds: string[];
+  valuationNotice: React.ReactNode;
   retirementOverview?: RetirementOverview;
   retirementOverviewError?: Error | null;
   retirementOverviewIsFetching?: boolean;
@@ -464,6 +481,7 @@ function RetirementDetail({
           plannerMode={plannerMode}
           onSavePlan={onSavePlan}
           onNavigateToTab={onTabChange}
+          valuationNotice={valuationNotice}
           retirementOverview={retirementOverview}
           retirementOverviewError={retirementOverviewError}
           retirementOverviewIsFetching={retirementOverviewIsFetching}
