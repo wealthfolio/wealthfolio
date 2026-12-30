@@ -222,6 +222,7 @@ function AgeBoundInput({
   label,
   value,
   onChange,
+  onPendingChange,
   placeholder,
   min,
   max,
@@ -230,37 +231,20 @@ function AgeBoundInput({
   label: string;
   value?: number;
   onChange: (value: number | undefined) => void;
+  onPendingChange: (age: number | undefined | null) => void;
   placeholder: string;
   min: number;
   max: number;
   hint?: string;
 }) {
   const [draftValue, setDraftValue] = useState<string | null>(null);
-  const displayValue = draftValue ?? (value === undefined ? "" : String(value));
+  const savedValue = value === undefined ? "" : String(value);
+  const displayValue = draftValue ?? savedValue;
 
-  const commitDraftValue = () => {
-    const raw = displayValue.trim();
-    // Tabbing through shows the current value, it doesn't set it. An age saved before
-    // the limits moved stays as it is until it is typed over.
-    if (raw === (value === undefined ? "" : String(value))) {
-      setDraftValue(null);
-      return;
-    }
-    if (!raw) {
-      onChange(undefined);
-      setDraftValue(null);
-      return;
-    }
-
-    const parsed = parseInt(raw, 10);
-    if (Number.isNaN(parsed)) {
-      setDraftValue(null);
-      return;
-    }
-
-    const next = Math.min(max, Math.max(min, parsed));
-    onChange(next);
-    setDraftValue(null);
+  // null means untouched. An empty edit explicitly clears the optional age.
+  const pendingAge = (raw: string) => {
+    if (raw === savedValue) return null;
+    return raw === "" ? undefined : Math.min(max, Math.max(min, Number(raw)));
   };
 
   return (
@@ -272,22 +256,27 @@ function AgeBoundInput({
         value={displayValue}
         placeholder={placeholder}
         onFocus={() => {
-          setDraftValue(value === undefined ? "" : String(value));
+          setDraftValue(savedValue);
         }}
         onChange={(e) => {
           const next = e.target.value;
           if (/^\d*$/.test(next)) {
             setDraftValue(next);
+            onPendingChange(pendingAge(next));
           }
         }}
         onBlur={() => {
-          commitDraftValue();
+          const age = pendingAge(displayValue);
+          if (age !== null) onChange(age);
+          onPendingChange(null);
+          setDraftValue(null);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.currentTarget.blur();
           }
           if (e.key === "Escape") {
+            onPendingChange(null);
             setDraftValue(null);
           }
         }}
@@ -445,6 +434,8 @@ export function SidebarConfigurator({
   const [draft, setDraft] = useState<RetirementPlan>(() => structuredClone(plan));
   const [draftMode, setDraftMode] = useState<PlannerMode>(plannerMode);
   const [dirty, setDirty] = useState(false);
+  // Some browsers and assistive controls activate Save before the input blurs.
+  const [pendingAgeEdit, setPendingAgeEdit] = useState<RetirementPlan | null>(null);
   const [saving, setSaving] = useState(false);
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [expandedExpenseId, setExpandedExpenseId] = useState<string | null>(null);
@@ -517,22 +508,27 @@ export function SidebarConfigurator({
   const saveDraft = useCallback(async () => {
     setSaving(true);
     try {
-      await onSavePlan?.(normalizeDashboardRetirementPlan(draft, today), draftMode);
+      await onSavePlan?.(
+        normalizeDashboardRetirementPlan(pendingAgeEdit ?? draft, today),
+        draftMode,
+      );
     } catch {
       // The save reports its own error. Stay in the editor so the changes aren't lost.
       return;
     } finally {
       setSaving(false);
     }
+    setPendingAgeEdit(null);
     setDirty(false);
     setEditingSection(null);
     setExpandedExpenseId(null);
     setExpandedIncomeId(null);
-  }, [draft, draftMode, onSavePlan, today]);
+  }, [draft, draftMode, onSavePlan, pendingAgeEdit, today]);
 
   const cancelEdit = useCallback(() => {
     setDraft(structuredClone(plan));
     setDraftMode(plannerMode);
+    setPendingAgeEdit(null);
     setDirty(false);
     setEditingSection(null);
     setExpandedExpenseId(null);
@@ -567,15 +563,16 @@ export function SidebarConfigurator({
       },
     }));
 
+  const patchExpenseItem = (id: string, patch: Partial<ExpenseItem>) => (d: RetirementPlan) => ({
+    ...d,
+    expenses: {
+      items: expenseItems(d.expenses).map((item) =>
+        item.id === id ? { ...item, ...patch } : item,
+      ),
+    },
+  });
   const updateExpenseItem = (id: string, patch: Partial<ExpenseItem>) =>
-    update((d) => ({
-      ...d,
-      expenses: {
-        items: expenseItems(d.expenses).map((item) =>
-          item.id === id ? { ...item, ...patch } : item,
-        ),
-      },
-    }));
+    update(patchExpenseItem(id, patch));
 
   const addExpenseItem = (label: string) => {
     const item = createExpenseItem(label, 0);
@@ -619,11 +616,21 @@ export function SidebarConfigurator({
     setExpandedIncomeId(id);
   };
 
-  const updateStream = (id: string, patch: Partial<RetirementIncomeStream>) =>
-    update((d) => ({
+  const patchStream =
+    (id: string, patch: Partial<RetirementIncomeStream>) => (d: RetirementPlan) => ({
       ...d,
       incomeStreams: d.incomeStreams.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-    }));
+    });
+  const updateStream = (id: string, patch: Partial<RetirementIncomeStream>) =>
+    update(patchStream(id, patch));
+
+  const ageEdit = (
+    patch: (age: number | undefined) => (plan: RetirementPlan) => RetirementPlan,
+  ) => ({
+    onPendingChange: (age: number | undefined | null) =>
+      setPendingAgeEdit(age === null ? null : patch(age)(draft)),
+    onChange: (age: number | undefined) => update(patch(age)),
+  });
 
   const removeStream = (id: string) => {
     update((d) => ({ ...d, incomeStreams: d.incomeStreams.filter((s) => s.id !== id) }));
@@ -968,7 +975,7 @@ export function SidebarConfigurator({
         }}
         onSave={saveDraft}
         onCancel={cancelEdit}
-        dirty={dirty}
+        dirty={dirty || pendingAgeEdit !== null}
         readContent={(() => {
           const retireAge = draft.personal.targetRetirementAge;
           const horizonAge = draft.personal.planningHorizonAge;
@@ -1131,10 +1138,10 @@ export function SidebarConfigurator({
                         <AgeBoundInput
                           label={t("goals:sidebar.at_age")}
                           value={item.startAge}
-                          onChange={(v) => {
+                          {...ageEdit((v) => {
                             const at = v ?? draft.personal.targetRetirementAge;
-                            updateExpenseItem(item.id, { startAge: at, endAge: at + 1 });
-                          }}
+                            return patchExpenseItem(item.id, { startAge: at, endAge: at + 1 });
+                          })}
                           placeholder={`${draft.personal.targetRetirementAge}`}
                           min={draft.personal.targetRetirementAge}
                           max={draft.personal.planningHorizonAge}
@@ -1147,7 +1154,7 @@ export function SidebarConfigurator({
                           <AgeBoundInput
                             label={t("goals:sidebar.spending.from_age")}
                             value={item.startAge}
-                            onChange={(v) => updateExpenseItem(item.id, { startAge: v })}
+                            {...ageEdit((v) => patchExpenseItem(item.id, { startAge: v }))}
                             placeholder={t("goals:sidebar.spending.from_age_placeholder")}
                             min={draft.personal.currentAge}
                             // Spending that repeats covers two years or more. One year is
@@ -1161,7 +1168,7 @@ export function SidebarConfigurator({
                           <AgeBoundInput
                             label={t("goals:sidebar.spending.to_age")}
                             value={item.endAge}
-                            onChange={(v) => updateExpenseItem(item.id, { endAge: v })}
+                            {...ageEdit((v) => patchExpenseItem(item.id, { endAge: v }))}
                             placeholder={`${draft.personal.planningHorizonAge}`}
                             min={toAgeMin}
                             max={Math.max(draft.personal.planningHorizonAge, toAgeMin)}
@@ -1255,7 +1262,7 @@ export function SidebarConfigurator({
         }}
         onSave={saveDraft}
         onCancel={cancelEdit}
-        dirty={dirty}
+        dirty={dirty || pendingAgeEdit !== null}
         readContent={
           draft.incomeStreams.length > 0 ? (
             <div className="space-y-2.5">
@@ -1660,7 +1667,7 @@ export function SidebarConfigurator({
                         <AgeBoundInput
                           label={t("goals:sidebar.income.until_age")}
                           value={s.endAge}
-                          onChange={(v) => updateStream(s.id, { endAge: v })}
+                          {...ageEdit((v) => patchStream(s.id, { endAge: v }))}
                           placeholder={t("goals:sidebar.income.until_age_placeholder")}
                           // Two paid years or more: one year is a one-time amount.
                           min={s.startAge + 2}
