@@ -27,8 +27,6 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { localizeActivitySubtypeName } from "@/lib/activity-utils";
 import { SUBTYPES_BY_ACTIVITY_TYPE, type ActivityType } from "@/lib/constants";
 
-const dismissedByControl = new WeakMap<object, { defaults: unknown }>();
-
 function hasText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -125,10 +123,8 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
     control,
     formState: { defaultValues },
   } = useFormContext<TFieldValues>();
-  // A manual close belongs to this form baseline, including child remounts.
-  const [, refreshDismissal] = useState(0);
-  const dismissal = dismissedByControl.get(control);
-  const isDismissed = dismissal !== undefined && dismissal.defaults === defaultValues;
+  // What the user picks in this form wins over existing text and the preference.
+  const [choice, setChoice] = useState<boolean>();
   const triggerTitle = title ?? t("activity:form.advanced_options");
   const handleCurrencyChange = (value: string, onChange: (value: string) => void) => {
     onChange(value);
@@ -170,7 +166,7 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
     ((typeof initialFxRate === "number" || typeof initialFxRate === "string") &&
       Number.isFinite(Number(initialFxRate)) &&
       Number(initialFxRate) > 0);
-  const isOpen = !isDismissed && (rememberedOpen || hasContent);
+  const isOpen = choice ?? (rememberedOpen || hasContent);
 
   const watchedCurrency = useWatch({
     control,
@@ -371,9 +367,7 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
     <Collapsible
       open={isOpen}
       onOpenChange={(open) => {
-        if (open) dismissedByControl.delete(control);
-        else dismissedByControl.set(control, { defaults: defaultValues });
-        refreshDismissal((value) => value + 1);
+        setChoice(open);
         setRememberedOpen(open);
       }}
       className={cn(

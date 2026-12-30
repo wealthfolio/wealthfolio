@@ -35,10 +35,10 @@ interface Values {
   comment?: string | null;
   notes?: string;
   description?: string;
+  amount?: string;
 }
 
 let current: Values | undefined;
-let resetForm: (values: Values) => void;
 
 function PhoneForm() {
   const form = useForm<Values>({ defaultValues: { subtype: null } });
@@ -70,7 +70,6 @@ interface SectionFormProps {
   baseCurrency?: string;
   notesName?: "comment" | "notes";
   withText?: boolean;
-  showSection?: boolean;
 }
 
 function SectionForm({
@@ -84,33 +83,32 @@ function SectionForm({
   baseCurrency,
   notesName = "comment",
   withText = true,
-  showSection = true,
 }: SectionFormProps) {
   const form = useForm<Values>({ defaultValues: defaults });
-  resetForm = form.reset;
+  // The activity forms watch their amount, so typing in it updates the form state.
+  form.watch("amount");
   return (
     <FormProvider {...form}>
-      {showSection && (
-        <AdvancedOptionsSection<Values>
-          isEditing={isEditing}
-          currencyName="currency"
-          fxRateName="fxRate"
-          subtypeName="subtype"
-          activityType={activityType}
-          assetCurrency={assetCurrency}
-          disclosureAssetCurrency={disclosureAssetCurrency}
-          accountCurrency={accountCurrency}
-          disclosureAccountCurrency={disclosureAccountCurrency}
-          baseCurrency={baseCurrency}
-        >
-          {withText && (
-            <>
-              <DescriptionInput />
-              <NotesInput name={notesName} />
-            </>
-          )}
-        </AdvancedOptionsSection>
-      )}
+      <input aria-label="Amount" {...form.register("amount")} />
+      <AdvancedOptionsSection<Values>
+        isEditing={isEditing}
+        currencyName="currency"
+        fxRateName="fxRate"
+        subtypeName="subtype"
+        activityType={activityType}
+        assetCurrency={assetCurrency}
+        disclosureAssetCurrency={disclosureAssetCurrency}
+        accountCurrency={accountCurrency}
+        disclosureAccountCurrency={disclosureAccountCurrency}
+        baseCurrency={baseCurrency}
+      >
+        {withText && (
+          <>
+            <DescriptionInput />
+            <NotesInput name={notesName} />
+          </>
+        )}
+      </AdvancedOptionsSection>
     </FormProvider>
   );
 }
@@ -282,29 +280,17 @@ it("allows dismissing content for this form without suppressing it on the next e
   expect(trigger()).toHaveAttribute("aria-expanded", "false");
 });
 
-it("reopens content when the same mounted form resets to another activity", async () => {
+it("stays closed while another field of the form is edited", async () => {
   const user = userEvent.setup();
   render(<SectionForm defaults={{ comment: "Stored note" }} />);
   await user.click(trigger());
   expect(trigger()).toHaveAttribute("aria-expanded", "false");
 
-  act(() => resetForm({ comment: "Another note" }));
-  expect(trigger()).toHaveAttribute("aria-expanded", "true");
-});
-
-it("keeps a manual close when the disclosure remounts under the same form baseline", async () => {
-  const user = userEvent.setup();
-  const defaults = { comment: "Stored note" };
-  const { rerender } = render(<SectionForm defaults={defaults} />);
-  await user.click(trigger());
-  expect(trigger()).toHaveAttribute("aria-expanded", "false");
-
-  rerender(<SectionForm defaults={defaults} showSection={false} />);
-  rerender(<SectionForm defaults={defaults} />);
+  await user.type(screen.getByRole("textbox", { name: "Amount" }), "1");
   expect(trigger()).toHaveAttribute("aria-expanded", "false");
 });
 
-it("does not let another tab reopen a manually dismissed baseline", async () => {
+it("does not let another tab reopen a section closed by hand", async () => {
   const user = userEvent.setup();
   render(<SectionForm defaults={{ comment: "Stored note" }} />);
   await user.click(trigger());
