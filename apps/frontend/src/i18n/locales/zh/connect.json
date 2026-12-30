@@ -358,7 +358,7 @@
     "upgradePromptTitle": "升级您的券商连接安全保护",
     "upgradePromptDescription": "使用设备授权加密保护您的券商连接。现有连接保持不变，无需重新连接。",
     "mandatoryTitle": "需要安全升级才能继续同步券商",
-    "mandatoryDescription": "券商同步现已要求设备授权保护。请立即升级以继续同步 — 您的本地投资组合仍可正常使用。",
+    "mandatoryDescription": "券商同步现已要求设备授权保护。请立即升级以继续同步，您的本地投资组合仍可正常使用。",
     "reauthRequiredDescription": "请重新登录以完成券商连接安全升级。您的连接和本地投资组合保持不变。",
     "reauthConfirmTitle": "重新登录以验证您的身份？",
     "reauthConfirmMessage": "您将退出登录并立即重新登录以完成安全升级。您的本地投资组合不会受到影响。",

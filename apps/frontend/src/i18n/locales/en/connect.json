@@ -360,7 +360,7 @@
     "upgradePromptTitle": "Upgrade your broker connection security",
     "upgradePromptDescription": "Protect your brokerage connections with device-authorized encryption. Your connections stay intact and no reconnect is needed.",
     "mandatoryTitle": "Security upgrade required to continue syncing brokerages",
-    "mandatoryDescription": "Brokerage syncing now requires device-authorized protection. Upgrade now to continue syncing — your local portfolio remains available.",
+    "mandatoryDescription": "Brokerage syncing now requires device-authorized protection. Upgrade now to continue syncing. Your local portfolio remains available.",
     "reauthRequiredDescription": "Sign in again to finish upgrading your broker connection security. Your connections and local portfolio stay intact.",
     "reauthConfirmTitle": "Sign in again to verify your identity?",
     "reauthConfirmMessage": "You'll sign out and sign right back in to finish upgrading your broker connection security. Your local portfolio stays untouched.",

@@ -360,7 +360,7 @@
     "upgradePromptTitle": "Sicherheit deiner Broker-Verbindungen aktualisieren",
     "upgradePromptDescription": "Schütze deine Broker-Verbindungen mit geräteautorisierter Verschlüsselung. Deine Verbindungen bleiben bestehen, ohne erneute Anmeldung.",
     "mandatoryTitle": "Sicherheits-Upgrade erforderlich, um Broker weiter zu synchronisieren",
-    "mandatoryDescription": "Die Broker-Synchronisierung erfordert jetzt geräteautorisierten Schutz. Aktualisiere jetzt, um weiter zu synchronisieren — dein lokales Portfolio bleibt verfügbar.",
+    "mandatoryDescription": "Die Broker-Synchronisierung erfordert jetzt geräteautorisierten Schutz. Aktualisiere jetzt, um weiter zu synchronisieren. Dein lokales Portfolio bleibt verfügbar.",
     "reauthRequiredDescription": "Melde dich erneut an, um das Sicherheits-Upgrade deiner Broker-Verbindungen abzuschließen. Deine Verbindungen und dein lokales Portfolio bleiben erhalten.",
     "reauthConfirmTitle": "Erneut anmelden, um deine Identität zu bestätigen?",
     "reauthConfirmMessage": "Du wirst abgemeldet und kannst dich direkt wieder anmelden, um das Sicherheits-Upgrade abzuschließen. Dein lokales Portfolio bleibt unverändert.",

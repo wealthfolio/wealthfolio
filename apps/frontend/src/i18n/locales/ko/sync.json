@@ -1,7 +1,7 @@
 {
   "section": {
     "deviceSync": "기기 동기화",
-    "connectedDevices": "연결된 기기",
+    "connectedDevices": "신뢰된 기기",
     "otherConnectedDevices": "다른 연결된 기기",
     "manageDevices": "기기 관리",
     "options": "옵션",
@@ -25,7 +25,7 @@
     "syncPaused": "동기화 일시 중지됨",
     "synced": "동기화됨",
     "syncing": "동기화 중",
-    "connected": "연결됨",
+    "connected": "신뢰됨",
     "needsSetup": "설정 필요",
     "revoked": "취소됨",
     "notConnected": "연결 안 됨",
@@ -39,7 +39,7 @@
     "minutesAgo_other": "{{count}}분 전",
     "hoursAgo_other": "{{count}}시간 전",
     "daysAgo_other": "{{count}}일 전",
-    "portfolioSyncOff": "이 기기에서 기기 동기화가 꺼져 있음"
+    "portfolioSyncOff": "포트폴리오 동기화가 꺼져 있음"
   },
   "engine": {
     "pauseSync": "동기화 일시 중지",
@@ -48,7 +48,7 @@
     "backgroundPaused": "백그라운드 동기화가 일시 중지되었습니다",
     "backgroundResumed": "백그라운드 동기화가 재개되었습니다",
     "updateFailed": "백그라운드 동기화 업데이트에 실패했습니다",
-    "turnOnPortfolioSync": "기기 동기화 켜기",
+    "turnOnPortfolioSync": "포트폴리오 동기화 켜기",
     "turnOffPortfolioSync": "기기 동기화 끄기",
     "portfolioSyncTurnedOn": "기기 동기화가 켜졌습니다",
     "portfolioSyncTurnedOff": "기기 동기화가 꺼졌습니다"
@@ -333,7 +333,7 @@
     "errorDescription": "지금은 동기화할 수 없습니다. 자동으로 계속 다시 시도합니다.",
     "clockSkew": "기기 시계가 동기화되지 않았습니다",
     "clockSkewDescription": "기기의 날짜와 시간이 5분 이상 차이 납니다. 시스템 설정에서 날짜 및 시간 자동 설정을 켠 후 다시 시도해 주세요.",
-    "portfolioSyncOffDescription": "이 기기는 브로커 동기화 및 클라우드 백업용으로 신뢰됩니다. 이 기기에서는 기기 동기화가 꺼져 있습니다."
+    "portfolioSyncOffDescription": "이 기기는 브로커 동기화 및 클라우드 백업용으로 신뢰됩니다. 기기 간 데이터를 동기화하려면 포트폴리오 동기화를 켜세요."
   },
   "unresolved": {
     "retrying": "다시 시도 중…",

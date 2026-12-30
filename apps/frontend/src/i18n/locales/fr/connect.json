@@ -383,7 +383,7 @@
     "upgradePromptTitle": "Renforcez la sécurité de vos connexions courtier",
     "upgradePromptDescription": "Protégez vos connexions courtier par un chiffrement autorisé par appareil. Vos connexions restent intactes sans reconnexion.",
     "mandatoryTitle": "Mise à niveau de sécurité requise pour continuer à synchroniser vos courtiers",
-    "mandatoryDescription": "La synchronisation des courtiers nécessite désormais la protection autorisée par appareil. Mettez à niveau pour continuer — votre portefeuille local reste accessible.",
+    "mandatoryDescription": "La synchronisation des courtiers nécessite désormais la protection autorisée par appareil. Mettez à niveau pour continuer. Votre portefeuille local reste accessible.",
     "reauthRequiredDescription": "Reconnectez-vous pour terminer la mise à niveau de sécurité de vos connexions courtier. Vos connexions et votre portefeuille local restent intacts.",
     "reauthConfirmTitle": "Vous reconnecter pour vérifier votre identité ?",
     "reauthConfirmMessage": "Vous allez vous déconnecter puis vous reconnecter pour terminer la mise à niveau de sécurité. Votre portefeuille local reste intact.",

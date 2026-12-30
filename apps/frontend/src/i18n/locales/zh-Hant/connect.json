@@ -360,7 +360,7 @@
     "upgradePromptTitle": "升級您的券商連線安全保護",
     "upgradePromptDescription": "使用裝置授權加密保護您的券商連線。現有連線保持不變，無需重新連線。",
     "mandatoryTitle": "需要安全升級才能繼續同步券商",
-    "mandatoryDescription": "券商同步現已要求裝置授權保護。請立即升級以繼續同步 — 您的本機投資組合仍可正常使用。",
+    "mandatoryDescription": "券商同步現已要求裝置授權保護。請立即升級以繼續同步，您的本機投資組合仍可正常使用。",
     "reauthRequiredDescription": "請重新登入以完成券商連線安全升級。您的連線與本機投資組合保持不變。",
     "reauthConfirmTitle": "重新登入以驗證您的身分？",
     "reauthConfirmMessage": "您將登出並立即重新登入以完成安全升級。您的本機投資組合不會受到影響。",

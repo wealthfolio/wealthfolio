@@ -383,7 +383,7 @@
     "upgradePromptTitle": "Aggiorna la sicurezza delle connessioni broker",
     "upgradePromptDescription": "Proteggi le tue connessioni broker con crittografia autorizzata dal dispositivo. Le connessioni restano intatte senza riconnessione.",
     "mandatoryTitle": "Aggiornamento di sicurezza richiesto per continuare a sincronizzare i broker",
-    "mandatoryDescription": "La sincronizzazione dei broker ora richiede la protezione autorizzata dal dispositivo. Aggiorna ora per continuare — il tuo portafoglio locale resta disponibile.",
+    "mandatoryDescription": "La sincronizzazione dei broker ora richiede la protezione autorizzata dal dispositivo. Aggiorna ora per continuare. Il tuo portafoglio locale resta disponibile.",
     "reauthRequiredDescription": "Accedi di nuovo per completare l'aggiornamento di sicurezza delle connessioni broker. Le connessioni e il portafoglio locale restano intatti.",
     "reauthConfirmTitle": "Accedere di nuovo per verificare la tua identità?",
     "reauthConfirmMessage": "Uscirai e potrai accedere subito di nuovo per completare l'aggiornamento di sicurezza. Il tuo portafoglio locale resta invariato.",

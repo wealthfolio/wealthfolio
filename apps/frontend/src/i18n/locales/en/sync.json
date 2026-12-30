@@ -1,7 +1,7 @@
 {
   "section": {
     "deviceSync": "Device Sync",
-    "connectedDevices": "Connected Devices",
+    "connectedDevices": "Trusted Devices",
     "otherConnectedDevices": "Other connected devices",
     "manageDevices": "Manage devices",
     "options": "Options",
@@ -26,7 +26,7 @@
     "syncPaused": "Sync paused",
     "synced": "Synced",
     "syncing": "Syncing",
-    "connected": "Connected",
+    "connected": "Trusted",
     "needsSetup": "Needs setup",
     "revoked": "Revoked",
     "notConnected": "Not connected",
@@ -43,7 +43,7 @@
     "hoursAgo_other": "{{count}}h ago",
     "daysAgo_one": "{{count}}d ago",
     "daysAgo_other": "{{count}}d ago",
-    "portfolioSyncOff": "Device Sync is off on this device"
+    "portfolioSyncOff": "Portfolio sync is off"
   },
   "engine": {
     "pauseSync": "Pause Sync",
@@ -52,7 +52,7 @@
     "backgroundPaused": "Background sync paused",
     "backgroundResumed": "Background sync resumed",
     "updateFailed": "Failed to update background sync",
-    "turnOnPortfolioSync": "Turn on Device Sync",
+    "turnOnPortfolioSync": "Turn on portfolio sync",
     "turnOffPortfolioSync": "Turn off Device Sync",
     "portfolioSyncTurnedOn": "Device Sync turned on",
     "portfolioSyncTurnedOff": "Device Sync turned off"
@@ -339,7 +339,7 @@
     "errorDescription": "Wealthfolio couldn't sync right now. It will keep trying automatically.",
     "clockSkew": "Device clock is out of sync",
     "clockSkewDescription": "Your device's date and time are more than 5 minutes off. Turn on automatic date and time in your system settings, then try again.",
-    "portfolioSyncOffDescription": "This device is trusted for Broker Sync and Cloud Backups. Device Sync is off on this device."
+    "portfolioSyncOffDescription": "This device is trusted for Broker Sync and Cloud Backups. Turn on portfolio sync to keep your data synced across devices."
   },
   "unresolved": {
     "retrying": "Retrying…",
@@ -399,7 +399,7 @@
     "destructiveDescription": "No trusted device is available. Resetting trust disconnects your brokerage connections and clears cloud sync data while keeping local portfolios intact.",
     "destructiveButton": "Reset trust & disconnect brokerages",
     "destructiveConfirmTitle": "Reset trust and disconnect all brokerages?",
-    "destructiveConfirmDescription": "Because no trusted device is available, your brokerage connections will be disconnected and cloud sync history and snapshots will be cleared. Your local portfolios stay intact — you can reconnect brokerages once disconnection finishes and start Device Sync again from a device with your complete portfolio.",
+    "destructiveConfirmDescription": "Because no trusted device is available, your brokerage connections will be disconnected and cloud sync history and snapshots will be cleared. Your local portfolios stay intact. You can reconnect brokerages once disconnection finishes and start Device Sync again from a device with your complete portfolio.",
     "destructiveSuccessTitle": "Device trust reset",
     "destructiveSuccessDescription": "Device trust was reset and brokerage disconnection has started.",
     "destructiveFailedTitle": "Failed to reset device trust",
