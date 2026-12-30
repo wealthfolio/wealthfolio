@@ -247,16 +247,25 @@ test.describe("wide Android screen", () => {
     test.setTimeout(180_000);
     await createHoldings(page);
     const table = await openTable(page, "/holdings", "Position");
+    // The page lists every account, so make sure this file's holdings are among the rows.
+    await expect(table.getByText("Sticky header asset 0").first()).toBeAttached();
     const nav = page.getByRole("navigation", { name: "Primary navigation" });
     await expect(nav).toBeVisible();
 
     await table.locator("xpath=../..").evaluate((el) => el.scrollTo(0, el.scrollHeight));
-    // Only the table scrolled, so its last row has to fit above the bar without moving the page.
+    // Only the table scrolled, so its last row has to fit between the header and the bar
+    // without moving the page.
+    const lastRow = table.locator("tbody tr").last();
     await expect
       .poll(async () => {
-        const row = (await table.locator("tbody tr").last().boundingBox())!;
-        return row.y + row.height - (await nav.boundingBox())!.y;
+        const row = (await lastRow.boundingBox())!;
+        const header = (await table.locator("thead").boundingBox())!;
+        const bar = (await nav.boundingBox())!;
+        return {
+          pxUnderHeader: Math.max(0, Math.round(header.y + header.height - row.y)),
+          pxUnderBar: Math.max(0, Math.round(row.y + row.height - bar.y)),
+        };
       })
-      .toBeLessThanOrEqual(0);
+      .toEqual({ pxUnderHeader: 0, pxUnderBar: 0 });
   });
 });
