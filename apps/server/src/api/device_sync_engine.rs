@@ -1359,7 +1359,7 @@ impl RestorePorts for ServerEnginePorts {
     fn local_portfolio_rows(&self) -> Result<i64, String> {
         self.state
             .app_sync_repository
-            .get_local_sync_data_summary()
+            .get_local_portfolio_data_summary()
             .map(|summary| summary.total_rows)
             .map_err(|e| e.to_string())
     }

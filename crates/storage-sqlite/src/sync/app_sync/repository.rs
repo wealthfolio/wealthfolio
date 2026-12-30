@@ -259,6 +259,27 @@ struct SyncTableFilterSpec {
 
 const OVERWRITE_RISK_UNFILTERED_TABLES: &[&str] = &["goals"];
 
+const PORTFOLIO_DATA_UNFILTERED_TABLES: &[&str] = &["accounts", "goals"];
+
+const USER_MODIFIED_BUDGET_TABLES: &[SyncTableFilterSpec] = &[
+    SyncTableFilterSpec {
+        table: "budget_groups",
+        filter: SyncRowFilter::UserModifiedBudgetGroups,
+    },
+    SyncTableFilterSpec {
+        table: "budget_group_assignments",
+        filter: SyncRowFilter::UserModifiedBudgetGroupAssignments,
+    },
+    SyncTableFilterSpec {
+        table: "budget_targets",
+        filter: SyncRowFilter::BudgetTargetsWithExistingDependencies,
+    },
+    SyncTableFilterSpec {
+        table: "budget_rollover_settings",
+        filter: SyncRowFilter::BudgetRolloverSettingsWithExistingDependencies,
+    },
+];
+
 const OVERWRITE_RISK_FILTERED_TABLES: &[SyncTableFilterSpec] = &[
     SyncTableFilterSpec {
         table: "accounts",
@@ -3556,7 +3577,11 @@ impl AppSyncRepository {
         })
     }
 
-    pub fn get_local_sync_overwrite_risk_summary(&self) -> Result<SyncLocalDataSummary> {
+    fn summarize_local_tables(
+        &self,
+        unfiltered: &[&str],
+        filtered: &[SyncTableFilterSpec],
+    ) -> Result<SyncLocalDataSummary> {
         let mut conn = get_connection(&self.pool)?;
         let mut total_rows = 0_i64;
         let mut non_empty_tables = Vec::new();
@@ -3582,10 +3607,10 @@ impl AppSyncRepository {
             Ok(())
         };
 
-        for table in OVERWRITE_RISK_UNFILTERED_TABLES {
+        for table in unfiltered {
             record_table(table, None)?;
         }
-        for spec in OVERWRITE_RISK_FILTERED_TABLES {
+        for spec in filtered {
             record_table(spec.table, Some(spec.filter))?;
         }
 
@@ -3595,6 +3620,23 @@ impl AppSyncRepository {
             total_rows,
             non_empty_tables,
         })
+    }
+
+    pub fn get_local_sync_overwrite_risk_summary(&self) -> Result<SyncLocalDataSummary> {
+        self.summarize_local_tables(
+            OVERWRITE_RISK_UNFILTERED_TABLES,
+            OVERWRITE_RISK_FILTERED_TABLES,
+        )
+    }
+
+    /// Counts user portfolio records (including untouched broker-imported accounts)
+    /// while ignoring migration-seeded system rows, so initial source confirmation can
+    /// accurately identify a fresh empty device.
+    pub fn get_local_portfolio_data_summary(&self) -> Result<SyncLocalDataSummary> {
+        self.summarize_local_tables(
+            PORTFOLIO_DATA_UNFILTERED_TABLES,
+            USER_MODIFIED_BUDGET_TABLES,
+        )
     }
 
     pub async fn upsert_device_config(
@@ -8373,39 +8415,59 @@ mod tests {
 
     #[tokio::test]
     async fn overwrite_risk_summary_counts_locally_edited_broker_accounts() {
-        let (pool, writer, _dir) = setup_db();
-        let repo = AppSyncRepository::new(pool.clone(), writer);
+        use crate::accounts::AccountRepository;
+        use wealthfolio_core::accounts::{
+            AccountRepositoryTrait, AccountUpdate, NewAccount, TrackingMode,
+        };
 
-        {
-            let mut conn = get_connection(&pool).expect("conn");
-            conn.batch_execute(
-                "INSERT INTO platforms (id, name, url, external_id, kind, website_url, logo_url) \
-                 VALUES ('broker-platform-renamed', 'Broker Platform', '', 'external-platform-renamed', \
-                         'BROKERAGE', NULL, NULL);
-                 INSERT INTO accounts \
-                 (id, name, account_type, `group`, currency, is_default, is_active, created_at, updated_at, \
-                  platform_id, account_number, meta, provider, provider_account_id, is_archived, tracking_mode) \
-                 VALUES ('broker-account-renamed', 'Original Broker Name', 'cash', NULL, 'USD', 0, 1, \
-                         '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'broker-platform-renamed', NULL, NULL, \
-                         'SNAPTRADE', 'broker-provider-account-renamed', 0, 'portfolio')",
-            )
-            .expect("insert untouched broker account");
-        }
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+        let account_repo = AccountRepository::new(pool.clone(), writer);
+
+        let created = account_repo
+            .create(NewAccount {
+                id: None,
+                name: "Original Broker Name".to_string(),
+                account_type: "INVESTMENT".to_string(),
+                group: None,
+                currency: "USD".to_string(),
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: Some("1234".to_string()),
+                meta: None,
+                provider: Some("SNAPTRADE".to_string()),
+                provider_account_id: Some("broker-provider-account-renamed".to_string()),
+                is_archived: false,
+                tracking_mode: TrackingMode::Holdings,
+            })
+            .await
+            .expect("create untouched broker account");
 
         let untouched = repo
             .get_local_sync_overwrite_risk_summary()
             .expect("untouched overwrite risk summary");
         assert_eq!(untouched.total_rows, 0);
 
-        {
-            let mut conn = get_connection(&pool).expect("conn");
-            diesel::sql_query(
-                "UPDATE accounts SET name = 'Custom Local Name', updated_at = '2026-01-01 00:05:00' \
-                 WHERE id = 'broker-account-renamed'",
-            )
-            .execute(&mut conn)
+        account_repo
+            .update(AccountUpdate {
+                id: Some(created.id),
+                name: "Custom Local Name".to_string(),
+                account_type: "INVESTMENT".to_string(),
+                group: None,
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: None,
+                meta: None,
+                provider: None,
+                provider_account_id: None,
+                is_archived: None,
+                tracking_mode: None,
+                clear_pending_review: false,
+            })
+            .await
             .expect("rename broker account locally");
-        }
 
         let renamed = repo
             .get_local_sync_overwrite_risk_summary()
@@ -8415,6 +8477,90 @@ mod tests {
             .non_empty_tables
             .iter()
             .any(|row| row.table == "accounts" && row.rows == 1));
+    }
+
+    #[tokio::test]
+    async fn local_portfolio_data_summary_distinguishes_empty_db_from_broker_and_manual_data() {
+        use crate::accounts::AccountRepository;
+        use wealthfolio_core::accounts::{AccountRepositoryTrait, NewAccount, TrackingMode};
+
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+        let account_repo = AccountRepository::new(pool.clone(), writer);
+
+        // Freshly migrated DB has seeded system rows in raw sync summary,
+        // but must report 0 portfolio rows so empty-device detection triggers.
+        let raw_summary = repo
+            .get_local_sync_data_summary()
+            .expect("raw sync summary");
+        assert!(
+            raw_summary.total_rows > 0,
+            "migrations should seed sync tables"
+        );
+        let empty = repo
+            .get_local_portfolio_data_summary()
+            .expect("empty portfolio summary");
+        assert_eq!(empty.total_rows, 0);
+        assert!(empty.non_empty_tables.is_empty());
+
+        // An untouched broker-imported account is not an overwrite risk, but DOES
+        // mark this device as having real portfolio data for source confirmation.
+        account_repo
+            .create(NewAccount {
+                id: None,
+                name: "Imported Sandbox".to_string(),
+                account_type: "INVESTMENT".to_string(),
+                group: None,
+                currency: "USD".to_string(),
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: Some("9999".to_string()),
+                meta: None,
+                provider: Some("SNAPTRADE".to_string()),
+                provider_account_id: Some("broker-provider-portfolio-check".to_string()),
+                is_archived: false,
+                tracking_mode: TrackingMode::Holdings,
+            })
+            .await
+            .expect("create untouched broker account");
+
+        assert_eq!(
+            repo.get_local_sync_overwrite_risk_summary()
+                .expect("overwrite risk summary")
+                .total_rows,
+            0
+        );
+        let with_broker = repo
+            .get_local_portfolio_data_summary()
+            .expect("broker portfolio summary");
+        assert_eq!(with_broker.total_rows, 1);
+
+        // Manual accounts also count as portfolio data.
+        account_repo
+            .create(NewAccount {
+                id: None,
+                name: "Manual Cash".to_string(),
+                account_type: "CASH".to_string(),
+                group: None,
+                currency: "USD".to_string(),
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: None,
+                meta: None,
+                provider: None,
+                provider_account_id: None,
+                is_archived: false,
+                tracking_mode: TrackingMode::Transactions,
+            })
+            .await
+            .expect("create manual account");
+
+        let with_manual = repo
+            .get_local_portfolio_data_summary()
+            .expect("manual portfolio summary");
+        assert_eq!(with_manual.total_rows, 2);
     }
 
     #[tokio::test]

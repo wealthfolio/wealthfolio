@@ -191,7 +191,8 @@ export function RestoreOperationView({
   ].includes(phase);
 
   const badge: { tone: FlowTone; icon: ReactNode } =
-    phase === "awaiting_consent"
+    phase === "awaiting_consent" ||
+    (phase === "awaiting_source_confirmation" && operation.localIsEmpty)
       ? { tone: "warning", icon: <Icons.AlertTriangle className="size-8" aria-hidden /> }
       : phase === "awaiting_source_confirmation"
         ? { tone: "primary", icon: <Icons.CloudSync2 className="size-8" aria-hidden /> }
