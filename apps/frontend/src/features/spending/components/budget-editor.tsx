@@ -1842,7 +1842,7 @@ function OverridesSummary({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="text-muted-foreground hover:text-foreground h-5 w-5 shrink-0 p-0 opacity-0 transition-opacity group-hover/override:opacity-100"
+                  className="text-muted-foreground hover:text-foreground h-5 w-5 shrink-0 p-0 opacity-0 transition-opacity group-hover/override:opacity-100 pointer-coarse:opacity-100"
                   aria-label={tr("spending:budgetEditor.revertThisOverride")}
                   onClick={() => onRevert(o.target)}
                 >
