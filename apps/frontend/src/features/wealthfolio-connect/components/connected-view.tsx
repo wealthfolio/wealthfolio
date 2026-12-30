@@ -15,6 +15,14 @@ import { Avatar, AvatarFallback, AvatarImage } from "@wealthfolio/ui/components/
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardContent, CardHeader } from "@wealthfolio/ui/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@wealthfolio/ui/components/ui/dialog";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { Switch } from "@wealthfolio/ui/components/ui/switch";
@@ -23,6 +31,7 @@ import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useCallback, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
+  canStartInitialBrokerConnect,
   isBrokerReadinessBlocking,
   shouldShowLegacyBrokerPortalLinks,
   shouldUseInAppBrokerManagement,
@@ -483,6 +492,7 @@ export function ConnectedView() {
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
   const [isSettingUpTrust, setIsSettingUpTrust] = useState(false);
+  const [confirmingReauthForConnect, setConfirmingReauthForConnect] = useState(false);
   const [removingAuthorizationId, setRemovingAuthorizationId] = useState<string | null>(null);
   const [updatingAccountId, setUpdatingAccountId] = useState<string | null>(null);
   const deviceSyncRef = useRef<HTMLDivElement | null>(null);
@@ -514,13 +524,7 @@ export function ConnectedView() {
     brokerStatus?.deletion_status === "failed";
   const canUseSignedBrokerOps =
     !isBrokerReadinessBlocking(brokerReadiness?.readiness) && !isDeletionActive;
-  // Initial Connect broker can initiate trust-only enrollment for new v2 onboarding
-  // (vault_schema_version === 0), while un-upgraded v1 vaults under mandatory cutoff stay gated.
-  const canConnectBroker =
-    !isDeletionActive &&
-    (canUseSignedBrokerOps ||
-      (brokerReadiness?.readiness.state === "trust_required" &&
-        brokerReadiness.readiness.vault_schema_version === 0));
+  const canConnectBroker = canStartInitialBrokerConnect(brokerReadiness);
   const showEmergencyDisconnect = !!(
     brokerStatus &&
     (brokerStatus.active_connection_count > 0 ||
@@ -632,6 +636,10 @@ export function ConnectedView() {
   }, [brokerStatus, queryClient, scrollToDeviceSync, t]);
 
   const handleConnectBroker = useCallback(async () => {
+    if (brokerReadiness?.readiness.state === "recent_auth_required") {
+      setConfirmingReauthForConnect(true);
+      return;
+    }
     if (brokerReadiness?.readiness.state === "trust_required") {
       const ready = await handleSetUpDeviceTrust();
       if (!ready) return;
@@ -786,12 +794,50 @@ export function ConnectedView() {
       {!isServiceUnavailable && (
         <BrokerReadinessBanner
           readinessResponse={brokerReadiness}
+          isReadinessError={brokerReadinessQuery.isError}
+          onRetryReadiness={() => void brokerReadinessQuery.refetch()}
+          isRetryingReadiness={brokerReadinessQuery.isFetching}
           onSetUpDeviceTrust={() => void handleSetUpDeviceTrust()}
           isSettingUpTrust={isSettingUpTrust}
           onRequestReauth={handleSignOut}
           isRequestingReauth={isSigningOut}
         />
       )}
+
+      {/* Contextual sign-in confirmation when a schema-0 trusted device clicks Connect with a stale session */}
+      <Dialog open={confirmingReauthForConnect} onOpenChange={setConfirmingReauthForConnect}>
+        <DialogContent className="sm:max-w-md" data-testid="connect-reauth-confirm-dialog">
+          <DialogHeader>
+            <DialogTitle>{t("connect:security.reauthConfirmTitle")}</DialogTitle>
+            <DialogDescription>{t("connect:security.reauthConfirmMessage")}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setConfirmingReauthForConnect(false)}
+              disabled={isSigningOut}
+            >
+              {t("common:cancel")}
+            </Button>
+            <Button
+              onClick={() => {
+                setConfirmingReauthForConnect(false);
+                void handleSignOut();
+              }}
+              disabled={isSigningOut}
+            >
+              {isSigningOut ? (
+                <>
+                  <Spinner className="me-2 h-4 w-4" />
+                  {t("connect:account.signingOut")}
+                </>
+              ) : (
+                t("connect:security.signInAgain")
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Broker Connections Card - Only show if user has broker sync */}
       <CloudBackupSummary />

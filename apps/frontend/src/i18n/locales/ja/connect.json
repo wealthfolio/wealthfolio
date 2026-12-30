@@ -104,7 +104,9 @@
     "disconnecting": "解除中...",
     "disconnectTitle": "{{name}}の接続を解除しますか？",
     "disconnectMessage": "{{name}}をWealthfolio Connectから解除します。ローカルのポートフォリオ履歴はそのまま残ります。",
-    "disconnectSuccess": "証券会社の接続を解除しました"
+    "disconnectSuccess": "証券会社の接続を解除しました",
+    "openBrokerPortal": "証券ポータルを開く",
+    "portalReadyToast": "証券ポータルの準備ができました。新しいタブが開かない場合はクリックして開いてください。"
   },
   "sync": {
     "syncNow": "今すぐ同期",
@@ -376,7 +378,9 @@
     "deviceRevokedDescription": "証券会社の同期を再開するには、デバイス同期設定でこのデバイスを再接続してください。",
     "epochMismatchTitle": "デバイスセキュリティの更新が必要です",
     "epochMismatchDescription": "別のデバイスでセキュリティキーが更新されました。デバイス同期設定でこのデバイスを再接続してください。",
-    "openDeviceSettings": "設定を開く"
+    "openDeviceSettings": "設定を開く",
+    "statusUnavailableTitle": "証券ステータスを確認できませんでした",
+    "statusUnavailableDescription": "ステータスを確認できないため、証券操作は一時的に利用できません。もう一度お試しください。"
   },
   "deletion": {
     "pendingTitle": "接続解除を確認中",

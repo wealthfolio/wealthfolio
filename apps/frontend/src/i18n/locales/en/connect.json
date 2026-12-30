@@ -104,7 +104,9 @@
     "disconnecting": "Disconnecting...",
     "disconnectTitle": "Disconnect {{name}}?",
     "disconnectMessage": "This disconnects {{name}} from Wealthfolio Connect. Your local portfolio history stays intact.",
-    "disconnectSuccess": "Broker connection disconnected"
+    "disconnectSuccess": "Broker connection disconnected",
+    "openBrokerPortal": "Open broker portal",
+    "portalReadyToast": "Broker portal ready. Click to open if a new tab didn’t appear."
   },
   "sync": {
     "syncNow": "Sync now",
@@ -378,7 +380,9 @@
     "deviceRevokedDescription": "Reconnect this device in Device Sync settings to resume brokerage syncing.",
     "epochMismatchTitle": "Device security needs updating",
     "epochMismatchDescription": "Security keys were updated on another device. Reconnect this device in Device Sync settings to resume brokerage syncing.",
-    "openDeviceSettings": "Open settings"
+    "openDeviceSettings": "Open settings",
+    "statusUnavailableTitle": "Couldn’t check broker status",
+    "statusUnavailableDescription": "Broker actions are temporarily unavailable while we couldn’t verify broker status. Try again."
   },
   "deletion": {
     "pendingTitle": "Disconnection pending",

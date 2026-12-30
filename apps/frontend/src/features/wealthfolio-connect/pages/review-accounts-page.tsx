@@ -15,9 +15,15 @@ import {
 } from "@wealthfolio/ui";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { AccountReviewList } from "../components/account-review-list";
 import { PortalLink } from "../components/portal-link";
 import { accountsToReview } from "../lib/account-review";
+import {
+  shouldShowLegacyBrokerPortalLinks,
+  shouldUseInAppBrokerManagement,
+  useBrokerReadiness,
+} from "../hooks/use-broker-readiness";
 import { hasBrokerSync } from "../lib/plan-capabilities";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 import { getInstitutions, listBrokerConnections } from "../services/broker-service";
@@ -25,6 +31,7 @@ import { getInstitutions, listBrokerConnections } from "../services/broker-servi
 /** The synced accounts the user has not reviewed yet, on one page. */
 export default function ReviewAccountsPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const goBack = useBackNavigation("/connect");
   const { isConnected, userInfo } = useWealthfolioConnect();
   const {
@@ -37,6 +44,12 @@ export default function ReviewAccountsPage() {
     includeArchived: false,
   });
   // Same query as the Connect page: logos and known limitations come with the connections.
+  const brokerReadinessQuery = useBrokerReadiness({
+    enabled: isConnected && hasBrokerSync(userInfo),
+  });
+  const brokerStatus = brokerReadinessQuery.data?.status ?? null;
+  const useInAppManagement = shouldUseInAppBrokerManagement(brokerStatus);
+  const showLegacyPortalLinks = shouldShowLegacyBrokerPortalLinks(brokerStatus);
   const { data: connections } = useQuery({
     queryKey: [QueryKeys.BROKER_CONNECTIONS],
     queryFn: listBrokerConnections,
@@ -71,10 +84,16 @@ export default function ReviewAccountsPage() {
         }
         onBack={goBack}
         actions={
-          <PortalLink
-            href={`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`}
-            label={t("connect:connections.manage")}
-          />
+          useInAppManagement ? (
+            <Button variant="outline" size="sm" onClick={() => navigate("/settings/connect")}>
+              {t("connect:connections.manage")}
+            </Button>
+          ) : showLegacyPortalLinks ? (
+            <PortalLink
+              href={`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`}
+              label={t("connect:connections.manage")}
+            />
+          ) : undefined
         }
       />
       <PageContent>

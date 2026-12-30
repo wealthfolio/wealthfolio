@@ -1,4 +1,4 @@
-import { openUrlInBrowser } from "@/adapters";
+import { isTauri, openUrlInBrowser } from "@/adapters";
 import { backendError, backendErrorText } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -58,6 +58,40 @@ export function isBrokerReadinessBlocking(readiness?: BrokerReadiness | null): b
   );
 }
 
+/**
+ * Returns true for brand-new v2 onboarding (`vault_schema_version === 0`) when the
+ * user has not provisioned any brokerage vault yet. These users should not see
+ * migration warnings or mandatory upgrade dialogs — trust / re-auth is triggered
+ * contextually when they click Connect broker.
+ */
+export function isSchemaZeroOnboarding(response?: BrokerReadinessResponse | null): boolean {
+  if (!response) return false;
+  const { readiness, status } = response;
+  if (readiness.state === "trust_required") {
+    return readiness.vault_schema_version === 0;
+  }
+  if (readiness.state === "recent_auth_required") {
+    return status?.vault_schema_version === 0;
+  }
+  return false;
+}
+
+/**
+ * Shared predicate for whether the "Connect broker" action should stay enabled:
+ * blocked during active/failed deletions or hard errors, but enabled for
+ * schema-0 onboarding so clicking Connect can initiate trust setup or re-auth.
+ */
+export function canStartInitialBrokerConnect(response?: BrokerReadinessResponse | null): boolean {
+  if (!response) return false;
+  const { readiness, status } = response;
+  const isDeletionActive =
+    status?.deletion_status === "pending" ||
+    status?.deletion_status === "requested" ||
+    status?.deletion_status === "failed";
+  if (isDeletionActive) return false;
+  return !isBrokerReadinessBlocking(readiness) || isSchemaZeroOnboarding(response);
+}
+
 export function doesBrokerReadinessNeedAttention(
   response?: BrokerReadinessResponse | null,
 ): boolean {
@@ -65,6 +99,9 @@ export function doesBrokerReadinessNeedAttention(
   const { readiness, status } = response;
   if (status?.deletion_status && status.deletion_status !== "none") {
     return status.deletion_status !== "confirmed";
+  }
+  if (isSchemaZeroOnboarding(response)) {
+    return false;
   }
   switch (readiness.state) {
     case "upgrade_available":
@@ -87,7 +124,7 @@ export function isBrokerMigrationPromptNeeded(response?: BrokerReadinessResponse
   needed: boolean;
   mandatory: boolean;
 } {
-  if (!response) return { needed: false, mandatory: false };
+  if (!response || isSchemaZeroOnboarding(response)) return { needed: false, mandatory: false };
   const { readiness } = response;
   if (readiness.state === "upgrade_available") {
     return { needed: true, mandatory: readiness.mandatory };
@@ -173,9 +210,13 @@ export function useUpgradeBrokerVault() {
   });
 }
 
+const PORTAL_RETURN_REFRESH_WINDOW_MS = 5 * 60 * 1000;
+
 /**
  * Create a signed SnapTrade Connect/Reconnect portal URL, open it in the browser,
- * and refresh brokerage connections & accounts once when the user returns to the window.
+ * provide a manual fallback toast on web in case popup blockers suppress the delayed
+ * `window.open`, and refresh brokerage state whenever the window regains focus over
+ * the next 5 minutes.
  */
 export function useCreateBrokerPortal() {
   const { t } = useTranslation();
@@ -193,20 +234,37 @@ export function useCreateBrokerPortal() {
     mutationFn: async (request?: CreateBrokerPortalRequest) => {
       const response = await createBrokerPortalUrl(request);
       await openUrlInBrowser(response.redirectUrl);
+      if (!isTauri) {
+        toast.info?.(t("connect:connections.portalReadyToast"), {
+          duration: 15_000,
+          action: {
+            label: t("connect:connections.openBrokerPortal"),
+            onClick: () => void openUrlInBrowser(response.redirectUrl),
+          },
+        });
+      }
       return response;
     },
     onSuccess: () => {
       focusCleanupRef.current?.();
       if (typeof window !== "undefined") {
         const handleReturn = () => {
-          focusCleanupRef.current?.();
-          focusCleanupRef.current = null;
           void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
           void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
           void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
         };
-        window.addEventListener("focus", handleReturn, { once: true });
-        focusCleanupRef.current = () => window.removeEventListener("focus", handleReturn);
+        window.addEventListener("focus", handleReturn);
+        const timeoutId = window.setTimeout(() => {
+          window.removeEventListener("focus", handleReturn);
+          if (focusCleanupRef.current === cleanup) {
+            focusCleanupRef.current = null;
+          }
+        }, PORTAL_RETURN_REFRESH_WINDOW_MS);
+        const cleanup = () => {
+          window.removeEventListener("focus", handleReturn);
+          window.clearTimeout(timeoutId);
+        };
+        focusCleanupRef.current = cleanup;
       }
     },
     onError: (error) => {

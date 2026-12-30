@@ -104,7 +104,9 @@
     "disconnecting": "正在断开...",
     "disconnectTitle": "断开 {{name}}？",
     "disconnectMessage": "这将从 Wealthfolio Connect 断开 {{name}}。您的本地投资组合历史记录将保持不变。",
-    "disconnectSuccess": "已断开券商连接"
+    "disconnectSuccess": "已断开券商连接",
+    "openBrokerPortal": "打开券商门户",
+    "portalReadyToast": "券商门户已就绪。如未自动打开新标签页，请点击打开。"
   },
   "sync": {
     "syncNow": "立即同步",
@@ -376,7 +378,9 @@
     "deviceRevokedDescription": "请在“设备同步”设置中重新连接此设备以恢复券商同步。",
     "epochMismatchTitle": "设备安全需要更新",
     "epochMismatchDescription": "安全密钥已在另一台设备上更新。请在“设备同步”设置中重新连接此设备。",
-    "openDeviceSettings": "打开设置"
+    "openDeviceSettings": "打开设置",
+    "statusUnavailableTitle": "无法检查券商状态",
+    "statusUnavailableDescription": "由于无法验证券商状态，券商操作暂时不可用。请重试。"
   },
   "deletion": {
     "pendingTitle": "正在等待断开确认",

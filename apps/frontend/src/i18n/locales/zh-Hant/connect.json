@@ -104,7 +104,9 @@
     "disconnecting": "正在中斷連線...",
     "disconnectTitle": "中斷 {{name}}？",
     "disconnectMessage": "這將從 Wealthfolio Connect 中斷 {{name}}。您的本機投資組合歷史紀錄將保持不變。",
-    "disconnectSuccess": "已中斷券商連線"
+    "disconnectSuccess": "已中斷券商連線",
+    "openBrokerPortal": "開啟券商入口",
+    "portalReadyToast": "券商入口已就緒。如未自動開啟新分頁，請點擊開啟。"
   },
   "sync": {
     "syncNow": "立即同步",
@@ -378,7 +380,9 @@
     "deviceRevokedDescription": "請在「裝置同步」設定中重新連線此裝置以恢復券商同步。",
     "epochMismatchTitle": "裝置安全需要更新",
     "epochMismatchDescription": "安全金鑰已在另一部裝置上更新。請在「裝置同步」設定中重新連線此裝置。",
-    "openDeviceSettings": "開啟設定"
+    "openDeviceSettings": "開啟設定",
+    "statusUnavailableTitle": "無法檢查券商狀態",
+    "statusUnavailableDescription": "由於無法驗證券商狀態，券商操作暫時無法使用。請重試。"
   },
   "deletion": {
     "pendingTitle": "正在等待中斷確認",

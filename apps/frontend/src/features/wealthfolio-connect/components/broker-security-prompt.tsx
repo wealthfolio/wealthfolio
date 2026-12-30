@@ -46,7 +46,7 @@ export function BrokerSecurityLaunchPrompt() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { isEnabled, isConnected, userInfo } = useWealthfolioConnect();
+  const { isEnabled, isConnected, userInfo, postLoginSyncRequest } = useWealthfolioConnect();
   const shouldCheck = isEnabled && isConnected && hasBrokerSync(userInfo);
   const readinessQuery = useBrokerReadiness({
     enabled: shouldCheck,
@@ -58,6 +58,7 @@ export function BrokerSecurityLaunchPrompt() {
 
   useEffect(() => {
     const currentUserId = userInfo?.id ?? null;
+    if (!currentUserId) return;
     if (previousUserIdRef.current && previousUserIdRef.current !== currentUserId) {
       dismissedPromptForLaunch = false;
       announcedSilentUpgradeForLaunch = false;
@@ -83,7 +84,7 @@ export function BrokerSecurityLaunchPrompt() {
   }, [queryClient, readinessQuery.data, t]);
 
   const promptState = isBrokerMigrationPromptNeeded(readinessQuery.data);
-  const open = shouldCheck && promptState.needed && !dismissed;
+  const open = shouldCheck && !postLoginSyncRequest && promptState.needed && !dismissed;
 
   const handleDismiss = () => {
     dismissedPromptForLaunch = true;

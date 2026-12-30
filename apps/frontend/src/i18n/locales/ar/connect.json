@@ -156,7 +156,9 @@
     "disconnecting": "جارٍ قطع الاتصال...",
     "disconnectTitle": "قطع اتصال {{name}}؟",
     "disconnectMessage": "سيؤدي هذا إلى فصل {{name}} عن Wealthfolio Connect. يبقى سجل محفظتك المحلي محفوظًا.",
-    "disconnectSuccess": "تم قطع اتصال الوسيط"
+    "disconnectSuccess": "تم قطع اتصال الوسيط",
+    "openBrokerPortal": "فتح بوابة الوسيط",
+    "portalReadyToast": "بوابة الوسيط جاهزة. انقر للفتح إذا لم تُفتح علامة تبويب جديدة."
   },
   "deviceStatus": {
     "syncError": "خطأ في المزامنة",
@@ -470,7 +472,9 @@
     "deviceRevokedDescription": "أعد ربط هذا الجهاز في إعدادات مزامنة الأجهزة لاستئناف مزامنة الوسطاء.",
     "epochMismatchTitle": "تحتاج إعدادات أمان الجهاز إلى التحديث",
     "epochMismatchDescription": "تم تحديث مفاتيح الأمان على جهاز آخر. أعد ربط هذا الجهاز في الإعدادات لاستئناف مزامنة الوسطاء.",
-    "openDeviceSettings": "فتح الإعدادات"
+    "openDeviceSettings": "فتح الإعدادات",
+    "statusUnavailableTitle": "تعذر التحقق من حالة الوسيط",
+    "statusUnavailableDescription": "إجراءات الوسيط غير متاحة مؤقتًا لتعذر التحقق من الحالة. حاول مرة أخرى."
   },
   "deletion": {
     "pendingTitle": "قطع الاتصال قيد الانتظار",
