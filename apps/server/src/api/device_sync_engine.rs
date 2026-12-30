@@ -1356,6 +1356,14 @@ impl RestorePorts for ServerEnginePorts {
             .map_err(|e| e.to_string())
     }
 
+    fn local_portfolio_rows(&self) -> Result<i64, String> {
+        self.state
+            .app_sync_repository
+            .get_local_sync_data_summary()
+            .map(|summary| summary.total_rows)
+            .map_err(|e| e.to_string())
+    }
+
     async fn mark_restore_not_needed(
         &self,
         device_id: &str,

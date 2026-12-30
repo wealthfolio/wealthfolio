@@ -1528,6 +1528,7 @@ async fn empty_stream_with_other_trusted_device_requires_source_confirmation() {
 
     start(&runtime, &ports, StartRestore::NewAttempt).await;
     let awaiting = wait_for_phase(&runtime, RestorePhase::AwaitingSourceConfirmation).await;
+    assert_eq!(awaiting.local_is_empty, Some(false));
     assert!(ports.initial_snapshot_uploads.lock().unwrap().is_empty());
     assert!(ports.needs_bootstrap.load(Ordering::SeqCst));
 
@@ -1545,6 +1546,30 @@ async fn empty_stream_with_other_trusted_device_requires_source_confirmation() {
         &[Some(1)]
     );
     assert!(!ports.needs_bootstrap.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn empty_stream_with_zero_local_rows_marks_source_empty() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(0));
+    ports.needs_bootstrap.store(true, Ordering::SeqCst);
+    ports.other_trusted_devices.store(true, Ordering::SeqCst);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let awaiting = wait_for_phase(&runtime, RestorePhase::AwaitingSourceConfirmation).await;
+    assert_eq!(awaiting.local_is_empty, Some(true));
+    assert!(ports.initial_snapshot_uploads.lock().unwrap().is_empty());
+
+    runtime
+        .cancel_restore(&*ports, &awaiting.operation_id)
+        .expect("cancel empty source confirmation");
+    wait_for_phase(&runtime, RestorePhase::Cancelled).await;
+    assert!(ports.initial_snapshot_uploads.lock().unwrap().is_empty());
+    assert!(ports.needs_bootstrap.load(Ordering::SeqCst));
 }
 
 #[tokio::test]

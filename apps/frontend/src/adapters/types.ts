@@ -395,6 +395,8 @@ export interface BackendRestoreOperation {
   error: { code: BackendRestoreErrorCode; message: string; retry: BackendRestoreRetry } | null;
   /** The restore committed. */
   replaced: boolean;
+  /** Whether this device's local synced portfolio is empty when confirming initial source upload. */
+  localIsEmpty?: boolean | null;
 }
 
 /**
