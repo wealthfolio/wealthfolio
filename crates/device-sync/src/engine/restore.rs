@@ -510,6 +510,7 @@ impl DeviceSyncRuntimeState {
             (RestoreApproval::UploadLocalSource, RestorePhase::AwaitingSourceConfirmation) => {
                 let generation = entry.pending_empty_stream_generation.take().flatten();
                 entry.operation.phase = RestorePhase::Transferring;
+                entry.operation.local_is_empty = None;
                 entry.operation.error = None;
                 entry.task = Some(self.spawn_initial_upload(&ports, operation_id, generation));
             }
@@ -559,6 +560,7 @@ impl DeviceSyncRuntimeState {
             _ => return Ok(entry.operation.clone()),
         };
         entry.operation.phase = phase.clone();
+        entry.operation.local_is_empty = None;
         entry.operation.error = None;
         entry.task = task;
         let operation = bump(&mut slot).ok_or_else(|| STALE_OPERATION.to_string())?;
@@ -594,6 +596,7 @@ impl DeviceSyncRuntimeState {
                 _ => return Ok(entry.operation.clone()),
             }
             entry.operation.phase = RestorePhase::Cancelled;
+            entry.operation.local_is_empty = None;
             let prepared = entry.prepared.take();
             entry.pending_empty_stream_generation = None;
             let task = entry.task.take();
@@ -754,6 +757,7 @@ impl DeviceSyncRuntimeState {
                     .update(&**ports, operation_id, |entry| {
                         entry.operation.snapshot = Some(reference);
                         entry.operation.phase = RestorePhase::Transferring;
+                        entry.operation.local_is_empty = None;
                     })
                     .is_none()
                 {
