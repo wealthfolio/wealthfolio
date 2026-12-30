@@ -2,6 +2,7 @@ import * as z from "zod";
 import type { LoanSetup } from "@/adapters/shared/alternative-assets";
 import { readActiveLoanProjection, LOAN_RENEWAL_MATURITY_METADATA_KEY } from "../lib/loan-events";
 import { calculateAmortizationMonths, calculateLoanPaymentDate } from "../lib/loan-calculator";
+import { storedOwnershipPct } from "../lib/ownership";
 import { AlternativeAssetKind, type AlternativeAssetHolding } from "@/lib/types";
 import { parseLocalDate } from "@/lib/utils";
 import type { LinkedLiability } from "./asset-details-sheet";
@@ -278,7 +279,7 @@ export function getDefaultDetailsFormValues(
     name,
     purchasePrice: metadata?.purchase_price ? parseFloat(metadata.purchase_price as string) : null,
     purchaseDate: metadata?.purchase_date ? parseLocalDate(metadata.purchase_date as string) : null,
-    ownershipPct: metadata?.ownership_pct ? parseFloat(metadata.ownership_pct as string) : null,
+    ownershipPct: storedOwnershipPct(metadata),
     notes: notes ?? null,
   };
 
@@ -414,7 +415,7 @@ export function formValuesToMetadata(
 
   // Clearing a stored share sends "", which removes the key and restores 100%.
   if (values.ownershipPct != null) metadata.ownership_pct = values.ownershipPct.toString();
-  else if (saved?.ownership_pct != null) metadata.ownership_pct = "";
+  else if (storedOwnershipPct(saved) != null) metadata.ownership_pct = "";
 
   // Notes are NOT stored in metadata - they go in asset.notes field
 

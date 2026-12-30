@@ -2694,6 +2694,77 @@ async fn test_history_ownership_percentage_applies_to_each_days_converted_value(
 }
 
 #[tokio::test]
+async fn test_history_and_point_in_time_round_owned_shares_alike() {
+    // Each home is worth 400.0000000056 at the user's share: rounding before
+    // the share, or only the sum, gives a different eighth decimal.
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let ids = ["PROP-a", "PROP-b"];
+    let homes: Vec<Asset> = ids
+        .iter()
+        .map(|id| {
+            let mut home = create_test_asset(id, AssetKind::Property, "EUR");
+            home.metadata = Some(json!({ "ownership_pct": "40" }));
+            home
+        })
+        .collect();
+    let quotes: Vec<Quote> = ids
+        .iter()
+        .map(|id| create_test_quote(id, dec!(1000), date, "EUR"))
+        .collect();
+    let fx = || {
+        let mut fx = MockFxService::new("USD");
+        fx.dated_rates = HashMap::from([(date, dec!(1.000000000014))]);
+        Arc::new(fx)
+    };
+    let service = create_net_worth_service_with_fx(
+        vec![],
+        homes.clone(),
+        vec![],
+        quotes.clone(),
+        vec![],
+        fx(),
+    );
+
+    let history = service.get_net_worth_history(date, date).await.unwrap();
+    let at_date = service.get_net_worth(date).await.unwrap();
+    assert_eq!(at_date.net_worth, dec!(800.00000002));
+    assert_eq!(history[0].net_worth, at_date.net_worth);
+
+    // The same homes held as account positions round the same way.
+    let positions = ids
+        .iter()
+        .map(|id| create_test_position("prop1", id, dec!(1), dec!(1000), "EUR"))
+        .collect();
+    let held = create_net_worth_service_with_fx(
+        vec![create_test_account("prop1", "PROPERTY", "USD")],
+        homes,
+        vec![create_test_snapshot("prop1", positions, HashMap::new())],
+        quotes,
+        vec![],
+        fx(),
+    );
+    assert_eq!(
+        held.get_net_worth(date).await.unwrap().net_worth,
+        at_date.net_worth
+    );
+}
+
+#[tokio::test]
+async fn test_ownership_suffix_shows_the_share_that_is_applied() {
+    let date = NaiveDate::from_ymd_opt(2024, 1, 15).unwrap();
+    let mut loan = create_test_asset("LIAB-a", AssetKind::Liability, "USD");
+    loan.metadata = Some(json!({ "ownership_pct": "-10" }));
+    let quote = create_test_quote("LIAB-a", dec!(1000), date, "USD");
+
+    let service = create_net_worth_service(vec![], vec![loan], vec![], vec![quote]);
+    let result = service.get_net_worth(date).await.unwrap();
+
+    let row = &result.liabilities.breakdown[0];
+    assert_eq!(row.value, Decimal::ZERO);
+    assert!(row.name.ends_with("(0%)"), "got: {}", row.name);
+}
+
+#[tokio::test]
 async fn test_asset_and_linked_liability_shares_apply_independently() {
     // Owning half of a property does not mean owing half of its mortgage: a
     // linked liability without its own share counts in full.

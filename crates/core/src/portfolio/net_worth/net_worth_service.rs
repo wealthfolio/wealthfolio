@@ -211,7 +211,8 @@ impl NetWorthService {
             .map(|q| (q.close, q.currency.clone(), q.timestamp.date_naive()))
     }
 
-    /// Calculate market value for a position, converting to base currency.
+    /// Calculate market value for a position, converting to base currency. Not
+    /// rounded: callers apply the ownership share first, as the history does.
     fn calculate_market_value(
         &self,
         quantity: Decimal,
@@ -224,18 +225,21 @@ impl NetWorthService {
         let local_value = quantity * price * contract_multiplier;
 
         if local_value.is_zero() || asset_currency == base_currency {
-            return Ok(local_value.round_dp(DECIMAL_PRECISION));
+            return Ok(local_value);
         }
 
         // Convert to base currency
-        let converted = self.fx_service.convert_currency_for_date(
-            local_value,
-            asset_currency,
-            base_currency,
-            date,
-        )?;
+        self.fx_service
+            .convert_currency_for_date(local_value, asset_currency, base_currency, date)
+    }
 
-        Ok(converted.round_dp(DECIMAL_PRECISION))
+    /// Adds the user's share to the name of a partly owned item, as "Home (50%)".
+    fn name_with_share(name: Option<String>, ownership_fraction: Decimal) -> Option<String> {
+        if ownership_fraction >= Decimal::ONE {
+            return name;
+        }
+        let pct = (ownership_fraction * Decimal::ONE_HUNDRED).normalize();
+        name.map(|name| format!("{name} ({pct}%)"))
     }
 
     fn convert_value_to_base(
@@ -722,19 +726,12 @@ impl NetWorthService {
                     let ownership_fraction = asset
                         .map(|a| a.ownership_fraction())
                         .unwrap_or(Decimal::ONE);
-                    let market_value_base = market_value_base * ownership_fraction;
-
-                    let ownership_pct = asset.and_then(|a| a.ownership_pct());
-                    let name = match ownership_pct {
-                        Some(pct) if pct < Decimal::from(100) => {
-                            asset_name.map(|n| format!("{} ({}%)", n, pct.normalize()))
-                        }
-                        _ => asset_name,
-                    };
+                    let market_value_base =
+                        (market_value_base * ownership_fraction).round_dp(DECIMAL_PRECISION);
 
                     valuations.push(ValuationInfo {
                         asset_id: asset_id.clone(),
-                        name,
+                        name: Self::name_with_share(asset_name, ownership_fraction),
                         market_value_base,
                         valuation_date,
                         category,
@@ -961,24 +958,19 @@ impl NetWorthService {
 
             // Discount by ownership fraction for net worth purposes only (Holdings
             // page / asset profile continue to show the full market value).
-            let market_value_base = market_value_base * asset.ownership_fraction();
+            let ownership_fraction = asset.ownership_fraction();
+            let market_value_base =
+                (market_value_base * ownership_fraction).round_dp(DECIMAL_PRECISION);
 
             let base_name = asset
                 .name
                 .clone()
                 .filter(|n| !n.is_empty())
                 .or_else(|| asset.display_code.clone());
-            let ownership_pct = asset.ownership_pct();
-            let name = match ownership_pct {
-                Some(pct) if pct < Decimal::from(100) => {
-                    base_name.map(|n| format!("{} ({}%)", n, pct.normalize()))
-                }
-                _ => base_name,
-            };
 
             valuations.push(ValuationInfo {
                 asset_id: asset.id.clone(),
-                name,
+                name: Self::name_with_share(base_name, ownership_fraction),
                 market_value_base,
                 valuation_date,
                 category,
@@ -1453,8 +1445,10 @@ impl NetWorthService {
                 };
                 if let Some(value) = value {
                     // Only the user's share of jointly-owned assets and liabilities counts.
+                    // Rounded per item, as the point-in-time values are.
                     let fraction = asset_ownership_map.get(id).copied().unwrap_or(Decimal::ONE);
-                    converted_asset_values.insert(id.clone(), value * fraction);
+                    converted_asset_values
+                        .insert(id.clone(), (value * fraction).round_dp(DECIMAL_PRECISION));
                 } else {
                     missing_fx.push(FxConversionIssue {
                         item_id: id.clone(),

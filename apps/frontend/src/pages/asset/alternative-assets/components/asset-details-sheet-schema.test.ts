@@ -321,6 +321,16 @@ describe("ownership percentage", () => {
     expect(formValuesToMetadata(property(), {})).not.toHaveProperty("ownership_pct");
   });
 
+  it("leaves a malformed stored share alone when saving another edit", () => {
+    // The backend counts it as 100%, so the form must not turn it into 50%.
+    const saved = { ownership_pct: "50garbage" };
+    const values = property(saved.ownership_pct);
+    expect(values.ownershipPct).toBeNull();
+    expect(formValuesToMetadata({ ...values, notes: "New roof" }, saved)).not.toHaveProperty(
+      "ownership_pct",
+    );
+  });
+
   it("accepts shares above 0 up to 100", () => {
     const parse = (ownershipPct: number) =>
       assetDetailsSchema.safeParse({ ...property(), ownershipPct }).success;
