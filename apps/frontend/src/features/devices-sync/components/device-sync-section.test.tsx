@@ -1,5 +1,5 @@
 import { brokerUi } from "@/features/wealthfolio-connect/lib/broker-ui-state.fixture";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
@@ -1237,6 +1237,87 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
       );
       expect(queryClient.getQueryState([QueryKeys.BROKER_CONNECTIONS])?.isInvalidated).toBe(true);
       expect(queryClient.getQueryState([QueryKeys.BROKER_ACCOUNTS])?.isInvalidated).toBe(true);
+    });
+  });
+
+  it("offers confirmed destructive trust reset from REGISTERED state when the user lost their only trusted physical device", async () => {
+    const actions = createActions();
+    hookMocks.useSyncStatus.mockReturnValue({
+      isLoading: false,
+      error: null,
+      syncState: "REGISTERED",
+      trustedDevices: [
+        { id: "lost-laptop", name: "Lost MacBook", platform: "mac", lastSeenAt: null },
+      ],
+      device: { id: "new-laptop", trustState: "untrusted" },
+      engineStatus: null,
+      refetch: vi.fn(),
+    });
+    hookMocks.useDevices.mockReturnValue({ data: [], isLoading: false, error: null });
+    hookMocks.useSyncActions.mockReturnValue(actions);
+    adapterMocks.getBrokerReadiness.mockResolvedValue({
+      readiness: {
+        state: "trust_required",
+        mandatory: true,
+        vault_schema_version: 2,
+        active_connection_count: 1,
+      },
+      uiState: brokerUi({
+        connectAction: "set_up_trust",
+        message: "set_up_trust",
+        messageRequired: true,
+      }),
+      status: {
+        connect_in: "app",
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: {
+          trusted: false,
+          signing_key_bound: false,
+          signing_key_id: null,
+          trusted_key_version: null,
+        },
+        destructive_reset_confirmation: {
+          expected_vault_id: "11111111-1111-4111-8111-111111111111",
+          expected_root_epoch: 1,
+          expected_vault_revision: 3,
+        },
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    const resetSection = await screen.findByTestId("registered-destructive-reset");
+    const triggerButton = within(resetSection).getByRole("button", {
+      name: /Reset trust & disconnect brokerages/i,
+    });
+    fireEvent.click(triggerButton);
+
+    const dialog = await screen.findByTestId("destructive-trust-reset-dialog");
+    const confirmButton = within(dialog).getByRole("button", {
+      name: /Reset trust & disconnect brokerages/i,
+    });
+    fireEvent.click(confirmButton);
+
+    await waitFor(() => {
+      expect(actions.resetTrustDestructive?.mutateAsync).toHaveBeenCalledWith({
+        expectedVaultId: "11111111-1111-4111-8111-111111111111",
+        expectedRootEpoch: 1,
+        expectedVaultRevision: 3,
+        reason: "all_devices_lost",
+      });
     });
   });
 });

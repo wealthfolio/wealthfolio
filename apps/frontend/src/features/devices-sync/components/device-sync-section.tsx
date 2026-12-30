@@ -144,7 +144,9 @@ export function DeviceSyncSection() {
   const isPairingOpen = pairingMode !== null;
   const [showResetPortfolioDialog, setShowResetPortfolioDialog] = useState(false);
   const [showRecoverableTrustResetDialog, setShowRecoverableTrustResetDialog] = useState(false);
+  const [showDestructiveTrustResetDialog, setShowDestructiveTrustResetDialog] = useState(false);
   const [isResettingTrustRecoverable, setIsResettingTrustRecoverable] = useState(false);
+  const [isResettingTrustDestructive, setIsResettingTrustDestructive] = useState(false);
   const [portfolioResetPhase, setPortfolioResetPhase] = useState<
     "idle" | "resetting" | "uploading"
   >("idle");
@@ -234,6 +236,43 @@ export function DeviceSyncSection() {
       setIsPairingAgain(false);
     }
   };
+
+  const handleResetSyncOrPromptDestructive = useCallback(async () => {
+    if (hasBrokerVaultV2 && actions.resetTrustDestructive) {
+      setShowDestructiveTrustResetDialog(true);
+      return;
+    }
+    await actions.resetSync.mutateAsync();
+  }, [actions.resetSync, actions.resetTrustDestructive, hasBrokerVaultV2]);
+
+  const handleConfirmDestructiveTrustReset = useCallback(async () => {
+    if (!actions.resetTrustDestructive) return;
+    const destructiveConfirmation = brokerStatus?.destructive_reset_confirmation ?? null;
+    if (!destructiveConfirmation) {
+      toast.error(t("sync:trustReset.recentAuthRequired"));
+      return;
+    }
+    setIsResettingTrustDestructive(true);
+    try {
+      await actions.resetTrustDestructive.mutateAsync({
+        expectedVaultId: destructiveConfirmation.expected_vault_id,
+        expectedRootEpoch: destructiveConfirmation.expected_root_epoch,
+        expectedVaultRevision: destructiveConfirmation.expected_vault_revision,
+        reason: "all_devices_lost",
+      });
+      setShowDestructiveTrustResetDialog(false);
+      toast.success(t("sync:trustReset.destructiveSuccessTitle"), {
+        description: t("sync:trustReset.destructiveSuccessDescription"),
+      });
+    } catch (err) {
+      logSyncError("Destructive trust reset failed", err);
+      toast.error(t("sync:trustReset.destructiveFailedTitle"), {
+        description: userFacingSyncErrorMessage(err),
+      });
+    } finally {
+      setIsResettingTrustDestructive(false);
+    }
+  }, [actions.resetTrustDestructive, brokerStatus?.destructive_reset_confirmation, t]);
 
   const handlePairingCancel = useCallback(() => {
     // Leaving the pairing window keeps a running restore in the background.
@@ -707,6 +746,7 @@ export function DeviceSyncSection() {
 
     // REGISTERED state - Needs pairing with existing trusted device
     if (status.syncState === SyncStates.REGISTERED) {
+      const destructiveConfirmation = brokerStatus?.destructive_reset_confirmation ?? null;
       return (
         <Card>
           <CardContent className="p-4">
@@ -720,11 +760,33 @@ export function DeviceSyncSection() {
 
             <div className="mt-4">
               <ConnectedDevicesList
-                onResetSync={() => actions.resetSync.mutateAsync()}
+                onResetSync={handleResetSyncOrPromptDestructive}
                 onLinkDevice={openPairingDialog}
                 mode="unpaired"
                 trustedDeviceCount={status.trustedDevices.length}
               />
+              {hasBrokerVaultV2 && actions.resetTrustDestructive && (
+                <div className="mt-4 border-t pt-3" data-testid="registered-destructive-reset">
+                  <p className="text-muted-foreground text-xs leading-relaxed">
+                    {t("sync:trustReset.destructiveDescription")}
+                  </p>
+                  {!destructiveConfirmation && (
+                    <p className="text-warning mt-1.5 text-xs">
+                      {t("sync:trustReset.recentAuthRequired")}
+                    </p>
+                  )}
+                  <Button
+                    className="mt-2.5"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowDestructiveTrustResetDialog(true)}
+                    disabled={isResettingTrustDestructive || !destructiveConfirmation}
+                  >
+                    <Icons.RefreshCw className="me-2 h-3.5 w-3.5" />
+                    {t("sync:trustReset.destructiveButton")}
+                  </Button>
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -759,6 +821,18 @@ export function DeviceSyncSection() {
                   <Icons.Link className="me-2 h-4 w-4" />
                   {t("sync:stale.updateThisDevice")}
                 </Button>
+                {hasBrokerVaultV2 && actions.resetTrustDestructive && (
+                  <Button
+                    variant="outline"
+                    onClick={() => setShowDestructiveTrustResetDialog(true)}
+                    disabled={
+                      isResettingTrustDestructive || !brokerStatus?.destructive_reset_confirmation
+                    }
+                  >
+                    <Icons.RefreshCw className="me-2 h-4 w-4" />
+                    {t("sync:trustReset.destructiveButton")}
+                  </Button>
+                )}
                 <Button variant="ghost" onClick={() => setShowReportDialog(true)}>
                   {t("sync:report.action")}
                 </Button>
@@ -1119,7 +1193,7 @@ export function DeviceSyncSection() {
               ) : (
                 <>
                   <ConnectedDevicesList
-                    onResetSync={() => actions.resetSync.mutateAsync()}
+                    onResetSync={handleResetSyncOrPromptDestructive}
                     onLinkDevice={openPairingDialog}
                     localCursor={localCursor}
                     hasUnsentLocalChanges={hasUnsentLocalChanges}
@@ -1351,6 +1425,48 @@ export function DeviceSyncSection() {
       {card}
       {setupDialog}
       <SyncReportDialog open={showReportDialog} onOpenChange={setShowReportDialog} />
+      <AlertDialog
+        open={showDestructiveTrustResetDialog}
+        onOpenChange={(open) => {
+          if (!open && isResettingTrustDestructive) return;
+          setShowDestructiveTrustResetDialog(open);
+        }}
+      >
+        <AlertDialogContent data-testid="destructive-trust-reset-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("sync:trustReset.destructiveConfirmTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("sync:trustReset.destructiveConfirmDescription")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {brokerStatus && !brokerStatus.destructive_reset_confirmation && (
+            <p className="text-warning text-xs leading-relaxed">
+              {t("sync:trustReset.recentAuthRequired")}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isResettingTrustDestructive}>
+              {t("common:cancel")}
+            </AlertDialogCancel>
+            <Button
+              variant="destructive"
+              onClick={() => void handleConfirmDestructiveTrustReset()}
+              disabled={
+                isResettingTrustDestructive || !brokerStatus?.destructive_reset_confirmation
+              }
+            >
+              {isResettingTrustDestructive ? (
+                <>
+                  <Spinner className="me-2 h-4 w-4" />
+                  {t("sync:trustReset.resetting")}
+                </>
+              ) : (
+                t("sync:trustReset.destructiveButton")
+              )}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }
