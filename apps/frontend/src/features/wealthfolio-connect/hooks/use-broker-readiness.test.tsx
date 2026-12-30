@@ -17,6 +17,8 @@ import {
 
 const serviceMocks = vi.hoisted(() => ({
   getBrokerReadiness: vi.fn(),
+  listBrokerConnections: vi.fn(),
+  syncBrokerData: vi.fn(),
   upgradeBrokerVault: vi.fn(),
   createBrokerPortalUrl: vi.fn(),
   removeBrokerConnection: vi.fn(),
@@ -24,12 +26,21 @@ const serviceMocks = vi.hoisted(() => ({
   emergencyDisconnectAllBrokerages: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
+  toastInfo: vi.fn(),
+  isTauri: true,
 }));
 
-vi.mock("@/adapters", () => ({ isTauri: true, openUrlInBrowser: vi.fn() }));
+vi.mock("@/adapters", () => ({
+  get isTauri() {
+    return serviceMocks.isTauri;
+  },
+  openUrlInBrowser: vi.fn(),
+}));
 
 vi.mock("../services/broker-service", () => ({
   getBrokerReadiness: serviceMocks.getBrokerReadiness,
+  listBrokerConnections: serviceMocks.listBrokerConnections,
+  syncBrokerData: serviceMocks.syncBrokerData,
   upgradeBrokerVault: serviceMocks.upgradeBrokerVault,
   createBrokerPortalUrl: serviceMocks.createBrokerPortalUrl,
   removeBrokerConnection: serviceMocks.removeBrokerConnection,
@@ -41,6 +52,7 @@ vi.mock("@wealthfolio/ui/components/ui/use-toast", () => ({
   toast: {
     success: serviceMocks.toastSuccess,
     error: serviceMocks.toastError,
+    info: serviceMocks.toastInfo,
   },
 }));
 
@@ -250,5 +262,96 @@ describe("useBrokerReadiness", () => {
 
     expect(client.getQueryData([QueryKeys.BROKER_CONNECTIONS])).toBeUndefined();
     expect(client.getQueryData([QueryKeys.BROKER_ACCOUNTS])).toBeUndefined();
+  });
+
+  it("triggers one automatic broker import when returning from portal with a newly linked connection", async () => {
+    vi.useFakeTimers();
+    serviceMocks.createBrokerPortalUrl.mockResolvedValueOnce({
+      redirectUrl: "https://portal.test",
+    });
+    serviceMocks.listBrokerConnections
+      .mockResolvedValueOnce([{ id: "auth-existing", disabled: false }])
+      .mockResolvedValueOnce([
+        { id: "auth-existing", disabled: false },
+        { id: "auth-new", disabled: false },
+      ])
+      .mockResolvedValueOnce([
+        { id: "auth-existing", disabled: false },
+        { id: "auth-new", disabled: false },
+      ]);
+    serviceMocks.syncBrokerData.mockResolvedValueOnce(undefined);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData([QueryKeys.BROKER_CONNECTIONS], [{ id: "auth-existing", disabled: false }]);
+
+    const { result } = renderHook(() => useCreateBrokerPortal(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync(undefined);
+    });
+
+    // Return with no new connection (user switched back early / cancelled) -> no auto-import.
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(serviceMocks.syncBrokerData).not.toHaveBeenCalled();
+
+    // Return after linking a new connection -> triggers auto-import once.
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(serviceMocks.syncBrokerData).toHaveBeenCalledTimes(1);
+
+    // Subsequent focus with the same connection does not trigger a duplicate import.
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(serviceMocks.syncBrokerData).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows Web portal fallback toast only when the app tab keeps focus (popup blocked)", async () => {
+    vi.useFakeTimers();
+    serviceMocks.isTauri = false;
+    serviceMocks.createBrokerPortalUrl
+      .mockResolvedValueOnce({ redirectUrl: "https://portal.test/1" })
+      .mockResolvedValueOnce({ redirectUrl: "https://portal.test/2" });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useCreateBrokerPortal(), { wrapper });
+
+    const hasFocusSpy = vi.spyOn(document, "hasFocus");
+    try {
+      // Tab lost focus (popup opened cleanly) -> no fallback toast.
+      hasFocusSpy.mockReturnValue(false);
+      await act(async () => {
+        await result.current.mutateAsync(undefined);
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(serviceMocks.toastInfo).not.toHaveBeenCalled();
+
+      // Tab kept focus (popup blocked) -> fallback toast shown.
+      hasFocusSpy.mockReturnValue(true);
+      await act(async () => {
+        await result.current.mutateAsync(undefined);
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(serviceMocks.toastInfo).toHaveBeenCalledTimes(1);
+    } finally {
+      hasFocusSpy.mockRestore();
+      serviceMocks.isTauri = true;
+    }
   });
 });

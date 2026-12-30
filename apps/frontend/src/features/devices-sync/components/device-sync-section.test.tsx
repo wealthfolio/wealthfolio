@@ -1347,6 +1347,56 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
       expect(actions.handleRecovery.mutateAsync).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("uses conditional reset wording in REGISTERED state when other trusted devices exist", async () => {
+    const actions = createActions();
+    hookMocks.useSyncActions.mockReturnValue(actions);
+    hookMocks.useSyncStatus.mockReturnValue({
+      ...readyStatus(),
+      syncState: "REGISTERED",
+      device: { id: "dev-new", displayName: "New Laptop", trustState: "untrusted" },
+      trustedDevices: [{ id: "dev-peer", displayName: "Existing Mac" }],
+    });
+    adapterMocks.getBrokerReadiness.mockResolvedValue({
+      uiState: brokerUi({ connectAction: "set_up_trust", canManageConnections: false }),
+      status: {
+        connect_in: "app",
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: false,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: {
+          trusted: false,
+          signing_key_bound: false,
+          signing_key_id: null,
+          trusted_key_version: null,
+        },
+        destructive_reset_confirmation: {
+          expected_vault_id: "11111111-1111-4111-8111-111111111111",
+          expected_root_epoch: 1,
+          expected_vault_revision: 3,
+        },
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    const resetSection = await screen.findByTestId("registered-destructive-reset");
+    expect(
+      within(resetSection).getByText(/Can't access any of your trusted devices/i),
+    ).toBeInTheDocument();
+    expect(within(resetSection).queryByText(/No trusted device is available/i)).toBeNull();
+  });
 });
 
 function renderWithQueryClient(ui: ReactElement) {

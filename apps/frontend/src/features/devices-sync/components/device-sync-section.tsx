@@ -768,7 +768,10 @@ export function DeviceSyncSection() {
               {hasBrokerVaultV2 && actions.resetTrustDestructive && (
                 <div className="mt-4 border-t pt-3" data-testid="registered-destructive-reset">
                   <p className="text-muted-foreground text-xs leading-relaxed">
-                    {t("sync:trustReset.destructiveDescription")}
+                    {status.trustedDevices.length > 0 ||
+                    (brokerStatus?.trusted_device_count ?? 0) > 0
+                      ? t("sync:trustReset.registeredFallbackDescription")
+                      : t("sync:trustReset.destructiveDescription")}
                   </p>
                   {!destructiveConfirmation && (
                     <p className="text-warning mt-1.5 text-xs">
