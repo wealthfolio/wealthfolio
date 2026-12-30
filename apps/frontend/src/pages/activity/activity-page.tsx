@@ -47,6 +47,7 @@ import { BulkHoldingsModal } from "./components/forms/bulk-holdings-modal";
 import { MobileActivityForm } from "./components/mobile-forms/mobile-activity-form";
 import { TransferMatchDialog } from "./components/transfer-match-dialog";
 import { useActivityActionDialogs } from "./hooks/use-activity-action-dialogs";
+import { isDeletionRemembered } from "./utils/broker-deletion";
 import { isConversionActivity } from "./utils/conversion-counterpart";
 import { useActivitySelection } from "./hooks/use-activity-selection";
 import { useActivitySearch, type ActivityStatusFilter } from "./hooks/use-activity-search";
@@ -77,12 +78,6 @@ const ALL_ACCOUNT_SCOPE: AccountScope = { type: "all" };
 const EMPTY_ACTIVITY_TYPES: ActivityType[] = [];
 const EMPTY_INSTRUMENT_TYPES: string[] = [];
 const EMPTY_ASSET_IDS: string[] = [];
-
-/** A row a broker feed owns, and therefore one a re-sync would bring back. */
-function isBrokerSyncedActivity(activity?: Partial<ActivityDetails> | null): boolean {
-  const source = activity?.sourceSystem?.trim().toUpperCase();
-  return !!source && source !== "MANUAL" && source !== "CSV";
-}
 
 interface ActivityPageProps {
   initialAction?: "transfer-holdings";
@@ -997,7 +992,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         isDeleting={isDeleting}
         linkedTransfer={!!selectedActivity?.sourceGroupId}
         conversion={isConversionActivity(selectedActivity)}
-        brokerSynced={isBrokerSyncedActivity(selectedActivity)}
+        brokerSynced={isDeletionRemembered(selectedActivity)}
         onConfirm={handleDeleteConfirm}
         onCancel={handleDeleteCancel}
       />
@@ -1010,7 +1005,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
             : undefined
         }
         restoreNote={
-          selection.selected.some(isBrokerSyncedActivity)
+          selection.selected.some(isDeletionRemembered)
             ? t("activity:delete_modal.selection_broker_desc")
             : undefined
         }
