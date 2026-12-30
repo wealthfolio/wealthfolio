@@ -204,7 +204,8 @@
     "trustOnlyIssuerDescription": "다른 기기가 신뢰되었습니다. 사용자가 켤 때까지 해당 기기에서 기기 동기화는 꺼져 있습니다.",
     "deviceTrusted": "신뢰할 수 있는 기기",
     "trustOnlyClaimerDescription": "이 기기는 브로커 동기화 및 클라우드 백업용으로 신뢰되었습니다. 이 기기에서는 기기 동기화가 꺼져 있습니다.",
-    "setUpDeviceSync": "기기 동기화 설정"
+    "setUpDeviceSync": "기기 동기화 설정",
+    "keepPortfolioSyncOff": "포트폴리오 동기화 꺼두기"
   },
   "restore": {
     "dialogTitle": "이 기기 설정 완료",
@@ -278,7 +279,10 @@
     "sourceConfirm": {
       "title": "기기 동기화 설정",
       "description": "이 기기의 포트폴리오로 기기 동기화를 초기화하거나, 이미 포트폴리오가 있는 다른 기기에서 설정하세요.",
-      "confirm": "이 포트폴리오 사용"
+      "confirm": "이 포트폴리오 사용",
+      "emptyTitle": "이 기기에 포트폴리오 데이터가 없습니다",
+      "emptyDescription": "먼저 포트폴리오가 있는 기기에서 포트폴리오 동기화를 켜세요. 빈 포트폴리오로 시작하려는 경우에만 여기서 계속 진행하세요.",
+      "confirmEmpty": "이 빈 포트폴리오 사용"
     }
   },
   "errors": {
@@ -391,6 +395,7 @@
     "recoverableFailedTitle": "기기 신뢰 재설정에 실패했습니다",
     "destructiveTitle": "신뢰 재설정 및 증권사 연결 해제",
     "destructiveDescription": "신뢰된 기기가 없습니다. 신뢰를 재설정하면 로컬 포트폴리오는 유지되지만 증권사 연결이 해제되고 클라우드 동기화 데이터가 삭제됩니다.",
+    "registeredFallbackDescription": "신뢰된 기기에 접근할 수 없나요? 신뢰를 재설정하면 로컬 포트폴리오는 유지되지만 증권사 연결이 해제되고 클라우드 동기화 데이터가 삭제됩니다.",
     "destructiveButton": "신뢰 재설정 및 증권사 연결 해제",
     "destructiveConfirmTitle": "신뢰를 재설정하고 모든 증권사 연결을 해제할까요?",
     "destructiveConfirmDescription": "신뢰된 기기가 없으므로 증권사 연결이 해제되고 클라우드 동기화 기록과 스냅샷이 삭제됩니다. 로컬 포트폴리오는 유지되며 해제가 완료되면 증권사를 다시 연결하고 전체 포트폴리오가 있는 기기에서 기기 동기화를 다시 시작할 수 있습니다.",

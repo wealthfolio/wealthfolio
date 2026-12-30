@@ -213,7 +213,8 @@
     "trustOnlyIssuerDescription": "Votre autre appareil est maintenant approuvé. La synchronisation d'appareils y reste désactivée tant qu'elle n'est pas activée.",
     "deviceTrusted": "Appareil approuvé",
     "trustOnlyClaimerDescription": "Cet appareil est approuvé pour la synchronisation des courtiers et les sauvegardes cloud. La synchronisation d'appareils est désactivée ici.",
-    "setUpDeviceSync": "Configurer la synchronisation d'appareils"
+    "setUpDeviceSync": "Configurer la synchronisation d'appareils",
+    "keepPortfolioSyncOff": "Laisser la synchronisation du portefeuille désactivée"
   },
   "restore": {
     "dialogTitle": "Terminer la configuration de cet appareil",
@@ -289,7 +290,10 @@
     "sourceConfirm": {
       "title": "Configurer la synchronisation d'appareils",
       "description": "Utilisez le portefeuille de cet appareil pour initialiser la synchronisation, ou configurez-la depuis un autre appareil contenant déjà votre portefeuille.",
-      "confirm": "Utiliser ce portefeuille"
+      "confirm": "Utiliser ce portefeuille",
+      "emptyTitle": "Cet appareil n'a aucune donnée de portefeuille",
+      "emptyDescription": "Activez d'abord la synchronisation du portefeuille depuis l'appareil qui contient votre portefeuille. Ne continuez ici que si vous souhaitez démarrer avec un portefeuille vide.",
+      "confirmEmpty": "Utiliser ce portefeuille vide"
     }
   },
   "errors": {
@@ -404,6 +408,7 @@
     "recoverableFailedTitle": "Échec de la réinitialisation de la confiance",
     "destructiveTitle": "Réinitialiser la confiance et déconnecter les courtiers",
     "destructiveDescription": "Aucun appareil approuvé n'est disponible. La réinitialisation déconnecte vos courtiers et efface les données de synchronisation cloud tout en conservant vos portefeuilles locaux.",
+    "registeredFallbackDescription": "Vous n'avez accès à aucun de vos appareils approuvés ? La réinitialisation déconnecte vos courtiers et efface les données de synchronisation cloud tout en conservant vos portefeuilles locaux.",
     "destructiveButton": "Réinitialiser et déconnecter les courtiers",
     "destructiveConfirmTitle": "Réinitialiser la confiance et déconnecter tous les courtiers ?",
     "destructiveConfirmDescription": "Comme aucun appareil approuvé n'est disponible, vos connexions courtier seront déconnectées et l'historique ainsi que les instantanés de synchronisation cloud seront effacés. Vos portefeuilles locaux restent intacts. Vous pourrez reconnecter vos courtiers après confirmation et relancer la synchronisation depuis un appareil contenant votre portefeuille complet.",

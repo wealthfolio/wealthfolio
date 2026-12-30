@@ -208,7 +208,8 @@
     "trustOnlyIssuerDescription": "Dein anderes Gerät ist jetzt vertrauenswürdig. Die Gerätesynchronisierung bleibt dort aus, bis sie aktiviert wird.",
     "deviceTrusted": "Gerät vertrauenswürdig",
     "trustOnlyClaimerDescription": "Dieses Gerät ist für Broker-Sync und Cloud-Backups vertrauenswürdig. Die Gerätesynchronisierung ist auf diesem Gerät aus.",
-    "setUpDeviceSync": "Gerätesynchronisierung einrichten"
+    "setUpDeviceSync": "Gerätesynchronisierung einrichten",
+    "keepPortfolioSyncOff": "Portfolio-Sync ausgeschaltet lassen"
   },
   "restore": {
     "dialogTitle": "Einrichtung dieses Geräts abschließen",
@@ -283,7 +284,10 @@
     "sourceConfirm": {
       "title": "Gerätesynchronisierung einrichten",
       "description": "Verwende das Portfolio auf diesem Gerät zum Starten der Gerätesynchronisierung oder richte sie auf einem anderen Gerät ein, das dein Portfolio bereits enthält.",
-      "confirm": "Dieses Portfolio verwenden"
+      "confirm": "Dieses Portfolio verwenden",
+      "emptyTitle": "Dieses Gerät enthält keine Portfoliodaten",
+      "emptyDescription": "Aktiviere die Portfolio-Synchronisierung zuerst auf dem Gerät mit deinem Portfolio. Fahre hier nur fort, wenn du mit einem leeren Portfolio starten möchtest.",
+      "confirmEmpty": "Dieses leere Portfolio verwenden"
     }
   },
   "errors": {
@@ -397,6 +401,7 @@
     "recoverableFailedTitle": "Gerätevertrauen konnte nicht zurückgesetzt werden",
     "destructiveTitle": "Vertrauen zurücksetzen & Broker trennen",
     "destructiveDescription": "Kein vertrauenswürdiges Gerät verfügbar. Beim Zurücksetzen werden deine Broker-Verbindungen getrennt und Cloud-Synchronisierungsdaten gelöscht, während lokale Portfolios erhalten bleiben.",
+    "registeredFallbackDescription": "Kein Zugriff auf deine vertrauenswürdigen Geräte? Beim Zurücksetzen werden deine Broker-Verbindungen getrennt und Cloud-Synchronisierungsdaten gelöscht, während lokale Portfolios erhalten bleiben.",
     "destructiveButton": "Vertrauen zurücksetzen & Broker trennen",
     "destructiveConfirmTitle": "Vertrauen zurücksetzen und alle Broker trennen?",
     "destructiveConfirmDescription": "Da kein vertrauenswürdiges Gerät verfügbar ist, werden deine Broker-Verbindungen getrennt sowie Cloud-Synchronisierungsverlauf und Schnappschüsse gelöscht. Deine lokalen Portfolios bleiben erhalten. Nach Abschluss kannst du Broker neu verbinden und die Gerätesynchronisierung von einem Gerät mit deinem vollständigen Portfolio neu starten.",

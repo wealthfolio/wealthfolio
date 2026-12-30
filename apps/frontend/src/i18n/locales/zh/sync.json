@@ -204,7 +204,8 @@
     "trustOnlyIssuerDescription": "另一台设备现已受信任。在开启前，该设备的设备同步保持关闭。",
     "deviceTrusted": "设备已受信任",
     "trustOnlyClaimerDescription": "此设备现已受信任，可用于券商同步和云端备份。此设备当前已关闭设备同步。",
-    "setUpDeviceSync": "设置设备同步"
+    "setUpDeviceSync": "设置设备同步",
+    "keepPortfolioSyncOff": "保持投资组合同步关闭"
   },
   "restore": {
     "dialogTitle": "完成此设备的设置",
@@ -278,7 +279,10 @@
     "sourceConfirm": {
       "title": "设置设备同步",
       "description": "使用此设备上的投资组合初始化设备同步，或在已包含投资组合的另一台设备上进行设置。",
-      "confirm": "使用此投资组合"
+      "confirm": "使用此投资组合",
+      "emptyTitle": "此设备没有投资组合数据",
+      "emptyDescription": "请先在包含您投资组合的设备上开启投资组合同步。仅在您希望从空投资组合开始时才在此继续。",
+      "confirmEmpty": "使用此空投资组合"
     }
   },
   "errors": {
@@ -391,6 +395,7 @@
     "recoverableFailedTitle": "重置设备信任失败",
     "destructiveTitle": "重置信任并断开券商",
     "destructiveDescription": "没有可用的受信任设备。重置信任会断开券商连接并清除云端同步数据，同时保持本地投资组合完整。",
+    "registeredFallbackDescription": "无法访问您的任何受信任设备？重置信任会断开券商连接并清除云端同步数据，同时保持本地投资组合完整。",
     "destructiveButton": "重置信任并断开券商",
     "destructiveConfirmTitle": "重置信任并断开所有券商？",
     "destructiveConfirmDescription": "由于没有可用的受信任设备，您的券商连接将被断开，云端同步历史和快照也会被清除。您的本地投资组合保持不变。断开完成后可重新连接券商，并从包含完整投资组合的设备重新开启设备同步。",
