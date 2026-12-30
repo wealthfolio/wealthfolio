@@ -16,7 +16,7 @@ use crate::errors::StorageError;
 use crate::utils::chunk_for_sqlite;
 use wealthfolio_core::errors::{Error, Result};
 use wealthfolio_core::portfolio::snapshot::{
-    AccountStateSnapshot, Position, SnapshotMetadata, SnapshotRepositoryTrait,
+    AccountStateSnapshot, Position, SnapshotDateRecord, SnapshotMetadata, SnapshotRepositoryTrait,
 };
 
 /// Position rows per multi-row insert: 14 columns each, well under SQLite's
@@ -141,6 +141,28 @@ impl SnapshotRepository {
             .load::<AccountStateSnapshotDB>(&mut conn)
             .map_err(StorageError::from)?;
         Ok(rows.iter().map(SnapshotMetadata::from).collect())
+    }
+
+    pub fn get_snapshot_dates_by_account(
+        &self,
+        input_account_id: &str,
+    ) -> Result<Vec<SnapshotDateRecord>> {
+        use crate::schema::holdings_snapshots::dsl::*;
+        let mut conn = get_connection(&self.pool)?;
+        let rows = holdings_snapshots
+            .filter(account_id.eq(input_account_id))
+            .order(snapshot_date.asc())
+            .select((id, snapshot_date, source))
+            .load::<(String, String, String)>(&mut conn)
+            .map_err(StorageError::from)?;
+        Ok(rows
+            .into_iter()
+            .map(|(row_id, date, row_source)| SnapshotDateRecord {
+                id: row_id,
+                snapshot_date: date,
+                source: row_source,
+            })
+            .collect())
     }
 
     pub fn get_latest_snapshot_before_date(
@@ -859,6 +881,13 @@ impl SnapshotRepositoryTrait for SnapshotRepository {
         self.get_snapshot_metadata_by_account(account_id_param, start_date, end_date)
     }
 
+    fn get_snapshot_dates_by_account(
+        &self,
+        account_id_param: &str,
+    ) -> Result<Vec<SnapshotDateRecord>> {
+        self.get_snapshot_dates_by_account(account_id_param)
+    }
+
     fn get_latest_snapshot_before_date(
         &self,
         account_id_param: &str,
@@ -1230,6 +1259,16 @@ mod tests {
         assert_eq!(metadata.len(), 1);
         assert_eq!(metadata[0].id, snapshot.id);
         assert_eq!(metadata[0].snapshot_date, "not-a-date");
+        let dates = repo
+            .get_snapshot_dates_by_account(account_id)
+            .expect("raw dates must remain readable");
+        assert_eq!(
+            dates,
+            metadata
+                .into_iter()
+                .map(SnapshotDateRecord::from)
+                .collect::<Vec<_>>()
+        );
 
         repo.delete_snapshot_for_account_by_id(account_id, &snapshot.id)
             .await

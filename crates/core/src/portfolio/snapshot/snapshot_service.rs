@@ -12,7 +12,9 @@ use rust_decimal::Decimal;
 
 use super::date_policy::{validate_snapshot_read_date, validate_snapshot_write_date};
 use super::holdings_timeline::HoldingsTimeline;
-use super::snapshot_model::{AccountStateSnapshot, SnapshotMetadata, SnapshotSource};
+use super::snapshot_model::{
+    AccountStateSnapshot, SnapshotDateRecord, SnapshotMetadata, SnapshotSource,
+};
 use super::snapshot_traits::SnapshotRepositoryTrait;
 use crate::accounts::{Account, AccountRepositoryTrait, TrackingMode};
 use crate::activities::ActivityRepositoryTrait;
@@ -68,6 +70,15 @@ pub trait SnapshotServiceTrait: Send + Sync {
     ) -> Result<Vec<SnapshotMetadata>> {
         self.get_holdings_keyframes(account_id, start_date, end_date)
             .map(|snapshots| snapshots.iter().map(SnapshotMetadata::from).collect())
+    }
+
+    /// Every stored snapshot's raw date and source, without its holdings.
+    fn get_snapshot_dates(&self, account_id: &str) -> Result<Vec<SnapshotDateRecord>> {
+        Ok(self
+            .get_snapshot_metadata(account_id, None, None)?
+            .into_iter()
+            .map(SnapshotDateRecord::from)
+            .collect())
     }
 
     /// Builds a sparse holdings timeline whose day iterator borrows active keyframes.
@@ -839,6 +850,11 @@ impl SnapshotServiceTrait for SnapshotService {
     ) -> Result<Vec<SnapshotMetadata>> {
         self.snapshot_repository
             .get_snapshot_metadata_by_account(account_id, start_date, end_date)
+    }
+
+    fn get_snapshot_dates(&self, account_id: &str) -> Result<Vec<SnapshotDateRecord>> {
+        self.snapshot_repository
+            .get_snapshot_dates_by_account(account_id)
     }
 
     fn get_earliest_snapshot_date(&self, account_id: &str) -> Result<Option<NaiveDate>> {
