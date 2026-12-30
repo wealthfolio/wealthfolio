@@ -227,6 +227,7 @@ function AgeBoundInput({
   min,
   max,
   hint,
+  showLastPayment,
 }: {
   label: string;
   value?: number;
@@ -236,7 +237,9 @@ function AgeBoundInput({
   min: number;
   max: number;
   hint?: string;
+  showLastPayment?: boolean;
 }) {
+  const { t } = useTranslation();
   const [draftValue, setDraftValue] = useState<string | null>(null);
   const savedValue = value === undefined ? "" : String(value);
   const displayValue = draftValue ?? savedValue;
@@ -246,6 +249,14 @@ function AgeBoundInput({
     if (raw === savedValue) return null;
     return raw === "" ? undefined : Math.min(max, Math.max(min, Number(raw)));
   };
+
+  // Update the hint while typing so blur cannot move the lower Save button mid-click.
+  const pending = pendingAge(displayValue);
+  const endAge = pending === null ? value : pending;
+  const visibleHint =
+    showLastPayment && endAge !== undefined
+      ? t("goals:sidebar.last_paid_age", { age: endAge - 1 })
+      : hint;
 
   return (
     <label className="block space-y-1.5">
@@ -282,7 +293,9 @@ function AgeBoundInput({
         }}
         className="bg-muted/70 text-foreground h-8 w-full rounded-md border px-2.5 text-end text-sm tabular-nums outline-none placeholder:text-start placeholder:text-xs"
       />
-      {hint && <span className="text-muted-foreground text-2xs block leading-tight">{hint}</span>}
+      {visibleHint && (
+        <span className="text-muted-foreground text-2xs block leading-tight">{visibleHint}</span>
+      )}
     </label>
   );
 }
@@ -512,10 +525,9 @@ export function SidebarConfigurator({
   const saveDraft = useCallback(async () => {
     setSaving(true);
     try {
-      await onSavePlan?.(
-        normalizeDashboardRetirementPlan(pendingAgeEdit ?? draft, today),
-        draftMode,
-      );
+      const submitted = normalizeDashboardRetirementPlan(pendingAgeEdit ?? draft, today);
+      await onSavePlan?.(submitted, draftMode);
+      setDraft(submitted);
     } catch {
       // The save reports its own error. Stay in the editor so the changes aren't lost.
       return;
@@ -1176,11 +1188,7 @@ export function SidebarConfigurator({
                             placeholder={`${draft.personal.planningHorizonAge}`}
                             min={toAgeMin}
                             max={Math.max(draft.personal.planningHorizonAge, toAgeMin)}
-                            hint={
-                              item.endAge === undefined
-                                ? undefined
-                                : t("goals:sidebar.last_paid_age", { age: item.endAge - 1 })
-                            }
+                            showLastPayment
                           />
                         </div>
                       )}
@@ -1676,11 +1684,7 @@ export function SidebarConfigurator({
                           // Two paid years or more: one year is a one-time amount.
                           min={s.startAge + 2}
                           max={Math.max(draft.personal.planningHorizonAge, s.startAge + 2)}
-                          hint={
-                            s.endAge === undefined
-                              ? undefined
-                              : t("goals:sidebar.last_paid_age", { age: s.endAge - 1 })
-                          }
+                          showLastPayment
                         />
                       )}
                       <div className="bg-muted/20 grid gap-3 rounded-lg border p-3">

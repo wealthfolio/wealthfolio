@@ -293,6 +293,7 @@ describe("SidebarConfigurator income and spending timing", () => {
     const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
     renderJob(onSavePlan);
     await user.type(screen.getByLabelText("Until age"), "70");
+    expect(screen.getByText("Last paid at age 69")).toBeVisible();
     const save = screen.getAllByRole("button", { name: "Save" })[0];
     expect(save).toBeEnabled();
     await user.click(save);
@@ -333,6 +334,9 @@ describe("SidebarConfigurator income and spending timing", () => {
     saveIncomeSection();
     expect(await screen.findByRole("button", { name: "Edit Retirement Income" })).toBeVisible();
     expect(onSavePlan.mock.calls.map(([plan]) => plan.incomeStreams[0].endAge)).toEqual([71, 71]);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Income" }));
+    fireEvent.click(screen.getByText("RRSP").closest("button")!);
+    expect(screen.getByLabelText(/^Until age/)).toHaveValue("71");
   });
 
   it("ends ordinary income at an age and shows the last year it pays", () => {

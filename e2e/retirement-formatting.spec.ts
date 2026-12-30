@@ -112,7 +112,9 @@ test("retirement respects Spain's formats and keeps chart labels visible in both
           response.request().method() === "POST" &&
           new URL(response.url()).pathname.endsWith("/goals/plan"),
       );
-      await page.getByRole("button", { name: "Save", exact: true }).first().click();
+      const saveButtons = page.getByRole("button", { name: "Save", exact: true });
+      // The lower action must stay under the pointer when blur updates the payment hint.
+      await (dir === "ltr" ? saveButtons.last() : saveButtons.first()).click();
       expect((await ageWrite).ok()).toBeTruthy();
       await expect(editSpending).toBeVisible();
       const chart = page.locator(".recharts-wrapper").filter({ visible: true }).first();
