@@ -242,7 +242,7 @@ impl SyncRowFilter {
                     AND group_id IN (SELECT id FROM budget_groups))"
             }
             Self::OverwriteRiskAccounts => {
-                "provider_account_id IS NULL OR TRIM(provider_account_id) = ''"
+                "provider_account_id IS NULL OR TRIM(provider_account_id) = '' OR updated_at != created_at"
             }
             Self::ValidPortfolioAccounts => {
                 "account_id IN (SELECT id FROM accounts) AND portfolio_id IN (SELECT id FROM portfolios)"
@@ -8369,6 +8369,52 @@ mod tests {
 
         assert_eq!(summary.total_rows, 0);
         assert!(summary.non_empty_tables.is_empty());
+    }
+
+    #[tokio::test]
+    async fn overwrite_risk_summary_counts_locally_edited_broker_accounts() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            conn.batch_execute(
+                "INSERT INTO platforms (id, name, url, external_id, kind, website_url, logo_url) \
+                 VALUES ('broker-platform-renamed', 'Broker Platform', '', 'external-platform-renamed', \
+                         'BROKERAGE', NULL, NULL);
+                 INSERT INTO accounts \
+                 (id, name, account_type, `group`, currency, is_default, is_active, created_at, updated_at, \
+                  platform_id, account_number, meta, provider, provider_account_id, is_archived, tracking_mode) \
+                 VALUES ('broker-account-renamed', 'Original Broker Name', 'cash', NULL, 'USD', 0, 1, \
+                         '2026-01-01 00:00:00', '2026-01-01 00:00:00', 'broker-platform-renamed', NULL, NULL, \
+                         'SNAPTRADE', 'broker-provider-account-renamed', 0, 'portfolio')",
+            )
+            .expect("insert untouched broker account");
+        }
+
+        let untouched = repo
+            .get_local_sync_overwrite_risk_summary()
+            .expect("untouched overwrite risk summary");
+        assert_eq!(untouched.total_rows, 0);
+
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::sql_query(
+                "UPDATE accounts SET name = 'Custom Local Name', updated_at = '2026-01-01 00:05:00' \
+                 WHERE id = 'broker-account-renamed'",
+            )
+            .execute(&mut conn)
+            .expect("rename broker account locally");
+        }
+
+        let renamed = repo
+            .get_local_sync_overwrite_risk_summary()
+            .expect("renamed overwrite risk summary");
+        assert_eq!(renamed.total_rows, 1);
+        assert!(renamed
+            .non_empty_tables
+            .iter()
+            .any(|row| row.table == "accounts" && row.rows == 1));
     }
 
     #[tokio::test]
