@@ -4,6 +4,10 @@ pub mod engine;
 pub mod model;
 pub mod withdrawal;
 
+// Compiled for tests only until the calculations run on it.
+#[cfg(test)]
+mod timeline;
+
 pub use analysis::*;
 pub use dto::*;
 pub use engine::*;

@@ -324,9 +324,11 @@ pub(crate) fn drawdown_income_at_age(
 ) -> f64 {
     streams
         .iter()
-        .filter(|s| s.is_drawdown() && age >= s.start_age)
-        .map(|s| {
-            stream_income_at_age(
+        .filter(|s| s.pays_at(age))
+        .filter_map(|s| {
+            // Every paying stream is visited, as in a retirement year: on a sampled
+            // path a fund's inflation is counted from its first visit.
+            let paid = stream_income_at_age(
                 s,
                 resolved_payouts,
                 ledger,
@@ -335,7 +337,8 @@ pub(crate) fn drawdown_income_at_age(
                 inflation_rate,
                 cumulative_inflation,
                 default_post_payout_return,
-            )
+            );
+            s.is_drawdown().then_some(paid)
         })
         .sum()
 }
@@ -1916,6 +1919,12 @@ mod tests {
             (income_at(&projection, 66) - 12_000.0).abs() < 1e-6,
             "a fund whose payouts start at 65 is paying at 66, retired or not"
         );
+        // 100,000 less eight payments of 12,000 leaves 4,000 for the ninth, at 73.
+        for (age, expected) in [(72, 12_000.0), (73, 4_000.0), (74, 0.0)] {
+            assert_eq!(income_at(&projection, age), expected, "paid at {age}");
+        }
+        assert_eq!(pension_assets_at(&projection, 73), 4_000.0);
+        assert_eq!(pension_assets_at(&projection, 74), 0.0);
         assert_eq!(
             projection.income_stream_exhaustion,
             vec![IncomeStreamExhaustion {
