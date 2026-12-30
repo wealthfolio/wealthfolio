@@ -233,3 +233,30 @@ test("Shift+Tab back through the Holdings and Securities rows keeps each focus o
     }).toPass({ timeout: 60_000 });
   }
 });
+
+// An unfolded foldable or a tablet: wide enough for the table, with the phone's bottom bar.
+test.describe("wide Android screen", () => {
+  test.use({
+    viewport: { width: 800, height: 760 },
+    hasTouch: true,
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 16; Pixel Fold) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+  });
+
+  test("the Holdings table ends above the bottom navigation bar", async ({ page }) => {
+    test.setTimeout(180_000);
+    await createHoldings(page);
+    const table = await openTable(page, "/holdings", "Position");
+    const nav = page.getByRole("navigation", { name: "Primary navigation" });
+    await expect(nav).toBeVisible();
+
+    await table.locator("xpath=../..").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    // Only the table scrolled, so its last row has to fit above the bar without moving the page.
+    await expect
+      .poll(async () => {
+        const row = (await table.locator("tbody tr").last().boundingBox())!;
+        return row.y + row.height - (await nav.boundingBox())!.y;
+      })
+      .toBeLessThanOrEqual(0);
+  });
+});
