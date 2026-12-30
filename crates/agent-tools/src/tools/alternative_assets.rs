@@ -19,8 +19,8 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use wealthfolio_core::assets::{
-    loan::LoanBalanceSource, AlternativeAssetServiceTrait, AlternativeHolding, Asset, AssetKind,
-    CreateAlternativeAssetRequest, UpdateAssetDetailsRequest,
+    loan::LoanBalanceSource, ownership_pct_from_metadata, AlternativeAssetServiceTrait,
+    AlternativeHolding, Asset, AssetKind, CreateAlternativeAssetRequest, UpdateAssetDetailsRequest,
 };
 use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_today};
 
@@ -634,6 +634,10 @@ pub struct AlternativeAssetDto {
     /// loan's schedule, which is today's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_date: Option<String>,
+    /// The user's share (0-100) when one is stored. `value` is the whole
+    /// asset; net worth counts only this share of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ownership_pct: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -664,6 +668,8 @@ impl From<AlternativeHolding> for AlternativeAssetDto {
         let balance_source = holding.loan.as_ref().and_then(|loan| loan.balance_source);
         let dated = holding.has_value && balance_source != Some(LoanBalanceSource::Schedule);
         Self {
+            ownership_pct: ownership_pct_from_metadata(holding.metadata.as_ref())
+                .and_then(|pct| pct.to_f64()),
             sub_type: text("sub_type"),
             quantity: text("quantity"),
             unit: text("unit"),
@@ -694,7 +700,7 @@ impl AgentTool for ListAlternativeAssets {
     }
 
     fn description(&self) -> &'static str {
-        "List alternative assets (property, vehicles, collectibles, precious metals, other) and liabilities (mortgages and other loans). They belong to no account, so get_holdings does not list them. Returns for each its id, kind, name, currency, latest value (for a liability, the balance owed, as a positive amount; null when none is stored, which is not zero) with the date it was recorded for (valueDate, left out for a balance calculated from a loan's schedule, which is as of today), type, purchase price and date, and for a liability the asset it finances (linkedAssetId) and whether the balance was recorded or calculated from the loan's schedule or original amount (balanceSource). Values are in each asset's own currency; use get_net_worth for totals in the base currency."
+        "List alternative assets (property, vehicles, collectibles, precious metals, other) and liabilities (mortgages and other loans). They belong to no account, so get_holdings does not list them. Returns for each its id, kind, name, currency, latest value (for a liability, the balance owed, as a positive amount; null when none is stored, which is not zero) with the date it was recorded for (valueDate, left out for a balance calculated from a loan's schedule, which is as of today), type, purchase price and date, and for a liability the asset it finances (linkedAssetId) and whether the balance was recorded or calculated from the loan's schedule or original amount (balanceSource). Values are for the whole asset or debt, in each asset's own currency; ownershipPct is the user's share of it when they own or owe only part, and get_net_worth counts only that share. Use get_net_worth for totals in the base currency."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -1015,6 +1021,23 @@ mod tests {
         assert!(calculated.value.is_some() && calculated.value_date.is_none());
         let unknown = holding(false, None);
         assert!(unknown.value.is_none() && unknown.value_date.is_none());
+    }
+
+    #[test]
+    fn a_listed_asset_keeps_its_whole_value_and_states_the_users_share() {
+        let house = |metadata: serde_json::Value| {
+            let holding: AlternativeHolding = serde_json::from_value(json!({
+                "id": "house", "kind": "PROPERTY", "name": "House", "symbol": "Property",
+                "currency": "EUR", "marketValue": "500000", "hasValue": true,
+                "valuationDate": "2024-01-15T12:00:00Z", "metadata": metadata
+            }))
+            .unwrap();
+            serde_json::to_value(AlternativeAssetDto::from(holding)).unwrap()
+        };
+        let shared = house(json!({ "ownership_pct": "50" }));
+        assert_eq!(shared["value"], json!(500000.0));
+        assert_eq!(shared["ownershipPct"], json!(50.0));
+        assert!(house(json!({})).get("ownershipPct").is_none());
     }
 
     fn edit(value: serde_json::Value, stored: &[Asset]) -> EditPlan {
