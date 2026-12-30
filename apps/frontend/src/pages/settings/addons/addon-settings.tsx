@@ -127,14 +127,6 @@ export default function AddonSettingsPage() {
     });
   };
 
-  const handleRatingSubmitted = () => {
-    // Could refresh addon data here if needed in the future
-    toast({
-      title: t("settings:addons_rating_thanks"),
-      description: t("settings:addons_rating_success"),
-    });
-  };
-
   const installedAddonIds = installedAddons.map((addon) => addon.metadata.id);
 
   return (
@@ -458,20 +450,6 @@ export default function AddonSettingsPage() {
                               </span>
                             </Button>
 
-                            {/* Rating button */}
-                            <Button
-                              variant="outline"
-                              size="icon"
-                              disabled={isRemoving}
-                              onClick={() =>
-                                handleRateAddon(addon.metadata.id, addon.metadata.name)
-                              }
-                              className="text-muted-foreground hover:bg-accent hover:text-foreground h-9 w-9 p-0 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100"
-                            >
-                              <Icons.Star className="h-4 w-4" />
-                              <span className="sr-only">{t("settings:addons_rate_addon")}</span>
-                            </Button>
-
                             {/* Delete button with confirmation */}
                             <DeleteConfirm
                               deleteConfirmTitle={t("settings:addons_remove_confirm_title")}
@@ -517,6 +495,20 @@ export default function AddonSettingsPage() {
                                 </Button>
                               }
                             />
+
+                            {/* Rating button */}
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              disabled={isRemoving}
+                              onClick={() =>
+                                handleRateAddon(addon.metadata.id, addon.metadata.name)
+                              }
+                              className="text-muted-foreground hover:bg-accent hover:text-foreground h-9 w-9 p-0"
+                            >
+                              <Icons.Star className="h-4 w-4" />
+                              <span className="sr-only">{t("settings:addons_rate_addon")}</span>
+                            </Button>
 
                             {addon.metadata.enabled && addonNavItem && (
                               <Tooltip>
@@ -661,7 +653,6 @@ export default function AddonSettingsPage() {
         onOpenChange={(open) => setRatingDialog({ ...ratingDialog, open })}
         addonId={ratingDialog.addonId || ""}
         addonName={ratingDialog.addonName || ""}
-        onRatingSubmitted={handleRatingSubmitted}
       />
     </div>
   );
