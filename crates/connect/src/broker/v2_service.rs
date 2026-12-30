@@ -25,18 +25,18 @@ use super::models::{
 };
 use super::readiness::{
     classify_broker_error_code, evaluate_broker_readiness, readiness_from_error,
-    should_use_signed_broker_api, BrokerDeletionStatus, BrokerReadiness, BrokerReadinessResponse,
-    CreateBrokerPortalRequest, CreateBrokerPortalResponse, DeviceTrustResetResponse,
-    EmergencyDisconnectResponse, LocalDeviceTrustSnapshot, RemoveBrokerConnectionResponse,
-    UpdateAccountPreferencesResponse, UpgradeVaultResponse,
+    should_use_signed_broker_api, BrokerConnectIn, BrokerDeletionStatus, BrokerReadiness,
+    BrokerReadinessResponse, CreateBrokerPortalRequest, CreateBrokerPortalResponse,
+    DeviceTrustResetResponse, EmergencyDisconnectResponse, LocalDeviceTrustSnapshot,
+    RemoveBrokerConnectionResponse, UpdateAccountPreferencesResponse, UpgradeVaultResponse,
 };
 use super::traits::{BrokerAccountContext, BrokerApiClient, BrokerTrackingMode};
+use super::ui_state::broker_ui_state;
 use crate::client::{ConnectApiClient, SignedBrokerApiClient};
 
 /// Transport chosen by [`resolve_broker_api_transport`].
 ///
-/// - `Legacy`: ONLY selected when `vault_schema_version == 1 && !upgrade_eligible && !vault_v2_required`,
-///   or `vault_schema_version == 0 && !vault_v2_enabled && !vault_v2_required`.
+/// - `Legacy`: ONLY selected when Cloud says brokerages are managed on the website.
 /// - `Signed`: ALWAYS used for Vault v2 and never falls back to `Legacy`.
 #[derive(Debug, Clone)]
 pub enum BrokerClientTransport {
@@ -139,11 +139,13 @@ pub async fn resolve_broker_readiness(
     let mut local = match LocalDeviceTrustSnapshot::read_from_store(store) {
         Ok(snapshot) => snapshot,
         Err(err) => {
+            let readiness = BrokerReadiness::ProviderFailure {
+                code: err,
+                retryable: false,
+            };
             return BrokerReadinessResponse {
-                readiness: BrokerReadiness::ProviderFailure {
-                    code: err,
-                    retryable: false,
-                },
+                ui_state: broker_ui_state(&readiness, None),
+                readiness,
                 status: None,
                 has_local_device_trust: false,
                 has_staged_trust_reset: false,
@@ -156,9 +158,10 @@ pub async fn resolve_broker_readiness(
     let mut status = match client.get_broker_status(local.device_id.as_deref()).await {
         Ok(status) => status,
         Err(err) => {
-            let msg = err.to_string();
+            let readiness = readiness_from_error(&err.to_string());
             return BrokerReadinessResponse {
-                readiness: readiness_from_error(&msg),
+                ui_state: broker_ui_state(&readiness, None),
+                readiness,
                 status: None,
                 has_local_device_trust: local.has_complete_local_trust(),
                 has_staged_trust_reset: local.has_staged_trust_reset,
@@ -221,6 +224,7 @@ pub async fn resolve_broker_readiness(
                                 upgrade_res.status, upgrade_res.root_epoch
                             );
                             silent_upgrade_completed = true;
+                            status.connect_in = BrokerConnectIn::App;
                             status.vault_schema_version = 2;
                             status.upgrade_eligible = false;
                             status.current_root_epoch = upgrade_res.root_epoch;
@@ -253,6 +257,7 @@ pub async fn resolve_broker_readiness(
     }
 
     BrokerReadinessResponse {
+        ui_state: broker_ui_state(&readiness, Some(&status)),
         readiness,
         status: Some(status),
         has_local_device_trust: local.has_complete_local_trust(),
@@ -400,6 +405,9 @@ fn readiness_error_message(readiness: &BrokerReadiness) -> String {
         BrokerReadiness::DeviceRevoked => {
             "DEVICE_REVOKED: This device was revoked and can no longer access broker connections."
                 .to_string()
+        }
+        BrokerReadiness::SigningKeyMissing { .. } => {
+            "DEVICE_SIGNATURE_REQUIRED: This device lost its security key.".to_string()
         }
         BrokerReadiness::PlanUnavailable => "SUBSCRIPTION_REQUIRED".to_string(),
         BrokerReadiness::Offline => {
@@ -772,6 +780,7 @@ mod tests {
         let (user_id, _device_id, kp) = seed_trusted_device(&store, 1);
 
         let status_json = serde_json::json!({
+            "connect_in": "website",
             "vault_schema_version": 1,
             "vault_v2_enabled": true,
             "vault_v2_required": false,
@@ -815,6 +824,7 @@ mod tests {
         let (user_id, _device_id, kp) = seed_trusted_device(&store, 1);
 
         let status_json = serde_json::json!({
+            "connect_in": "app",
             "vault_schema_version": 1,
             "vault_v2_enabled": true,
             "vault_v2_required": true,
@@ -853,6 +863,7 @@ mod tests {
         let (user_id, _device_id, old_kp) = seed_trusted_device(&store, 2);
 
         let status_json = serde_json::json!({
+            "connect_in": "app",
             "vault_schema_version": 2,
             "vault_v2_enabled": true,
             "vault_v2_required": false,
@@ -905,6 +916,7 @@ mod tests {
         let (user_id, _device_id, old_kp) = seed_trusted_device(&store, 2);
 
         let old_status = serde_json::json!({
+            "connect_in": "app",
             "vault_schema_version": 2,
             "vault_v2_enabled": true,
             "vault_v2_required": false,
@@ -950,6 +962,7 @@ mod tests {
 
         // Simulate Cloud finishing the commit slightly later (epoch 3 + pending_key_id).
         let committed_status = serde_json::json!({
+            "connect_in": "app",
             "vault_schema_version": 2,
             "vault_v2_enabled": true,
             "vault_v2_required": false,
@@ -993,6 +1006,7 @@ mod tests {
         let (user_id, _device_id, old_kp) = seed_trusted_device(&store, 2);
 
         let old_status = serde_json::json!({
+            "connect_in": "app",
             "vault_schema_version": 2,
             "vault_v2_enabled": true,
             "vault_v2_required": false,
@@ -1044,6 +1058,7 @@ mod tests {
 
         // Cloud committed the recoverable reset to epoch 3, but brokerage plan is inactive.
         let committed_no_plan = serde_json::json!({
+            "connect_in": "app",
             "vault_schema_version": 2,
             "vault_v2_enabled": true,
             "vault_v2_required": false,

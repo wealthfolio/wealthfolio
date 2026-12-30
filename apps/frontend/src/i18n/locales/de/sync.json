@@ -406,5 +406,9 @@
     "recentAuthRequired": "Melde dich erneut an (innerhalb der letzten 10 Minuten), um diese Sicherheitsrücksetzung zu bestätigen.",
     "resetting": "Wird zurückgesetzt...",
     "clearsCloudSync": "Deine lokalen Portfolios bleiben erhalten, aber Cloud-Synchronisierungsverlauf und Schnappschüsse werden gelöscht. Die Gerätesynchronisierung muss von einem Gerät mit deinem vollständigen Portfolio neu gestartet werden."
+  },
+  "pairAgain": {
+    "description": "Dieses Gerät wird getrennt. Danach verbinden Sie es mit einem Code von einem anderen vertrauenswürdigen Gerät erneut. Lokale Daten werden nicht ersetzt. Die Gerätesynchronisierung bleibt aus, bis Sie sie wieder einschalten.",
+    "button": "Gerät erneut verbinden"
   }
 }

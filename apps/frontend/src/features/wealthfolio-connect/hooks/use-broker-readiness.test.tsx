@@ -4,8 +4,11 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrokerReadinessResponse } from "../types";
+import { brokerUi } from "../lib/broker-ui-state.fixture";
 import {
+  getBrokerUiState,
   useBrokerReadiness,
+  useCreateBrokerPortal,
   useEmergencyDisconnectAll,
   useRemoveBrokerConnection,
   useUpdateBrokerAccountPreferences,
@@ -22,6 +25,8 @@ const serviceMocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
 }));
+
+vi.mock("@/adapters", () => ({ isTauri: true, openUrlInBrowser: vi.fn() }));
 
 vi.mock("../services/broker-service", () => ({
   getBrokerReadiness: serviceMocks.getBrokerReadiness,
@@ -56,12 +61,25 @@ function createWrapper() {
   );
 }
 
+describe("getBrokerUiState", () => {
+  it("offers nothing until Rust answered, and says so only when that failed", () => {
+    expect(getBrokerUiState({})).toMatchObject({
+      managedIn: "unknown",
+      connectAction: "blocked",
+      canManageConnections: false,
+      message: "none",
+    });
+    expect(getBrokerUiState({ isError: true }).message).toBe("status_unavailable");
+  });
+});
+
 describe("useBrokerReadiness", () => {
   it("polls readiness while deletion is pending/requested and stops once terminal", async () => {
     vi.useFakeTimers();
     const pendingResponse: BrokerReadinessResponse = {
-      readiness: { state: "pending_deletion", status: "requested" },
+      uiState: brokerUi({ connectAction: "blocked", message: "disconnecting" }),
       status: {
+        connect_in: "app",
         vault_schema_version: 2,
         vault_v2_enabled: true,
         vault_v2_required: false,
@@ -82,7 +100,7 @@ describe("useBrokerReadiness", () => {
     };
     const confirmedResponse: BrokerReadinessResponse = {
       ...pendingResponse,
-      readiness: { state: "unconfigured" },
+      uiState: brokerUi(),
       status: {
         ...pendingResponse.status!,
         deletion_status: "confirmed",
@@ -125,6 +143,32 @@ describe("useBrokerReadiness", () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });
     expect(serviceMocks.getBrokerReadiness).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes brokerages on return from the portal after its page was left, for 5 minutes", async () => {
+    vi.useFakeTimers();
+    serviceMocks.createBrokerPortalUrl.mockResolvedValueOnce({
+      redirectUrl: "https://portal.test",
+    });
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const { result, unmount } = renderHook(() => useCreateBrokerPortal(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await act(async () => {
+      await result.current.mutateAsync(undefined);
+    });
+    unmount();
+
+    window.dispatchEvent(new Event("focus"));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+
+    invalidate.mockClear();
+    vi.advanceTimersByTime(5 * 60 * 1000);
+    window.dispatchEvent(new Event("focus"));
+    expect(invalidate).not.toHaveBeenCalled();
   });
 
   it("defers operationId generation to Rust instead of emitting non-UUID fallbacks", async () => {

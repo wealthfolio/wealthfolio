@@ -2,12 +2,11 @@ import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { ActionConfirm, Icons, Spinner } from "@wealthfolio/ui";
 import { useTranslation } from "react-i18next";
-import type { BrokerDeletionStatus, BrokerReadinessResponse } from "../types";
+import type { BrokerUiState } from "../types";
 import { useUpgradeBrokerVault } from "../hooks/use-broker-readiness";
 
 interface BrokerReadinessBannerProps {
-  readinessResponse?: BrokerReadinessResponse | null;
-  isReadinessError?: boolean;
+  uiState: BrokerUiState;
   onRetryReadiness?: () => void;
   isRetryingReadiness?: boolean;
   onSetUpDeviceTrust?: () => void;
@@ -15,17 +14,19 @@ interface BrokerReadinessBannerProps {
   onRequestReauth?: () => void | Promise<void>;
   isRequestingReauth?: boolean;
   onOpenSettings?: () => void;
+  /** Settings page only: brings the user to the device repair in Device Sync. */
+  onRepairDevice?: () => void;
 }
 
 function DeletionBanner({
-  status,
+  failed,
   onOpenSettings,
 }: {
-  status: BrokerDeletionStatus;
+  failed: boolean;
   onOpenSettings?: () => void;
 }) {
   const { t } = useTranslation();
-  if (status === "failed") {
+  if (failed) {
     return (
       <Alert variant="destructive" role="alert" data-testid="broker-deletion-failed-banner">
         <Icons.AlertCircle className="h-4 w-4" aria-hidden="true" />
@@ -61,8 +62,7 @@ function DeletionBanner({
  * awaiting provider disconnection confirmation.
  */
 export function BrokerReadinessBanner({
-  readinessResponse,
-  isReadinessError = false,
+  uiState,
   onRetryReadiness,
   isRetryingReadiness = false,
   onSetUpDeviceTrust,
@@ -70,6 +70,7 @@ export function BrokerReadinessBanner({
   onRequestReauth,
   isRequestingReauth = false,
   onOpenSettings,
+  onRepairDevice,
 }: BrokerReadinessBannerProps) {
   const { t } = useTranslation();
   const upgradeMutation = useUpgradeBrokerVault();
@@ -100,31 +101,19 @@ export function BrokerReadinessBanner({
     </Alert>
   );
 
-  if (!readinessResponse) {
-    return isReadinessError ? renderStatusUnavailable() : null;
+  const { message, messageRequired: mandatory } = uiState;
+
+  if (message === "disconnecting" || message === "disconnect_failed") {
+    return (
+      <DeletionBanner failed={message === "disconnect_failed"} onOpenSettings={onOpenSettings} />
+    );
   }
 
-  const { readiness, status } = readinessResponse;
-
-  // Deletion banners remain visible even if the brokerage subscription has expired.
-  if (
-    status?.deletion_status === "pending" ||
-    status?.deletion_status === "requested" ||
-    status?.deletion_status === "failed"
-  ) {
-    return <DeletionBanner status={status.deletion_status} onOpenSettings={onOpenSettings} />;
-  }
-
-  if (readiness.state === "pending_deletion") {
-    return <DeletionBanner status={readiness.status} onOpenSettings={onOpenSettings} />;
-  }
-
-  if (readiness.state === "offline" || readiness.state === "provider_failure") {
+  if (message === "status_unavailable") {
     return renderStatusUnavailable();
   }
 
-  if (readiness.state === "upgrade_available") {
-    const mandatory = readiness.mandatory;
+  if (message === "upgrade") {
     return (
       <Alert
         role="status"
@@ -166,8 +155,7 @@ export function BrokerReadinessBanner({
     );
   }
 
-  if (readiness.state === "recent_auth_required" && status?.vault_schema_version !== 0) {
-    const mandatory = readiness.mandatory;
+  if (message === "sign_in_to_upgrade") {
     return (
       <Alert
         role="status"
@@ -228,12 +216,7 @@ export function BrokerReadinessBanner({
     );
   }
 
-  if (
-    readiness.state === "trust_required" &&
-    readiness.vault_schema_version > 0 &&
-    (readiness.mandatory || readiness.active_connection_count > 0)
-  ) {
-    const mandatory = readiness.mandatory;
+  if (message === "set_up_trust") {
     return (
       <Alert
         role="status"
@@ -289,7 +272,30 @@ export function BrokerReadinessBanner({
     );
   }
 
-  if (readiness.state === "device_revoked") {
+  if (message === "signing_key_missing") {
+    const onRepair = onRepairDevice ?? onOpenSettings;
+    return (
+      <Alert variant="destructive" role="alert" data-testid="broker-signing-key-missing-banner">
+        <Icons.AlertTriangle className="h-4 w-4" aria-hidden="true" />
+        <AlertTitle>{t("connect:security.signingKeyMissingTitle")}</AlertTitle>
+        <AlertDescription className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <span>{t("connect:security.signingKeyMissingDescription")}</span>
+          {onRepair && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="shrink-0 self-start sm:self-center"
+              onClick={onRepair}
+            >
+              {t("connect:security.repairDevice")}
+            </Button>
+          )}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  if (message === "device_revoked") {
     return (
       <Alert variant="destructive" role="alert" data-testid="broker-device-revoked-banner">
         <Icons.AlertTriangle className="h-4 w-4" aria-hidden="true" />
@@ -311,7 +317,7 @@ export function BrokerReadinessBanner({
     );
   }
 
-  if (readiness.state === "root_epoch_mismatch") {
+  if (message === "key_outdated") {
     return (
       <Alert variant="destructive" role="alert" data-testid="broker-epoch-mismatch-banner">
         <Icons.AlertTriangle className="h-4 w-4" aria-hidden="true" />

@@ -380,7 +380,10 @@
     "epochMismatchDescription": "別のデバイスでセキュリティキーが更新されました。デバイス同期設定でこのデバイスを再接続してください。",
     "openDeviceSettings": "設定を開く",
     "statusUnavailableTitle": "証券ステータスを確認できませんでした",
-    "statusUnavailableDescription": "ステータスを確認できないため、証券操作は一時的に利用できません。もう一度お試しください。"
+    "statusUnavailableDescription": "ステータスを確認できないため、証券操作は一時的に利用できません。もう一度お試しください。",
+    "signingKeyMissingTitle": "このデバイスのセキュリティキーが失われました",
+    "signingKeyMissingDescription": "このデバイスを再接続するまで、証券会社を同期できません。ローカルのポートフォリオはそのまま残ります。",
+    "repairDevice": "このデバイスを修復"
   },
   "deletion": {
     "pendingTitle": "接続解除を確認中",

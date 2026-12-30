@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrokerReadinessResponse } from "../types";
+import { brokerUi } from "../lib/broker-ui-state.fixture";
 import {
   BrokerSecurityLaunchPrompt,
   resetBrokerSecurityPromptLaunchState,
@@ -86,11 +87,11 @@ describe("BrokerSecurityLaunchPrompt", () => {
     "shows soft upgrade prompt at most once per launch and respects Later (%s)",
     async (direction) => {
       const readiness: BrokerReadinessResponse = {
-        readiness: {
-          state: "recent_auth_required",
-          reason: "vault_upgrade",
-          mandatory: false,
-        },
+        uiState: brokerUi({
+          connectAction: "sign_in_again",
+          message: "sign_in_to_upgrade",
+          launchPrompt: "optional",
+        }),
         status: null,
         hasLocalDeviceTrust: true,
         hasStagedTrustReset: false,
@@ -119,11 +120,12 @@ describe("BrokerSecurityLaunchPrompt", () => {
 
   it("switches to mandatory cutoff copy when vault_v2_required is enforced", async () => {
     mocks.getBrokerReadiness.mockResolvedValue({
-      readiness: {
-        state: "upgrade_available",
-        mandatory: true,
-        active_connection_count: 1,
-      },
+      uiState: brokerUi({
+        connectAction: "blocked",
+        message: "upgrade",
+        messageRequired: true,
+        launchPrompt: "required",
+      }),
       status: null,
       hasLocalDeviceTrust: true,
       hasStagedTrustReset: false,
@@ -146,12 +148,7 @@ describe("BrokerSecurityLaunchPrompt", () => {
 
   it("cancels an in-flight v1 management readiness query and seeds v2 after silent upgrade", async () => {
     const upgraded: BrokerReadinessResponse = {
-      readiness: {
-        state: "ready",
-        vault_schema_version: 2,
-        current_root_epoch: 1,
-        active_connection_count: 1,
-      },
+      uiState: brokerUi(),
       status: null,
       hasLocalDeviceTrust: true,
       hasStagedTrustReset: false,
@@ -189,7 +186,7 @@ describe("BrokerSecurityLaunchPrompt", () => {
 
     // Resolve the stale in-flight v1 promise after the silent upgrade already won.
     resolveStaleV1({
-      readiness: { state: "upgrade_available", mandatory: false, active_connection_count: 1 },
+      uiState: brokerUi({ connectAction: "blocked", message: "upgrade", launchPrompt: "optional" }),
       status: null,
       hasLocalDeviceTrust: true,
       hasStagedTrustReset: false,
@@ -212,11 +209,11 @@ describe("BrokerSecurityLaunchPrompt", () => {
 
   it("keeps Later dismissal across transient null userInfo and holds prompt during post-login bootstrap", async () => {
     mocks.getBrokerReadiness.mockResolvedValue({
-      readiness: {
-        state: "recent_auth_required",
-        reason: "vault_upgrade",
-        mandatory: false,
-      },
+      uiState: brokerUi({
+        connectAction: "sign_in_again",
+        message: "sign_in_to_upgrade",
+        launchPrompt: "optional",
+      }),
       status: null,
       hasLocalDeviceTrust: true,
       hasStagedTrustReset: false,
@@ -275,12 +272,9 @@ describe("BrokerSecurityLaunchPrompt", () => {
 
   it("does not show mandatory upgrade prompt for schema-0 users with stale auth", async () => {
     mocks.getBrokerReadiness.mockResolvedValue({
-      readiness: {
-        state: "recent_auth_required",
-        reason: "vault_upgrade",
-        mandatory: true,
-      },
+      uiState: brokerUi({ connectAction: "sign_in_again" }),
       status: {
+        connect_in: "app",
         vault_schema_version: 0,
         vault_v2_enabled: true,
         vault_v2_required: false,

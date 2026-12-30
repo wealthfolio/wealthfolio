@@ -413,5 +413,9 @@
     "recentAuthRequired": "Accedi di nuovo (entro gli ultimi 10 minuti) per confermare questo ripristino di sicurezza.",
     "resetting": "Ripristino...",
     "clearsCloudSync": "I tuoi portafogli locali restano intatti, ma la cronologia e gli snapshot di sincronizzazione cloud vengono eliminati. La sincronizzazione dispositivi dovrà ripartire da un dispositivo con il tuo portafoglio completo."
+  },
+  "pairAgain": {
+    "description": "Scollegheremo questo dispositivo, poi lo ricollegherai con un codice da un altro dispositivo attendibile. Nessun dato locale viene sostituito. La sincronizzazione dispositivi resta disattivata finché non la riattivi.",
+    "button": "Ricollega questo dispositivo"
   }
 }

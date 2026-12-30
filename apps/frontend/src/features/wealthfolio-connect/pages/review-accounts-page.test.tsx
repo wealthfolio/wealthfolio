@@ -1,3 +1,4 @@
+import { brokerUi } from "@/features/wealthfolio-connect/lib/broker-ui-state.fixture";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -76,13 +77,9 @@ it("navigates to in-app settings instead of legacy web portal for Vault v2 users
     userInfo: { id: "user-1", team: { plan: "essentials", subscription_status: "active" } },
   };
   mocks.getBrokerReadiness.mockResolvedValue({
-    readiness: {
-      state: "ready",
-      vault_schema_version: 2,
-      current_root_epoch: 1,
-      active_connection_count: 1,
-    },
+    uiState: brokerUi(),
     status: {
+      connect_in: "app",
       vault_schema_version: 2,
       vault_v2_enabled: true,
       vault_v2_required: false,

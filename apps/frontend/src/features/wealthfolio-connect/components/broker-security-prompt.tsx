@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import {
-  isBrokerMigrationPromptNeeded,
+  getBrokerUiState,
   useBrokerReadiness,
   useUpgradeBrokerVault,
 } from "../hooks/use-broker-readiness";
@@ -83,8 +83,8 @@ export function BrokerSecurityLaunchPrompt() {
     }
   }, [queryClient, readinessQuery.data, t]);
 
-  const promptState = isBrokerMigrationPromptNeeded(readinessQuery.data);
-  const open = shouldCheck && !postLoginSyncRequest && promptState.needed && !dismissed;
+  const { launchPrompt, message } = getBrokerUiState(readinessQuery);
+  const open = shouldCheck && !postLoginSyncRequest && launchPrompt !== "none" && !dismissed;
 
   const handleDismiss = () => {
     dismissedPromptForLaunch = true;
@@ -92,8 +92,7 @@ export function BrokerSecurityLaunchPrompt() {
   };
 
   const handleContinue = async () => {
-    const state = readinessQuery.data?.readiness.state;
-    if (state === "upgrade_available") {
+    if (message === "upgrade") {
       try {
         await upgradeMutation.mutateAsync(undefined);
         handleDismiss();
@@ -108,7 +107,7 @@ export function BrokerSecurityLaunchPrompt() {
 
   if (!open) return null;
 
-  const mandatory = promptState.mandatory;
+  const mandatory = launchPrompt === "required";
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && handleDismiss()}>

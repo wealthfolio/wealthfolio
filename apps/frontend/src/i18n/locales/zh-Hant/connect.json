@@ -382,7 +382,10 @@
     "epochMismatchDescription": "安全金鑰已在另一部裝置上更新。請在「裝置同步」設定中重新連線此裝置。",
     "openDeviceSettings": "開啟設定",
     "statusUnavailableTitle": "無法檢查券商狀態",
-    "statusUnavailableDescription": "由於無法驗證券商狀態，券商操作暫時無法使用。請重試。"
+    "statusUnavailableDescription": "由於無法驗證券商狀態，券商操作暫時無法使用。請重試。",
+    "signingKeyMissingTitle": "此裝置的安全金鑰已遺失",
+    "signingKeyMissingDescription": "重新連接此裝置之前，無法在此同步券商。您的本機投資組合不受影響。",
+    "repairDevice": "修復此裝置"
   },
   "deletion": {
     "pendingTitle": "正在等待中斷確認",

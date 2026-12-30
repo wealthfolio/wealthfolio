@@ -406,5 +406,9 @@
     "recentAuthRequired": "Sign in again (within the last 10 minutes) to confirm this security reset.",
     "resetting": "Resetting...",
     "clearsCloudSync": "Your local portfolios stay intact, but cloud sync history and snapshots are cleared. Device Sync will need to start again from a device with your complete portfolio."
+  },
+  "pairAgain": {
+    "description": "We'll disconnect this device, then you connect it again with a code from another trusted device. No local data is replaced. Device Sync stays off until you turn it on again.",
+    "button": "Connect this device again"
   }
 }

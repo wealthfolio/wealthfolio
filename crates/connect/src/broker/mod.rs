@@ -7,6 +7,7 @@ pub mod readiness;
 mod service;
 pub mod sync_readiness;
 mod traits;
+pub mod ui_state;
 pub mod v2_service;
 
 pub use auth::{BrokerAuthError, BrokerUnlockContext, ProfileBindingSnapshot};
@@ -15,11 +16,12 @@ pub use orchestrator::{SyncConfig, SyncOrchestrator};
 pub use progress::{NoOpProgressReporter, SyncProgressPayload, SyncProgressReporter, SyncStatus};
 pub use readiness::{
     classify_broker_error_code, evaluate_broker_readiness, is_quiet_broker_pause_error,
-    readiness_from_error, should_use_signed_broker_api, BrokerDeletionStatus, BrokerReadiness,
-    BrokerReadinessResponse, BrokerRecentAuthReason, BrokerStatusDevice, BrokerageStatusResponse,
-    CreateBrokerPortalRequest, CreateBrokerPortalResponse, DestructiveResetConfirmation,
-    DeviceTrustResetResponse, EmergencyDisconnectResponse, LocalDeviceTrustSnapshot,
-    RemoveBrokerConnectionResponse, UpdateAccountPreferencesResponse, UpgradeVaultResponse,
+    readiness_from_error, should_use_signed_broker_api, BrokerConnectIn, BrokerDeletionStatus,
+    BrokerReadiness, BrokerReadinessResponse, BrokerRecentAuthReason, BrokerStatusDevice,
+    BrokerageStatusResponse, CreateBrokerPortalRequest, CreateBrokerPortalResponse,
+    DestructiveResetConfirmation, DeviceTrustResetResponse, EmergencyDisconnectResponse,
+    LocalDeviceTrustSnapshot, RemoveBrokerConnectionResponse, UpdateAccountPreferencesResponse,
+    UpgradeVaultResponse,
 };
 pub use service::BrokerSyncService;
 pub use sync_readiness::{
@@ -27,4 +29,8 @@ pub use sync_readiness::{
     resolve_holdings_readiness, should_advance_activity_cursor, ProviderReadiness,
 };
 pub use traits::*;
+pub use ui_state::{
+    broker_ui_state, BrokerConnectAction, BrokerLaunchPrompt, BrokerManagedIn, BrokerUiMessage,
+    BrokerUiState,
+};
 pub use v2_service::{BrokerClientTransport, ResolvedBrokerTransport};

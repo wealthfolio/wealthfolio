@@ -5,6 +5,7 @@
 //! that server state + local `SecretStore` snapshot into a single typed `BrokerReadiness`
 //! value that both desktop (Tauri) and web/headless (Axum) runtimes share.
 
+use super::ui_state::BrokerUiState;
 use serde::{Deserialize, Serialize};
 use wealthfolio_core::secrets::SecretStore;
 use wealthfolio_device_sync::read_sync_identity_status;
@@ -46,9 +47,18 @@ pub struct DestructiveResetConfirmation {
     pub expected_vault_revision: i32,
 }
 
+/// Where Cloud says this person connects and manages their brokerages.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BrokerConnectIn {
+    App,
+    Website,
+}
+
 /// Response payload from `GET /api/v1/brokerage/status`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BrokerageStatusResponse {
+    pub connect_in: BrokerConnectIn,
     pub vault_schema_version: u8,
     pub vault_v2_enabled: bool,
     /// Optional mandatory cutoff flag (defaults to `false` until Cloud enables enforcement).
@@ -149,6 +159,8 @@ pub struct DeviceTrustResetResponse {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BrokerRecentAuthReason {
+    /// First brokerage on a device that was trusted before devices had signing keys.
+    DeviceTrust,
     VaultUpgrade,
     RecoverableTrustReset,
     DestructiveTrustReset,
@@ -186,6 +198,11 @@ pub enum BrokerReadiness {
         server_epoch: i32,
     },
     DeviceRevoked,
+    /// Cloud trusts this device but its signing key is gone from local storage. Cloud never
+    /// replaces a bound key, so the device has to be unpaired and paired again, or fully reset.
+    SigningKeyMissing {
+        can_pair_again: bool,
+    },
     PlanUnavailable,
     Offline,
     ProviderFailure {
@@ -199,6 +216,7 @@ pub enum BrokerReadiness {
 #[serde(rename_all = "camelCase")]
 pub struct BrokerReadinessResponse {
     pub readiness: BrokerReadiness,
+    pub ui_state: BrokerUiState,
     pub status: Option<BrokerageStatusResponse>,
     pub has_local_device_trust: bool,
     pub has_staged_trust_reset: bool,
@@ -240,9 +258,7 @@ impl LocalDeviceTrustSnapshot {
 /// Returns `true` when this user MUST use the signed `/api/v1/brokerage/*` API and
 /// must NEVER fall back to legacy unsigned `GET /api/v1/sync/brokerage/*`.
 pub fn should_use_signed_broker_api(status: &BrokerageStatusResponse) -> bool {
-    status.vault_schema_version >= 2
-        || status.vault_v2_required
-        || (status.vault_schema_version == 0 && status.vault_v2_enabled)
+    status.connect_in == BrokerConnectIn::App
 }
 
 /// Pure, deterministic evaluation of `BrokerReadiness` from Cloud status metadata and
@@ -303,13 +319,24 @@ pub fn evaluate_broker_readiness(
                     });
                 }
 
+                if local.has_root_key && !local.has_signing_key && dev.signing_key_bound {
+                    return Some(BrokerReadiness::SigningKeyMissing {
+                        // The count includes this device, which Cloud still trusts.
+                        can_pair_again: status.trusted_device_count > 1,
+                    });
+                }
+
                 if !local.has_root_key || !local.has_signing_key || !dev.signing_key_bound {
                     // Existing v3.14 trusted device (has root key) whose signing key is not bound yet:
                     // if interactive auth is stale, guide directly to re-authentication instead of
                     // telling the user to set up an already-trusted device.
                     if local.has_root_key && !status.recent_auth_valid {
                         return Some(BrokerReadiness::RecentAuthRequired {
-                            reason: BrokerRecentAuthReason::VaultUpgrade,
+                            reason: if status.vault_schema_version == 0 {
+                                BrokerRecentAuthReason::DeviceTrust
+                            } else {
+                                BrokerRecentAuthReason::VaultUpgrade
+                            },
                             mandatory: mandatory_flag,
                         });
                     }
@@ -334,10 +361,10 @@ pub fn evaluate_broker_readiness(
     };
 
     match status.vault_schema_version {
-        // No broker vault provisioned yet.
+        // No broker vault provisioned yet, so there is nothing that must be upgraded.
         0 => {
-            if status.vault_v2_enabled || mandatory {
-                if let Some(blocker) = check_device_trust(true) {
+            if should_use_signed_broker_api(status) {
+                if let Some(blocker) = check_device_trust(false) {
                     return blocker;
                 }
             }
@@ -504,6 +531,7 @@ mod tests {
 
     fn base_status() -> BrokerageStatusResponse {
         BrokerageStatusResponse {
+            connect_in: BrokerConnectIn::App,
             vault_schema_version: 2,
             vault_v2_enabled: true,
             vault_v2_required: false,
@@ -538,6 +566,7 @@ mod tests {
     #[test]
     fn legacy_v1_user_coexists_when_rollout_disabled() {
         let mut status = base_status();
+        status.connect_in = BrokerConnectIn::Website;
         status.vault_schema_version = 1;
         status.vault_v2_enabled = false;
         status.upgrade_eligible = false;
@@ -559,6 +588,7 @@ mod tests {
     #[test]
     fn v1_upgrade_eligible_with_fresh_auth_allows_silent_upgrade() {
         let mut status = base_status();
+        status.connect_in = BrokerConnectIn::Website;
         status.vault_schema_version = 1;
         status.upgrade_eligible = true;
         status.recent_auth_valid = true;
@@ -575,6 +605,7 @@ mod tests {
     #[test]
     fn v1_upgrade_eligible_with_expired_auth_pauses_cleanly_and_marks_mandatory_on_cutoff() {
         let mut status = base_status();
+        status.connect_in = BrokerConnectIn::Website;
         status.vault_schema_version = 1;
         status.upgrade_eligible = true;
         status.recent_auth_valid = false;
@@ -588,6 +619,7 @@ mod tests {
             }
         );
 
+        status.connect_in = BrokerConnectIn::App;
         status.vault_v2_required = true;
         assert!(should_use_signed_broker_api(&status));
         assert_eq!(
@@ -602,6 +634,7 @@ mod tests {
     #[test]
     fn v1_untrusted_device_surfaces_trust_required_with_mandatory_flag() {
         let mut status = base_status();
+        status.connect_in = BrokerConnectIn::Website;
         status.vault_schema_version = 1;
         status.upgrade_eligible = true;
         status.device = None;
@@ -616,6 +649,7 @@ mod tests {
             }
         );
 
+        status.connect_in = BrokerConnectIn::App;
         status.vault_v2_required = true;
         assert_eq!(
             evaluate_broker_readiness(&status, &local),
@@ -630,6 +664,7 @@ mod tests {
     #[test]
     fn existing_trusted_device_without_signing_key_and_stale_auth_requests_reauth() {
         let mut status = base_status();
+        status.connect_in = BrokerConnectIn::Website;
         status.vault_schema_version = 1;
         status.upgrade_eligible = true;
         status.recent_auth_valid = false;
@@ -651,6 +686,7 @@ mod tests {
             }
         );
 
+        status.connect_in = BrokerConnectIn::App;
         status.vault_v2_required = true;
         assert_eq!(
             evaluate_broker_readiness(&status, &local),
@@ -708,6 +744,7 @@ mod tests {
     #[test]
     fn vault_v2_required_defaults_false_when_omitted_by_cloud() {
         let raw = r#"{
+            "connect_in": "website",
             "vault_schema_version": 1,
             "vault_v2_enabled": true,
             "upgrade_eligible": true,
