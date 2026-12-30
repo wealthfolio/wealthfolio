@@ -527,10 +527,12 @@ export function SidebarConfigurator({
     setDirty(true);
   };
 
+  // Dependent controls and Save must see the same age, even before blur.
+  const draftWithPendingAge = pendingAgeEdit?.(draft) ?? draft;
   const saveDraft = useCallback(async () => {
     setSaving(true);
     try {
-      const submitted = normalizeDashboardRetirementPlan(pendingAgeEdit?.(draft) ?? draft, today);
+      const submitted = normalizeDashboardRetirementPlan(draftWithPendingAge, today);
       await onSavePlan?.(submitted, draftMode);
       setDraft(submitted);
     } catch {
@@ -544,7 +546,7 @@ export function SidebarConfigurator({
     setEditingSection(null);
     setExpandedExpenseId(null);
     setExpandedIncomeId(null);
-  }, [draft, draftMode, onSavePlan, pendingAgeEdit, today]);
+  }, [draftWithPendingAge, draftMode, onSavePlan, today]);
 
   const cancelEdit = useCallback(() => {
     setDraft(structuredClone(plan));
@@ -1125,10 +1127,11 @@ export function SidebarConfigurator({
                       />
                       {frequencyToggle(once, (next) => {
                         // A one-time amount before retirement would not be counted.
-                        const at = Math.max(
-                          item.startAge ?? draft.personal.targetRetirementAge,
-                          draft.personal.targetRetirementAge,
+                        const current = expenseItems(draftWithPendingAge.expenses).find(
+                          (row) => row.id === item.id,
                         );
+                        const retirementAge = draft.personal.targetRetirementAge;
+                        const at = Math.max(current?.startAge ?? retirementAge, retirementAge);
                         updateExpenseItem(item.id, {
                           ...(next ? { startAge: at, endAge: at + 1 } : { endAge: undefined }),
                           // The number in the box stays the one that was typed.
@@ -1339,10 +1342,10 @@ export function SidebarConfigurator({
         editContent={
           <div className="space-y-3">
             {draft.incomeStreams.length > 0 && amountPeriodToggle}
-            {draft.incomeStreams.map((s) => {
+            {draft.incomeStreams.map((s, index) => {
               const expanded = expandedIncomeId === s.id;
               const amount = incomeStreamMonthlyAmount(draft, s);
-              const untilAge = incomeEndAge(s);
+              const untilAge = incomeEndAge(draftWithPendingAge.incomeStreams[index]);
               const once = isOneTime({ startAge: s.startAge, endAge: untilAge });
               const factor = once ? 12 : periodFactor;
               // Once a fund pays out, nothing more goes into it, and an entered payout
