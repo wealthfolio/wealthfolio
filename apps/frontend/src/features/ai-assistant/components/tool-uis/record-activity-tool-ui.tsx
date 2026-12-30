@@ -998,6 +998,7 @@ function DraftForm({
             onCancel={() => setIsEditing(false)}
             isLoading={addActivityMutation.isPending || isStreaming}
             isEditing
+            disclosureAssetCurrency={draft.quoteCcy ?? resolvedAsset?.currency ?? null}
           />
         </CardContent>
       )}

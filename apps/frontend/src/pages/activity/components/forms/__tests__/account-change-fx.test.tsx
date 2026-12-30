@@ -28,7 +28,7 @@ function EditDeposit({
 }: {
   destinationCurrency: string;
   type: "DEPOSIT" | "FEE" | "TAX";
-  storedRate?: string;
+  storedRate?: string | null;
 }) {
   const accounts = [
     { value: "old", label: "Original account", currency: "USD" },
@@ -109,6 +109,31 @@ describe("account currency change through validated desktop submission", () => {
       },
     );
   });
+
+  it.each(["DEPOSIT", "FEE", "TAX"] as const)(
+    "keeps Advanced open for %s when the new account uses the stored currency",
+    async (type) => {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <ActivitySplitReviewProvider>
+            <EditDeposit type={type} destinationCurrency="EUR" storedRate={null} />
+          </ActivitySplitReviewProvider>
+        </QueryClientProvider>,
+      );
+      const advanced = screen.getByTestId("advanced-options-button");
+      expect(advanced).toHaveAttribute("aria-expanded", "true");
+
+      const user = userEvent.setup();
+      screen.getByRole("combobox", { name: "Account" }).focus();
+      await user.keyboard("[ArrowDown]");
+      await user.keyboard("[End][Enter]");
+      expect(screen.getByRole("combobox", { name: "Account" })).toHaveTextContent(
+        "Destination account",
+      );
+      expect(advanced).toHaveAttribute("aria-expanded", "true");
+    },
+  );
+
   describe.each(["FEE", "TAX"] as const)("legacy FX in %s", (type) => {
     it.each(["0", "1.234567890123456789"])(
       "leaves the stored %s rate untouched",

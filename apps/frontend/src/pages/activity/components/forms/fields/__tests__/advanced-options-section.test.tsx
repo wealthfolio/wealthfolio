@@ -220,6 +220,12 @@ it("uses asset, then account, then base currency as the default", () => {
   expect(trigger()).toHaveAttribute("aria-expanded", "false");
   second.unmount();
 
+  const third = render(
+    <SectionForm defaults={{ currency: "CAD" }} accountCurrency="CAD" baseCurrency="USD" />,
+  );
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+  third.unmount();
+
   render(<SectionForm defaults={{ currency: "GBP" }} baseCurrency="USD" />);
   expect(trigger()).toHaveAttribute("aria-expanded", "true");
 });
@@ -280,15 +286,24 @@ it("allows dismissing content for this form without suppressing it on the next e
   expect(trigger()).toHaveAttribute("aria-expanded", "false");
 });
 
-it("stays closed while another field of the form is edited", async () => {
-  const user = userEvent.setup();
-  render(<SectionForm defaults={{ comment: "Stored note" }} />);
-  await user.click(trigger());
-  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+it.each([
+  ["a note", { comment: "Stored note" }],
+  ["a subtype", { subtype: ACTIVITY_SUBTYPES.REFUND }],
+  ["a currency", { currency: "EUR" }],
+  ["an FX rate", { fxRate: 1.2 }],
+] as const)(
+  "stays closed over %s while another field of the form is edited",
+  async (_label, defaults) => {
+    const user = userEvent.setup();
+    render(<SectionForm defaults={defaults} accountCurrency="USD" />);
+    expect(trigger()).toHaveAttribute("aria-expanded", "true");
+    await user.click(trigger());
+    expect(trigger()).toHaveAttribute("aria-expanded", "false");
 
-  await user.type(screen.getByRole("textbox", { name: "Amount" }), "1");
-  expect(trigger()).toHaveAttribute("aria-expanded", "false");
-});
+    await user.type(screen.getByRole("textbox", { name: "Amount" }), "1");
+    expect(trigger()).toHaveAttribute("aria-expanded", "false");
+  },
+);
 
 it("does not let another tab reopen a section closed by hand", async () => {
   const user = userEvent.setup();

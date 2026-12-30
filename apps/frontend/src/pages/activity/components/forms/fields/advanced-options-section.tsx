@@ -167,6 +167,8 @@ export function AdvancedOptionsSection<TFieldValues extends FieldValues = FieldV
       Number.isFinite(Number(initialFxRate)) &&
       Number(initialFxRate) > 0);
   const isOpen = choice ?? (rememberedOpen || hasContent);
+  // Once stored values open the section, a later account change must not close it.
+  if (hasContent && choice === undefined) setChoice(true);
 
   const watchedCurrency = useWatch({
     control,

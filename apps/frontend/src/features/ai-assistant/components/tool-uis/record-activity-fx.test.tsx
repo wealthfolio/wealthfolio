@@ -93,6 +93,45 @@ describe.each(["FEE", "TAX"])("editing an AI %s draft", (activityType) => {
   );
 });
 
+describe("editing an AI dividend draft", () => {
+  beforeEach(() => localStorage.clear());
+
+  it.each([
+    ["opens", "USD", "true"],
+    ["keeps closed", "EUR", "false"],
+  ])("%s Advanced for %s on a EUR asset in a USD account", async (_label, currency, open) => {
+    const result = {
+      draft: {
+        activityType: "DIVIDEND",
+        activityDate: "2026-04-01",
+        symbol: "ACMEX",
+        assetId: "acme-id",
+        assetName: "Acme Robotics Inc.",
+        quoteCcy: "EUR",
+        instrumentType: "EQUITY",
+        accountId: "usd-account",
+        amount: 5,
+        currency,
+        priceSource: "none",
+        quoteMode: "MARKET",
+        isCustomAsset: false,
+      },
+      validation: { isValid: true, missingFields: [], errors: [] },
+      availableAccounts: [{ id: "usd-account", name: "USD account", currency: "USD" }],
+      availableSubtypes: [],
+    };
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ActivitySplitReviewProvider>{toolUi.render?.({ result })}</ActivitySplitReviewProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByTestId("advanced-options-button")).toHaveAttribute("aria-expanded", open);
+  });
+});
+
 describe("an AI draft with a payee", () => {
   beforeEach(() => {
     vi.clearAllMocks();
