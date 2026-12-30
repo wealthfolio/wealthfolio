@@ -209,7 +209,7 @@ pub struct PortfolioCoordinator {
 /// When this process last did what [`PortfolioCoordinator::run_load_update`]
 /// can then leave out.
 struct JobActivity {
-    /// The last market sync over every asset ended.
+    /// The last market sync over every asset ended, unless a later one failed.
     synced_at: Option<DateTime<Utc>>,
     /// The last job ended: what clients read before may be out of date.
     ran_at: DateTime<Utc>,
@@ -457,16 +457,25 @@ impl PortfolioCoordinator {
             warn!("Failed to initialize FX service after market sync: {error}");
         }
         self.sync_fx_pivot_pairs().await;
+        // A scheduled pass leaves out assets that are not due, so it says nothing here.
+        if !matches!(mode, MarketSyncMode::Scheduled(_)) {
+            let every_asset = mode.asset_ids().is_none();
+            let failed = match &result {
+                // One asset that always fails must not bring the sync back on every load.
+                Ok(result) if every_asset => result.synced == 0 && result.failed > 0,
+                // An asset synced by itself may be new, with no price yet.
+                Ok(result) => result.failed > 0,
+                Err(_) => true,
+            };
+            if failed {
+                // The next load tries again.
+                self.activity().synced_at = None;
+            } else if every_asset {
+                self.activity().synced_at = Some(clock::now());
+            }
+        }
         match result {
             Ok(result) => {
-                // A scheduled pass leaves out assets that are not due.
-                let every_asset =
-                    mode.asset_ids().is_none() && !matches!(mode, MarketSyncMode::Scheduled(_));
-                // Offline, every fetch fails: the next load should try again.
-                let all_failed = result.synced == 0 && result.failed > 0;
-                if every_asset && !all_failed {
-                    self.activity().synced_at = Some(clock::now());
-                }
                 observer.market_sync_completed(&result);
                 Ok(result)
             }

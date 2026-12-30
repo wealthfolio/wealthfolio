@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   calculatePerformanceSummary: vi.fn(),
   updatePortfolio: vi.fn(),
   updatePortfolioOnLoad: vi.fn(),
+  waitForEventStream: vi.fn(async () => {}),
   getAccounts: vi.fn(async (): Promise<unknown[]> => []),
   error: vi.fn(),
   toast: {
@@ -40,6 +41,7 @@ vi.mock("@/adapters", () => {
     isTauri: false,
     updatePortfolio: mocks.updatePortfolio,
     updatePortfolioOnLoad: mocks.updatePortfolioOnLoad,
+    waitForEventStream: mocks.waitForEventStream,
     getAccounts: mocks.getAccounts,
     logger: { error: mocks.error },
     ...Object.fromEntries(
@@ -94,7 +96,7 @@ async function setup() {
     ),
   });
   await waitFor(() => expect(hook.result.current).toBe(true));
-  expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(1));
   expect(mocks.updatePortfolio).not.toHaveBeenCalled();
   fire("listenPortfolioUpdateComplete");
   return { client, ...hook };
@@ -273,7 +275,7 @@ describe("refetching after a portfolio update", () => {
       expect(invalidate).not.toHaveBeenCalled();
 
       showAfter(6);
-      expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(2));
       fire("listenPortfolioUpdateComplete", unchanged);
       fire("listenPortfolioUpdateComplete", unchanged);
       expect(invalidate).toHaveBeenCalledTimes(1);
@@ -282,6 +284,26 @@ describe("refetching after a portfolio update", () => {
       clock.mockRestore();
     }
   });
+
+  it.each([true, false])(
+    "asks for the update once the event stream is open, if still mounted (%s)",
+    async (mounted) => {
+      let open!: () => void;
+      mocks.waitForEventStream.mockReturnValueOnce(
+        new Promise<void>((resolve) => (open = resolve)),
+      );
+      const { result, unmount } = renderHook(() => useGlobalEventListener(), {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+        ),
+      });
+      await waitFor(() => expect(result.current).toBe(true));
+      expect(mocks.updatePortfolioOnLoad).not.toHaveBeenCalled();
+      if (!mounted) unmount();
+      await act(async () => open());
+      expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(mounted ? 1 : 0);
+    },
+  );
 
   it("refetches after every update that ran", async () => {
     const invalidate = await openPage();

@@ -35,6 +35,21 @@ class ServerEventBridge {
     return Promise.resolve(unlisten);
   }
 
+  /** Resolves once the stream is open, or after `timeoutMs` if it does not open. */
+  whenOpen(timeoutMs: number): Promise<void> {
+    const source = this.eventSource;
+    if (!source || source.readyState === EventSource.OPEN) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        source.removeEventListener("open", done);
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      source.addEventListener("open", done);
+    });
+  }
+
   private ensureConnection() {
     if (this.eventSource) {
       return;
@@ -136,6 +151,12 @@ class ServerEventBridge {
 }
 
 const portfolioEventBridge = new ServerEventBridge(EVENTS_ENDPOINT);
+
+/**
+ * The server does not replay events: a request made before the stream is open can miss
+ * the ones it causes. A stream that never opens only delays the request.
+ */
+export const waitForEventStream = (): Promise<void> => portfolioEventBridge.whenOpen(5000);
 
 // ============================================================================
 // Event Listeners

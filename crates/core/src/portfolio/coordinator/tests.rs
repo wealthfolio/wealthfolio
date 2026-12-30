@@ -4563,6 +4563,32 @@ async fn a_sync_that_fetched_nothing_is_tried_again_on_the_next_load() {
 }
 
 #[tokio::test]
+async fn an_asset_whose_own_sync_failed_is_tried_again_on_the_next_load() {
+    let h = harness(scenario("NOM-TRADE-01").facts()).await;
+    h.open_app().await;
+    wait(1);
+    let sync_new_asset = async |failed| {
+        h.quote_service.sync_result.write().unwrap().failed = failed;
+        let request = PortfolioJobRequest {
+            market_sync: MarketSyncMode::Incremental {
+                asset_ids: Some(vec!["new-asset".into()]),
+            },
+            ..PortfolioJobRequest::default()
+        };
+        h.coordinator
+            .run_job(request, &SilentObserver)
+            .await
+            .unwrap();
+        h.quote_service.sync_result.write().unwrap().failed = 0;
+    };
+    sync_new_asset(0).await;
+    wait(1);
+    assert_eq!(h.open_app().await, heard(&["skipped 1m"], 0));
+    sync_new_asset(1).await;
+    assert_eq!(h.open_app().await, heard(&["started", "completed"], 1));
+}
+
+#[tokio::test]
 async fn a_failed_check_on_load_runs_the_job_instead() {
     let h = harness(scenario("NOM-TRADE-01").facts()).await;
     h.open_app().await;

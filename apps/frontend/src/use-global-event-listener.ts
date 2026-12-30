@@ -17,6 +17,7 @@ import {
   logger,
   updatePortfolio,
   updatePortfolioOnLoad,
+  waitForEventStream,
 } from "@/adapters";
 import { usePortfolioSyncOptional } from "@/context/portfolio-sync-context";
 import {
@@ -606,6 +607,8 @@ const useGlobalEventListener = () => {
       // plus a rebuild of whatever is stale). Its progress arrives through the
       // events registered above, so nothing is missed.
       portfolioUpdateRunning = true;
+      await waitForEventStream();
+      if (!isMounted) return;
       updatePortfolioOnLoad().catch((error) => {
         portfolioUpdateRunning = false;
         logger.error("Failed to request the portfolio update: " + String(error));
@@ -649,9 +652,12 @@ export function usePortfolioResumeCheck(onResume: () => void) {
       hiddenAt = null;
       if (hiddenFor >= RESUME_CHECK_AFTER_MS) {
         onResumeRef.current();
-        updatePortfolioOnLoad().catch((error) => {
-          logger.error("Failed to request the portfolio update: " + String(error));
-        });
+        // The connection may have dropped while the page was hidden.
+        void waitForEventStream()
+          .then(updatePortfolioOnLoad)
+          .catch((error) => {
+            logger.error("Failed to request the portfolio update: " + String(error));
+          });
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);

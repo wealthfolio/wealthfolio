@@ -181,3 +181,6 @@ export const listenGoalSummariesUpdated = async <T>(
   const unlisten = await listen<T>("goal:summaries-updated", adaptCallback(handler));
   return adaptUnlisten(unlisten);
 };
+
+// Web only: Tauri listeners receive events as soon as they are registered.
+export const waitForEventStream = (): Promise<void> => Promise.resolve();

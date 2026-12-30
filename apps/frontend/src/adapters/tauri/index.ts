@@ -267,6 +267,7 @@ export {
   listenDeepLink,
   listenAddonRedirect,
   getCurrentDeepLinks,
+  waitForEventStream,
 } from "./events";
 
 // File Dialogs (Tauri file dialogs)
