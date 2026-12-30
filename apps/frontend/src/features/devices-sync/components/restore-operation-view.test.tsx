@@ -252,4 +252,30 @@ describe("RestoreOperationView", () => {
   ])("places phase %# on the wizard's steps", (operation, expected) => {
     expect(restoreWizardProgress(operation)).toEqual(expected);
   });
+
+  it("identifies an empty local portfolio during source confirmation and makes Cancel primary", () => {
+    const ctrl = controller();
+    render(
+      <RestoreOperationView
+        operation={op({ phase: "awaiting_source_confirmation", localIsEmpty: true })}
+        controller={ctrl}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("This device has no portfolio data")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Turn on portfolio sync from the device that has your portfolio first/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(ctrl.cancel.mutateAsync).toHaveBeenCalledWith("op-1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Use this empty portfolio" }));
+    expect(ctrl.approve.mutateAsync).toHaveBeenCalledWith({
+      operationId: "op-1",
+      approval: { kind: "upload_local_source" },
+      expectedRevision: 1,
+    });
+  });
 });

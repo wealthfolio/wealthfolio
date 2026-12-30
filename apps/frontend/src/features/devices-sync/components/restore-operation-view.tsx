@@ -127,10 +127,15 @@ export function RestoreOperationView({
               : t("sync:restore.consent.description"),
         };
       case "awaiting_source_confirmation":
-        return {
-          title: t("sync:restore.sourceConfirm.title"),
-          description: t("sync:restore.sourceConfirm.description"),
-        };
+        return operation.localIsEmpty
+          ? {
+              title: t("sync:restore.sourceConfirm.emptyTitle"),
+              description: t("sync:restore.sourceConfirm.emptyDescription"),
+            }
+          : {
+              title: t("sync:restore.sourceConfirm.title"),
+              description: t("sync:restore.sourceConfirm.description"),
+            };
       case "backing_up":
         return {
           title: t("sync:restore.backingUp.title"),
@@ -208,15 +213,27 @@ export function RestoreOperationView({
         </Button>
       </>
     ) : phase === "awaiting_source_confirmation" ? (
-      <>
-        <Button className="w-full gap-2" onClick={approve} disabled={busy}>
-          {controller.approve.isPending && <Spinner className="size-4" aria-hidden />}
-          {t("sync:restore.sourceConfirm.confirm")}
-        </Button>
-        <Button variant="ghost" className="w-full" onClick={cancel} disabled={busy}>
-          {t("common:cancel")}
-        </Button>
-      </>
+      operation.localIsEmpty ? (
+        <>
+          <Button className="w-full" onClick={cancel} disabled={busy}>
+            {t("common:cancel")}
+          </Button>
+          <Button variant="ghost" className="w-full gap-2" onClick={approve} disabled={busy}>
+            {controller.approve.isPending && <Spinner className="size-4" aria-hidden />}
+            {t("sync:restore.sourceConfirm.confirmEmpty")}
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button className="w-full gap-2" onClick={approve} disabled={busy}>
+            {controller.approve.isPending && <Spinner className="size-4" aria-hidden />}
+            {t("sync:restore.sourceConfirm.confirm")}
+          </Button>
+          <Button variant="ghost" className="w-full" onClick={cancel} disabled={busy}>
+            {t("common:cancel")}
+          </Button>
+        </>
+      )
     ) : phase === "failed" || phase === "cancelled" ? (
       <>
         {phase === "failed" && operation.error?.retry !== "new_attempt" ? (

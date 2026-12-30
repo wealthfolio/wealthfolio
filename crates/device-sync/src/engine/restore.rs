@@ -110,6 +110,9 @@ pub struct RestoreOperation {
     pub error: Option<RestoreError>,
     /// The restore transaction committed.
     pub replaced: bool,
+    /// Whether this device's local synced portfolio is empty when confirming initial source upload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_is_empty: Option<bool>,
 }
 
 /// Explicit user approval intent for a restore operation.
@@ -179,6 +182,11 @@ pub trait RestorePorts: CredentialStore + SyncTransport + Send + Sync + 'static 
     async fn clear_freshness_gate(&self, device_id: &str);
     /// Rows in the synced tables that a replacement would overwrite.
     fn local_rows(&self) -> Result<i64, String>;
+    /// Total rows in local synced tables (including broker-imported data) to detect
+    /// whether this device has an empty portfolio before offering it as initial source.
+    fn local_portfolio_rows(&self) -> Result<i64, String> {
+        self.local_rows()
+    }
     async fn snapshot_is_empty(&self, image: Vec<u8>) -> Result<bool, String>;
     /// Record that no snapshot is required for this device.
     async fn mark_restore_not_needed(
@@ -432,6 +440,7 @@ impl DeviceSyncRuntimeState {
                 snapshot: None,
                 error: None,
                 replaced: false,
+                local_is_empty: None,
             };
             info!(
                 "[DeviceSync] Restore {} started ({:?})",
@@ -650,9 +659,14 @@ impl DeviceSyncRuntimeState {
                     portfolio_generation,
                     requires_confirmation: true,
                 }) => {
+                    let local_is_empty = ports
+                        .local_portfolio_rows()
+                        .map(|rows| rows == 0)
+                        .unwrap_or(false);
                     runtime.update(&*ports, &operation_id, |entry| {
                         entry.pending_empty_stream_generation = Some(portfolio_generation);
                         entry.operation.phase = RestorePhase::AwaitingSourceConfirmation;
+                        entry.operation.local_is_empty = Some(local_is_empty);
                         entry.task = None;
                     });
                 }
@@ -712,9 +726,14 @@ impl DeviceSyncRuntimeState {
                         "[DeviceSync] Restore {} stream generation changed ({:?} -> {:?}) before initial upload; requesting fresh confirmation",
                         operation_id, expected_generation, portfolio_generation
                     );
+                    let local_is_empty = ports
+                        .local_portfolio_rows()
+                        .map(|rows| rows == 0)
+                        .unwrap_or(false);
                     let _ = self.update(&**ports, operation_id, |entry| {
                         entry.pending_empty_stream_generation = Some(portfolio_generation);
                         entry.operation.phase = RestorePhase::AwaitingSourceConfirmation;
+                        entry.operation.local_is_empty = Some(local_is_empty);
                         entry.task = None;
                     });
                     return;
