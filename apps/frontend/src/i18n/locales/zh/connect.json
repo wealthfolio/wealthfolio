@@ -380,7 +380,10 @@
     "epochMismatchDescription": "安全密钥已在另一台设备上更新。请在“设备同步”设置中重新连接此设备。",
     "openDeviceSettings": "打开设置",
     "statusUnavailableTitle": "无法检查券商状态",
-    "statusUnavailableDescription": "由于无法验证券商状态，券商操作暂时不可用。请重试。"
+    "statusUnavailableDescription": "由于无法验证券商状态，券商操作暂时不可用。请重试。",
+    "signingKeyMissingTitle": "此设备的安全密钥已丢失",
+    "signingKeyMissingDescription": "重新连接此设备之前，无法在此同步券商。您的本地投资组合不受影响。",
+    "repairDevice": "修复此设备"
   },
   "deletion": {
     "pendingTitle": "正在等待断开确认",

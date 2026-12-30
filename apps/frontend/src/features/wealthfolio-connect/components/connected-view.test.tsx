@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { brokerUi } from "../lib/broker-ui-state.fixture";
 import { ConnectedView } from "./connected-view";
 
 const sync = vi.hoisted(() => ({
@@ -109,13 +110,9 @@ function setDefaultBrokerMocks() {
   sync.listBrokerAccounts.mockResolvedValue([]);
   sync.listBrokerConnections.mockResolvedValue([]);
   sync.getBrokerReadiness.mockResolvedValue({
-    readiness: {
-      state: "ready",
-      vault_schema_version: 1,
-      current_root_epoch: 0,
-      active_connection_count: 0,
-    },
+    uiState: brokerUi({ managedIn: "website" }),
     status: {
+      connect_in: "website",
       vault_schema_version: 1,
       vault_v2_enabled: false,
       vault_v2_required: false,
@@ -277,13 +274,9 @@ describe("authenticated subscription view", () => {
         },
       ]);
       sync.getBrokerReadiness.mockResolvedValue({
-        readiness: {
-          state: "ready",
-          vault_schema_version: 2,
-          current_root_epoch: 1,
-          active_connection_count: 1,
-        },
+        uiState: brokerUi(),
         status: {
+          connect_in: "app",
           vault_schema_version: 2,
           vault_v2_enabled: true,
           vault_v2_required: false,
@@ -358,13 +351,9 @@ describe("authenticated subscription view", () => {
     sync.listBrokerConnections.mockResolvedValue([]);
     sync.listBrokerAccounts.mockResolvedValue([]);
     sync.getBrokerReadiness.mockResolvedValue({
-      readiness: {
-        state: "trust_required",
-        mandatory: true,
-        vault_schema_version: 0,
-        active_connection_count: 0,
-      },
+      uiState: brokerUi({ connectAction: "set_up_trust" }),
       status: {
+        connect_in: "app",
         vault_schema_version: 0,
         vault_v2_enabled: true,
         vault_v2_required: false,
@@ -414,8 +403,9 @@ describe("authenticated subscription view", () => {
     sync.listBrokerConnections.mockResolvedValue([]);
     sync.listBrokerAccounts.mockResolvedValue([]);
     sync.getBrokerReadiness.mockResolvedValue({
-      readiness: { state: "plan_unavailable" },
+      uiState: brokerUi(),
       status: {
+        connect_in: "app",
         vault_schema_version: 2,
         vault_v2_enabled: true,
         vault_v2_required: false,
@@ -460,12 +450,14 @@ describe("authenticated subscription view", () => {
     ]);
     sync.listBrokerAccounts.mockResolvedValue([]);
     sync.getBrokerReadiness.mockResolvedValue({
-      readiness: {
-        state: "upgrade_available",
-        mandatory: false,
-        active_connection_count: 1,
-      },
+      uiState: brokerUi({
+        managedIn: "website",
+        connectAction: "blocked",
+        message: "upgrade",
+        launchPrompt: "optional",
+      }),
       status: {
+        connect_in: "website",
         vault_schema_version: 1,
         vault_v2_enabled: true,
         vault_v2_required: false,
@@ -504,12 +496,14 @@ describe("authenticated subscription view", () => {
     ]);
     sync.listBrokerAccounts.mockResolvedValue([]);
     sync.getBrokerReadiness.mockResolvedValue({
-      readiness: {
-        state: "upgrade_available",
-        mandatory: true,
-        active_connection_count: 1,
-      },
+      uiState: brokerUi({
+        connectAction: "blocked",
+        message: "upgrade",
+        messageRequired: true,
+        launchPrompt: "required",
+      }),
       status: {
+        connect_in: "app",
         vault_schema_version: 1,
         vault_v2_enabled: true,
         vault_v2_required: true,
@@ -546,13 +540,14 @@ describe("authenticated subscription view", () => {
     sync.listBrokerConnections.mockResolvedValue([]);
     sync.listBrokerAccounts.mockResolvedValue([]);
     sync.getBrokerReadiness.mockResolvedValue({
-      readiness: {
-        state: "trust_required",
-        mandatory: false,
-        vault_schema_version: 1,
-        active_connection_count: 1,
-      },
+      uiState: brokerUi({
+        managedIn: "website",
+        connectAction: "set_up_trust",
+        message: "set_up_trust",
+        launchPrompt: "optional",
+      }),
       status: {
+        connect_in: "website",
         vault_schema_version: 1,
         vault_v2_enabled: true,
         vault_v2_required: false,
@@ -593,7 +588,12 @@ describe("authenticated subscription view", () => {
     sync.listBrokerConnections.mockResolvedValue([]);
     sync.listBrokerAccounts.mockResolvedValue([]);
     sync.getBrokerReadiness.mockResolvedValue({
-      readiness: { state: "offline" },
+      uiState: brokerUi({
+        managedIn: "unknown",
+        connectAction: "blocked",
+        message: "status_unavailable",
+        needsAttention: false,
+      }),
       status: null,
       hasLocalDeviceTrust: true,
       hasStagedTrustReset: false,

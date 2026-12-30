@@ -405,7 +405,10 @@
     "epochMismatchDescription": "Le chiavi di sicurezza sono state aggiornate su un altro dispositivo. Riconnetti questo dispositivo nelle impostazioni.",
     "openDeviceSettings": "Apri impostazioni",
     "statusUnavailableTitle": "Impossibile verificare lo stato del broker",
-    "statusUnavailableDescription": "Le azioni del broker non sono temporaneamente disponibili perché non è stato possibile verificare lo stato. Riprova."
+    "statusUnavailableDescription": "Le azioni del broker non sono temporaneamente disponibili perché non è stato possibile verificare lo stato. Riprova.",
+    "signingKeyMissingTitle": "Questo dispositivo ha perso la chiave di sicurezza",
+    "signingKeyMissingDescription": "I broker non possono sincronizzarsi qui finché il dispositivo non viene ricollegato. Il tuo portafoglio locale resta intatto.",
+    "repairDevice": "Ripara questo dispositivo"
   },
   "deletion": {
     "pendingTitle": "Disconnessione in corso",

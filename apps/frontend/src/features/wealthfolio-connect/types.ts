@@ -255,6 +255,7 @@ export interface DestructiveResetConfirmation {
 }
 
 export interface BrokerageStatusResponse {
+  connect_in: "app" | "website";
   vault_schema_version: number;
   vault_v2_enabled: boolean;
   vault_v2_required: boolean;
@@ -270,56 +271,40 @@ export interface BrokerageStatusResponse {
   destructive_reset_confirmation: DestructiveResetConfirmation | null;
 }
 
-export type BrokerRecentAuthReason =
-  | "vault_upgrade"
-  | "recoverable_trust_reset"
-  | "destructive_trust_reset"
-  | "emergency_disconnect";
-
-export type BrokerReadiness =
-  | {
-      state: "ready";
-      vault_schema_version: number;
-      current_root_epoch: number;
-      active_connection_count: number;
-    }
-  | { state: "unconfigured" }
-  | {
-      state: "trust_required";
-      mandatory: boolean;
-      vault_schema_version: number;
-      active_connection_count: number;
-    }
-  | {
-      state: "recent_auth_required";
-      reason: BrokerRecentAuthReason;
-      mandatory: boolean;
-    }
-  | {
-      state: "upgrade_available";
-      mandatory: boolean;
-      active_connection_count: number;
-    }
-  | {
-      state: "pending_deletion";
-      status: BrokerDeletionStatus;
-    }
-  | {
-      state: "root_epoch_mismatch";
-      local_epoch: number | null;
-      server_epoch: number;
-    }
-  | { state: "device_revoked" }
-  | { state: "plan_unavailable" }
-  | { state: "offline" }
-  | {
-      state: "provider_failure";
-      code: string;
-      retryable: boolean;
-    };
+/**
+ * What to show and allow for brokerages, decided by Rust (`broker/ui_state.rs`). Screens
+ * display this and never work it out again from `status`.
+ */
+export interface BrokerUiState {
+  managedIn: "app" | "website" | "unknown";
+  /** What "Connect broker" does. Applies when `managedIn` is "app". */
+  connectAction:
+    | "open_portal"
+    | "set_up_trust"
+    | "sign_in_again"
+    | "pair_again"
+    | "reset"
+    | "blocked";
+  /** Reconnect, disconnect and per-account sync. Applies when `managedIn` is "app". */
+  canManageConnections: boolean;
+  message:
+    | "none"
+    | "status_unavailable"
+    | "disconnecting"
+    | "disconnect_failed"
+    | "upgrade"
+    | "sign_in_to_upgrade"
+    | "set_up_trust"
+    | "signing_key_missing"
+    | "device_revoked"
+    | "key_outdated";
+  messageRequired: boolean;
+  launchPrompt: "none" | "optional" | "required";
+  needsAttention: boolean;
+}
 
 export interface BrokerReadinessResponse {
-  readiness: BrokerReadiness;
+  uiState: BrokerUiState;
   status: BrokerageStatusResponse | null;
   hasLocalDeviceTrust: boolean;
   hasStagedTrustReset: boolean;

@@ -15,10 +15,7 @@ import { PortalLink } from "../components/portal-link";
 import { ConnectedView } from "../components/connected-view";
 import { ConnectEmptyState } from "@/features/wealthfolio-connect/components/connect-empty-state";
 import {
-  canStartInitialBrokerConnect,
-  isBrokerReadinessBlocking,
-  shouldShowLegacyBrokerPortalLinks,
-  shouldUseInAppBrokerManagement,
+  getBrokerUiState,
   useAggregatedSyncStatus,
   useBrokerAccounts,
   useBrokerReadiness,
@@ -94,16 +91,7 @@ export default function ConnectPage() {
     enabled: isEnabled && isConnected && showBrokerSync,
   });
   const createBrokerPortalMutation = useCreateBrokerPortal();
-  const brokerStatus = brokerReadinessQuery.data?.status ?? null;
-  const useInAppBrokerManagement = shouldUseInAppBrokerManagement(brokerStatus);
-  const showLegacyPortalLinks = shouldShowLegacyBrokerPortalLinks(brokerStatus);
-  const isDeletionActive =
-    brokerStatus?.deletion_status === "pending" ||
-    brokerStatus?.deletion_status === "requested" ||
-    brokerStatus?.deletion_status === "failed";
-  const canUseSignedBrokerOps =
-    !isBrokerReadinessBlocking(brokerReadinessQuery.data?.readiness) && !isDeletionActive;
-  const canConnectBroker = canStartInitialBrokerConnect(brokerReadinessQuery.data);
+  const brokerUi = getBrokerUiState(brokerReadinessQuery);
   const {
     data: brokerAccounts = [],
     isLoading: isLoadingBrokerAccounts,
@@ -315,8 +303,7 @@ export default function ConnectPage() {
               {showBrokerSync ? (
                 <>
                   <BrokerReadinessBanner
-                    readinessResponse={brokerReadinessQuery.data}
-                    isReadinessError={brokerReadinessQuery.isError}
+                    uiState={brokerUi}
                     onRetryReadiness={() => void brokerReadinessQuery.refetch()}
                     isRetryingReadiness={brokerReadinessQuery.isFetching}
                     onOpenSettings={() => navigate("/settings/connect")}
@@ -326,9 +313,9 @@ export default function ConnectPage() {
                       items={attentionItems}
                       isSyncing={isSyncRunning}
                       onRetry={() => syncBrokerData()}
-                      useInAppManagement={useInAppBrokerManagement}
-                      showLegacyPortalLinks={showLegacyPortalLinks}
-                      canManageConnections={canUseSignedBrokerOps}
+                      useInAppManagement={brokerUi.managedIn === "app"}
+                      showLegacyPortalLinks={brokerUi.managedIn === "website"}
+                      canManageConnections={brokerUi.canManageConnections}
                       isCreatingPortal={createBrokerPortalMutation.isPending}
                       onReconnect={(authorizationId) =>
                         createBrokerPortalMutation.mutate({
@@ -351,17 +338,16 @@ export default function ConnectPage() {
                       void refetchBrokerAccounts();
                       void brokerReadinessQuery.refetch();
                     }}
-                    useInAppManagement={useInAppBrokerManagement}
-                    showLegacyPortalLinks={showLegacyPortalLinks}
-                    canConnectBroker={canConnectBroker}
+                    useInAppManagement={brokerUi.managedIn === "app"}
+                    showLegacyPortalLinks={brokerUi.managedIn === "website"}
+                    canConnectBroker={brokerUi.connectAction !== "blocked"}
                     isCreatingPortal={createBrokerPortalMutation.isPending}
                     onConnectBroker={() => {
-                      const state = brokerReadinessQuery.data?.readiness.state;
-                      if (state === "trust_required" || state === "recent_auth_required") {
+                      if (brokerUi.connectAction === "open_portal") {
+                        createBrokerPortalMutation.mutate(undefined);
+                      } else {
                         navigate("/settings/connect");
-                        return;
                       }
-                      createBrokerPortalMutation.mutate(undefined);
                     }}
                   />
                   <SectionCard

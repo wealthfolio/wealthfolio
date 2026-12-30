@@ -1,3 +1,4 @@
+import { brokerUi } from "@/features/wealthfolio-connect/lib/broker-ui-state.fixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -52,6 +53,8 @@ interface SyncActionsMock {
   resetPortfolioSync: MutationMock;
   resetTrustRecoverable?: MutationMock;
   resetTrustDestructive?: MutationMock;
+  clearSyncData?: MutationMock;
+  enableSync?: MutationMock;
 }
 
 // The section uses the real restore controller; only transport is mocked.
@@ -984,13 +987,9 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
       isPending: false,
     };
     adapterMocks.getBrokerReadiness.mockResolvedValue({
-      readiness: {
-        state: "ready",
-        vault_schema_version: 2,
-        current_root_epoch: 1,
-        active_connection_count: 1,
-      },
+      uiState: brokerUi(),
       status: {
+        connect_in: "app",
         vault_schema_version: 2,
         vault_v2_enabled: true,
         vault_v2_required: false,
@@ -1048,13 +1047,13 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
       isPending: false,
     };
     adapterMocks.getBrokerReadiness.mockResolvedValue({
-      readiness: {
-        state: "trust_required",
-        mandatory: true,
-        vault_schema_version: 2,
-        active_connection_count: 1,
-      },
+      uiState: brokerUi({
+        connectAction: "set_up_trust",
+        message: "set_up_trust",
+        messageRequired: true,
+      }),
       status: {
+        connect_in: "app",
         vault_schema_version: 2,
         vault_v2_enabled: true,
         vault_v2_required: true,
@@ -1110,6 +1109,95 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
     );
   });
 
+  describe("when this device lost its signing key", () => {
+    const status = {
+      connect_in: "app",
+      vault_schema_version: 2,
+      trusted_device_count: 2,
+      destructive_reset_confirmation: {
+        expected_vault_id: "vault-abc",
+        expected_root_epoch: 1,
+        expected_vault_revision: 3,
+      },
+    };
+
+    beforeEach(() => {
+      hookMocks.useSyncStatus.mockReturnValue({
+        isLoading: false,
+        error: null,
+        syncState: "READY",
+        trustedDevices: [],
+        device: { id: "device-1", trustState: "trusted" },
+        engineStatus: null,
+        refetch: vi.fn(),
+      });
+    });
+
+    function renderPairAgain(revoke: () => Promise<unknown>) {
+      const calls: string[] = [];
+      const step = (name: string, result?: unknown) =>
+        vi.fn().mockImplementation(() => {
+          calls.push(name);
+          return Promise.resolve(result);
+        });
+      adapterMocks.getBrokerReadiness.mockResolvedValue({
+        uiState: brokerUi({ connectAction: "pair_again", message: "signing_key_missing" }),
+        status,
+      });
+      const revokeDevice = vi.fn().mockImplementation(() => {
+        calls.push("revoke");
+        return revoke();
+      });
+      const enableSync = step("enable", { needsPairing: true });
+      hookMocks.useRevokeDevice.mockReturnValue({ mutateAsync: revokeDevice, isPending: false });
+      hookMocks.useSyncActions.mockReturnValue(
+        createActions({
+          clearSyncData: { mutateAsync: step("clear"), isPending: false },
+          enableSync: { mutateAsync: enableSync, isPending: false },
+        }),
+      );
+      renderWithQueryClient(<DeviceSyncSection />);
+      return { calls, revokeDevice, enableSync };
+    }
+
+    it("unpairs, enrolls again with sync off and opens pairing in one step", async () => {
+      const { calls, revokeDevice, enableSync } = renderPairAgain(() => Promise.resolve());
+      fireEvent.click(await screen.findByRole("button", { name: "Connect this device again" }));
+
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      expect(calls).toEqual(["revoke", "clear", "enable"]);
+      expect(revokeDevice).toHaveBeenCalledWith("device-1");
+      expect(enableSync).toHaveBeenCalledWith({ portfolioSyncEnabled: false });
+    });
+
+    it("keeps the device as it is when unpairing fails", async () => {
+      const { calls } = renderPairAgain(() => Promise.reject(new Error("offline")));
+      const button = await screen.findByRole("button", { name: "Connect this device again" });
+      fireEvent.click(button);
+
+      await waitFor(() => expect(calls).toEqual(["revoke"]));
+      await waitFor(() => expect(button).not.toBeDisabled());
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("goes to the confirmed full reset when it was the only trusted device", async () => {
+      adapterMocks.getBrokerReadiness.mockResolvedValue({
+        uiState: brokerUi({ connectAction: "reset", message: "signing_key_missing" }),
+        status: { ...status, trusted_device_count: 1 },
+      });
+      hookMocks.useSyncActions.mockReturnValue(
+        createActions({ resetTrustDestructive: { mutateAsync: vi.fn(), isPending: false } }),
+      );
+
+      renderWithQueryClient(<DeviceSyncSection />);
+
+      expect(
+        await screen.findByRole("button", { name: "Reset trust & disconnect brokerages" }),
+      ).toBeEnabled();
+      expect(screen.queryByTestId("pair-again-prompt")).toBeNull();
+    });
+  });
+
   it("invalidates broker readiness and inventory after trust-only pairing completes", async () => {
     hookMocks.useSyncStatus.mockReturnValue({
       isLoading: false,
@@ -1125,12 +1213,11 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     queryClient.setQueryData([QueryKeys.BROKER_READINESS, false], {
-      readiness: {
-        state: "trust_required",
-        mandatory: true,
-        vault_schema_version: 2,
-        active_connection_count: 1,
-      },
+      uiState: brokerUi({
+        connectAction: "set_up_trust",
+        message: "set_up_trust",
+        messageRequired: true,
+      }),
     });
     queryClient.setQueryData([QueryKeys.BROKER_CONNECTIONS], []);
     queryClient.setQueryData([QueryKeys.BROKER_ACCOUNTS], []);

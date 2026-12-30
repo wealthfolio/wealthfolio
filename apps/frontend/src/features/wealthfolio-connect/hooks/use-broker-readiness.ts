@@ -1,7 +1,7 @@
 import { isTauri, openUrlInBrowser } from "@/adapters";
 import { backendError, backendErrorText } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,143 +15,34 @@ import {
 } from "../services/broker-service";
 import type {
   BrokerAccount,
-  BrokerReadiness,
   BrokerReadinessResponse,
-  BrokerageStatusResponse,
+  BrokerUiState,
   CreateBrokerPortalRequest,
 } from "../types";
 
-/**
- * Mirrors Rust's `should_use_signed_broker_api`: once a user is on Vault v2,
- * onboarding onto v2 (schema 0 with v2 enabled), or under mandatory v2 cutoff
- * (`vault_v2_required`), legacy portal links are disabled in favor of gated
- * in-app management.
- */
-export function shouldUseInAppBrokerManagement(status?: BrokerageStatusResponse | null): boolean {
-  if (!status) return false;
-  return (
-    status.vault_schema_version >= 2 ||
-    status.vault_v2_required ||
-    (status.vault_v2_enabled && status.vault_schema_version === 0)
-  );
+/** Used while Rust has not answered or could not: offer nothing instead of guessing. */
+const UNKNOWN_BROKER_UI_STATE: BrokerUiState = {
+  managedIn: "unknown",
+  connectAction: "blocked",
+  canManageConnections: false,
+  message: "none",
+  messageRequired: false,
+  launchPrompt: "none",
+  needsAttention: false,
+};
+
+export function getBrokerUiState(query: {
+  data?: BrokerReadinessResponse | null;
+  isError?: boolean;
+}): BrokerUiState {
+  if (query.data) return query.data.uiState;
+  return query.isError
+    ? { ...UNKNOWN_BROKER_UI_STATE, message: "status_unavailable" }
+    : UNKNOWN_BROKER_UI_STATE;
 }
 
-/**
- * Only show legacy web portal links when Cloud positively confirmed a
- * legacy-compatible vault (avoiding legacy fallbacks while loading or offline).
- */
-export function shouldShowLegacyBrokerPortalLinks(
-  status?: BrokerageStatusResponse | null,
-): boolean {
-  return !!status && !shouldUseInAppBrokerManagement(status);
-}
-
-export function isBrokerReadinessBlocking(readiness?: BrokerReadiness | null): boolean {
-  if (!readiness) return false;
-  return (
-    readiness.state === "pending_deletion" ||
-    readiness.state === "device_revoked" ||
-    readiness.state === "root_epoch_mismatch" ||
-    (readiness.state === "upgrade_available" && readiness.mandatory) ||
-    (readiness.state === "recent_auth_required" && readiness.mandatory) ||
-    (readiness.state === "trust_required" && readiness.mandatory)
-  );
-}
-
-/**
- * Returns true for brand-new v2 onboarding (`vault_schema_version === 0`) when the
- * user has not provisioned any brokerage vault yet. These users should not see
- * migration warnings or mandatory upgrade dialogs — trust / re-auth is triggered
- * contextually when they click Connect broker.
- */
-export function isSchemaZeroOnboarding(response?: BrokerReadinessResponse | null): boolean {
-  if (!response) return false;
-  const { readiness, status } = response;
-  if (readiness.state === "trust_required") {
-    return readiness.vault_schema_version === 0;
-  }
-  if (readiness.state === "recent_auth_required") {
-    return status?.vault_schema_version === 0;
-  }
-  return false;
-}
-
-/**
- * Shared predicate for whether the "Connect broker" action should stay enabled:
- * blocked during active/failed deletions or hard errors, but enabled for
- * schema-0 onboarding so clicking Connect can initiate trust setup or re-auth.
- */
-export function canStartInitialBrokerConnect(response?: BrokerReadinessResponse | null): boolean {
-  if (!response) return false;
-  const { readiness, status } = response;
-  const isDeletionActive =
-    status?.deletion_status === "pending" ||
-    status?.deletion_status === "requested" ||
-    status?.deletion_status === "failed";
-  if (isDeletionActive) return false;
-  return !isBrokerReadinessBlocking(readiness) || isSchemaZeroOnboarding(response);
-}
-
-export function doesBrokerReadinessNeedAttention(
-  response?: BrokerReadinessResponse | null,
-): boolean {
-  if (!response) return false;
-  const { readiness, status } = response;
-  if (status?.deletion_status && status.deletion_status !== "none") {
-    return status.deletion_status !== "confirmed";
-  }
-  if (isSchemaZeroOnboarding(response)) {
-    return false;
-  }
-  switch (readiness.state) {
-    case "upgrade_available":
-    case "recent_auth_required":
-    case "pending_deletion":
-    case "device_revoked":
-    case "root_epoch_mismatch":
-      return true;
-    case "trust_required":
-      return (
-        readiness.vault_schema_version > 0 &&
-        (readiness.mandatory || readiness.active_connection_count > 0)
-      );
-    default:
-      return false;
-  }
-}
-
-export function isBrokerMigrationPromptNeeded(response?: BrokerReadinessResponse | null): {
-  needed: boolean;
-  mandatory: boolean;
-} {
-  if (!response || isSchemaZeroOnboarding(response)) return { needed: false, mandatory: false };
-  const { readiness } = response;
-  if (readiness.state === "upgrade_available") {
-    return { needed: true, mandatory: readiness.mandatory };
-  }
-  if (readiness.state === "recent_auth_required" && readiness.reason === "vault_upgrade") {
-    return { needed: true, mandatory: readiness.mandatory };
-  }
-  if (
-    readiness.state === "trust_required" &&
-    (readiness.mandatory || readiness.active_connection_count > 0) &&
-    readiness.vault_schema_version === 1
-  ) {
-    return { needed: true, mandatory: readiness.mandatory };
-  }
-  return { needed: false, mandatory: false };
-}
-
-function isPendingDeletionStatus(data?: BrokerReadinessResponse): boolean {
-  const statusDeletion = data?.status?.deletion_status;
-  if (statusDeletion === "pending" || statusDeletion === "requested") {
-    return true;
-  }
-  const readiness = data?.readiness;
-  return (
-    readiness?.state === "pending_deletion" &&
-    (readiness.status === "pending" || readiness.status === "requested")
-  );
+function isDisconnecting(data?: BrokerReadinessResponse | null): boolean {
+  return data?.uiState.message === "disconnecting";
 }
 
 export function useBrokerReadiness(options?: { enabled?: boolean; allowSilentUpgrade?: boolean }) {
@@ -163,11 +54,11 @@ export function useBrokerReadiness(options?: { enabled?: boolean; allowSilentUpg
     enabled: options?.enabled ?? true,
     staleTime: 30_000,
     retry: false,
-    refetchInterval: (q) => (isPendingDeletionStatus(q.state.data) ? 5_000 : false),
+    refetchInterval: (q) => (isDisconnecting(q.state.data) ? 5_000 : false),
   });
 
   const wasPendingDeletionRef = useRef(false);
-  const isPendingDeletion = isPendingDeletionStatus(query.data);
+  const isPendingDeletion = isDisconnecting(query.data);
   const deletionStatus = query.data?.status?.deletion_status;
   useEffect(() => {
     if (
@@ -211,6 +102,29 @@ export function useUpgradeBrokerVault() {
 }
 
 const PORTAL_RETURN_REFRESH_WINDOW_MS = 5 * 60 * 1000;
+let stopRefreshingOnReturn: (() => void) | null = null;
+
+/**
+ * Refresh brokerages whenever the window regains focus over the next 5 minutes. Tied to the
+ * window and not to a component, so it keeps working when the user opens another page before
+ * coming back from the portal.
+ */
+function refreshBrokersOnReturn(queryClient: QueryClient) {
+  stopRefreshingOnReturn?.();
+  const handleReturn = () => {
+    void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
+    void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+    void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+  };
+  const stop = () => {
+    window.removeEventListener("focus", handleReturn);
+    window.clearTimeout(timeoutId);
+    stopRefreshingOnReturn = null;
+  };
+  const timeoutId = window.setTimeout(stop, PORTAL_RETURN_REFRESH_WINDOW_MS);
+  window.addEventListener("focus", handleReturn);
+  stopRefreshingOnReturn = stop;
+}
 
 /**
  * Create a signed SnapTrade Connect/Reconnect portal URL, open it in the browser,
@@ -221,14 +135,6 @@ const PORTAL_RETURN_REFRESH_WINDOW_MS = 5 * 60 * 1000;
 export function useCreateBrokerPortal() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const focusCleanupRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    return () => {
-      focusCleanupRef.current?.();
-      focusCleanupRef.current = null;
-    };
-  }, []);
 
   return useMutation({
     mutationFn: async (request?: CreateBrokerPortalRequest) => {
@@ -245,28 +151,7 @@ export function useCreateBrokerPortal() {
       }
       return response;
     },
-    onSuccess: () => {
-      focusCleanupRef.current?.();
-      if (typeof window !== "undefined") {
-        const handleReturn = () => {
-          void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
-          void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
-          void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
-        };
-        window.addEventListener("focus", handleReturn);
-        const timeoutId = window.setTimeout(() => {
-          window.removeEventListener("focus", handleReturn);
-          if (focusCleanupRef.current === cleanup) {
-            focusCleanupRef.current = null;
-          }
-        }, PORTAL_RETURN_REFRESH_WINDOW_MS);
-        const cleanup = () => {
-          window.removeEventListener("focus", handleReturn);
-          window.clearTimeout(timeoutId);
-        };
-        focusCleanupRef.current = cleanup;
-      }
-    },
+    onSuccess: () => refreshBrokersOnReturn(queryClient),
     onError: (error) => {
       const normalized = backendError(error);
       toast.error(

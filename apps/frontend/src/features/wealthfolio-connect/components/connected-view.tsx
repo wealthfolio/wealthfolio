@@ -31,10 +31,7 @@ import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useCallback, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import {
-  canStartInitialBrokerConnect,
-  isBrokerReadinessBlocking,
-  shouldShowLegacyBrokerPortalLinks,
-  shouldUseInAppBrokerManagement,
+  getBrokerUiState,
   useBrokerReadiness,
   useCreateBrokerPortal,
   useEmergencyDisconnectAll,
@@ -514,17 +511,10 @@ export function ConnectedView() {
   const brokerReadinessQuery = useBrokerReadiness({
     enabled: isConnected && !isServiceUnavailable,
   });
-  const brokerReadiness = brokerReadinessQuery.data;
-  const brokerStatus = brokerReadiness?.status ?? null;
-  const useInAppBrokerManagement = shouldUseInAppBrokerManagement(brokerStatus);
-  const showLegacyPortalLinks = shouldShowLegacyBrokerPortalLinks(brokerStatus);
-  const isDeletionActive =
-    brokerStatus?.deletion_status === "pending" ||
-    brokerStatus?.deletion_status === "requested" ||
-    brokerStatus?.deletion_status === "failed";
-  const canUseSignedBrokerOps =
-    !isBrokerReadinessBlocking(brokerReadiness?.readiness) && !isDeletionActive;
-  const canConnectBroker = canStartInitialBrokerConnect(brokerReadiness);
+  const brokerUi = getBrokerUiState(brokerReadinessQuery);
+  const brokerStatus = brokerReadinessQuery.data?.status ?? null;
+  const useInAppBrokerManagement = brokerUi.managedIn === "app";
+  const showLegacyPortalLinks = brokerUi.managedIn === "website";
   const showEmergencyDisconnect = !!(
     brokerStatus &&
     (brokerStatus.active_connection_count > 0 ||
@@ -636,16 +626,28 @@ export function ConnectedView() {
   }, [brokerStatus, queryClient, scrollToDeviceSync, t]);
 
   const handleConnectBroker = useCallback(async () => {
-    if (brokerReadiness?.readiness.state === "recent_auth_required") {
-      setConfirmingReauthForConnect(true);
-      return;
-    }
-    if (brokerReadiness?.readiness.state === "trust_required") {
-      const ready = await handleSetUpDeviceTrust();
-      if (!ready) return;
+    switch (brokerUi.connectAction) {
+      case "sign_in_again":
+        setConfirmingReauthForConnect(true);
+        return;
+      case "pair_again":
+      case "reset":
+        // Device Sync shows the matching way to repair this device.
+        scrollToDeviceSync();
+        return;
+      case "set_up_trust":
+        if (!(await handleSetUpDeviceTrust())) return;
+        break;
+      case "blocked":
+        return;
     }
     createBrokerPortalMutation.mutate(undefined);
-  }, [brokerReadiness?.readiness.state, createBrokerPortalMutation, handleSetUpDeviceTrust]);
+  }, [
+    brokerUi.connectAction,
+    createBrokerPortalMutation,
+    handleSetUpDeviceTrust,
+    scrollToDeviceSync,
+  ]);
 
   const handleReconnectBroker = useCallback(
     (authorizationId: string) => {
@@ -793,14 +795,14 @@ export function ConnectedView() {
       {/* Broker security readiness & deletion status banner */}
       {!isServiceUnavailable && (
         <BrokerReadinessBanner
-          readinessResponse={brokerReadiness}
-          isReadinessError={brokerReadinessQuery.isError}
+          uiState={brokerUi}
           onRetryReadiness={() => void brokerReadinessQuery.refetch()}
           isRetryingReadiness={brokerReadinessQuery.isFetching}
           onSetUpDeviceTrust={() => void handleSetUpDeviceTrust()}
           isSettingUpTrust={isSettingUpTrust}
           onRequestReauth={handleSignOut}
           isRequestingReauth={isSigningOut}
+          onRepairDevice={scrollToDeviceSync}
         />
       )}
 
@@ -852,8 +854,8 @@ export function ConnectedView() {
           isRefreshing={connectionsQuery.isFetching || brokerReadinessQuery.isFetching}
           useInAppManagement={useInAppBrokerManagement}
           showLegacyPortalLinks={showLegacyPortalLinks}
-          canConnectBroker={canConnectBroker}
-          canManageConnections={canUseSignedBrokerOps}
+          canConnectBroker={brokerUi.connectAction !== "blocked"}
+          canManageConnections={brokerUi.canManageConnections}
           isCreatingPortal={createBrokerPortalMutation.isPending || isSettingUpTrust}
           removingAuthorizationId={removingAuthorizationId}
           onConnectBroker={() => void handleConnectBroker()}
@@ -915,7 +917,7 @@ export function ConnectedView() {
                       account={account}
                       connections={connections}
                       useInAppManagement={useInAppBrokerManagement}
-                      canToggleSync={canUseSignedBrokerOps}
+                      canToggleSync={brokerUi.canManageConnections}
                       isUpdatingSync={updatingAccountId === account.id}
                       onToggleSync={(accountId, authorizationId, syncEnabled) =>
                         void handleToggleAccountSync(accountId, authorizationId, syncEnabled)

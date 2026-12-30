@@ -413,5 +413,9 @@
     "recentAuthRequired": "Reconnectez-vous (moins de 10 minutes) pour confirmer cette réinitialisation de sécurité.",
     "resetting": "Réinitialisation...",
     "clearsCloudSync": "Vos portefeuilles locaux restent intacts, mais l'historique et les instantanés de synchronisation cloud sont effacés. La synchronisation d'appareils devra être réinitialisée depuis un appareil contenant votre portefeuille complet."
+  },
+  "pairAgain": {
+    "description": "Nous déconnecterons cet appareil, puis vous le reconnecterez avec un code provenant d'un autre appareil de confiance. Aucune donnée locale n'est remplacée. La synchronisation reste désactivée jusqu'à ce que vous la réactiviez.",
+    "button": "Reconnecter cet appareil"
   }
 }

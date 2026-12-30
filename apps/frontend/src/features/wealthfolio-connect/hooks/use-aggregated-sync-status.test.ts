@@ -2,6 +2,7 @@
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrokerReadinessResponse } from "../types";
+import { brokerUi } from "../lib/broker-ui-state.fixture";
 import { useAggregatedSyncStatus } from "./use-aggregated-sync-status";
 
 const context = vi.hoisted(() => ({
@@ -100,11 +101,7 @@ describe("subscription navigation status", () => {
   it("elevates idle broker sync to needs_review when broker readiness needs attention", () => {
     context.userInfo = { team: { subscription_status: "active", plan: "essentials" } };
     context.brokerReadiness = {
-      readiness: {
-        state: "upgrade_available",
-        mandatory: false,
-        active_connection_count: 1,
-      },
+      uiState: brokerUi({ connectAction: "blocked", message: "upgrade", launchPrompt: "optional" }),
       status: null,
       hasLocalDeviceTrust: true,
       hasStagedTrustReset: false,

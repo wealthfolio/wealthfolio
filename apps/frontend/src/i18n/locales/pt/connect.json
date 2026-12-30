@@ -405,7 +405,10 @@
     "epochMismatchDescription": "As chaves de segurança foram atualizadas em outro dispositivo. Reconecte este dispositivo nas configurações.",
     "openDeviceSettings": "Abrir configurações",
     "statusUnavailableTitle": "Não foi possível verificar o status da corretora",
-    "statusUnavailableDescription": "As ações de corretora estão temporariamente indisponíveis enquanto não for possível verificar o status. Tente novamente."
+    "statusUnavailableDescription": "As ações de corretora estão temporariamente indisponíveis enquanto não for possível verificar o status. Tente novamente.",
+    "signingKeyMissingTitle": "Este dispositivo perdeu a chave de segurança",
+    "signingKeyMissingDescription": "As corretoras não podem sincronizar aqui até que este dispositivo seja reconectado. Seu portfólio local permanece intacto.",
+    "repairDevice": "Reparar este dispositivo"
   },
   "deletion": {
     "pendingTitle": "Desconexão pendente",

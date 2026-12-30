@@ -413,5 +413,9 @@
     "recentAuthRequired": "Inicia sesión de nuevo (en los últimos 10 minutos) para confirmar este restablecimiento de seguridad.",
     "resetting": "Restableciendo...",
     "clearsCloudSync": "Tus carteras locales permanecen intactas, pero se borran el historial y las copias de sincronización en la nube. La sincronización de dispositivos deberá iniciarse de nuevo desde un dispositivo con tu cartera completa."
+  },
+  "pairAgain": {
+    "description": "Desconectaremos este dispositivo y luego lo volverás a conectar con un código de otro dispositivo de confianza. No se reemplaza ningún dato local. La sincronización de dispositivos permanece desactivada hasta que la vuelvas a activar.",
+    "button": "Volver a conectar este dispositivo"
   }
 }

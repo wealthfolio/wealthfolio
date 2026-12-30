@@ -474,7 +474,10 @@
     "epochMismatchDescription": "تم تحديث مفاتيح الأمان على جهاز آخر. أعد ربط هذا الجهاز في الإعدادات لاستئناف مزامنة الوسطاء.",
     "openDeviceSettings": "فتح الإعدادات",
     "statusUnavailableTitle": "تعذر التحقق من حالة الوسيط",
-    "statusUnavailableDescription": "إجراءات الوسيط غير متاحة مؤقتًا لتعذر التحقق من الحالة. حاول مرة أخرى."
+    "statusUnavailableDescription": "إجراءات الوسيط غير متاحة مؤقتًا لتعذر التحقق من الحالة. حاول مرة أخرى.",
+    "signingKeyMissingTitle": "فقد هذا الجهاز مفتاح الأمان الخاص به",
+    "signingKeyMissingDescription": "لا يمكن مزامنة الوسطاء هنا حتى تتم إعادة توصيل هذا الجهاز. تبقى محفظتك المحلية كما هي.",
+    "repairDevice": "إصلاح هذا الجهاز"
   },
   "deletion": {
     "pendingTitle": "قطع الاتصال قيد الانتظار",

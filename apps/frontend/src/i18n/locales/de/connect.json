@@ -382,7 +382,10 @@
     "epochMismatchDescription": "Die Sicherheitsschlüssel wurden auf einem anderen Gerät aktualisiert. Verbinde dieses Gerät in den Einstellungen erneut.",
     "openDeviceSettings": "Einstellungen öffnen",
     "statusUnavailableTitle": "Broker-Status konnte nicht geprüft werden",
-    "statusUnavailableDescription": "Broker-Aktionen sind vorübergehend nicht verfügbar, da der Status nicht geprüft werden konnte. Bitte erneut versuchen."
+    "statusUnavailableDescription": "Broker-Aktionen sind vorübergehend nicht verfügbar, da der Status nicht geprüft werden konnte. Bitte erneut versuchen.",
+    "signingKeyMissingTitle": "Dieses Gerät hat seinen Sicherheitsschlüssel verloren",
+    "signingKeyMissingDescription": "Broker können hier erst wieder synchronisiert werden, wenn dieses Gerät neu verbunden ist. Dein lokales Portfolio bleibt erhalten.",
+    "repairDevice": "Gerät reparieren"
   },
   "deletion": {
     "pendingTitle": "Trennung ausstehend",

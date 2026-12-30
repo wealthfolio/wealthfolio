@@ -19,11 +19,7 @@ import { useNavigate } from "react-router-dom";
 import { AccountReviewList } from "../components/account-review-list";
 import { PortalLink } from "../components/portal-link";
 import { accountsToReview } from "../lib/account-review";
-import {
-  shouldShowLegacyBrokerPortalLinks,
-  shouldUseInAppBrokerManagement,
-  useBrokerReadiness,
-} from "../hooks/use-broker-readiness";
+import { getBrokerUiState, useBrokerReadiness } from "../hooks/use-broker-readiness";
 import { hasBrokerSync } from "../lib/plan-capabilities";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 import { getInstitutions, listBrokerConnections } from "../services/broker-service";
@@ -47,9 +43,7 @@ export default function ReviewAccountsPage() {
   const brokerReadinessQuery = useBrokerReadiness({
     enabled: isConnected && hasBrokerSync(userInfo),
   });
-  const brokerStatus = brokerReadinessQuery.data?.status ?? null;
-  const useInAppManagement = shouldUseInAppBrokerManagement(brokerStatus);
-  const showLegacyPortalLinks = shouldShowLegacyBrokerPortalLinks(brokerStatus);
+  const { managedIn } = getBrokerUiState(brokerReadinessQuery);
   const { data: connections } = useQuery({
     queryKey: [QueryKeys.BROKER_CONNECTIONS],
     queryFn: listBrokerConnections,
@@ -84,11 +78,11 @@ export default function ReviewAccountsPage() {
         }
         onBack={goBack}
         actions={
-          useInAppManagement ? (
+          managedIn === "app" ? (
             <Button variant="outline" size="sm" onClick={() => navigate("/settings/connect")}>
               {t("connect:connections.manage")}
             </Button>
-          ) : showLegacyPortalLinks ? (
+          ) : managedIn === "website" ? (
             <PortalLink
               href={`${WEALTHFOLIO_CONNECT_PORTAL_URL}/connections`}
               label={t("connect:connections.manage")}

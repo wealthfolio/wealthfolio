@@ -413,5 +413,9 @@
     "recentAuthRequired": "Faça login novamente (nos últimos 10 minutos) para confirmar esta redefinição de segurança.",
     "resetting": "Redefinindo...",
     "clearsCloudSync": "Seus portfólios locais permanecem intactos, mas o histórico e os snapshots da sincronização na nuvem são apagados. A sincronização de dispositivos precisará ser iniciada novamente a partir de um dispositivo com seu portfólio completo."
+  },
+  "pairAgain": {
+    "description": "Desconectaremos este dispositivo e depois você o conectará novamente com um código de outro dispositivo confiável. Nenhum dado local é substituído. A sincronização de dispositivos fica desativada até você ativá-la novamente.",
+    "button": "Conectar este dispositivo novamente"
   }
 }

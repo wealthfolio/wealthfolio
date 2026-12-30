@@ -382,7 +382,10 @@
     "epochMismatchDescription": "Security keys were updated on another device. Reconnect this device in Device Sync settings to resume brokerage syncing.",
     "openDeviceSettings": "Open settings",
     "statusUnavailableTitle": "Couldn’t check broker status",
-    "statusUnavailableDescription": "Broker actions are temporarily unavailable while we couldn’t verify broker status. Try again."
+    "statusUnavailableDescription": "Broker actions are temporarily unavailable while we couldn’t verify broker status. Try again.",
+    "signingKeyMissingTitle": "This device lost its security key",
+    "signingKeyMissingDescription": "Brokerages can't sync here until this device is reconnected. Your local portfolio stays intact.",
+    "repairDevice": "Repair this device"
   },
   "deletion": {
     "pendingTitle": "Disconnection pending",

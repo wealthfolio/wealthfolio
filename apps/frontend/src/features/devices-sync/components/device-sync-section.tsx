@@ -4,7 +4,10 @@
 // ==================================================================
 
 import { PortalLink } from "@/features/wealthfolio-connect/components/portal-link";
-import { useBrokerReadiness } from "@/features/wealthfolio-connect/hooks/use-broker-readiness";
+import {
+  getBrokerUiState,
+  useBrokerReadiness,
+} from "@/features/wealthfolio-connect/hooks/use-broker-readiness";
 import type {
   BrokerageStatusResponse,
   DestructiveTrustResetRequest,
@@ -127,14 +130,17 @@ export function DeviceSyncSection() {
   const { t } = useTranslation();
   const status = useSyncStatus();
   const actions = useSyncActions();
+  const revokeDevice = useRevokeDevice();
   const queryClient = useQueryClient();
   const brokerReadinessQuery = useBrokerReadiness({ enabled: true });
   const brokerStatus = brokerReadinessQuery.data?.status ?? null;
+  const brokerUi = getBrokerUiState(brokerReadinessQuery);
   const hasBrokerVaultV2 = (brokerStatus?.vault_schema_version ?? 0) >= 2;
 
   // Chosen when pairing opens and kept for the whole flow, even if the device's
   // trust changes underneath it (keys arrive while joining).
   const [pairingMode, setPairingMode] = useState<"add" | "join" | null>(null);
+  const [isPairingAgain, setIsPairingAgain] = useState(false);
   const isPairingOpen = pairingMode !== null;
   const [showResetPortfolioDialog, setShowResetPortfolioDialog] = useState(false);
   const [showRecoverableTrustResetDialog, setShowRecoverableTrustResetDialog] = useState(false);
@@ -210,6 +216,24 @@ export function DeviceSyncSection() {
       queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
     }, 4000);
   }, [queryClient, status.refetch, restoreOperation, restoreVisibility]);
+
+  // Cloud never replaces a bound signing key, so the device has to leave and come back. This
+  // leaves portfolio sync off: turning it on asks before replacing local data.
+  const handlePairAgain = async () => {
+    if (!status.device) return;
+    setIsPairingAgain(true);
+    try {
+      await revokeDevice.mutateAsync(status.device.id);
+      await actions.clearSyncData.mutateAsync();
+      const result = await actions.enableSync.mutateAsync({ portfolioSyncEnabled: false });
+      if (result.needsPairing) setPairingMode("join");
+    } catch (err) {
+      logSyncError("Pair again after losing the signing key failed", err);
+      toast.error(userFacingSyncErrorMessage(err));
+    } finally {
+      setIsPairingAgain(false);
+    }
+  };
 
   const handlePairingCancel = useCallback(() => {
     // Leaving the pairing window keeps a running restore in the background.
@@ -618,13 +642,41 @@ export function DeviceSyncSection() {
       );
     }
 
+    // The device looks connected, but Cloud refuses its requests without the signing key.
+    const isSigningKeyMissing =
+      status.syncState === SyncStates.READY && brokerUi.message === "signing_key_missing";
+
+    // Stays up while pairing again passes through the FRESH state.
+    if (isPairingAgain || (isSigningKeyMissing && brokerUi.connectAction === "pair_again")) {
+      return (
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2">
+              <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+                <DevicesIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
+              </div>
+              <h3 className="text-base font-semibold">{t("sync:section.deviceSync")}</h3>
+            </div>
+            <PairAgainPrompt
+              onPairAgain={() => void handlePairAgain()}
+              isPending={isPairingAgain}
+            />
+          </CardContent>
+        </Card>
+      );
+    }
+
     // FRESH state - Show enable sync card
     if (status.syncState === SyncStates.FRESH) {
       return <E2EESetupCard onPairingNeeded={openPairingDialog} />;
     }
 
-    // ORPHANED state - Keys exist on server but no trusted devices to pair with
-    if (status.syncState === SyncStates.ORPHANED) {
+    // ORPHANED state - Keys exist on server but no trusted devices to pair with. Losing the
+    // signing key of the only trusted device ends up in the same place.
+    if (
+      status.syncState === SyncStates.ORPHANED ||
+      (isSigningKeyMissing && brokerUi.connectAction === "reset")
+    ) {
       return (
         <Card>
           <CardContent className="p-4">
@@ -1383,6 +1435,37 @@ function UntrustedDevicePrompt({
       <Button className="mt-3 sm:mt-4" onClick={onStartPairing}>
         <Icons.Link className="me-2 h-4 w-4" />
         {t("sync:untrusted.connectThisDevice")}
+      </Button>
+    </div>
+  );
+}
+
+// Prompt for a device that lost its signing key while another trusted device can let it back in
+function PairAgainPrompt({
+  onPairAgain,
+  isPending,
+}: {
+  onPairAgain: () => void;
+  isPending: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="flex flex-col items-center justify-center py-4 text-center sm:py-6"
+      data-testid="pair-again-prompt"
+    >
+      <div className="bg-warning-subtle mb-3 rounded-full p-2.5 sm:mb-4 sm:p-3">
+        <Icons.AlertTriangle className="text-warning h-5 w-5 sm:h-6 sm:w-6" />
+      </div>
+      <p className="text-foreground text-sm font-medium">
+        {t("connect:security.signingKeyMissingTitle")}
+      </p>
+      <p className="text-muted-foreground mt-1 max-w-xs text-xs">
+        {t("sync:pairAgain.description")}
+      </p>
+      <Button className="mt-3 sm:mt-4" onClick={onPairAgain} disabled={isPending}>
+        {isPending ? <Spinner className="me-2 h-4 w-4" /> : <Icons.Link className="me-2 h-4 w-4" />}
+        {t("sync:pairAgain.button")}
       </Button>
     </div>
   );

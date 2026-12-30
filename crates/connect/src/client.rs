@@ -1761,6 +1761,7 @@ mod tests {
     #[tokio::test]
     async fn get_broker_status_sends_no_signature_or_unlock_key() {
         let status_body = r#"{
+            "connect_in": "website",
             "vault_schema_version": 1,
             "vault_v2_enabled": true,
             "upgrade_eligible": true,

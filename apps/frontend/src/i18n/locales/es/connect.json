@@ -405,7 +405,10 @@
     "epochMismatchDescription": "Las claves de seguridad cambiaron en otro dispositivo. Vuelve a conectar este dispositivo en ajustes para reanudar la sincronización.",
     "openDeviceSettings": "Abrir ajustes",
     "statusUnavailableTitle": "No se pudo comprobar el estado del bróker",
-    "statusUnavailableDescription": "Las acciones de bróker no están disponibles temporalmente mientras no podamos verificar el estado. Inténtalo de nuevo."
+    "statusUnavailableDescription": "Las acciones de bróker no están disponibles temporalmente mientras no podamos verificar el estado. Inténtalo de nuevo.",
+    "signingKeyMissingTitle": "Este dispositivo perdió su clave de seguridad",
+    "signingKeyMissingDescription": "Los brókers no se pueden sincronizar aquí hasta que vuelvas a conectar este dispositivo. Tu cartera local se mantiene intacta.",
+    "repairDevice": "Reparar este dispositivo"
   },
   "deletion": {
     "pendingTitle": "Desconexión pendiente",
