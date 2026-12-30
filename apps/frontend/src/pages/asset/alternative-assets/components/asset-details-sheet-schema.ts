@@ -71,6 +71,14 @@ const baseSchema = z.object({
     .optional()
     .nullable(),
   purchaseDate: z.date().optional().nullable(),
+  // Percentage of this asset you own (e.g. 50 for a house split with a spouse).
+  // Only affects net worth totals, not the displayed market value.
+  ownershipPct: z.coerce
+    .number()
+    .gt(0, "asset:detailsSheet.validation.ownership_must_be_greater_than_0")
+    .max(100, "asset:detailsSheet.validation.ownership_must_be_100_or_less")
+    .optional()
+    .nullable(),
   notes: z
     .string()
     .max(1000, "asset:detailsSheet.validation.notes_must_be_less_than_1000_characters")
@@ -270,6 +278,7 @@ export function getDefaultDetailsFormValues(
     name,
     purchasePrice: metadata?.purchase_price ? parseFloat(metadata.purchase_price as string) : null,
     purchaseDate: metadata?.purchase_date ? parseLocalDate(metadata.purchase_date as string) : null,
+    ownershipPct: metadata?.ownership_pct ? parseFloat(metadata.ownership_pct as string) : null,
     notes: notes ?? null,
   };
 
@@ -376,8 +385,8 @@ export function getDefaultDetailsFormValues(
 }
 
 // Helper function to convert form values to metadata for API.
-// `saved` is the asset's stored metadata: a blank description or address is sent
-// as "" (which removes the stored key) only when it had a value, so saving never
+// `saved` is the asset's stored metadata: a blank description, address or share is
+// sent as "" (which removes the stored key) only when it had a value, so saving never
 // clears a value this form didn't show.
 export function formValuesToMetadata(
   values: AssetDetailsFormValues,
@@ -402,6 +411,10 @@ export function formValuesToMetadata(
   if (values.purchaseDate) {
     metadata.purchase_date = formatDateToISO(values.purchaseDate);
   }
+
+  // Clearing a stored share sends "", which removes the key and restores 100%.
+  if (values.ownershipPct != null) metadata.ownership_pct = values.ownershipPct.toString();
+  else if (saved?.ownership_pct != null) metadata.ownership_pct = "";
 
   // Notes are NOT stored in metadata - they go in asset.notes field
 

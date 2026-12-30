@@ -718,9 +718,23 @@ impl NetWorthService {
                         }
                     };
 
+                    // Discount by ownership fraction for net worth purposes only.
+                    let ownership_fraction = asset
+                        .map(|a| a.ownership_fraction())
+                        .unwrap_or(Decimal::ONE);
+                    let market_value_base = market_value_base * ownership_fraction;
+
+                    let ownership_pct = asset.and_then(|a| a.ownership_pct());
+                    let name = match ownership_pct {
+                        Some(pct) if pct < Decimal::from(100) => {
+                            asset_name.map(|n| format!("{} ({}%)", n, pct.normalize()))
+                        }
+                        _ => asset_name,
+                    };
+
                     valuations.push(ValuationInfo {
                         asset_id: asset_id.clone(),
-                        name: asset_name,
+                        name,
                         market_value_base,
                         valuation_date,
                         category,
@@ -945,13 +959,26 @@ impl NetWorthService {
 
             let category = Self::categorize_by_asset_kind(&asset.kind);
 
+            // Discount by ownership fraction for net worth purposes only (Holdings
+            // page / asset profile continue to show the full market value).
+            let market_value_base = market_value_base * asset.ownership_fraction();
+
+            let base_name = asset
+                .name
+                .clone()
+                .filter(|n| !n.is_empty())
+                .or_else(|| asset.display_code.clone());
+            let ownership_pct = asset.ownership_pct();
+            let name = match ownership_pct {
+                Some(pct) if pct < Decimal::from(100) => {
+                    base_name.map(|n| format!("{} ({}%)", n, pct.normalize()))
+                }
+                _ => base_name,
+            };
+
             valuations.push(ValuationInfo {
                 asset_id: asset.id.clone(),
-                name: asset
-                    .name
-                    .clone()
-                    .filter(|n| !n.is_empty())
-                    .or_else(|| asset.display_code.clone()),
+                name,
                 market_value_base,
                 valuation_date,
                 category,
@@ -1087,6 +1114,13 @@ impl NetWorthService {
             .collect();
 
         // Build currency lookup for FX conversion
+
+        // Ownership fraction per asset. Values are tracked at 100% and only the
+        // user's share is counted when totals and the breakdown are built.
+        let asset_ownership_map: HashMap<String, Decimal> = alternative_assets
+            .iter()
+            .map(|a| (a.id.clone(), a.ownership_fraction()))
+            .collect();
 
         // =====================================================================
         // 3. Load quotes for alternative assets
@@ -1418,7 +1452,9 @@ impl NetWorthService {
                     }
                 };
                 if let Some(value) = value {
-                    converted_asset_values.insert(id.clone(), value);
+                    // Only the user's share of jointly-owned assets and liabilities counts.
+                    let fraction = asset_ownership_map.get(id).copied().unwrap_or(Decimal::ONE);
+                    converted_asset_values.insert(id.clone(), value * fraction);
                 } else {
                     missing_fx.push(FxConversionIssue {
                         item_id: id.clone(),

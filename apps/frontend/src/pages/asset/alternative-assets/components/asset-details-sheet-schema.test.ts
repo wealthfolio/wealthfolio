@@ -297,3 +297,36 @@ it("leaves out a description or address that was already blank", () => {
   const property = getDefaultDetailsFormValues(AlternativeAssetKind.PROPERTY, "Home", {});
   expect(formValuesToMetadata(property, {})).not.toHaveProperty("address");
 });
+
+describe("ownership percentage", () => {
+  const property = (ownership?: string) =>
+    getDefaultDetailsFormValues(
+      AlternativeAssetKind.PROPERTY,
+      "Beach House",
+      ownership ? { ownership_pct: ownership } : undefined,
+    );
+
+  it("loads and saves the stored share", () => {
+    const values = property("50");
+    expect(values.ownershipPct).toBe(50);
+    expect(formValuesToMetadata(values).ownership_pct).toBe("50");
+  });
+
+  it("sends an empty value when cleared so the stored share is removed", () => {
+    const values = { ...property("50"), ownershipPct: null };
+    expect(formValuesToMetadata(values, { ownership_pct: "50" }).ownership_pct).toBe("");
+  });
+
+  it("leaves the share out when none was stored or entered", () => {
+    expect(formValuesToMetadata(property(), {})).not.toHaveProperty("ownership_pct");
+  });
+
+  it("accepts shares above 0 up to 100", () => {
+    const parse = (ownershipPct: number) =>
+      assetDetailsSchema.safeParse({ ...property(), ownershipPct }).success;
+    expect(parse(0)).toBe(false);
+    expect(parse(0.5)).toBe(true);
+    expect(parse(100)).toBe(true);
+    expect(parse(100.01)).toBe(false);
+  });
+});
