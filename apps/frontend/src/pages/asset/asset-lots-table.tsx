@@ -320,7 +320,8 @@ function computeTotals(groups: AccountLotGroupData[]): LotTotals {
   const gainLossPercent = costBasis !== 0 ? gainLossAmount / costBasis : 0;
   const costUnits = groups
     .flatMap((g) => g.lots)
-    .reduce((acc, item) => acc + item.remainingQuantity * item.contractMultiplier, 0);
+    .filter((item) => item.canAggregate)
+    .reduce((acc, item) => acc + item.effectiveQuantity * item.contractMultiplier, 0);
   const averageUnitCost = costUnits !== 0 ? costBasis / costUnits : 0;
   return { marketValue, costBasis, gainLossAmount, gainLossPercent, shares, averageUnitCost };
 }

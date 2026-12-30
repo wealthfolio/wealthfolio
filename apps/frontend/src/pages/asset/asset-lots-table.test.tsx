@@ -92,6 +92,22 @@ describe("AssetLotsTable", () => {
     expect(screen.queryByText(/0\.99/)).not.toBeInTheDocument();
   });
 
+  it("averages the cost over split-adjusted units, leaving out lots without a cost", () => {
+    render(
+      <AssetLotsTable
+        lots={[
+          { ...usdLot, splitRatio: 5 },
+          { ...usdLot, id: "no-cost", valuationUnitCost: null, valuationCostBasis: null },
+        ]}
+        currency="USD"
+        marketPrice={6}
+      />,
+    );
+
+    // 30.30 over 3 units split 5:1.
+    expect(screen.getByText(/^avg/)).toHaveTextContent("$2.02");
+  });
+
   it.each([
     { marketPrice: 10.1, costBasis: 30.3 },
     { marketPrice: 0.1, costBasis: 0.3 },
