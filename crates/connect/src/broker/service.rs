@@ -10,6 +10,15 @@ use super::models::{
     HoldingsInnerSymbol, HoldingsOptionPosition, HoldingsOptionSymbol, HoldingsPosition,
     NewAccountInfo, SyncAccountsResponse, SyncConnectionsResponse,
 };
+use super::reconcile::{
+    attach_relink_candidate_metadata, compute_coverage_gap_warning,
+    is_staged_relink_draft_activity, parse_activity_date, reconcile_activities, ReconcileDecision,
+    ReconcileIncomingActivity, ReconciliationCounts,
+};
+use super::relink::{
+    build_pending_broker_relink, find_relink_candidates, BrokerRelinkPreview, PendingBrokerRelink,
+    ReconcileAmbiguousPreview,
+};
 use super::traits::{BrokerSyncServiceTrait, PlatformRepositoryTrait};
 use crate::broker_ingest::{
     BrokerSyncState, BrokerSyncStateRepositoryTrait, ImportRun, ImportRunMode,
@@ -20,18 +29,19 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use std::collections::{hash_map::Entry, HashMap, HashSet};
 use wealthfolio_core::accounts::{
-    account_types, meta_with_spending_choice, Account, AccountServiceTrait, NewAccount,
-    TrackingMode,
+    account_types, meta_with_spending_choice, Account, AccountOwnershipKind, AccountServiceTrait,
+    BrokerAccountBinding, NewAccount, TrackingMode,
 };
 use wealthfolio_core::activities::{
-    compute_idempotency_key, idempotency_activity_type, ActivityRepositoryTrait,
-    ActivityServiceTrait, ActivityUpsert, NewActivity, ACTIVITY_TYPE_BUY, ACTIVITY_TYPE_SELL,
+    compute_idempotency_key, idempotency_activity_type, ActivityRepositoryTrait, ActivityService,
+    ActivityServiceTrait, ActivityStatus, ActivityUpsert, AssetResolutionInput,
+    BrokerActivitySourceReassociation, NewActivity, ACTIVITY_TYPE_BUY, ACTIVITY_TYPE_SELL,
 };
 use wealthfolio_core::assets::{
-    build_option_metadata, Asset, AssetServiceTrait, AssetSpec, BrokerInstrumentSubtype,
-    InstrumentType, OptionSpec, CONTRACT_MULTIPLIER_METADATA_KEY,
+    build_option_metadata, canonicalize_exchange_mic, Asset, AssetServiceTrait, AssetSpec,
+    BrokerInstrumentSubtype, InstrumentType, OptionSpec, CONTRACT_MULTIPLIER_METADATA_KEY,
 };
-use wealthfolio_core::errors::{DatabaseError, Error, Result};
+use wealthfolio_core::errors::{DatabaseError, Error, Result, ValidationError};
 use wealthfolio_core::events::{DomainEvent, DomainEventSink, NoOpDomainEventSink};
 use wealthfolio_core::fx::currency::{normalize_amount, normalize_currency_code};
 use wealthfolio_core::portfolio::snapshot::{
@@ -452,24 +462,45 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
         &self,
         broker_accounts: Vec<BrokerAccount>,
     ) -> Result<SyncAccountsResponse> {
+        let active_provider_account_ids: HashSet<String> = broker_accounts
+            .iter()
+            .filter_map(|acc| {
+                acc.id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            })
+            .collect();
+        self.sync_accounts_with_active_ids(broker_accounts, active_provider_account_ids)
+            .await
+    }
+
+    async fn sync_accounts_with_active_ids(
+        &self,
+        broker_accounts: Vec<BrokerAccount>,
+        active_provider_account_ids: HashSet<String>,
+    ) -> Result<SyncAccountsResponse> {
         let mut created = 0;
         let updated = 0; // Reserved for future use when we implement account updates
         let mut skipped = 0;
         let mut created_accounts: Vec<(String, String)> = Vec::new();
         let mut new_accounts_info: Vec<NewAccountInfo> = Vec::new();
+        let mut pending_relinks: Vec<PendingBrokerRelink> = Vec::new();
         let base_currency = self.account_service.get_base_currency();
 
-        // Get all existing accounts with provider_account_id to check for updates
+        // Get all existing local accounts and platforms once for matching and dedup.
         let existing_accounts = self.account_service.get_all_accounts()?;
-        let provider_account_id_map: std::collections::HashMap<String, Account> = existing_accounts
-            .into_iter()
-            .filter_map(|a| a.provider_account_id.clone().map(|id| (id, a)))
+        let platforms = self.platform_repository.list()?;
+        let provider_account_id_map: HashMap<String, Account> = existing_accounts
+            .iter()
+            .filter_map(|a| a.provider_account_id.clone().map(|id| (id, a.clone())))
             .collect();
 
         for broker_account in &broker_accounts {
             // Get the provider account ID - skip if missing
             let provider_account_id = match &broker_account.id {
-                Some(id) if !id.is_empty() => id.clone(),
+                Some(id) if !id.trim().is_empty() => id.trim().to_string(),
                 _ => {
                     debug!(
                         "Skipping account with no provider ID: {}",
@@ -514,8 +545,37 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
             }
 
             // Determine platform_id from institution_name
-            // We need to find the platform that matches this broker account's connection
-            let platform_id = self.find_platform_for_account(broker_account)?;
+            let platform_id = Self::match_platform(platforms.clone(), broker_account)?;
+            let resolved_currency = broker_account.get_currency(base_currency.as_deref());
+
+            // Check for potential existing local account matches before auto-creating.
+            // Unresolved accounts stay out of `accounts` (and therefore out of portfolio valuations)
+            // until the user chooses Link, Create Separate, or Skip.
+            let candidates = find_relink_candidates(
+                broker_account,
+                platform_id.as_deref(),
+                &resolved_currency,
+                &existing_accounts,
+                &platforms,
+                &active_provider_account_ids,
+            );
+            if !candidates.is_empty() {
+                info!(
+                    "Holding newly discovered broker account {} ({}) for relink review ({} candidate(s))",
+                    broker_account.display_name(),
+                    provider_account_id,
+                    candidates.len()
+                );
+                pending_relinks.push(build_pending_broker_relink(
+                    broker_account,
+                    provider_account_id,
+                    platform_id,
+                    resolved_currency,
+                    candidates,
+                ));
+                skipped += 1;
+                continue;
+            }
 
             let account_type = broker_account.get_account_type();
             let tracking_mode = default_tracking_mode_for_broker_account_type(&account_type);
@@ -526,7 +586,7 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
                 name: broker_account.display_name(),
                 account_type: account_type.clone(),
                 group: None,
-                currency: broker_account.get_currency(base_currency.as_deref()),
+                currency: resolved_currency,
                 is_default: false,
                 is_active: broker_account.status.as_deref() != Some("closed"),
                 platform_id,
@@ -579,6 +639,394 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
             skipped,
             created_accounts,
             new_accounts_info,
+            pending_relinks,
+        })
+    }
+
+    fn list_relink_candidates(
+        &self,
+        all_broker_accounts: &[BrokerAccount],
+    ) -> Result<Vec<PendingBrokerRelink>> {
+        let base_currency = self.account_service.get_base_currency();
+        let existing_accounts = self.account_service.get_all_accounts()?;
+        let platforms = self.platform_repository.list()?;
+
+        let active_provider_account_ids: HashSet<String> = all_broker_accounts
+            .iter()
+            .filter_map(|acc| {
+                acc.id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            })
+            .collect();
+        let bound_provider_ids: HashSet<String> = existing_accounts
+            .iter()
+            .filter_map(|acc| {
+                acc.provider_account_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            })
+            .collect();
+
+        let mut pending = Vec::new();
+        for broker_account in all_broker_accounts {
+            if !broker_account.sync_enabled {
+                continue;
+            }
+            let Some(provider_account_id) = broker_account
+                .id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            if bound_provider_ids.contains(&provider_account_id) {
+                continue;
+            }
+
+            let platform_id = Self::match_platform(platforms.clone(), broker_account)?;
+            let resolved_currency = broker_account.get_currency(base_currency.as_deref());
+            let candidates = find_relink_candidates(
+                broker_account,
+                platform_id.as_deref(),
+                &resolved_currency,
+                &existing_accounts,
+                &platforms,
+                &active_provider_account_ids,
+            );
+            if !candidates.is_empty() {
+                pending.push(build_pending_broker_relink(
+                    broker_account,
+                    provider_account_id,
+                    platform_id,
+                    resolved_currency,
+                    candidates,
+                ));
+            }
+        }
+
+        Ok(pending)
+    }
+
+    fn get_account(&self, account_id: &str) -> Result<Account> {
+        self.account_service.get_account(account_id)
+    }
+
+    async fn create_broker_account_explicitly(
+        &self,
+        broker_account: &BrokerAccount,
+    ) -> Result<Account> {
+        let provider_account_id = broker_account
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                Error::Validation(ValidationError::InvalidInput(
+                    "Broker account is missing provider account ID".to_string(),
+                ))
+            })?;
+
+        let base_currency = self.account_service.get_base_currency();
+        let platform_id = self.find_platform_for_account(broker_account)?;
+        let account_type = broker_account.get_account_type();
+        let tracking_mode = default_tracking_mode_for_broker_account_type(&account_type);
+        let new_account = NewAccount {
+            id: None,
+            name: broker_account.display_name(),
+            account_type: account_type.clone(),
+            group: None,
+            currency: broker_account.get_currency(base_currency.as_deref()),
+            is_default: false,
+            is_active: broker_account.status.as_deref() != Some("closed"),
+            platform_id,
+            account_number: broker_account.account_number.clone(),
+            meta: new_account_meta(broker_account, &account_type),
+            provider: Some("SNAPTRADE".to_string()),
+            provider_account_id: Some(provider_account_id),
+            is_archived: false,
+            tracking_mode,
+        };
+        self.account_service.create_account(new_account).await
+    }
+
+    async fn rebind_broker_account_to_existing(
+        &self,
+        target_account_id: &str,
+        broker_account: &BrokerAccount,
+        active_provider_account_ids: &HashSet<String>,
+        reactivate_if_archived: bool,
+        replace_existing_binding: bool,
+    ) -> Result<Account> {
+        let provider_account_id = broker_account
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                Error::Validation(ValidationError::InvalidInput(
+                    "Broker account is missing provider account ID".to_string(),
+                ))
+            })?;
+        let target = self.account_service.get_account(target_account_id)?;
+        let replaces_active_connection = target
+            .provider_account_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != provider_account_id)
+            .is_some_and(|bound_id| active_provider_account_ids.contains(bound_id));
+        if replaces_active_connection && !replace_existing_binding {
+            return Err(Error::Validation(ValidationError::InvalidInput(
+                "Target account is already connected to another active broker feed. Confirm replacing the existing connection to proceed.".to_string(),
+            )));
+        }
+        let base_currency = self.account_service.get_base_currency();
+        let broker_currency = broker_account.get_currency(base_currency.as_deref());
+        if !target
+            .currency
+            .trim()
+            .eq_ignore_ascii_case(&broker_currency)
+        {
+            return Err(Error::Validation(ValidationError::InvalidInput(format!(
+                "Cannot link a {} broker account to a {} local account",
+                broker_currency, target.currency
+            ))));
+        }
+
+        let platform_id = self.find_platform_for_account(broker_account)?;
+        let binding = BrokerAccountBinding {
+            provider: "SNAPTRADE".to_string(),
+            provider_account_id,
+            institution_account_id: broker_account
+                .institution_account_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            brokerage_authorization: broker_account
+                .brokerage_authorization
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            platform_id,
+            account_number: broker_account
+                .account_number
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            reactivate_if_archived,
+            replace_existing_binding,
+        };
+        self.account_service
+            .rebind_broker_account(target_account_id, binding)
+            .await
+    }
+
+    fn preview_relink_activities(
+        &self,
+        broker_account: &BrokerAccount,
+        target_account_id: &str,
+        all_active_provider_account_ids: &HashSet<String>,
+        incoming_activities: &[AccountUniversalActivity],
+        requested_start_date: Option<NaiveDate>,
+        provider_ready: bool,
+        readiness_message: Option<String>,
+    ) -> Result<BrokerRelinkPreview> {
+        let provider_account_id = broker_account
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                Error::Validation(ValidationError::InvalidInput(
+                    "Broker account is missing provider account ID".to_string(),
+                ))
+            })?;
+
+        let target = self.account_service.get_account(target_account_id)?;
+        if target.ownership_kind() == AccountOwnershipKind::LegacyPartner {
+            return Err(Error::Validation(ValidationError::InvalidInput(
+                "Legacy partner accounts cannot be linked to personal broker feeds".to_string(),
+            )));
+        }
+
+        let base_currency = self
+            .account_service
+            .get_base_currency()
+            .filter(|c| !c.trim().is_empty());
+        let broker_currency = broker_account.get_currency(base_currency.as_deref());
+        if !target
+            .currency
+            .trim()
+            .eq_ignore_ascii_case(&broker_currency)
+        {
+            return Err(Error::Validation(ValidationError::InvalidInput(format!(
+                "Cannot link a {} broker account to a {} local account",
+                broker_currency, target.currency
+            ))));
+        }
+
+        let replaces_active_connection = target
+            .provider_account_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != provider_account_id)
+            .is_some_and(|bound_id| all_active_provider_account_ids.contains(bound_id));
+
+        let existing_activities = self
+            .activity_repository
+            .get_activities_by_account_id(target_account_id)?;
+
+        // Holdings mode or not-ready provider: report preserved local history without reconciling activities.
+        if !provider_ready || target.tracking_mode == TrackingMode::Holdings {
+            let retained_older_history_count = existing_activities
+                .iter()
+                .filter(|act| {
+                    act.status != ActivityStatus::Void && act.status != ActivityStatus::Draft
+                })
+                .count();
+            return Ok(BrokerRelinkPreview {
+                provider_account_id,
+                target_account_id: target.id,
+                target_account_name: target.name,
+                tracking_mode: target.tracking_mode,
+                provider_ready,
+                readiness_message,
+                is_archived_target: target.is_archived,
+                replaces_active_connection,
+                fetched_activities_count: 0,
+                matched_existing_count: 0,
+                new_activities_count: 0,
+                ambiguous_duplicates_count: 0,
+                preserved_user_edits_count: 0,
+                retained_older_history_count,
+                coverage_gap_warning: None,
+                ambiguous_samples: Vec::new(),
+            });
+        }
+
+        let account_currency = if !target.currency.is_empty() {
+            Some(target.currency.clone())
+        } else {
+            base_currency.clone()
+        };
+        let local_assets = self.asset_service.get_assets()?;
+
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut incoming: Vec<ReconcileIncomingActivity> = Vec::new();
+        for raw_act in incoming_activities {
+            let Some(mut mapped) = mapping::map_broker_activity(
+                raw_act,
+                target_account_id,
+                account_currency.as_deref(),
+                base_currency.as_deref(),
+            ) else {
+                continue;
+            };
+            let act_id = mapped.id.clone().unwrap_or_default();
+            if act_id.is_empty() || !seen_ids.insert(act_id.clone()) {
+                continue;
+            }
+            let resolved_asset = mapped.asset.as_ref().and_then(|input| {
+                resolve_existing_asset_readonly(&local_assets, input, &mapped.currency)
+            });
+            // Mirror `prepare_activities_for_sync` final-cash derivation/canonicalization
+            // read-only so preview counts agree with live reconciliation on trades with fees
+            // or omitted totals.
+            ActivityService::normalize_new_activity_final_amount_readonly(
+                &mut mapped,
+                resolved_asset,
+            );
+            incoming.push(ReconcileIncomingActivity {
+                id: act_id,
+                account_id: mapped.account_id,
+                asset_id: resolved_asset.map(|asset| asset.id.clone()),
+                activity_type: mapped.activity_type,
+                activity_date: parse_activity_date(&mapped.activity_date),
+                activity_date_str: mapped.activity_date,
+                quantity: mapped.quantity,
+                unit_price: mapped.unit_price,
+                amount: mapped.amount,
+                fee: mapped.fee,
+                currency: mapped.currency,
+                source_system: mapped.source_system,
+                source_record_id: mapped.source_record_id,
+                idempotency_key: mapped.idempotency_key,
+                external_reference_id: raw_act
+                    .external_reference_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string),
+            });
+        }
+
+        let plan = reconcile_activities(&existing_activities, &incoming);
+        let broker_first_tx_date = broker_account
+            .sync_status
+            .as_ref()
+            .and_then(|s| s.transactions.as_ref())
+            .and_then(|t| t.first_transaction_date.as_deref());
+        let coverage_gap_warning = compute_coverage_gap_warning(
+            &existing_activities,
+            &incoming,
+            broker_first_tx_date,
+            requested_start_date,
+        );
+
+        let ambiguous_samples: Vec<ReconcileAmbiguousPreview> = incoming
+            .iter()
+            .zip(plan.decisions.iter())
+            .filter_map(|(inc, decision)| match decision {
+                ReconcileDecision::AmbiguousDuplicate {
+                    candidate_activity_id,
+                    reason,
+                } => Some(ReconcileAmbiguousPreview {
+                    incoming_source_record_id: inc
+                        .source_record_id
+                        .clone()
+                        .unwrap_or_else(|| inc.id.clone()),
+                    candidate_activity_id: candidate_activity_id.clone(),
+                    activity_type: inc.activity_type.clone(),
+                    activity_date: inc.activity_date_str.clone(),
+                    currency: inc.currency.clone(),
+                    amount: inc.amount.map(|d| d.normalize().to_string()),
+                    quantity: inc.quantity.map(|d| d.normalize().to_string()),
+                    reason: (*reason).to_string(),
+                }),
+                _ => None,
+            })
+            .take(25)
+            .collect();
+
+        Ok(BrokerRelinkPreview {
+            provider_account_id,
+            target_account_id: target.id,
+            target_account_name: target.name,
+            tracking_mode: target.tracking_mode,
+            provider_ready: true,
+            readiness_message,
+            is_archived_target: target.is_archived,
+            replaces_active_connection,
+            fetched_activities_count: incoming.len(),
+            matched_existing_count: plan.counts.matched_existing,
+            new_activities_count: plan.counts.new_activities,
+            ambiguous_duplicates_count: plan.counts.ambiguous_duplicates,
+            preserved_user_edits_count: plan.counts.preserved_user_edits,
+            retained_older_history_count: plan.counts.retained_older_history,
+            coverage_gap_warning,
+            ambiguous_samples,
         })
     }
 
@@ -618,6 +1066,13 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
         crate::platform::delete_user_platform(self.platform_repository.as_ref(), platform_id).await
     }
 
+    fn has_local_activities(&self, account_id: &str) -> Result<bool> {
+        Ok(!self
+            .activity_repository
+            .get_activities_by_account_id(account_id)?
+            .is_empty())
+    }
+
     fn get_activity_sync_state(&self, account_id: &str) -> Result<Option<BrokerSyncState>> {
         self.brokers_sync_state_repository
             .get_by_account_id(account_id)
@@ -635,219 +1090,20 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
         import_run_id: Option<String>,
         activities_data: Vec<AccountUniversalActivity>,
     ) -> Result<(usize, usize, Vec<String>, usize)> {
-        if activities_data.is_empty() {
-            return Ok((0, 0, Vec::new(), 0));
-        }
-
-        let account = self.account_service.get_account(&account_id)?;
-        let base_currency = self
-            .account_service
-            .get_base_currency()
-            .filter(|c| !c.trim().is_empty());
-        let account_currency = if !account.currency.is_empty() {
-            Some(account.currency.clone())
-        } else {
-            base_currency.clone()
-        };
-
-        // 1. Map broker data → NewActivity (dedup by activity ID)
-        let mut seen_activity_ids: HashSet<String> = HashSet::new();
-        let mut new_activities: Vec<NewActivity> = Vec::new();
-
-        for activity in &activities_data {
-            if let Some(new_act) = mapping::map_broker_activity(
-                activity,
-                &account_id,
-                account_currency.as_deref(),
-                base_currency.as_deref(),
-            ) {
-                let activity_id = new_act.id.as_deref().unwrap_or("").to_string();
-                if seen_activity_ids.insert(activity_id) {
-                    new_activities.push(new_act);
-                }
-            }
-        }
-
-        if new_activities.is_empty() {
-            return Ok((0, 0, Vec::new(), 0));
-        }
-
-        // 2. Use sync preparation for asset creation + FX registration
-        let prepare_result = self
-            .activity_service
-            .prepare_activities_for_sync(new_activities, &account)
+        let (upserted, assets_created, new_asset_ids, needs_review, _) = self
+            .upsert_account_activities_internal(account_id, import_run_id, activities_data, false)
             .await?;
-        let new_asset_ids = prepare_result.created_asset_ids.clone();
+        Ok((upserted, assets_created, new_asset_ids, needs_review))
+    }
 
-        let assets_created = prepare_result.assets_created as usize;
-
-        // Count needs_review activities
-        let needs_review_count = prepare_result
-            .prepared
-            .iter()
-            .filter(|p| p.activity.needs_review.unwrap_or(false))
-            .count();
-
-        // 3. Convert prepared activities into ActivityUpsert payloads
-        //    and collect quote data from trade activities
-        let mut activity_upserts: Vec<ActivityUpsert> = Vec::new();
-        let mut quote_data: Vec<(String, Decimal, DateTime<Utc>, String)> = Vec::new(); // (asset_id, price, datetime, currency)
-
-        for prepared in prepare_result.prepared {
-            let act = prepared.activity;
-            let asset_id = prepared.resolved_asset_id.clone();
-            let activity_id = act.id.unwrap_or_default();
-            if activity_id.is_empty() {
-                continue;
-            }
-
-            // Parse activity date for idempotency key computation
-            let activity_datetime: DateTime<Utc> = DateTime::parse_from_rfc3339(&act.activity_date)
-                .map(|dt| dt.with_timezone(&Utc))
-                .or_else(|_| {
-                    NaiveDate::parse_from_str(&act.activity_date, "%Y-%m-%d")
-                        .ok()
-                        .and_then(|d| d.and_hms_opt(0, 0, 0))
-                        .map(|dt| dt.and_utc())
-                        .ok_or(())
-                })
-                .unwrap_or_else(|_| Utc::now());
-
-            // Collect quote data from BUY/SELL activities with a resolved asset and non-zero price
-            if act.activity_type == ACTIVITY_TYPE_BUY || act.activity_type == ACTIVITY_TYPE_SELL {
-                if let (Some(ref aid), Some(price)) = (&asset_id, act.unit_price) {
-                    if price > Decimal::ZERO {
-                        quote_data.push((
-                            aid.clone(),
-                            price,
-                            activity_datetime,
-                            act.currency.clone(),
-                        ));
-                    }
-                }
-            }
-
-            // Compute idempotency key for content-based deduplication
-            let idempotency_key = compute_idempotency_key(
-                &account_id,
-                &idempotency_activity_type(
-                    &act.activity_type,
-                    act.subtype.as_deref(),
-                    act.source_group_id.as_deref(),
-                ),
-                &activity_datetime,
-                asset_id.as_deref(),
-                act.quantity,
-                act.unit_price,
-                act.amount,
-                act.fee,
-                &act.currency,
-                act.source_record_id.as_deref(),
-                act.notes.as_deref(),
-            );
-
-            activity_upserts.push(ActivityUpsert {
-                id: activity_id,
-                account_id: act.account_id,
-                asset_id,
-                activity_type: act.activity_type,
-                subtype: act.subtype,
-                activity_date: act.activity_date,
-                quantity: act.quantity,
-                unit_price: act.unit_price,
-                currency: act.currency,
-                fee: act.fee,
-                tax: act.tax,
-                amount: act.amount,
-                status: act.status,
-                notes: act.notes,
-                fx_rate: act.fx_rate,
-                metadata: act.metadata,
-                needs_review: act.needs_review,
-                source_system: act.source_system,
-                source_record_id: act.source_record_id,
-                source_group_id: act.source_group_id,
-                idempotency_key: Some(idempotency_key),
-                import_run_id: import_run_id.clone(),
-            });
-        }
-
-        let activities_count = activity_upserts.len();
-
-        debug!(
-            "Preparing to upsert {} activities and {} assets for account {}",
-            activities_count, assets_created, account_id
-        );
-
-        let bulk_result = self
-            .activity_service
-            .upsert_activities_bulk(activity_upserts)
-            .await?;
-        let activities_upserted = bulk_result.upserted;
-
-        // 3b. Create quotes from trade activity prices (dedup by asset+date, last write wins)
-        if let Some(ref quote_store) = self.quote_store {
-            let now = Utc::now();
-            let mut quotes_map: HashMap<String, Quote> = HashMap::new();
-
-            for (asset_id, price, activity_datetime, currency) in &quote_data {
-                let date_str = activity_datetime.format("%Y-%m-%d").to_string();
-                let quote_id = format!("{}_{}_{}", asset_id, date_str, DATA_SOURCE_BROKER);
-                quotes_map.insert(
-                    quote_id.clone(),
-                    Quote {
-                        id: quote_id,
-                        asset_id: asset_id.clone(),
-                        timestamp: *activity_datetime,
-                        open: *price,
-                        high: *price,
-                        low: *price,
-                        close: *price,
-                        adjclose: *price,
-                        volume: Decimal::ZERO,
-                        currency: currency.clone(),
-                        data_source: DATA_SOURCE_BROKER.to_string(),
-                        created_at: now,
-                        notes: None,
-                    },
-                );
-            }
-
-            let quotes: Vec<Quote> = quotes_map.into_values().collect();
-
-            if !quotes.is_empty() {
-                match quote_store.upsert_quotes(&quotes).await {
-                    Ok(count) => {
-                        debug!(
-                            "Saved {} broker-provided quotes from activities for account {}",
-                            count, account_id
-                        );
-                    }
-                    Err(e) => {
-                        warn!(
-                            "Failed to save broker quotes from activities for account {}: {}",
-                            account_id, e
-                        );
-                    }
-                }
-            }
-        }
-
-        debug!(
-            "Upserted {} activities for account {} ({} assets created, {} new asset IDs, {} need review)",
-            activities_count,
-            account_id,
-            assets_created,
-            new_asset_ids.len(),
-            needs_review_count
-        );
-
-        Ok((
-            activities_upserted,
-            assets_created,
-            new_asset_ids,
-            needs_review_count,
-        ))
+    async fn reconcile_and_upsert_account_activities(
+        &self,
+        account_id: String,
+        import_run_id: Option<String>,
+        activities_data: Vec<AccountUniversalActivity>,
+    ) -> Result<(usize, usize, Vec<String>, usize, ReconciliationCounts)> {
+        self.upsert_account_activities_internal(account_id, import_run_id, activities_data, true)
+            .await
     }
 
     async fn finalize_activity_sync_success(
@@ -1518,6 +1774,395 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
 }
 
 impl BrokerSyncService {
+    async fn upsert_account_activities_internal(
+        &self,
+        account_id: String,
+        import_run_id: Option<String>,
+        activities_data: Vec<AccountUniversalActivity>,
+        reconcile_mode: bool,
+    ) -> Result<(usize, usize, Vec<String>, usize, ReconciliationCounts)> {
+        if activities_data.is_empty() {
+            return Ok((0, 0, Vec::new(), 0, ReconciliationCounts::default()));
+        }
+
+        let account = self.account_service.get_account(&account_id)?;
+        let base_currency = self
+            .account_service
+            .get_base_currency()
+            .filter(|c| !c.trim().is_empty());
+        let account_currency = if !account.currency.is_empty() {
+            Some(account.currency.clone())
+        } else {
+            base_currency.clone()
+        };
+
+        // 1. Map broker data -> NewActivity (dedup by activity ID)
+        let mut seen_activity_ids: HashSet<String> = HashSet::new();
+        let mut new_activities: Vec<NewActivity> = Vec::new();
+
+        for activity in &activities_data {
+            if let Some(new_act) = mapping::map_broker_activity(
+                activity,
+                &account_id,
+                account_currency.as_deref(),
+                base_currency.as_deref(),
+            ) {
+                let activity_id = new_act.id.as_deref().unwrap_or("").to_string();
+                if seen_activity_ids.insert(activity_id) {
+                    new_activities.push(new_act);
+                }
+            }
+        }
+
+        if new_activities.is_empty() {
+            return Ok((0, 0, Vec::new(), 0, ReconciliationCounts::default()));
+        }
+
+        // 2. Use sync preparation for asset creation + FX registration
+        let prepare_result = self
+            .activity_service
+            .prepare_activities_for_sync(new_activities, &account)
+            .await?;
+        let new_asset_ids = prepare_result.created_asset_ids.clone();
+        let assets_created = prepare_result.assets_created as usize;
+
+        // 3. Build ActivityUpsert payloads and optional trade quotes per activity
+        type TradeQuoteEntry = (String, Decimal, DateTime<Utc>, String);
+        let mut prepared_items: Vec<(ActivityUpsert, Option<TradeQuoteEntry>)> = Vec::new();
+
+        for prepared in prepare_result.prepared {
+            let act = prepared.activity;
+            let asset_id = prepared.resolved_asset_id.clone();
+            let activity_id = act.id.unwrap_or_default();
+            if activity_id.is_empty() {
+                continue;
+            }
+
+            let activity_datetime: DateTime<Utc> = DateTime::parse_from_rfc3339(&act.activity_date)
+                .map(|dt| dt.with_timezone(&Utc))
+                .or_else(|_| {
+                    NaiveDate::parse_from_str(&act.activity_date, "%Y-%m-%d")
+                        .ok()
+                        .and_then(|d| d.and_hms_opt(0, 0, 0))
+                        .map(|dt| dt.and_utc())
+                        .ok_or(())
+                })
+                .unwrap_or_else(|_| Utc::now());
+
+            let quote_entry = if act.activity_type == ACTIVITY_TYPE_BUY
+                || act.activity_type == ACTIVITY_TYPE_SELL
+            {
+                match (&asset_id, act.unit_price) {
+                    (Some(aid), Some(price)) if price > Decimal::ZERO => {
+                        Some((aid.clone(), price, activity_datetime, act.currency.clone()))
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+
+            let idempotency_key = compute_idempotency_key(
+                &account_id,
+                &idempotency_activity_type(
+                    &act.activity_type,
+                    act.subtype.as_deref(),
+                    act.source_group_id.as_deref(),
+                ),
+                &activity_datetime,
+                asset_id.as_deref(),
+                act.quantity,
+                act.unit_price,
+                act.amount,
+                act.fee,
+                &act.currency,
+                act.source_record_id.as_deref(),
+                act.notes.as_deref(),
+            );
+
+            prepared_items.push((
+                ActivityUpsert {
+                    id: activity_id,
+                    account_id: act.account_id,
+                    asset_id,
+                    activity_type: act.activity_type,
+                    subtype: act.subtype,
+                    activity_date: act.activity_date,
+                    quantity: act.quantity,
+                    unit_price: act.unit_price,
+                    currency: act.currency,
+                    fee: act.fee,
+                    tax: act.tax,
+                    amount: act.amount,
+                    status: act.status,
+                    notes: act.notes,
+                    fx_rate: act.fx_rate,
+                    metadata: act.metadata,
+                    needs_review: act.needs_review,
+                    source_system: act.source_system,
+                    source_record_id: act.source_record_id,
+                    source_group_id: act.source_group_id,
+                    idempotency_key: Some(idempotency_key),
+                    import_run_id: import_run_id.clone(),
+                },
+                quote_entry,
+            ));
+        }
+
+        let existing_activities = self
+            .activity_repository
+            .get_activities_by_account_id(&account_id)?;
+
+        let mut upserts_for_bulk: Vec<ActivityUpsert> = Vec::new();
+        let mut reassociations: Vec<BrokerActivitySourceReassociation> = Vec::new();
+        let mut quote_data: Vec<(String, Decimal, DateTime<Utc>, String)> = Vec::new();
+        let mut needs_review_count = 0usize;
+        let counts: ReconciliationCounts;
+
+        if reconcile_mode {
+            let incoming: Vec<ReconcileIncomingActivity> = prepared_items
+                .iter()
+                .map(|(upsert, _)| ReconcileIncomingActivity::from_upsert(upsert))
+                .collect();
+            let plan = reconcile_activities(&existing_activities, &incoming);
+            counts = plan.counts;
+
+            for ((mut upsert, quote_opt), decision) in
+                prepared_items.into_iter().zip(plan.decisions)
+            {
+                match decision {
+                    ReconcileDecision::KnownSourceId {
+                        existing_is_user_modified,
+                        ..
+                    } => {
+                        if upsert.needs_review.unwrap_or(false) {
+                            needs_review_count += 1;
+                        }
+                        if !existing_is_user_modified {
+                            if let Some(q) = quote_opt {
+                                quote_data.push(q);
+                            }
+                        }
+                        upserts_for_bulk.push(upsert);
+                    }
+                    ReconcileDecision::KeepExistingRelinkDraft { .. } => {
+                        // Do not pass through `bulk_upsert`, which would overwrite
+                        // `relink_candidate_activity_id` metadata on the staged draft.
+                        needs_review_count += 1;
+                    }
+                    ReconcileDecision::KeepExistingVoid { .. } => {
+                        // Never resurrect a previously voided broker activity.
+                    }
+                    ReconcileDecision::ReassociateExternalReference {
+                        existing_activity_id,
+                        ..
+                    }
+                    | ReconcileDecision::ReassociateExactFingerprint {
+                        existing_activity_id,
+                        ..
+                    } => {
+                        if let (Some(src_sys), Some(src_rec)) = (
+                            upsert
+                                .source_system
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|v| !v.is_empty()),
+                            upsert
+                                .source_record_id
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|v| !v.is_empty()),
+                        ) {
+                            reassociations.push(BrokerActivitySourceReassociation {
+                                activity_id: existing_activity_id,
+                                account_id: account_id.clone(),
+                                source_system: src_sys.to_string(),
+                                source_record_id: src_rec.to_string(),
+                                idempotency_key: upsert.idempotency_key.clone(),
+                            });
+                        }
+                    }
+                    ReconcileDecision::AmbiguousDuplicate {
+                        candidate_activity_id,
+                        reason,
+                    } => {
+                        upsert.status = Some(ActivityStatus::Draft);
+                        upsert.needs_review = Some(true);
+                        upsert.metadata = Some(attach_relink_candidate_metadata(
+                            upsert.metadata,
+                            &candidate_activity_id,
+                            reason,
+                        ));
+                        needs_review_count += 1;
+                        upserts_for_bulk.push(upsert);
+                    }
+                    ReconcileDecision::New => {
+                        if upsert.needs_review.unwrap_or(false) {
+                            needs_review_count += 1;
+                        }
+                        if let Some(q) = quote_opt {
+                            quote_data.push(q);
+                        }
+                        upserts_for_bulk.push(upsert);
+                    }
+                }
+            }
+        } else {
+            // Incremental sync: protect any staged `DRAFT` relink duplicates from having
+            // their `relink_candidate_activity_id` metadata overwritten by `bulk_upsert`.
+            let staged_draft_ids: HashSet<&str> = existing_activities
+                .iter()
+                .filter(|act| is_staged_relink_draft_activity(act))
+                .map(|act| act.id.as_str())
+                .collect();
+            let staged_draft_sources: HashSet<(String, String)> = existing_activities
+                .iter()
+                .filter(|act| is_staged_relink_draft_activity(act))
+                .filter_map(|act| {
+                    let src_sys = act
+                        .source_system
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())?
+                        .to_ascii_uppercase();
+                    let src_rec = act
+                        .source_record_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())?
+                        .to_string();
+                    Some((src_sys, src_rec))
+                })
+                .collect();
+
+            let mut retained_count = 0usize;
+            for (upsert, quote_opt) in prepared_items {
+                let matches_staged_draft = staged_draft_ids.contains(upsert.id.as_str())
+                    || upsert
+                        .source_system
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                        .zip(
+                            upsert
+                                .source_record_id
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|v| !v.is_empty()),
+                        )
+                        .is_some_and(|(sys, rec)| {
+                            staged_draft_sources
+                                .contains(&(sys.to_ascii_uppercase(), rec.to_string()))
+                        });
+                if matches_staged_draft {
+                    needs_review_count += 1;
+                    continue;
+                }
+                if upsert.needs_review.unwrap_or(false) {
+                    needs_review_count += 1;
+                }
+                if let Some(q) = quote_opt {
+                    quote_data.push(q);
+                }
+                retained_count += 1;
+                upserts_for_bulk.push(upsert);
+            }
+            counts = ReconciliationCounts {
+                new_activities: retained_count,
+                ..Default::default()
+            };
+        }
+
+        if !reassociations.is_empty() {
+            let reassociated = self
+                .activity_repository
+                .reassociate_broker_activity_sources(reassociations)
+                .await?;
+            debug!(
+                "Locally reassociated {} broker activity source identities for account {}",
+                reassociated, account_id
+            );
+        }
+
+        let activities_count = upserts_for_bulk.len();
+        let activities_upserted = if upserts_for_bulk.is_empty() {
+            0
+        } else {
+            debug!(
+                "Preparing to upsert {} activities and {} assets for account {}",
+                activities_count, assets_created, account_id
+            );
+            self.activity_service
+                .upsert_activities_bulk(upserts_for_bulk)
+                .await?
+                .upserted
+        };
+
+        // 3b. Create quotes from posted trade activity prices (dedup by asset+date, last write wins)
+        if let Some(ref quote_store) = self.quote_store {
+            let now = Utc::now();
+            let mut quotes_map: HashMap<String, Quote> = HashMap::new();
+
+            for (asset_id, price, activity_datetime, currency) in &quote_data {
+                let date_str = activity_datetime.format("%Y-%m-%d").to_string();
+                let quote_id = format!("{}_{}_{}", asset_id, date_str, DATA_SOURCE_BROKER);
+                quotes_map.insert(
+                    quote_id.clone(),
+                    Quote {
+                        id: quote_id,
+                        asset_id: asset_id.clone(),
+                        timestamp: *activity_datetime,
+                        open: *price,
+                        high: *price,
+                        low: *price,
+                        close: *price,
+                        adjclose: *price,
+                        volume: Decimal::ZERO,
+                        currency: currency.clone(),
+                        data_source: DATA_SOURCE_BROKER.to_string(),
+                        created_at: now,
+                        notes: None,
+                    },
+                );
+            }
+
+            let quotes: Vec<Quote> = quotes_map.into_values().collect();
+            if !quotes.is_empty() {
+                match quote_store.upsert_quotes(&quotes).await {
+                    Ok(count) => {
+                        debug!(
+                            "Saved {} broker-provided quotes from activities for account {}",
+                            count, account_id
+                        );
+                    }
+                    Err(e) => {
+                        warn!(
+                            "Failed to save broker quotes from activities for account {}: {}",
+                            account_id, e
+                        );
+                    }
+                }
+            }
+        }
+
+        debug!(
+            "Upserted {} activities for account {} ({} assets created, {} new asset IDs, {} need review)",
+            activities_count,
+            account_id,
+            assets_created,
+            new_asset_ids.len(),
+            needs_review_count
+        );
+
+        Ok((
+            activities_upserted,
+            assets_created,
+            new_asset_ids,
+            needs_review_count,
+            counts,
+        ))
+    }
+
     fn should_preserve_manual_snapshot_for_date(
         latest_snapshot: Option<&AccountStateSnapshot>,
         snapshot_date: NaiveDate,
@@ -1843,6 +2488,141 @@ fn map_broker_symbol_type(code: Option<&str>, is_crypto_fallback: bool) -> Instr
         None if is_crypto_fallback => InstrumentType::Crypto,
         None => InstrumentType::Equity,
     }
+}
+
+fn asset_matches_resolution_hint(asset: &Asset, input: &AssetResolutionInput) -> bool {
+    if asset.kind.is_alternative() {
+        return false;
+    }
+    if let Some(expected_type) = input
+        .instrument_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let expected_upper = expected_type.to_ascii_uppercase();
+        let actual_matches = asset
+            .instrument_type
+            .as_ref()
+            .is_some_and(|t| format!("{t:?}").eq_ignore_ascii_case(&expected_upper));
+        if !actual_matches {
+            return false;
+        }
+    } else if let Some(expected_kind) = input
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let expected_upper = expected_kind.to_ascii_uppercase();
+        if expected_upper == "CRYPTO" && asset.instrument_type != Some(InstrumentType::Crypto) {
+            return false;
+        }
+        if expected_upper == "OPTION" && !asset.is_option() {
+            return false;
+        }
+    }
+    true
+}
+
+fn resolve_existing_asset_readonly<'a>(
+    local_assets: &'a [Asset],
+    input: &AssetResolutionInput,
+    activity_currency: &str,
+) -> Option<&'a Asset> {
+    if let Some(id) = input
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if let Some(asset) = local_assets
+            .iter()
+            .find(|asset| asset.id == id && !asset.kind.is_alternative())
+        {
+            return Some(asset);
+        }
+    }
+
+    let symbol = input
+        .symbol
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    let canonical_mic = input
+        .exchange_mic
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(canonicalize_exchange_mic);
+    let expected_ccy = input
+        .quote_ccy
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(activity_currency);
+
+    // 1. Exact (symbol, canonical exchange_mic) match (preferring matching currency).
+    if let Some(ref mic) = canonical_mic {
+        let mut mic_matches = local_assets.iter().filter(|asset| {
+            asset_matches_resolution_hint(asset, input)
+                && asset
+                    .instrument_symbol
+                    .as_deref()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(symbol))
+                && asset
+                    .instrument_exchange_mic
+                    .as_deref()
+                    .map(canonicalize_exchange_mic)
+                    .is_some_and(|m| m.eq_ignore_ascii_case(mic))
+        });
+        if let Some(first) = mic_matches.next() {
+            if first.quote_ccy.eq_ignore_ascii_case(expected_ccy) {
+                return Some(first);
+            }
+            if let Some(ccy_match) =
+                mic_matches.find(|asset| asset.quote_ccy.eq_ignore_ascii_case(expected_ccy))
+            {
+                return Some(ccy_match);
+            }
+            return Some(first);
+        }
+    }
+
+    // 2. Symbol + currency match (respecting instrument type / kind hint).
+    let sym_ccy_matches: Vec<&Asset> = local_assets
+        .iter()
+        .filter(|asset| {
+            asset_matches_resolution_hint(asset, input)
+                && asset
+                    .instrument_symbol
+                    .as_deref()
+                    .or(asset.display_code.as_deref())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(symbol))
+                && asset.quote_ccy.eq_ignore_ascii_case(expected_ccy)
+        })
+        .collect();
+    if sym_ccy_matches.len() == 1 {
+        return Some(sym_ccy_matches[0]);
+    }
+
+    // 3. Unique symbol fallback across all currencies.
+    let sym_matches: Vec<&Asset> = local_assets
+        .iter()
+        .filter(|asset| {
+            asset_matches_resolution_hint(asset, input)
+                && asset
+                    .instrument_symbol
+                    .as_deref()
+                    .or(asset.display_code.as_deref())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(symbol))
+        })
+        .collect();
+    if sym_matches.len() == 1 {
+        return Some(sym_matches[0]);
+    }
+
+    None
 }
 
 /// The metadata broker sync stores on an account it creates. A synced cash account
@@ -2802,5 +3582,123 @@ mod tests {
         assert_eq!(combined, decimal("300"));
         // The pre-fix per-row path compared 32.005 against 50.428 and lost the known basis.
         assert_eq!(single_row, Decimal::ZERO);
+    }
+
+    #[test]
+    fn readonly_asset_resolution_canonicalizes_mic_filters_alternatives_and_disambiguates_crypto_vs_etf(
+    ) {
+        use wealthfolio_core::activities::AssetResolutionInput;
+        use wealthfolio_core::assets::AssetKind;
+
+        let make_asset = |id: &str,
+                          kind: AssetKind,
+                          symbol: &str,
+                          mic: Option<&str>,
+                          inst_type: Option<InstrumentType>| Asset {
+            id: id.to_string(),
+            kind,
+            name: Some(symbol.to_string()),
+            display_code: Some(symbol.to_string()),
+            quote_ccy: "USD".to_string(),
+            instrument_type: inst_type,
+            instrument_symbol: Some(symbol.to_string()),
+            instrument_exchange_mic: mic.map(str::to_string),
+            ..Asset::default()
+        };
+
+        let aapl = make_asset(
+            "asset-aapl",
+            AssetKind::Investment,
+            "AAPL",
+            Some("XNAS"),
+            Some(InstrumentType::Equity),
+        );
+        let alt_aapl = make_asset("asset-alt", AssetKind::Property, "AAPL", Some("XNAS"), None);
+        let btc_crypto = make_asset(
+            "asset-btc-crypto",
+            AssetKind::Investment,
+            "BTC",
+            None,
+            Some(InstrumentType::Crypto),
+        );
+        let btc_etf = make_asset(
+            "asset-btc-etf",
+            AssetKind::Investment,
+            "BTC",
+            Some("ARCX"),
+            Some(InstrumentType::Equity),
+        );
+        let assets = vec![alt_aapl, aapl, btc_crypto, btc_etf];
+
+        // Raw provider venue code "NMS" canonicalizes to "XNAS" and skips Alternative asset.
+        let aapl_input = AssetResolutionInput {
+            symbol: Some("AAPL".to_string()),
+            exchange_mic: Some("NMS".to_string()),
+            instrument_type: Some("EQUITY".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::resolve_existing_asset_readonly(&assets, &aapl_input, "USD")
+                .map(|a| a.id.as_str()),
+            Some("asset-aapl")
+        );
+
+        // Crypto BTC vs Equity ETF BTC disambiguated via instrument_type.
+        let crypto_input = AssetResolutionInput {
+            symbol: Some("BTC".to_string()),
+            instrument_type: Some("CRYPTO".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::resolve_existing_asset_readonly(&assets, &crypto_input, "USD")
+                .map(|a| a.id.as_str()),
+            Some("asset-btc-crypto")
+        );
+    }
+
+    #[test]
+    fn preview_trade_final_amount_normalization_matches_gross_with_fee_to_final_cash() {
+        use wealthfolio_core::activities::{
+            ActivityService, ActivityStatus, NewActivity, ACTIVITY_TYPE_BUY,
+        };
+
+        let mut buy_with_fee = NewActivity {
+            id: Some("st-buy-1".to_string()),
+            account_id: "acc-1".to_string(),
+            asset: None,
+            activity_type: ACTIVITY_TYPE_BUY.to_string(),
+            subtype: None,
+            activity_date: "2026-05-01T00:00:00Z".to_string(),
+            quantity: Some(decimal("10")),
+            unit_price: Some(decimal("100")),
+            currency: "USD".to_string(),
+            fee: Some(decimal("5")),
+            tax: None,
+            // Provider sent gross amount (1000) before fee; final cash stored by live sync is 1005.
+            amount: Some(decimal("1000")),
+            status: Some(ActivityStatus::Posted),
+            notes: None,
+            description: None,
+            payee: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: Some(false),
+            source_system: Some("SNAPTRADE".to_string()),
+            source_record_id: Some("st-buy-1".to_string()),
+            source_group_id: None,
+            idempotency_key: None,
+            import_run_id: None,
+        };
+        ActivityService::normalize_new_activity_final_amount_readonly(&mut buy_with_fee, None);
+        assert_eq!(buy_with_fee.amount, Some(decimal("1005")));
+
+        // Provider omitted amount completely -> derived final cash is 1005.
+        let mut buy_missing_amount = buy_with_fee.clone();
+        buy_missing_amount.amount = None;
+        ActivityService::normalize_new_activity_final_amount_readonly(
+            &mut buy_missing_amount,
+            None,
+        );
+        assert_eq!(buy_missing_amount.amount, Some(decimal("1005")));
     }
 }

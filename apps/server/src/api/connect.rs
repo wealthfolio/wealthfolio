@@ -30,11 +30,14 @@ use wealthfolio_connect::prepare_post_login_broker_bootstrap;
 use wealthfolio_connect::{
     acquire_broker_sync_guard,
     broker::{
-        BrokerApiClient, BrokerClientTransport, BrokerReadinessResponse, CreateBrokerPortalRequest,
-        CreateBrokerPortalResponse, EmergencyDisconnectResponse, PlansResponse,
-        ProfileBindingSnapshot, RemoveBrokerConnectionResponse, ResolvedBrokerTransport,
-        SyncAccountsResponse, SyncActivitiesResponse, SyncConnectionsResponse,
-        UpdateAccountPreferencesResponse, UpgradeVaultResponse, UserInfo,
+        BrokerApiClient, BrokerClientTransport, BrokerReadinessResponse, BrokerRelinkAction,
+        BrokerRelinkPreview, CreateBrokerPortalRequest, CreateBrokerPortalResponse,
+        EmergencyDisconnectResponse, PendingBrokerRelink, PlansResponse,
+        PreviewBrokerRelinkRequest, ProfileBindingSnapshot, RemoveBrokerConnectionResponse,
+        ResolveAmbiguousRelinkActivityRequest, ResolveBrokerRelinkRequest,
+        ResolveBrokerRelinkResponse, ResolvedBrokerTransport, SyncAccountsResponse,
+        SyncActivitiesResponse, SyncConnectionsResponse, UpdateAccountPreferencesResponse,
+        UpgradeVaultResponse, UserInfo,
     },
     ensure_profile_access_token, fetch_subscription_plans_public, AccessTokenSource,
     BrokerSyncRunGuard, ConnectApiClient, PostLoginBootstrapReason, PostLoginBootstrapResult,
@@ -177,6 +180,19 @@ pub(super) fn connect_control_error(message: String) -> ApiError {
     } else {
         ApiError::Internal(message)
     }
+}
+
+/// Maps typed domain/Connect errors while preserving reviewed control codes as
+/// 403/429 and mapping validation/not-found/conflict errors to 4xx instead of 500.
+fn connect_domain_error(error: wealthfolio_core::Error) -> ApiError {
+    let refusal = match &error {
+        wealthfolio_core::Error::Unexpected(message) => message.as_str(),
+        _ => "",
+    };
+    if !refusal.is_empty() && PublicError::from_control_message(refusal).is_some() {
+        return ApiError::Forbidden(refusal.to_string());
+    }
+    ApiError::from(error)
 }
 
 /// Create a ConnectApiClient that reads a current access token for each request
@@ -928,15 +944,26 @@ async fn sync_broker_accounts(
     let token_source = ConnectTokenSource::from_state(&state);
     let (transport, snapshot) = create_broker_transport(&state, true).await?;
 
-    // Fetch accounts from cloud using the v2-aware transport and strictly honor sync_enabled
-    let accounts: Vec<_> = transport
-        .list_accounts(None)
-        .await
-        .map_err(connect_error)?
+    // Fetch accounts from cloud using the v2-aware transport and preserve all live provider IDs
+    // so actively connected local accounts are never misclassified as orphaned relink candidates.
+    let all_accounts = transport.list_accounts(None).await.map_err(connect_error)?;
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
+
+    let all_live_provider_ids: std::collections::HashSet<String> = all_accounts
+        .iter()
+        .filter_map(|account| {
+            account
+                .id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+        .collect();
+    let accounts: Vec<_> = all_accounts
         .into_iter()
         .filter(|account| account.sync_enabled)
         .collect();
-    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
 
     info!(
         "[Connect] Fetched {} sync-enabled accounts from cloud",
@@ -946,7 +973,7 @@ async fn sync_broker_accounts(
     // Sync to local database
     let result = state
         .connect_sync_service
-        .sync_accounts(accounts)
+        .sync_accounts_with_active_ids(accounts, all_live_provider_ids)
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
@@ -1171,6 +1198,93 @@ async fn list_broker_accounts(
 
     info!("[Connect] Found {} broker accounts", accounts.len());
     Ok(Json(accounts))
+}
+
+async fn list_broker_relink_candidates(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+) -> ApiResult<Json<Vec<PendingBrokerRelink>>> {
+    ensure_connect_sync_enabled()?;
+    let token_source = ConnectTokenSource::from_state(&state);
+    let (transport, snapshot) = create_broker_transport(&state, true).await?;
+
+    let accounts = transport.list_accounts(None).await.map_err(connect_error)?;
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
+
+    let candidates = state
+        .connect_sync_service
+        .list_relink_candidates(&accounts)
+        .map_err(ApiError::from)?;
+    Ok(Json(candidates))
+}
+
+async fn preview_broker_relink(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(request): Json<PreviewBrokerRelinkRequest>,
+) -> ApiResult<Json<BrokerRelinkPreview>> {
+    ensure_connect_sync_enabled()?;
+    let token_source = ConnectTokenSource::from_state(&state);
+    let (transport, snapshot) = create_broker_transport(&state, true).await?;
+
+    let accounts = transport.list_accounts(None).await.map_err(connect_error)?;
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
+
+    let reporter = Arc::new(wealthfolio_connect::NoOpProgressReporter);
+    let orchestrator = SyncOrchestrator::new(
+        state.connect_sync_service.clone(),
+        reporter,
+        SyncConfig::default(),
+    );
+    let preview = orchestrator
+        .preview_relink(&transport, &accounts, &request)
+        .await
+        .map_err(connect_domain_error)?;
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
+    Ok(Json(preview))
+}
+
+async fn resolve_broker_relink(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(request): Json<ResolveBrokerRelinkRequest>,
+) -> ApiResult<Json<ResolveBrokerRelinkResponse>> {
+    ensure_connect_sync_enabled()?;
+    let _broker_guard = try_acquire_broker_sync_guard(&state).ok_or_else(|| {
+        ApiError::Forbidden("Broker sync is running. Wait for it to finish and try again.".into())
+    })?;
+    let token_source = ConnectTokenSource::from_state(&state);
+    let (transport, snapshot) = create_broker_transport(&state, true).await?;
+
+    let connections = if matches!(request.action, BrokerRelinkAction::Skip) {
+        Vec::new()
+    } else {
+        transport.list_connections().await.map_err(connect_error)?
+    };
+    let accounts = transport.list_accounts(None).await.map_err(connect_error)?;
+    token_source.assert_profile_binding_unchanged(snapshot.as_ref())?;
+
+    let reporter = Arc::new(EventBusProgressReporter::new(state.event_bus.clone()));
+    let orchestrator = SyncOrchestrator::new(
+        state.connect_sync_service.clone(),
+        reporter,
+        SyncConfig::default(),
+    );
+    let response = orchestrator
+        .resolve_relink(&transport, connections, &accounts, &request)
+        .await
+        .map_err(connect_domain_error)?;
+    Ok(Json(response))
+}
+
+async fn resolve_ambiguous_relink_activity(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(request): Json<ResolveAmbiguousRelinkActivityRequest>,
+) -> ApiResult<Json<wealthfolio_core::activities::Activity>> {
+    ensure_connect_sync_enabled()?;
+    let activity = state
+        .activity_service
+        .resolve_ambiguous_relink_activity(&request.activity_id, request.resolution)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(activity))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1851,6 +1965,17 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         // List operations (fetch from cloud without syncing)
         .route("/connect/connections", get(list_broker_connections))
         .route("/connect/accounts", get(list_broker_accounts))
+        // Broker account relink discovery, preview, and resolution
+        .route(
+            "/connect/relink-candidates",
+            get(list_broker_relink_candidates),
+        )
+        .route("/connect/relink/preview", post(preview_broker_relink))
+        .route("/connect/relink/resolve", post(resolve_broker_relink))
+        .route(
+            "/connect/relink/resolve-activity",
+            post(resolve_ambiguous_relink_activity),
+        )
         // Device-authorized Brokerage v2 management endpoints
         .route("/connect/brokerage/readiness", get(get_broker_readiness))
         .route(
@@ -1971,6 +2096,25 @@ mod tests {
             name: None,
             known_limitations: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn connect_domain_error_preserves_validation_400_and_control_codes() {
+        use axum::response::IntoResponse;
+
+        let validation = wealthfolio_core::Error::Validation(
+            wealthfolio_core::errors::ValidationError::InvalidInput(
+                "Target account is already connected".to_string(),
+            ),
+        );
+        let validation_resp = connect_domain_error(validation).into_response();
+        assert_eq!(validation_resp.status(), StatusCode::BAD_REQUEST);
+
+        let control = wealthfolio_core::Error::Unexpected(
+            "API error 403: SUBSCRIPTION_CANCELED: Subscription required".to_string(),
+        );
+        let control_resp = connect_domain_error(control).into_response();
+        assert_eq!(control_resp.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

@@ -1268,6 +1268,21 @@ impl BrokerApiClient for SignedBrokerApiClient {
             .get_account_holdings_v2(&self.unlock_ctx, account_id, tracking_mode, None)
             .await
     }
+
+    async fn disable_account_sync(&self, account_id: &str, authorization_id: &str) -> Result<()> {
+        let op_id = uuid::Uuid::new_v4().to_string();
+        self.client
+            .update_broker_account_preferences_v2(
+                &self.unlock_ctx,
+                account_id,
+                authorization_id,
+                false,
+                &op_id,
+                None,
+            )
+            .await
+            .map(|_| ())
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

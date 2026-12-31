@@ -872,6 +872,56 @@ describe("device-authorized brokerage v2 command transport", () => {
       }),
     });
   });
+
+  it("routes broker relink discovery, preview, resolve, and ambiguous-activity commands", async () => {
+    const listMock = stubFetch([]);
+    await invoke("list_broker_relink_candidates");
+    expect(lastCall(listMock)).toMatchObject({
+      url: "/api/v1/connect/relink-candidates",
+      method: "GET",
+    });
+
+    const previewRequest = {
+      providerAccountId: "prov-2",
+      targetAccountId: "acc-1",
+      startDate: "2026-01-01",
+    };
+    const previewMock = stubFetch({});
+    await invoke("preview_broker_relink", { request: previewRequest });
+    expect(lastCall(previewMock)).toEqual({
+      url: "/api/v1/connect/relink/preview",
+      method: "POST",
+      body: JSON.stringify(previewRequest),
+    });
+
+    const resolveRequest = {
+      providerAccountId: "prov-2",
+      action: "link_existing",
+      targetAccountId: "acc-1",
+      reactivateIfArchived: true,
+      replaceExistingBinding: false,
+      syncAfterResolve: true,
+    };
+    const resolveMock = stubFetch({});
+    await invoke("resolve_broker_relink", { request: resolveRequest });
+    expect(lastCall(resolveMock)).toEqual({
+      url: "/api/v1/connect/relink/resolve",
+      method: "POST",
+      body: JSON.stringify(resolveRequest),
+    });
+
+    const resolveActRequest = {
+      activityId: "draft-1",
+      resolution: "discard_duplicate",
+    };
+    const resolveActMock = stubFetch({});
+    await invoke("resolve_ambiguous_relink_activity", { request: resolveActRequest });
+    expect(lastCall(resolveActMock)).toEqual({
+      url: "/api/v1/connect/relink/resolve-activity",
+      method: "POST",
+      body: JSON.stringify(resolveActRequest),
+    });
+  });
 });
 
 describe("contribution limit details and exclusions", () => {

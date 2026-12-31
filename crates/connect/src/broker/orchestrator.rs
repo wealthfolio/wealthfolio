@@ -9,6 +9,7 @@ use std::sync::Arc;
 mod activity_pagination;
 mod activity_phase;
 mod holdings_phase;
+mod relink_ops;
 
 use log::{debug, info};
 
@@ -251,6 +252,18 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
             })
             .collect();
 
+        // Track all live broker account IDs (including sync-disabled accounts) so
+        // actively connected local accounts are never misclassified as orphaned relink candidates.
+        let all_live_provider_ids: HashSet<String> = all_accounts
+            .iter()
+            .filter_map(|a| {
+                a.id.as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+            })
+            .collect();
+
         // Track sync-enabled broker IDs for data sync
         let sync_enabled_broker_ids: HashSet<String> = all_accounts
             .iter()
@@ -266,7 +279,7 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
 
         let accounts_result = self
             .sync_service
-            .sync_accounts(accounts)
+            .sync_accounts_with_active_ids(accounts, all_live_provider_ids)
             .await
             .map_err(|e| format!("Failed to sync accounts: {}", e))?;
 
@@ -551,6 +564,7 @@ mod tests {
         activity_calls: Mutex<Vec<BrokerTrackingMode>>,
         activity_contexts: Mutex<Vec<BrokerAccountContext>>,
         holdings_calls: Mutex<Vec<BrokerTrackingMode>>,
+        disabled_accounts: Mutex<Vec<(String, String)>>,
     }
 
     #[async_trait]
@@ -598,6 +612,18 @@ mod tests {
             self.holdings_calls.lock().unwrap().push(tracking_mode);
             Ok(BrokerHoldingsResponse::default())
         }
+
+        async fn disable_account_sync(
+            &self,
+            account_id: &str,
+            authorization_id: &str,
+        ) -> Result<()> {
+            self.disabled_accounts
+                .lock()
+                .unwrap()
+                .push((account_id.to_string(), authorization_id.to_string()));
+            Ok(())
+        }
     }
 
     #[derive(Default)]
@@ -617,6 +643,10 @@ mod tests {
         activity_needs_review: Vec<(String, String, Option<String>)>,
         finalized_import_runs: Vec<(String, ImportRunSummary, ImportRunStatus, Option<String>)>,
         save_holdings_calls: usize,
+        active_ids_passed: Vec<HashSet<String>>,
+        rebound_targets: Vec<(String, String)>,
+        explicit_creates: Vec<String>,
+        reconcile_batches: Vec<usize>,
     }
 
     #[async_trait]
@@ -643,7 +673,136 @@ mod tests {
                 skipped: 0,
                 created_accounts: Vec::new(),
                 new_accounts_info: self.created_accounts.clone(),
+                pending_relinks: Vec::new(),
             })
+        }
+
+        async fn sync_accounts_with_active_ids(
+            &self,
+            broker_accounts: Vec<BrokerAccount>,
+            active_provider_account_ids: HashSet<String>,
+        ) -> Result<SyncAccountsResponse> {
+            self.calls
+                .lock()
+                .unwrap()
+                .active_ids_passed
+                .push(active_provider_account_ids);
+            self.sync_accounts(broker_accounts).await
+        }
+
+        fn get_account(&self, account_id: &str) -> Result<Account> {
+            self.accounts
+                .iter()
+                .find(|a| a.id == account_id)
+                .cloned()
+                .ok_or_else(|| wealthfolio_core::Error::Unexpected(format!("missing {account_id}")))
+        }
+
+        async fn create_broker_account_explicitly(
+            &self,
+            broker_account: &BrokerAccount,
+        ) -> Result<Account> {
+            let pid = broker_account.id.clone().unwrap_or_default();
+            self.calls
+                .lock()
+                .unwrap()
+                .explicit_creates
+                .push(pid.clone());
+            Ok(synced_account(
+                "created-local",
+                &pid,
+                TrackingMode::Transactions,
+            ))
+        }
+
+        async fn rebind_broker_account_to_existing(
+            &self,
+            target_account_id: &str,
+            broker_account: &BrokerAccount,
+            active_provider_account_ids: &HashSet<String>,
+            _reactivate_if_archived: bool,
+            replace_existing_binding: bool,
+        ) -> Result<Account> {
+            let pid = broker_account.id.clone().unwrap_or_default();
+            let mut acc = self.get_account(target_account_id)?;
+            if acc
+                .provider_account_id
+                .as_deref()
+                .is_some_and(|bound| bound != pid && active_provider_account_ids.contains(bound))
+                && !replace_existing_binding
+            {
+                return Err(wealthfolio_core::Error::Validation(
+                    wealthfolio_core::errors::ValidationError::InvalidInput(
+                        "Target account is already connected to another active broker feed"
+                            .to_string(),
+                    ),
+                ));
+            }
+            self.calls
+                .lock()
+                .unwrap()
+                .rebound_targets
+                .push((target_account_id.to_string(), pid.clone()));
+            acc.provider_account_id = Some(pid);
+            Ok(acc)
+        }
+
+        fn preview_relink_activities(
+            &self,
+            broker_account: &BrokerAccount,
+            target_account_id: &str,
+            _all_active_provider_account_ids: &HashSet<String>,
+            incoming_activities: &[AccountUniversalActivity],
+            _requested_start_date: Option<chrono::NaiveDate>,
+            provider_ready: bool,
+            readiness_message: Option<String>,
+        ) -> Result<super::super::relink::BrokerRelinkPreview> {
+            let target = self.get_account(target_account_id)?;
+            Ok(super::super::relink::BrokerRelinkPreview {
+                provider_account_id: broker_account.id.clone().unwrap_or_default(),
+                target_account_id: target.id,
+                target_account_name: target.name,
+                tracking_mode: target.tracking_mode,
+                provider_ready,
+                readiness_message,
+                is_archived_target: target.is_archived,
+                replaces_active_connection: false,
+                fetched_activities_count: incoming_activities.len(),
+                matched_existing_count: 0,
+                new_activities_count: incoming_activities.len(),
+                ambiguous_duplicates_count: 0,
+                preserved_user_edits_count: 0,
+                retained_older_history_count: 0,
+                coverage_gap_warning: None,
+                ambiguous_samples: Vec::new(),
+            })
+        }
+
+        async fn reconcile_and_upsert_account_activities(
+            &self,
+            _account_id: String,
+            _import_run_id: Option<String>,
+            activities: Vec<AccountUniversalActivity>,
+        ) -> Result<(
+            usize,
+            usize,
+            Vec<String>,
+            usize,
+            super::super::reconcile::ReconciliationCounts,
+        )> {
+            let len = activities.len();
+            self.calls.lock().unwrap().reconcile_batches.push(len);
+            let (upserted, assets, new_assets, needs_review) = self.upsert_result.clone();
+            Ok((
+                upserted,
+                assets,
+                new_assets,
+                needs_review,
+                super::super::reconcile::ReconciliationCounts {
+                    new_activities: len,
+                    ..Default::default()
+                },
+            ))
         }
 
         fn get_synced_accounts(&self) -> Result<Vec<Account>> {
@@ -1429,5 +1588,279 @@ mod tests {
             .contains("API error 401: AUTH_UNAUTHORIZED"));
         assert_eq!(*tokens.lock().unwrap(), vec!["rejected-token"]);
         assert_eq!(source.lookups.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn sync_all_passes_all_live_provider_ids_including_sync_disabled() {
+        let client = MockBrokerApiClient {
+            broker_accounts: vec![
+                BrokerAccount {
+                    id: Some("prov-disabled".to_string()),
+                    sync_enabled: false,
+                    ..BrokerAccount::default()
+                },
+                BrokerAccount {
+                    id: Some("prov-enabled".to_string()),
+                    sync_enabled: true,
+                    ..BrokerAccount::default()
+                },
+            ],
+            ..MockBrokerApiClient::default()
+        };
+        let service = Arc::new(MockSyncService::default());
+
+        orchestrator(service.clone())
+            .sync_all(&client)
+            .await
+            .unwrap();
+
+        let calls = service.calls.lock().unwrap();
+        assert_eq!(calls.active_ids_passed.len(), 1);
+        assert!(calls.active_ids_passed[0].contains("prov-disabled"));
+        assert!(calls.active_ids_passed[0].contains("prov-enabled"));
+    }
+
+    #[tokio::test]
+    async fn preview_relink_respects_not_ready_and_holdings_without_fetching_activities() {
+        let client = MockBrokerApiClient::default();
+        let service = Arc::new(MockSyncService {
+            accounts: vec![
+                synced_account("acc-tx", "old-tx", TrackingMode::Transactions),
+                synced_account("acc-hold", "old-hold", TrackingMode::Holdings),
+            ],
+            ..MockSyncService::default()
+        });
+        let broker_accounts = vec![
+            BrokerAccount {
+                id: Some("new-tx".to_string()),
+                sync_enabled: true,
+                sync_status: Some(BrokerAccountSyncStatus {
+                    transactions: Some(BrokerSyncStatusDetail {
+                        initial_sync_completed: Some(false),
+                        last_successful_sync: None,
+                        first_transaction_date: None,
+                    }),
+                    holdings: None,
+                }),
+                ..BrokerAccount::default()
+            },
+            BrokerAccount {
+                id: Some("new-hold".to_string()),
+                sync_enabled: true,
+                sync_status: Some(BrokerAccountSyncStatus {
+                    transactions: None,
+                    holdings: Some(ready_status("2026-05-22", None)),
+                }),
+                ..BrokerAccount::default()
+            },
+        ];
+
+        let tx_preview = orchestrator(service.clone())
+            .preview_relink(
+                &client,
+                &broker_accounts,
+                &super::super::relink::PreviewBrokerRelinkRequest {
+                    provider_account_id: "new-tx".to_string(),
+                    target_account_id: "acc-tx".to_string(),
+                    start_date: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!tx_preview.provider_ready);
+        assert!(client.activity_calls.lock().unwrap().is_empty());
+
+        let hold_preview = orchestrator(service)
+            .preview_relink(
+                &client,
+                &broker_accounts,
+                &super::super::relink::PreviewBrokerRelinkRequest {
+                    provider_account_id: "new-hold".to_string(),
+                    target_account_id: "acc-hold".to_string(),
+                    start_date: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(hold_preview.provider_ready);
+        assert_eq!(hold_preview.tracking_mode, TrackingMode::Holdings);
+        assert!(client.activity_calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn resolve_relink_handles_link_create_skip_holdings_and_inconsistent_page_cursor_guard() {
+        let broker_accounts = vec![
+            BrokerAccount {
+                id: Some("new-tx".to_string()),
+                brokerage_authorization: Some("auth-1".to_string()),
+                sync_enabled: true,
+                sync_status: Some(BrokerAccountSyncStatus {
+                    transactions: Some(ready_status("2026-05-22", Some("2026-01-01"))),
+                    holdings: Some(ready_status("2026-05-22", None)),
+                }),
+                ..BrokerAccount::default()
+            },
+            BrokerAccount {
+                id: Some("new-hold".to_string()),
+                brokerage_authorization: Some("auth-1".to_string()),
+                sync_enabled: true,
+                sync_status: Some(BrokerAccountSyncStatus {
+                    transactions: None,
+                    holdings: Some(ready_status("2026-05-22", None)),
+                }),
+                ..BrokerAccount::default()
+            },
+        ];
+
+        // 1. LinkExisting in Transactions mode with inconsistent empty page -> cursor MUST NOT advance.
+        let client = MockBrokerApiClient {
+            activity_pages: Mutex::new(vec![PaginatedUniversalActivity {
+                data: Vec::new(),
+                pagination: Some(PaginationDetails {
+                    offset: Some(0),
+                    limit: Some(1000),
+                    total: Some(5),
+                    has_more: Some(true),
+                }),
+            }]),
+            ..MockBrokerApiClient::default()
+        };
+        let service = Arc::new(MockSyncService {
+            accounts: vec![
+                synced_account("acc-tx", "old-tx", TrackingMode::Transactions),
+                synced_account("acc-hold", "old-hold", TrackingMode::Holdings),
+            ],
+            ..MockSyncService::default()
+        });
+
+        let link_res = orchestrator(service.clone())
+            .resolve_relink(
+                &client,
+                Vec::new(),
+                &broker_accounts,
+                &super::super::relink::ResolveBrokerRelinkRequest {
+                    provider_account_id: "new-tx".to_string(),
+                    action: super::super::relink::BrokerRelinkAction::LinkExisting,
+                    target_account_id: Some("acc-tx".to_string()),
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                    start_date: None,
+                    sync_after_resolve: true,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(link_res.local_account_id.as_deref(), Some("acc-tx"));
+        assert!(link_res.reconciliation.unwrap().warning.is_some());
+        assert!(service.calls.lock().unwrap().activity_successes.is_empty());
+        assert_eq!(service.calls.lock().unwrap().activity_needs_review.len(), 1);
+
+        // 2. LinkExisting in Holdings mode -> refreshes holdings without fetching activities.
+        let hold_res = orchestrator(service.clone())
+            .resolve_relink(
+                &client,
+                Vec::new(),
+                &broker_accounts,
+                &super::super::relink::ResolveBrokerRelinkRequest {
+                    provider_account_id: "new-hold".to_string(),
+                    action: super::super::relink::BrokerRelinkAction::LinkExisting,
+                    target_account_id: Some("acc-hold".to_string()),
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                    start_date: None,
+                    sync_after_resolve: true,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(hold_res.local_account_id.as_deref(), Some("acc-hold"));
+        assert_eq!(client.holdings_calls.lock().unwrap().len(), 1);
+        assert_eq!(service.calls.lock().unwrap().save_holdings_calls, 1);
+
+        // 3. CreateNew -> explicit create without relink block.
+        let create_res = orchestrator(service.clone())
+            .resolve_relink(
+                &client,
+                Vec::new(),
+                &broker_accounts,
+                &super::super::relink::ResolveBrokerRelinkRequest {
+                    provider_account_id: "new-tx".to_string(),
+                    action: super::super::relink::BrokerRelinkAction::CreateNew,
+                    target_account_id: None,
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                    start_date: None,
+                    sync_after_resolve: false,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            create_res.local_account_id.as_deref(),
+            Some("created-local")
+        );
+        assert_eq!(
+            service.calls.lock().unwrap().explicit_creates,
+            vec!["new-tx"]
+        );
+
+        // 4. Skip -> calls disable_account_sync with authorization_id.
+        let skip_res = orchestrator(service.clone())
+            .resolve_relink(
+                &client,
+                Vec::new(),
+                &broker_accounts,
+                &super::super::relink::ResolveBrokerRelinkRequest {
+                    provider_account_id: "new-tx".to_string(),
+                    action: super::super::relink::BrokerRelinkAction::Skip,
+                    target_account_id: None,
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                    start_date: None,
+                    sync_after_resolve: false,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(skip_res.local_account_id, None);
+        assert_eq!(
+            *client.disabled_accounts.lock().unwrap(),
+            vec![("new-tx".to_string(), "auth-1".to_string())]
+        );
+
+        // 5. LinkExisting onto a target still actively bound to another live broker account
+        // MUST fail with a Validation error when replace_existing_binding is false.
+        let live_broker_accounts = vec![
+            BrokerAccount {
+                id: Some("old-tx".to_string()),
+                sync_enabled: true,
+                ..BrokerAccount::default()
+            },
+            BrokerAccount {
+                id: Some("new-tx".to_string()),
+                sync_enabled: true,
+                ..BrokerAccount::default()
+            },
+        ];
+        let blocked = orchestrator(service)
+            .resolve_relink(
+                &client,
+                Vec::new(),
+                &live_broker_accounts,
+                &super::super::relink::ResolveBrokerRelinkRequest {
+                    provider_account_id: "new-tx".to_string(),
+                    action: super::super::relink::BrokerRelinkAction::LinkExisting,
+                    target_account_id: Some("acc-tx".to_string()),
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                    start_date: None,
+                    sync_after_resolve: false,
+                },
+            )
+            .await;
+        assert!(matches!(
+            blocked,
+            Err(wealthfolio_core::Error::Validation(_))
+        ));
     }
 }

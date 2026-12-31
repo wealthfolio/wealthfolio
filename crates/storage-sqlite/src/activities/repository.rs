@@ -19,9 +19,11 @@ use wealthfolio_core::activities::{
     Activity, ActivityBulkIdentifierMapping, ActivityBulkMutationResult, ActivityDetails,
     ActivityFinalCashMigrationUpdate, ActivityFinalCashMigrationWriteResult,
     ActivityRepositoryTrait, ActivitySearchResponse, ActivitySearchResponseMeta,
-    ActivitySplitEffect, ActivityUpdate, ActivityUpsert, BulkUpsertResult, CashLedgerActivity,
-    ImportMapping, ImportTemplate, IncomeData, NewActivity, Sort, ACTIVITY_TYPE_TRANSFER_IN,
-    ACTIVITY_TYPE_TRANSFER_OUT, INCOME_ACTIVITY_TYPES, TRADING_ACTIVITY_TYPES,
+    ActivitySplitEffect, ActivityUpdate, ActivityUpsert, AmbiguousRelinkActivityResolution,
+    BrokerActivitySourceReassociation, BulkUpsertResult, CashLedgerActivity, ImportMapping,
+    ImportTemplate, IncomeData, NewActivity, Sort, ACTIVITY_TYPE_TRANSFER_IN,
+    ACTIVITY_TYPE_TRANSFER_OUT, INCOME_ACTIVITY_TYPES, RELINK_CANDIDATE_ACTIVITY_ID_META_KEY,
+    RELINK_MATCH_REASON_META_KEY, TRADING_ACTIVITY_TYPES,
 };
 use wealthfolio_core::assets::{contract_multiplier_from_asset_metadata, InstrumentType};
 use wealthfolio_core::limits::ContributionActivity;
@@ -3568,6 +3570,350 @@ impl ActivityRepositoryTrait for ActivityRepository {
 
                 result.updated_split_asset_ids = updated_split_asset_ids.into_iter().collect();
                 Ok(result)
+            })
+            .await
+    }
+
+    async fn reassociate_broker_activity_sources(
+        &self,
+        reassociations: Vec<BrokerActivitySourceReassociation>,
+    ) -> Result<usize> {
+        if reassociations.is_empty() {
+            return Ok(0);
+        }
+
+        // Strictly local source-identity reassociation: never emits sync outbox rows
+        // and never overwrites user edits or financial columns.
+        self.writer
+            .exec(move |conn: &mut SqliteConnection| -> Result<usize> {
+                conn.transaction::<_, diesel::result::Error, _>(|conn| {
+                    let mut updated = 0usize;
+                    for item in reassociations {
+                        let source_system = item.source_system.trim();
+                        let source_record_id = item.source_record_id.trim();
+                        if source_system.is_empty() || source_record_id.is_empty() {
+                            continue;
+                        }
+
+                        let existing = activities::table
+                            .find(&item.activity_id)
+                            .select((
+                                activities::account_id,
+                                activities::status,
+                                activities::idempotency_key,
+                                activities::source_system,
+                                activities::is_user_modified,
+                            ))
+                            .first::<(String, String, Option<String>, Option<String>, i32)>(conn)
+                            .optional()?;
+                        let Some((
+                            existing_account_id,
+                            existing_status,
+                            existing_idemp,
+                            existing_source_system,
+                            existing_is_user_modified,
+                        )) = existing
+                        else {
+                            continue;
+                        };
+                        if existing_account_id != item.account_id || existing_status == "VOID" {
+                            continue;
+                        }
+
+                        // Preserve user-authored MANUAL/CSV activities across subsequent
+                        // broker refreshes by marking `is_user_modified = 1` locally.
+                        let was_user_authored = existing_source_system
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty())
+                            .is_none_or(|src| {
+                                src.eq_ignore_ascii_case("MANUAL")
+                                    || src.eq_ignore_ascii_case("CSV")
+                            });
+                        let next_is_user_modified = if was_user_authored {
+                            1
+                        } else {
+                            existing_is_user_modified
+                        };
+
+                        let source_conflict = activities::table
+                            .filter(activities::account_id.eq(&item.account_id))
+                            .filter(activities::source_system.eq(Some(source_system)))
+                            .filter(activities::source_record_id.eq(Some(source_record_id)))
+                            .filter(activities::id.ne(&item.activity_id))
+                            .select(activities::id)
+                            .first::<String>(conn)
+                            .optional()?;
+                        if source_conflict.is_some() {
+                            continue;
+                        }
+
+                        let next_idempotency_key = match item
+                            .idempotency_key
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty())
+                        {
+                            Some(candidate_key) => {
+                                let key_conflict = activities::table
+                                    .filter(activities::idempotency_key.eq(Some(candidate_key)))
+                                    .filter(activities::id.ne(&item.activity_id))
+                                    .select(activities::id)
+                                    .first::<String>(conn)
+                                    .optional()?;
+                                if key_conflict.is_some() {
+                                    existing_idemp
+                                } else {
+                                    Some(candidate_key.to_string())
+                                }
+                            }
+                            None => existing_idemp,
+                        };
+
+                        let count = diesel::update(activities::table.find(&item.activity_id))
+                            .set((
+                                activities::source_system.eq(Some(source_system.to_string())),
+                                activities::source_record_id.eq(Some(source_record_id.to_string())),
+                                activities::idempotency_key.eq(next_idempotency_key),
+                                activities::is_user_modified.eq(next_is_user_modified),
+                            ))
+                            .execute(conn)?;
+                        updated += count;
+                    }
+                    Ok(updated)
+                })
+                .map_err(StorageError::from)
+                .map_err(Error::from)
+            })
+            .await
+    }
+
+    async fn resolve_ambiguous_relink_activity(
+        &self,
+        activity_id: &str,
+        resolution: AmbiguousRelinkActivityResolution,
+    ) -> Result<Activity> {
+        let activity_id_owned = activity_id.trim().to_string();
+        if activity_id_owned.is_empty() {
+            return Err(Error::Validation(
+                wealthfolio_core::errors::ValidationError::InvalidInput(
+                    "Activity ID cannot be empty".to_string(),
+                ),
+            ));
+        }
+
+        self.writer
+            .exec_tx(move |tx| -> Result<Activity> {
+                let draft = activities::table
+                    .find(&activity_id_owned)
+                    .select(ActivityDB::as_select())
+                    .first::<ActivityDB>(tx.conn())
+                    .optional()
+                    .map_err(StorageError::from)?
+                    .ok_or_else(|| {
+                        Error::Validation(
+                            wealthfolio_core::errors::ValidationError::InvalidInput(format!(
+                                "Activity '{}' was not found",
+                                activity_id_owned
+                            )),
+                        )
+                    })?;
+
+                if draft.status != "DRAFT" {
+                    return Err(Error::Validation(
+                        wealthfolio_core::errors::ValidationError::InvalidInput(
+                            "Only staged draft relink activities can be resolved".to_string(),
+                        ),
+                    ));
+                }
+
+                let mut meta_obj = draft
+                    .metadata
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .and_then(|val| val.as_object().cloned())
+                    .ok_or_else(|| {
+                        Error::Validation(
+                            wealthfolio_core::errors::ValidationError::InvalidInput(
+                                "Activity is not a staged broker relink duplicate".to_string(),
+                            ),
+                        )
+                    })?;
+
+                let candidate_id = meta_obj
+                    .get(RELINK_CANDIDATE_ACTIVITY_ID_META_KEY)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+                    .ok_or_else(|| {
+                        Error::Validation(
+                            wealthfolio_core::errors::ValidationError::InvalidInput(
+                                "Activity is not a staged broker relink duplicate".to_string(),
+                            ),
+                        )
+                    })?;
+
+                match resolution {
+                    AmbiguousRelinkActivityResolution::KeepBoth => {
+                        meta_obj.remove(RELINK_CANDIDATE_ACTIVITY_ID_META_KEY);
+                        meta_obj.remove(RELINK_MATCH_REASON_META_KEY);
+                        let cleaned_meta = if meta_obj.is_empty() {
+                            None
+                        } else {
+                            Some(
+                                serde_json::to_string(&serde_json::Value::Object(meta_obj))
+                                    .map_err(|e| Error::Unexpected(e.to_string()))?,
+                            )
+                        };
+                        let now = chrono::Utc::now().to_rfc3339();
+                        diesel::update(activities::table.find(&draft.id))
+                            .set((
+                                activities::status.eq("POSTED"),
+                                activities::needs_review.eq(0),
+                                activities::metadata.eq(cleaned_meta),
+                                activities::updated_at.eq(&now),
+                            ))
+                            .execute(tx.conn())
+                            .map_err(StorageError::from)?;
+
+                        let updated = activities::table
+                            .find(&draft.id)
+                            .select(ActivityDB::as_select())
+                            .first::<ActivityDB>(tx.conn())
+                            .map_err(StorageError::from)?;
+                        if should_sync_raw_activity_outbox(&updated) {
+                            tx.update(&updated)?;
+                        }
+                        Ok(Activity::from(updated))
+                    }
+                    AmbiguousRelinkActivityResolution::DiscardDuplicate => {
+                        if candidate_id == draft.id {
+                            return Err(Error::Validation(
+                                wealthfolio_core::errors::ValidationError::InvalidInput(
+                                    "Relink candidate cannot reference itself".to_string(),
+                                ),
+                            ));
+                        }
+                        let target = activities::table
+                            .find(&candidate_id)
+                            .select(ActivityDB::as_select())
+                            .first::<ActivityDB>(tx.conn())
+                            .optional()
+                            .map_err(StorageError::from)?
+                            .ok_or_else(|| {
+                                Error::Validation(
+                                    wealthfolio_core::errors::ValidationError::InvalidInput(
+                                        format!(
+                                            "Original activity '{}' was not found",
+                                            candidate_id
+                                        ),
+                                    ),
+                                )
+                            })?;
+                        if target.account_id != draft.account_id || target.status == "VOID" {
+                            return Err(Error::Validation(
+                                wealthfolio_core::errors::ValidationError::InvalidInput(
+                                    "Original activity is no longer eligible for duplicate resolution"
+                                        .to_string(),
+                                ),
+                            ));
+                        }
+
+                        // Delete the staged draft first to release unique index slots on
+                        // `(source_system, account_id, source_record_id)` and `idempotency_key`.
+                        diesel::delete(activities::table.find(&draft.id))
+                            .execute(tx.conn())
+                            .map_err(StorageError::from)?;
+                        if should_sync_raw_activity_outbox(&draft) {
+                            tx.delete::<ActivityDB>(&draft.id);
+                        }
+
+                        let draft_source_system = draft
+                            .source_system
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                            .map(str::to_string);
+                        let draft_source_record_id = draft
+                            .source_record_id
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                            .map(str::to_string);
+
+                        let can_reassociate = match (&draft_source_system, &draft_source_record_id)
+                        {
+                            (Some(src_sys), Some(src_rec)) => {
+                                let conflict = activities::table
+                                    .filter(activities::account_id.eq(&target.account_id))
+                                    .filter(activities::source_system.eq(Some(src_sys.as_str())))
+                                    .filter(
+                                        activities::source_record_id.eq(Some(src_rec.as_str())),
+                                    )
+                                    .filter(activities::id.ne(&target.id))
+                                    .select(activities::id)
+                                    .first::<String>(tx.conn())
+                                    .optional()
+                                    .map_err(StorageError::from)?;
+                                conflict.is_none()
+                            }
+                            _ => false,
+                        };
+
+                        if can_reassociate {
+                            let next_key = match draft
+                                .idempotency_key
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                            {
+                                Some(candidate_key) => {
+                                    let key_conflict = activities::table
+                                        .filter(
+                                            activities::idempotency_key.eq(Some(candidate_key)),
+                                        )
+                                        .filter(activities::id.ne(&target.id))
+                                        .select(activities::id)
+                                        .first::<String>(tx.conn())
+                                        .optional()
+                                        .map_err(StorageError::from)?;
+                                    if key_conflict.is_some() {
+                                        target.idempotency_key.clone()
+                                    } else {
+                                        Some(candidate_key.to_string())
+                                    }
+                                }
+                                None => target.idempotency_key.clone(),
+                            };
+
+                            // Keep this update strictly local (no raw sync outbox overwrite) and
+                            // mark `is_user_modified = 1` so future broker syncs preserve the
+                            // existing record the user explicitly chose to keep.
+                            diesel::update(activities::table.find(&target.id))
+                                .set((
+                                    activities::source_system.eq(draft_source_system),
+                                    activities::source_record_id.eq(draft_source_record_id),
+                                    activities::idempotency_key.eq(next_key),
+                                    activities::is_user_modified.eq(1),
+                                ))
+                                .execute(tx.conn())
+                                .map_err(StorageError::from)?;
+                        } else if target.is_user_modified == 0 {
+                            diesel::update(activities::table.find(&target.id))
+                                .set(activities::is_user_modified.eq(1))
+                                .execute(tx.conn())
+                                .map_err(StorageError::from)?;
+                        }
+
+                        let updated_target = activities::table
+                            .find(&target.id)
+                            .select(ActivityDB::as_select())
+                            .first::<ActivityDB>(tx.conn())
+                            .map_err(StorageError::from)?;
+                        Ok(Activity::from(updated_target))
+                    }
+                }
             })
             .await
     }
@@ -9744,6 +10090,418 @@ mod tests {
                 .await
                 .expect("security transfer with no amount is legal"),
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn reassociate_broker_activity_sources_preserves_user_edits_and_emits_no_outbox() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-relink");
+
+        // Insert a user-modified broker deposit with old provider ID.
+        repo.bulk_upsert(vec![ActivityUpsert {
+            id: "perm-act-1".to_string(),
+            account_id: "acc-relink".to_string(),
+            asset_id: None,
+            activity_type: "DEPOSIT".to_string(),
+            subtype: None,
+            activity_date: "2026-01-10T00:00:00Z".to_string(),
+            quantity: None,
+            unit_price: None,
+            currency: "USD".to_string(),
+            fee: Some(Decimal::ZERO),
+            tax: None,
+            amount: Some(Decimal::new(500, 0)),
+            status: Some(ActivityStatus::Posted),
+            notes: Some("My custom note".to_string()),
+            fx_rate: None,
+            metadata: Some(r#"{"external_reference_id":"ext-1"}"#.to_string()),
+            needs_review: Some(false),
+            source_system: Some("SNAPTRADE".to_string()),
+            source_record_id: Some("old-st-1".to_string()),
+            source_group_id: None,
+            idempotency_key: Some("old-key-1".to_string()),
+            import_run_id: None,
+        }])
+        .await
+        .expect("seed broker deposit");
+
+        // Mark user-modified and clear outbox to isolate reassociation side effects.
+        diesel::update(activities::table.find("perm-act-1"))
+            .set(activities::is_user_modified.eq(1))
+            .execute(&mut conn)
+            .expect("mark modified");
+        diesel::delete(sync_outbox::table)
+            .execute(&mut conn)
+            .expect("clear outbox");
+
+        let updated = repo
+            .reassociate_broker_activity_sources(vec![BrokerActivitySourceReassociation {
+                activity_id: "perm-act-1".to_string(),
+                account_id: "acc-relink".to_string(),
+                source_system: "SNAPTRADE".to_string(),
+                source_record_id: "new-st-1".to_string(),
+                idempotency_key: Some("new-key-1".to_string()),
+            }])
+            .await
+            .expect("reassociate");
+        assert_eq!(updated, 1);
+
+        // Verify zero sync outbox events emitted.
+        let outbox_count: i64 = sync_outbox::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count outbox");
+        assert_eq!(outbox_count, 0);
+
+        // Verify permanent ID, user edits, and metadata preserved while source identity updated.
+        let stored = repo.get_activity("perm-act-1").expect("read activity");
+        assert_eq!(stored.source_record_id.as_deref(), Some("new-st-1"));
+        assert_eq!(stored.idempotency_key.as_deref(), Some("new-key-1"));
+        assert_eq!(stored.notes.as_deref(), Some("My custom note"));
+        assert_eq!(stored.amount, Some(Decimal::new(500, 0)));
+        assert!(stored.is_user_modified);
+
+        // Subsequent bulk_upsert with new source_record_id must skip the user-modified row.
+        let bulk = repo
+            .bulk_upsert(vec![ActivityUpsert {
+                id: "new-st-1".to_string(),
+                account_id: "acc-relink".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-01-11T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(999, 0)),
+                status: Some(ActivityStatus::Posted),
+                notes: Some("Broker overwrite attempt".to_string()),
+                fx_rate: None,
+                metadata: None,
+                needs_review: Some(false),
+                source_system: Some("SNAPTRADE".to_string()),
+                source_record_id: Some("new-st-1".to_string()),
+                source_group_id: None,
+                idempotency_key: Some("new-key-1".to_string()),
+                import_run_id: None,
+            }])
+            .await
+            .expect("bulk upsert after reassociation");
+        assert_eq!(bulk.skipped, 1);
+        assert_eq!(bulk.created, 0);
+        let after = repo.get_activity("perm-act-1").expect("still intact");
+        assert_eq!(after.amount, Some(Decimal::new(500, 0)));
+        assert_eq!(after.notes.as_deref(), Some("My custom note"));
+
+        // Reassociating a user-authored MANUAL/CSV activity (initially is_user_modified = 0)
+        // must mark it user-modified locally so subsequent broker syncs preserve its notes/date.
+        let manual = repo
+            .create_activity(NewActivity {
+                id: Some("manual-act-1".to_string()),
+                account_id: "acc-relink".to_string(),
+                asset: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-01-12T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(750, 0)),
+                status: Some(ActivityStatus::Posted),
+                notes: Some("Hand-entered transfer note".to_string()),
+                description: None,
+                payee: None,
+                fx_rate: None,
+                metadata: None,
+                needs_review: Some(false),
+                source_system: Some("MANUAL".to_string()),
+                source_record_id: None,
+                source_group_id: None,
+                idempotency_key: Some("manual-key-1".to_string()),
+                import_run_id: None,
+            })
+            .await
+            .expect("create manual activity");
+        assert!(!manual.is_user_modified);
+        diesel::delete(sync_outbox::table)
+            .execute(&mut conn)
+            .expect("clear outbox");
+
+        let manual_reassoc = repo
+            .reassociate_broker_activity_sources(vec![BrokerActivitySourceReassociation {
+                activity_id: manual.id.clone(),
+                account_id: "acc-relink".to_string(),
+                source_system: "SNAPTRADE".to_string(),
+                source_record_id: "st-manual-1".to_string(),
+                idempotency_key: Some("st-manual-key-1".to_string()),
+            }])
+            .await
+            .expect("reassociate manual activity");
+        assert_eq!(manual_reassoc, 1);
+
+        let outbox_after_manual: i64 = sync_outbox::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count outbox");
+        assert_eq!(outbox_after_manual, 0);
+
+        let manual_after_reassoc = repo.get_activity(&manual.id).expect("read manual");
+        assert!(manual_after_reassoc.is_user_modified);
+
+        // Next incremental broker sync must skip manual-act-1 and preserve its note/date.
+        let manual_sync = repo
+            .bulk_upsert(vec![ActivityUpsert {
+                id: "st-manual-1".to_string(),
+                account_id: "acc-relink".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-01-13T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(750, 0)),
+                status: Some(ActivityStatus::Posted),
+                notes: Some("Broker generic memo".to_string()),
+                fx_rate: None,
+                metadata: None,
+                needs_review: Some(false),
+                source_system: Some("SNAPTRADE".to_string()),
+                source_record_id: Some("st-manual-1".to_string()),
+                source_group_id: None,
+                idempotency_key: Some("st-manual-key-1".to_string()),
+                import_run_id: None,
+            }])
+            .await
+            .expect("sync after manual reassociation");
+        assert_eq!(manual_sync.skipped, 1);
+        let manual_final = repo.get_activity(&manual.id).expect("still intact");
+        assert_eq!(
+            manual_final.notes.as_deref(),
+            Some("Hand-entered transfer note")
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_ambiguous_relink_activity_keep_both_and_discard_duplicate_and_validation() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-relink");
+        insert_account(&mut conn, "acc-other");
+
+        // Seed existing permanent posted activity + two staged ambiguous drafts + one ordinary draft.
+        repo.bulk_upsert(vec![
+            ActivityUpsert {
+                id: "orig-1".to_string(),
+                account_id: "acc-relink".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-02-01T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(250, 0)),
+                status: Some(ActivityStatus::Posted),
+                notes: Some("Original deposit".to_string()),
+                fx_rate: None,
+                metadata: Some(r#"{"external_reference_id":"ext-1"}"#.to_string()),
+                needs_review: Some(false),
+                source_system: Some("SNAPTRADE".to_string()),
+                source_record_id: Some("old-st-1".to_string()),
+                source_group_id: None,
+                idempotency_key: Some("orig-key-1".to_string()),
+                import_run_id: None,
+            },
+            ActivityUpsert {
+                id: "draft-discard".to_string(),
+                account_id: "acc-relink".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-02-02T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(250, 0)),
+                status: Some(ActivityStatus::Draft),
+                notes: Some("Shifted date duplicate".to_string()),
+                fx_rate: None,
+                metadata: Some(format!(
+                    r#"{{"{}":"orig-1","{}":"shifted_date_or_fee"}}"#,
+                    RELINK_CANDIDATE_ACTIVITY_ID_META_KEY, RELINK_MATCH_REASON_META_KEY
+                )),
+                needs_review: Some(true),
+                source_system: Some("SNAPTRADE".to_string()),
+                source_record_id: Some("new-st-1".to_string()),
+                source_group_id: None,
+                idempotency_key: Some("new-key-1".to_string()),
+                import_run_id: None,
+            },
+            ActivityUpsert {
+                id: "draft-keep".to_string(),
+                account_id: "acc-relink".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-02-03T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(250, 0)),
+                status: Some(ActivityStatus::Draft),
+                notes: Some("Legitimate second deposit".to_string()),
+                fx_rate: None,
+                metadata: Some(format!(
+                    r#"{{"{}":"orig-1","{}":"shifted_date_or_fee","external_reference_id":"ext-2"}}"#,
+                    RELINK_CANDIDATE_ACTIVITY_ID_META_KEY, RELINK_MATCH_REASON_META_KEY
+                )),
+                needs_review: Some(true),
+                source_system: Some("SNAPTRADE".to_string()),
+                source_record_id: Some("new-st-2".to_string()),
+                source_group_id: None,
+                idempotency_key: Some("new-key-2".to_string()),
+                import_run_id: None,
+            },
+            ActivityUpsert {
+                id: "ordinary-draft".to_string(),
+                account_id: "acc-relink".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-02-04T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(100, 0)),
+                status: Some(ActivityStatus::Draft),
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+                needs_review: Some(false),
+                source_system: Some("MANUAL".to_string()),
+                source_record_id: None,
+                source_group_id: None,
+                idempotency_key: Some("manual-draft-key".to_string()),
+                import_run_id: None,
+            },
+        ])
+        .await
+        .expect("seed activities");
+
+        diesel::delete(sync_outbox::table)
+            .execute(&mut conn)
+            .expect("clear outbox");
+
+        // Adversarial checks: posted activity and non-relink draft must be rejected.
+        assert!(repo
+            .resolve_ambiguous_relink_activity(
+                "orig-1",
+                AmbiguousRelinkActivityResolution::KeepBoth
+            )
+            .await
+            .is_err());
+        assert!(repo
+            .resolve_ambiguous_relink_activity(
+                "ordinary-draft",
+                AmbiguousRelinkActivityResolution::KeepBoth
+            )
+            .await
+            .is_err());
+
+        // KeepBoth promotes draft to POSTED, clears needs_review, strips relink metadata keys.
+        let kept = repo
+            .resolve_ambiguous_relink_activity(
+                "draft-keep",
+                AmbiguousRelinkActivityResolution::KeepBoth,
+            )
+            .await
+            .expect("keep both");
+        assert_eq!(kept.status, ActivityStatus::Posted);
+        assert!(!kept.needs_review);
+        let kept_meta = kept.metadata.expect("external_reference_id preserved");
+        assert!(kept_meta
+            .get(RELINK_CANDIDATE_ACTIVITY_ID_META_KEY)
+            .is_none());
+        assert!(kept_meta.get(RELINK_MATCH_REASON_META_KEY).is_none());
+        assert_eq!(kept_meta["external_reference_id"], "ext-2");
+
+        // DiscardDuplicate deletes draft atomically, reassociates source_record_id onto orig-1,
+        // and marks orig-1 user-modified so future syncs do not overwrite or resurrect it.
+        let preserved = repo
+            .resolve_ambiguous_relink_activity(
+                "draft-discard",
+                AmbiguousRelinkActivityResolution::DiscardDuplicate,
+            )
+            .await
+            .expect("discard duplicate");
+        assert_eq!(preserved.id, "orig-1");
+        assert_eq!(preserved.source_record_id.as_deref(), Some("new-st-1"));
+        assert_eq!(preserved.idempotency_key.as_deref(), Some("new-key-1"));
+        assert!(preserved.is_user_modified);
+        assert_eq!(preserved.notes.as_deref(), Some("Original deposit"));
+        assert!(repo.get_activity("draft-discard").is_err());
+
+        // Zero raw outbox churn emitted for broker-origin relink resolutions.
+        let outbox_count: i64 = sync_outbox::table
+            .count()
+            .get_result(&mut conn)
+            .expect("count outbox");
+        assert_eq!(outbox_count, 0);
+
+        // Next sync with "new-st-1" must skip orig-1 and never resurrect draft-discard.
+        let resync = repo
+            .bulk_upsert(vec![ActivityUpsert {
+                id: "new-st-1".to_string(),
+                account_id: "acc-relink".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-02-02T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(250, 0)),
+                status: Some(ActivityStatus::Posted),
+                notes: Some("Broker retry".to_string()),
+                fx_rate: None,
+                metadata: None,
+                needs_review: Some(false),
+                source_system: Some("SNAPTRADE".to_string()),
+                source_record_id: Some("new-st-1".to_string()),
+                source_group_id: None,
+                idempotency_key: Some("new-key-1".to_string()),
+                import_run_id: None,
+            }])
+            .await
+            .expect("resync after discard");
+        assert_eq!(resync.skipped, 1);
+        assert_eq!(resync.created, 0);
+        assert_eq!(
+            repo.get_activities_by_account_id("acc-relink")
+                .unwrap()
+                .len(),
+            3
         );
     }
 }

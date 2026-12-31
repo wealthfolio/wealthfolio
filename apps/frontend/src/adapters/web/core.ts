@@ -367,6 +367,10 @@ export const COMMANDS: CommandMap = {
   restore_sync_session: { method: "GET", path: "/connect/session/restore" },
   list_broker_connections: { method: "GET", path: "/connect/connections" },
   list_broker_accounts: { method: "GET", path: "/connect/accounts" },
+  list_broker_relink_candidates: { method: "GET", path: "/connect/relink-candidates" },
+  preview_broker_relink: { method: "POST", path: "/connect/relink/preview" },
+  resolve_broker_relink: { method: "POST", path: "/connect/relink/resolve" },
+  resolve_ambiguous_relink_activity: { method: "POST", path: "/connect/relink/resolve-activity" },
   get_broker_readiness: { method: "GET", path: "/connect/brokerage/readiness" },
   upgrade_broker_vault: { method: "POST", path: "/connect/brokerage/upgrade-vault" },
   create_broker_portal_url: { method: "POST", path: "/connect/brokerage/portal" },
@@ -2030,6 +2034,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "restore_sync_session":
     case "list_broker_connections":
     case "list_broker_accounts":
+    case "list_broker_relink_candidates":
     case "sync_broker_data":
     case "broker_ingest_run":
     case "sync_broker_connections":
@@ -2067,6 +2072,13 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "create_broker_portal_url": {
       const { request } = (payload ?? {}) as { request?: Record<string, unknown> };
       body = JSON.stringify(request ?? {});
+      break;
+    }
+    case "preview_broker_relink":
+    case "resolve_broker_relink":
+    case "resolve_ambiguous_relink_activity": {
+      const { request } = payload as { request: Record<string, unknown> };
+      body = JSON.stringify(request);
       break;
     }
     case "remove_broker_connection": {

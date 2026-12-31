@@ -15,6 +15,7 @@ import type {
   BrokerAccount,
   BrokerConnection,
   BrokerReadinessResponse,
+  BrokerRelinkPreview,
   BrokerSyncState,
   CreateBrokerPortalRequest,
   CreateBrokerPortalResponse,
@@ -22,13 +23,18 @@ import type {
   DeviceTrustResetResponse,
   EmergencyDisconnectResponse,
   ImportRun,
+  PendingBrokerRelink,
   PlansResponse,
+  PreviewBrokerRelinkRequest,
   RemoveBrokerConnectionResponse,
+  ResolveAmbiguousRelinkActivityRequest,
+  ResolveBrokerRelinkRequest,
+  ResolveBrokerRelinkResponse,
   UpdateAccountPreferencesResponse,
   UpgradeVaultResponse,
   UserInfo,
 } from "@/features/wealthfolio-connect/types";
-import type { Account } from "@/lib/types";
+import type { Account, Activity } from "@/lib/types";
 import type {
   BackendEnableSyncResult,
   BackendRestoreApproval,
@@ -69,6 +75,28 @@ export async function listBrokerConnections(): Promise<BrokerConnection[]> {
 
 export async function listBrokerAccounts(): Promise<BrokerAccount[]> {
   return invoke<BrokerAccount[]>("list_broker_accounts");
+}
+
+export async function listBrokerRelinkCandidates(): Promise<PendingBrokerRelink[]> {
+  return invoke<PendingBrokerRelink[]>("list_broker_relink_candidates");
+}
+
+export async function previewBrokerRelink(
+  request: PreviewBrokerRelinkRequest,
+): Promise<BrokerRelinkPreview> {
+  return invoke<BrokerRelinkPreview>("preview_broker_relink", { request });
+}
+
+export async function resolveBrokerRelink(
+  request: ResolveBrokerRelinkRequest,
+): Promise<ResolveBrokerRelinkResponse> {
+  return invoke<ResolveBrokerRelinkResponse>("resolve_broker_relink", { request });
+}
+
+export async function resolveAmbiguousRelinkActivity(
+  request: ResolveAmbiguousRelinkActivityRequest,
+): Promise<Activity> {
+  return invoke<Activity>("resolve_ambiguous_relink_activity", { request });
 }
 
 export async function getBrokerReadiness(options?: {

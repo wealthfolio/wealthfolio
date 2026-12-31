@@ -688,6 +688,14 @@ pub fn run() {
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::list_broker_accounts,
             #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::list_broker_relink_candidates,
+            #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::preview_broker_relink,
+            #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::resolve_broker_relink,
+            #[cfg(feature = "connect-sync")]
+            commands::brokers_sync::resolve_ambiguous_relink_activity,
+            #[cfg(feature = "connect-sync")]
             commands::brokers_sync::get_broker_readiness,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::upgrade_broker_vault,

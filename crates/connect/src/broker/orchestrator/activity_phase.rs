@@ -345,6 +345,12 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
                 .with_message(format!("Starting sync: {}", window_label)),
         );
 
+        let reconcile_full_history = !query_window.has_local_cursor
+            && self
+                .sync_service
+                .has_local_activities(&job.account_id)
+                .unwrap_or(false);
+
         match self
             .sync_account_activities(
                 api_client,
@@ -356,6 +362,7 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
                 query_window.start_date.as_deref(),
                 Some(query_window.end_date.as_str()),
                 result.activity_import_run_id.clone(),
+                reconcile_full_history,
             )
             .await
         {

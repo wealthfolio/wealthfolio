@@ -1,6 +1,7 @@
 //! Traits defining the contract for sync operations.
 
 use async_trait::async_trait;
+use std::collections::HashSet;
 
 use super::models::{
     AccountUniversalActivity, BrokerAccount, BrokerBrokerage, BrokerConnection,
@@ -8,11 +9,13 @@ use super::models::{
     HoldingsPosition, PaginatedUniversalActivity, SyncAccountsResponse, SyncConnectionsResponse,
     BROKERAGE_AUTHORIZATION_META_KEY, RAW_TYPE_META_KEY,
 };
+use super::reconcile::ReconciliationCounts;
+use super::relink::{BrokerRelinkPreview, PendingBrokerRelink};
 use crate::broker_ingest::BrokerSyncState;
 use crate::broker_ingest::{ImportRun, ImportRunMode, ImportRunStatus, ImportRunSummary};
 use crate::platform::Platform;
 use wealthfolio_core::accounts::{account_types, Account};
-use wealthfolio_core::errors::Result;
+use wealthfolio_core::errors::{Error, Result, ValidationError};
 
 /// Account tracking modes accepted by Wealthfolio Connect account-scoped endpoints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +124,16 @@ pub trait BrokerApiClient: Send + Sync {
         account_id: &str,
         tracking_mode: BrokerTrackingMode,
     ) -> Result<BrokerHoldingsResponse>;
+
+    /// Disable sync for a broker account on Connect (`sync_enabled = false`).
+    /// Supported on device-authorized Vault v2 transports; legacy website-managed
+    /// transports return a validation error instructing the user to manage it on the website.
+    async fn disable_account_sync(&self, account_id: &str, authorization_id: &str) -> Result<()> {
+        let _ = (account_id, authorization_id);
+        Err(Error::Validation(ValidationError::InvalidInput(
+            "Skipping broker accounts requires device-authorized brokerage management".to_string(),
+        )))
+    }
 }
 
 /// Trait for platform repository operations
@@ -148,6 +161,120 @@ pub trait BrokerSyncServiceTrait: Send + Sync {
         broker_accounts: Vec<BrokerAccount>,
     ) -> Result<SyncAccountsResponse>;
 
+    /// Sync accounts using the full set of live broker account IDs (including
+    /// sync-disabled accounts) so actively connected local accounts are never
+    /// misclassified as orphaned relink candidates.
+    async fn sync_accounts_with_active_ids(
+        &self,
+        broker_accounts: Vec<BrokerAccount>,
+        active_provider_account_ids: HashSet<String>,
+    ) -> Result<SyncAccountsResponse> {
+        let _ = active_provider_account_ids;
+        self.sync_accounts(broker_accounts).await
+    }
+
+    /// Computes pending relink candidates live from the current broker accounts list
+    /// without mutating local storage.
+    fn list_relink_candidates(
+        &self,
+        all_broker_accounts: &[BrokerAccount],
+    ) -> Result<Vec<PendingBrokerRelink>> {
+        let _ = all_broker_accounts;
+        Ok(Vec::new())
+    }
+
+    /// Loads a local account by permanent ID.
+    fn get_account(&self, account_id: &str) -> Result<Account> {
+        let _ = account_id;
+        Err(Error::Unexpected(
+            "BrokerSyncService does not implement get_account".to_string(),
+        ))
+    }
+
+    /// Explicitly creates a new local broker account even if relink candidates exist
+    /// (when the user chooses "Create a separate account").
+    async fn create_broker_account_explicitly(
+        &self,
+        broker_account: &BrokerAccount,
+    ) -> Result<Account> {
+        let _ = broker_account;
+        Err(Error::Unexpected(
+            "BrokerSyncService does not implement create_broker_account_explicitly".to_string(),
+        ))
+    }
+
+    /// Rebinds an existing permanent local account to a broker account, preserving
+    /// permanent account ID, history, and user customizations, and clearing stale cursors.
+    async fn rebind_broker_account_to_existing(
+        &self,
+        target_account_id: &str,
+        broker_account: &BrokerAccount,
+        active_provider_account_ids: &HashSet<String>,
+        reactivate_if_archived: bool,
+        replace_existing_binding: bool,
+    ) -> Result<Account> {
+        let _ = (
+            target_account_id,
+            broker_account,
+            active_provider_account_ids,
+            reactivate_if_archived,
+            replace_existing_binding,
+        );
+        Err(Error::Unexpected(
+            "BrokerSyncService does not implement rebind_broker_account_to_existing".to_string(),
+        ))
+    }
+
+    /// Strictly read-only preview of reconciling `incoming_activities` into `target_account_id`.
+    #[allow(clippy::too_many_arguments)]
+    fn preview_relink_activities(
+        &self,
+        broker_account: &BrokerAccount,
+        target_account_id: &str,
+        all_active_provider_account_ids: &HashSet<String>,
+        incoming_activities: &[AccountUniversalActivity],
+        requested_start_date: Option<chrono::NaiveDate>,
+        provider_ready: bool,
+        readiness_message: Option<String>,
+    ) -> Result<BrokerRelinkPreview> {
+        let _ = (
+            broker_account,
+            target_account_id,
+            all_active_provider_account_ids,
+            incoming_activities,
+            requested_start_date,
+            provider_ready,
+            readiness_message,
+        );
+        Err(Error::Unexpected(
+            "BrokerSyncService does not implement preview_relink_activities".to_string(),
+        ))
+    }
+
+    /// Reconciles and upserts a full activity batch for `account_id`, reassociating
+    /// matched existing rows locally and staging ambiguous duplicates as `DRAFT`.
+    /// Returns `(upserted, assets_created, new_asset_ids, needs_review_count, counts)`.
+    async fn reconcile_and_upsert_account_activities(
+        &self,
+        account_id: String,
+        import_run_id: Option<String>,
+        activities: Vec<AccountUniversalActivity>,
+    ) -> Result<(usize, usize, Vec<String>, usize, ReconciliationCounts)> {
+        let (upserted, assets, new_asset_ids, needs_review) = self
+            .upsert_account_activities(account_id, import_run_id, activities)
+            .await?;
+        Ok((
+            upserted,
+            assets,
+            new_asset_ids,
+            needs_review,
+            ReconciliationCounts {
+                new_activities: upserted,
+                ..Default::default()
+            },
+        ))
+    }
+
     /// Get all synced accounts (accounts with provider_account_id set)
     fn get_synced_accounts(&self) -> Result<Vec<Account>>;
 
@@ -167,6 +294,13 @@ pub trait BrokerSyncServiceTrait: Send + Sync {
 
     /// Delete an institution the user created; its accounts stay without one.
     async fn delete_platform(&self, platform_id: &str) -> Result<()>;
+
+    /// Whether the account already has any persisted local activities (used to
+    /// decide whether an initial/rebound full fetch needs deterministic reconciliation).
+    fn has_local_activities(&self, account_id: &str) -> Result<bool> {
+        let _ = account_id;
+        Ok(false)
+    }
 
     /// Get the stored activity sync state for an account, if any.
     fn get_activity_sync_state(&self, account_id: &str) -> Result<Option<BrokerSyncState>>;
