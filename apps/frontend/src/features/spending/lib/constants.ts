@@ -1,8 +1,35 @@
+import {
+  hasPositiveCashAmount,
+  nonCashTransferAssetKey,
+} from "@/pages/activity/components/transfer-link-utils";
 import type { TFunction } from "i18next";
 
 import { localizeActivityTypeName } from "@/lib/activity-utils";
-import { getEffectiveType } from "@/lib/types";
-import { AccountPurpose, accountSupportsPurpose, isLiabilityAccountType } from "@/lib/constants";
+import { type Activity, getEffectiveType } from "@/lib/types";
+import {
+  ACTIVITY_SUBTYPES,
+  AccountPurpose,
+  AccountType,
+  ActivityStatus,
+  accountSupportsPurpose,
+  isLiabilityAccountType,
+} from "@/lib/constants";
+
+export const MANUAL_SAVING_KEY = "manual_saving";
+
+/** Matches the posting, account and transfer guards in the spending classifier. */
+export function canChooseSaving(activity: Activity, accountType?: string) {
+  const type = getEffectiveType(activity);
+  return (
+    accountType === AccountType.CASH &&
+    activity.status === ActivityStatus.POSTED &&
+    (type === "WITHDRAWAL" || type === "TRANSFER_OUT") &&
+    !activity.sourceGroupId &&
+    !nonCashTransferAssetKey(activity) &&
+    !activity.metadata?.loan_payment &&
+    hasPositiveCashAmount(activity)
+  );
+}
 
 /** Cash/card activity types tracked by the spending module. */
 export const CASH_ACTIVITY_TYPES = [
@@ -62,10 +89,16 @@ export function getCashActivityLabel(
   accountType?: string,
   subtype?: string | null,
 ): string {
+  if (activityType === "CREDIT" && subtype === ACTIVITY_SUBTYPES.BONUS) {
+    return t("activity:subtype_bonus");
+  }
   if (isCreditCardAccountType(accountType)) {
     const cardKey = CREDIT_CARD_ACTIVITY_TYPE_LABEL_KEYS[activityType as CashActivityType];
     if (cardKey) return t(cardKey);
-  } else if (activityType === "CREDIT" && subtype === "REIMBURSEMENT") {
+  } else if (
+    activityType === "CREDIT" &&
+    (subtype === "REIMBURSEMENT" || subtype === "REFUND" || subtype === "REBATE")
+  ) {
     return t("spending:activityTypes.reimbursementRefund");
   }
 
@@ -84,12 +117,9 @@ export function isCashActivityIncome(
   accountType?: string,
   subtype?: string | null,
 ): boolean {
-  if (isCreditCardAccountType(accountType)) {
-    return false;
-  }
-  if (activityType === "CREDIT") {
-    return subtype === "BONUS";
-  }
+  if (accountType && !isSpendingAccountType(accountType)) return false;
+  if (activityType === "CREDIT") return subtype === ACTIVITY_SUBTYPES.BONUS;
+  if (isCreditCardAccountType(accountType)) return false;
   return INCOME_TYPES.includes(activityType as CashActivityType);
 }
 
@@ -115,9 +145,11 @@ export function getActivitySpendingAmount(
     amount?: string | number | null;
     subtype?: string | null;
     sourceGroupId?: string | null;
+    cashFlowBucket?: string;
   },
   accountType?: string,
 ): number {
+  if (activity.cashFlowBucket === "saving") return 0;
   const activityType = getEffectiveCashActivityType(activity);
   const amount =
     typeof activity.amount === "number" ? activity.amount : parseFloat(activity.amount ?? "0") || 0;
@@ -132,7 +164,7 @@ export function getActivitySpendingAmount(
 
   if (isCreditCardAccountType(accountType)) {
     if (activityType === "CREDIT") {
-      return -absAmount;
+      return isCashActivityIncome(activityType, accountType, activity.subtype) ? 0 : -absAmount;
     }
     return activityType === "WITHDRAWAL" || activityType === "FEE" || activityType === "INTEREST"
       ? absAmount

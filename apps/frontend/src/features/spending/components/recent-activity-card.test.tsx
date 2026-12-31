@@ -5,13 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecentActivityCard } from "./recent-activity-card";
 import type { CashActivity } from "../types/cash-activity";
 
-const mocks = vi.hoisted(() => ({ timezone: undefined as string | undefined }));
+const mocks = vi.hoisted(() => ({
+  timezone: undefined as string | undefined,
+  useQueries: vi.fn((): unknown[] => []),
+}));
 
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: { timezone: mocks.timezone } }),
 }));
 vi.mock("@tanstack/react-query", () => ({
-  useQueries: vi.fn(() => []),
+  useQueries: mocks.useQueries,
 }));
 
 function recentActivityCard(activities: CashActivity[] = []) {
@@ -75,6 +78,34 @@ describe("RecentActivityCard", () => {
     expect(
       screen.queryByRole("link", { name: "Open spending settings →" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("only displays the expense badge for the refund when both credits have an expense assignment", () => {
+    const expense = { data: [{ taxonomyId: "spending_categories", categoryId: "food" }] };
+    mocks.useQueries.mockReturnValueOnce([expense, expense]);
+    const credit = { ...datedActivity("Refund", "2026-12-14"), activityType: "CREDIT" };
+    render(
+      <MemoryRouter>
+        <RecentActivityCard
+          activities={[
+            credit,
+            {
+              ...credit,
+              id: "reward",
+              description: "Reward",
+              subtype: "BONUS",
+              cashFlowBucket: "income",
+            },
+          ]}
+          accountTypeById={new Map([["acc-1", "CREDIT_CARD"]])}
+          categoriesMeta={
+            new Map([["food", { name: "Groceries", color: null, icon: null, parentId: null }]])
+          }
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Refund").closest("a")).toHaveTextContent("Groceries");
+    expect(screen.getByText("Reward").closest("a")).not.toHaveTextContent("Groceries");
   });
 
   it("labels each activity with its own currency, not the base currency", () => {

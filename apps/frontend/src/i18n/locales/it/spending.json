@@ -70,6 +70,8 @@
     "deleteUndoNote": "Questa azione non può essere annullata.",
     "searchCategories": "Cerca categorie...",
     "noCategoriesFound": "Nessuna categoria trovata.",
+    "countAsSaving": "Considera come risparmio",
+    "automatic": "Usa la classificazione automatica",
     "clearCategory": "Rimuovi categoria"
   },
   "activityTypes": {
@@ -936,7 +938,9 @@
     "descDeposit": "Denaro ricevuto su questo conto",
     "descWithdrawal": "Denaro speso o pagato da questo conto",
     "descInterest": "Interessi maturati su questo conto",
-    "descCredit": "Rimborso o rettifica di accredito",
+    "descCredit": "Rimborso o sconto su un acquisto",
+    "categoryNotSaved": "Transazione salvata. Seleziona di nuovo la categoria nell’elenco delle transazioni.",
+    "descReward": "I premi riscattati contano come entrate",
     "descFee": "Commissione di conto o transazione",
     "descTax": "Pagamento di imposta da questo conto",
     "descTransfer": "Sposta denaro tra conti",

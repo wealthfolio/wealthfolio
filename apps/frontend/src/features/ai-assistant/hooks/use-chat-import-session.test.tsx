@@ -929,15 +929,22 @@ describe("useChatImportSession", () => {
     });
 
     it("moves rows to another account in review, and marks a refund as outside money", async () => {
-      const cashback = (account: string) => ["2024-01-15", "", "", "", "Cashback", account];
+      const merchantRefund = (account: string) => [
+        "2024-01-15",
+        "",
+        "",
+        "",
+        "Merchant Refund",
+        account,
+      ];
       const result = openFile(
-        [1, 2, 3].map(() => cashback("10000001")),
+        [1, 2, 3].map(() => merchantRefund("10000001")),
         undefined,
         {
           ...twoAccounts,
           appliedMapping: {
             ...twoAccounts.appliedMapping,
-            activityMappings: { CREDIT: ["Cashback"] },
+            activityMappings: { CREDIT: ["Merchant Refund"] },
           },
         },
       );

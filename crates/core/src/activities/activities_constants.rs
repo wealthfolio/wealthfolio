@@ -7,6 +7,9 @@
 pub const BROKER_SYMBOL_METADATA_KEY: &str = "symbol";
 pub const BROKER_SYMBOL_TYPE_CODE_KEY: &str = "symbol_type_code";
 
+/// Explicit spending-report choice, independent of portfolio flow metadata.
+pub const MANUAL_SAVING_KEY: &str = "manual_saving";
+
 /// Purchase of a security or other asset. Decreases cash and increases quantity.
 pub const ACTIVITY_TYPE_BUY: &str = "BUY";
 

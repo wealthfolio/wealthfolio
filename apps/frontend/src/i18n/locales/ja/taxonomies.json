@@ -759,6 +759,7 @@
       "cat_income_gifts": "受け取ったギフト",
       "cat_income_refunds": "払い戻し",
       "cat_income_reimbursements": "償還",
+      "cat_income_cashback": "キャッシュバックと特典",
       "cat_income_tax_refund": "税金の還付"
     }
   },

@@ -69,6 +69,8 @@
     "deleteUndoNote": "Diese Aktion kann nicht rückgängig gemacht werden.",
     "searchCategories": "Kategorien suchen...",
     "noCategoriesFound": "Keine Kategorien gefunden.",
+    "countAsSaving": "Als Ersparnis zählen",
+    "automatic": "Automatische Zuordnung verwenden",
     "clearCategory": "Kategorie entfernen"
   },
   "activityTypes": {
@@ -890,7 +892,9 @@
     "descDeposit": "Auf diesem Konto erhaltenes Geld",
     "descWithdrawal": "Von diesem Konto ausgegebenes oder bezahltes Geld",
     "descInterest": "Auf diesem Konto verdiente Zinsen",
-    "descCredit": "Erstattung oder Gutschriftskorrektur",
+    "descCredit": "Erstattung oder Kaufpreisnachlass",
+    "categoryNotSaved": "Transaktion gespeichert. Wähle die Kategorie erneut in der Transaktionsliste aus.",
+    "descReward": "Eingelöste Prämien zählen als Einnahmen",
     "descFee": "Konto- oder Transaktionsgebühr",
     "descTax": "Steuerzahlung von diesem Konto",
     "descTransfer": "Geld zwischen Konten verschieben",

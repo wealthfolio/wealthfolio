@@ -694,7 +694,7 @@ fn updates_schema(action: &str) -> Value {
                         "date": { "type": "string", "description": "YYYY-MM-DD, stored on that day in the configured timezone, or an RFC 3339 timestamp." },
                         "accountId": { "type": "string" },
                         "activityType": { "type": "string", "description": "BUY, SELL, DIVIDEND, INTEREST, DEPOSIT, WITHDRAWAL, TRANSFER_IN, TRANSFER_OUT, FEE, TAX, SPLIT, CREDIT, ADJUSTMENT or UNKNOWN." },
-                        "subtype": { "type": ["string", "null"], "description": "BUY/SELL: POSITION_OPEN, POSITION_CLOSE; DIVIDEND: DRIP, DIVIDEND_IN_KIND; INTEREST: STAKING_REWARD; CREDIT: BONUS, REBATE, REFUND, REIMBURSEMENT; ADJUSTMENT: OPTION_EXPIRY." },
+                        "subtype": { "type": ["string", "null"], "description": "BUY/SELL: POSITION_OPEN, POSITION_CLOSE; DIVIDEND: DRIP, DIVIDEND_IN_KIND; INTEREST: STAKING_REWARD; CREDIT: BONUS (cashback or redeemed rewards, including statement credits), REBATE, REFUND (merchant refund or purchase discount), REIMBURSEMENT; ADJUSTMENT: OPTION_EXPIRY." },
                         "assetId": { "type": ["string", "null"], "description": "Id of an asset already stored. Symbols are not accepted." },
                         "quantity": decimal_schema("Units."),
                         "unitPrice": decimal_schema("Price per unit in the activity currency."),

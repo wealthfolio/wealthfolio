@@ -496,9 +496,11 @@ export function SpendingActivityDataGrid({
                   t,
                   type,
                   accountType,
-                  type === ActivityType.CREDIT && !isCreditCardAccountType(accountType)
-                    ? "REIMBURSEMENT"
-                    : undefined,
+                  row.activityType === type
+                    ? row.subtype
+                    : type === ActivityType.CREDIT && !isCreditCardAccountType(accountType)
+                      ? "REIMBURSEMENT"
+                      : undefined,
                 ),
               }));
             },

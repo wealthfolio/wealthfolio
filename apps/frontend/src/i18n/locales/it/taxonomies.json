@@ -759,6 +759,7 @@
       "cat_income_gifts": "Regali ricevuti",
       "cat_income_refunds": "Rimborsi",
       "cat_income_reimbursements": "Rimborsi",
+      "cat_income_cashback": "Cashback e premi",
       "cat_income_tax_refund": "Rimborso fiscale"
     }
   },

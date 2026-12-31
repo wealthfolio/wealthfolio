@@ -12,6 +12,7 @@
 //!   refund.
 //! - **Refund:** a credit with the `REFUND` subtype; a negative one is a
 //!   purchase.
+//! - **Cashback and redeemed rewards:** a bonus when credited.
 //! - **Payment:** money paid onto the card, a transfer in; a negative one
 //!   takes it back, a transfer out.
 //! - **Pending** transactions are left out: their amount and date can still
@@ -101,6 +102,9 @@ pub(super) fn interpret_table(table: &StatementTable<'_>, columns: &Columns) -> 
         let (kind, subtype) = match (normalize_label(label).as_str(), negative) {
             ("PURCHASE" | "REFUND", true) => (Some(ActivityKind::Withdrawal), None),
             ("PURCHASE" | "REFUND", false) => (Some(ActivityKind::Credit), Some(REFUND)),
+            ("CASHBACK" | "REWARDS" | "REWARDSREDEMPTION", false) => {
+                (Some(ActivityKind::Credit), Some(super::BONUS))
+            }
             ("PAYMENT", false) => (Some(ActivityKind::TransferIn), None),
             ("PAYMENT", true) => (Some(ActivityKind::TransferOut), None),
             _ => (None, None),

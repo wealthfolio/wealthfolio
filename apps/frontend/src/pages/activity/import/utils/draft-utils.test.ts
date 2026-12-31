@@ -400,7 +400,7 @@ describe("drafts from interpreted rows", () => {
     const labels = ["MERCHANT REFUND", "CASH BACK", "REIMBURSEMENT"];
     const subtypes = [
       ACTIVITY_SUBTYPES.REFUND,
-      ACTIVITY_SUBTYPES.REBATE,
+      ACTIVITY_SUBTYPES.BONUS,
       ACTIVITY_SUBTYPES.REIMBURSEMENT,
     ];
     const drafts = createDrafts(
@@ -414,7 +414,11 @@ describe("drafts from interpreted rows", () => {
     );
 
     expect(drafts.every((draft) => draft.isExternal === true)).toBe(true);
-    expect(drafts.every((draft) => draft.boundaryInference === "expense-reversal")).toBe(true);
+    expect(drafts.map((draft) => draft.boundaryInference)).toEqual([
+      "expense-reversal",
+      undefined,
+      "expense-reversal",
+    ]);
     expect(drafts.every((draft) => draftToActivityImport(draft).isExternal === true)).toBe(true);
   });
 
@@ -433,28 +437,36 @@ describe("drafts from interpreted rows", () => {
     expect(drafts.every((draft) => draft.isExternal === undefined)).toBe(true);
   });
 
-  it("shows the BONUS default and preserves an explicit false import override", () => {
-    const draft = createSingleDraft(
-      {
-        activityType: ActivityType.CREDIT,
-        subtype: ACTIVITY_SUBTYPES.BONUS,
-        amount: "25.00",
-        currency: "USD",
-      },
-      {
-        ...cashAccount,
-        parsedRows: [["2024-03-15", "CREDIT", "25.00", "USD", "BONUS"]],
-        headers: [...headers, ImportFormat.SUBTYPE],
-        fieldMappings: {
-          ...baseContext.fieldMappings,
-          [ImportFormat.SUBTYPE]: ImportFormat.SUBTYPE,
+  it.each([AccountType.CASH, AccountType.CREDIT_CARD])(
+    "shows the BONUS default and preserves an explicit false import override on %s",
+    (accountType) => {
+      const draft = createSingleDraft(
+        {
+          activityType: ActivityType.CREDIT,
+          subtype: ACTIVITY_SUBTYPES.BONUS,
+          amount: "25.00",
+          currency: "USD",
         },
-      },
-    );
+        {
+          accountTypeById: new Map([["account-1", accountType]]),
+          parsedRows: [["2024-03-15", "CREDIT", "25.00", "USD", "BONUS"]],
+          headers: [...headers, ImportFormat.SUBTYPE],
+          fieldMappings: {
+            ...baseContext.fieldMappings,
+            [ImportFormat.SUBTYPE]: ImportFormat.SUBTYPE,
+          },
+        },
+      );
 
-    expect(draft.isExternal).toBe(true);
-    expect(draftToActivityImport({ ...draft, isExternal: false }).isExternal).toBe(false);
-  });
+      expect(draftToActivityImport(draft)).toMatchObject({
+        activityType: "CREDIT",
+        subtype: "BONUS",
+        isExternal: true,
+        isValid: true,
+      });
+      expect(draftToActivityImport({ ...draft, isExternal: false }).isExternal).toBe(false);
+    },
+  );
 
   it("serializes an explicit boundary for any credit subtype", () => {
     const draft = createSingleDraft({
@@ -610,7 +622,7 @@ describe("drafts from interpreted rows", () => {
 
     expect(draft.status).toBe("error");
     expect(draft.errors.activityType).toContain(
-      "Credit card imports only support charges, payments, transfers out, refunds, fees, and interest",
+      "Credit card imports only support charges, payments, transfers out, refunds, rewards, fees, and interest",
     );
   });
 

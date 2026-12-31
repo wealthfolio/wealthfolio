@@ -277,6 +277,7 @@ pub(crate) const DRIP: &str = "DRIP";
 pub(crate) const DIVIDEND_IN_KIND: &str = "DIVIDEND_IN_KIND";
 pub(crate) const STAKING_REWARD: &str = "STAKING_REWARD";
 pub(crate) const REFUND: &str = "REFUND";
+pub(crate) const BONUS: &str = "BONUS";
 pub(crate) const REBATE: &str = "REBATE";
 pub(crate) const REIMBURSEMENT: &str = "REIMBURSEMENT";
 const OPTION_EXPIRY: &str = "OPTION_EXPIRY";

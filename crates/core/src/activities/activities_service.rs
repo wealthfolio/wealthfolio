@@ -46,7 +46,7 @@ use std::sync::{Arc, RwLock};
 use crate::accounts::{account_types, is_liability_account_type, Account, AccountServiceTrait};
 use crate::activities::activities_constants::{
     classify_import_activity, is_cash_symbol, is_garbage_symbol, is_securities_transfer,
-    requires_final_cash_amount, requires_symbol, ImportSymbolDisposition,
+    requires_final_cash_amount, requires_symbol, ImportSymbolDisposition, ACTIVITY_SUBTYPE_BONUS,
     ACTIVITY_SUBTYPE_CONVERSION_IN, ACTIVITY_SUBTYPE_CONVERSION_OUT,
     ACTIVITY_SUBTYPE_NOTIONAL_DISTRIBUTION, ACTIVITY_SUBTYPE_OPTION_EXPIRY,
     ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL, ACTIVITY_TYPE_ADJUSTMENT, ACTIVITY_TYPE_BUY,
@@ -1058,24 +1058,16 @@ impl ActivityService {
                 &self.account_service.get_account(account_id)?.account_type,
             ))
         };
-        // A credit card's payment, which it cannot hold as a deposit. Elsewhere
-        // a credit is income or a refund whose subtype the edit sets, so a
-        // payment moved to a bank as a refund keeps that subtype. Its transfer
-        // flags are still cleared.
-        let (card_payment_change, lands_on_card) = if matches!(
+        // A card payment can be reclassified as a refund or a reward.
+        let card_payment_change = if matches!(
             type_change,
             (ACTIVITY_TYPE_CREDIT, ACTIVITY_TYPE_TRANSFER_IN)
                 | (ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_CREDIT)
         ) {
-            let lands_on_card = is_card(&activity.account_id)?;
-            let left_card = if activity.account_id == existing.account_id {
-                lands_on_card
-            } else {
-                is_card(&existing.account_id)?
-            };
-            (left_card || lands_on_card, lands_on_card)
+            is_card(&activity.account_id)?
+                || (activity.account_id != existing.account_id && is_card(&existing.account_id)?)
         } else {
-            (false, false)
+            false
         };
         let cash_reclassification = card_payment_change
             || matches!(
@@ -1158,10 +1150,8 @@ impl ActivityService {
                 }
             }
             activity.metadata = Some(metadata.to_string());
-            let bank_credit = card_payment_change
-                && !lands_on_card
-                && activity.activity_type == ACTIVITY_TYPE_CREDIT;
-            if !bank_credit {
+            // Clear stale transfer subtypes, but keep an explicitly chosen credit subtype.
+            if activity.activity_type != ACTIVITY_TYPE_CREDIT || activity.subtype.is_none() {
                 activity.subtype = Some(String::new());
             }
         }
@@ -2829,6 +2819,7 @@ impl ActivityService {
                 && card_account_ids.contains(&activity.account_id)
                 && scan.active_account_ids.contains(&activity.account_id)
                 && activity.effective_type() == ACTIVITY_TYPE_CREDIT
+                && activity.subtype.as_deref() != Some(ACTIVITY_SUBTYPE_BONUS)
                 && Self::non_cash_transfer_asset_key(activity).is_none()
         });
         for source in card_credits {

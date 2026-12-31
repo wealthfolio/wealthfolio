@@ -2016,6 +2016,7 @@ fn is_visible_cash_activity(activity: &Activity, account_type: &str) -> bool {
     matches!(
         classify_activity(activity, account_type),
         SpendingClassification::Income
+            | SpendingClassification::Saving
             | SpendingClassification::Expense
             | SpendingClassification::ExpenseRefund
     ) || is_neutral_visible_cash_activity(activity, account_type)
@@ -3235,12 +3236,12 @@ mod tests {
             &self,
             id: &str,
         ) -> wealthfolio_core::Result<Option<TaxonomyWithCategories>> {
-            if id != SPENDING_TAXONOMY {
+            if !matches!(id, SPENDING_TAXONOMY | INCOME_TAXONOMY | SAVINGS_TAXONOMY) {
                 return Ok(None);
             }
             Ok(Some(TaxonomyWithCategories {
                 taxonomy: Taxonomy {
-                    id: SPENDING_TAXONOMY.to_string(),
+                    id: id.to_string(),
                     name: "Spending".to_string(),
                     color: "#000".to_string(),
                     description: None,
@@ -3251,7 +3252,12 @@ mod tests {
                     updated_at: now_naive(),
                     scope: "activity".to_string(),
                 },
-                categories: self.categories.clone(),
+                categories: self
+                    .categories
+                    .iter()
+                    .filter(|c| c.taxonomy_id == id)
+                    .cloned()
+                    .collect(),
             }))
         }
         fn get_taxonomies_with_categories(
@@ -4941,6 +4947,204 @@ mod tests {
         ) -> Result<Vec<BudgetTarget>> {
             unimplemented!()
         }
+    }
+
+    #[tokio::test]
+    async fn card_rewards_refunds_and_manual_savings_agree_across_reports_and_budget() {
+        let day = "2024-03-15T12:00:00Z";
+        let row = |id, kind, amount| dated_leg(id, kind, amount, None, "account-1", day);
+        let mut reward = row("reward", "CREDIT", 25);
+        reward.subtype = Some("BONUS".into());
+        let mut refund = row("refund", "CREDIT", 10);
+        refund.subtype = Some("REFUND".into());
+        let savings = |id, kind, amount| Activity {
+            metadata: Some(serde_json::json!({"manual_saving": true, "flow":{"is_external":true}})),
+            ..dated_leg(id, kind, amount, None, "bank", day)
+        };
+        let (mut cash, assignments, _) = make_service_full(
+            vec![
+                row("purchase", "WITHDRAWAL", 100),
+                refund,
+                reward,
+                row("payment", "TRANSFER_IN", 65),
+                savings("withdrawal", "WITHDRAWAL", 40),
+                savings("transfer", "TRANSFER_OUT", 60),
+            ],
+            MockFx::none(),
+            Vec::new(),
+            vec![
+                spending_category("food", None),
+                Category {
+                    taxonomy_id: SAVINGS_TAXONOMY.into(),
+                    ..spending_category("cat_savings", None)
+                },
+                Category {
+                    taxonomy_id: SAVINGS_TAXONOMY.into(),
+                    ..spending_category("emergency", Some("cat_savings"))
+                },
+                Category {
+                    taxonomy_id: INCOME_TAXONOMY.into(),
+                    ..spending_category("rewards", None)
+                },
+            ],
+        );
+        cash.account_repo = Arc::new(MockAccountRepo {
+            accounts: vec![
+                account(account_types::CREDIT_CARD),
+                Account {
+                    id: "bank".into(),
+                    ..account(account_types::CASH)
+                },
+            ],
+        });
+        cash.settings = Arc::new(SpendingSettingsService::new(Arc::new(MockSettingsRepo {
+            account_ids: Some(vec!["account-1".into(), "bank".into()]),
+            ..Default::default()
+        })));
+        for (id, amount) in [("withdrawal", 40), ("transfer", 60)] {
+            cash.assign_category(id, SAVINGS_TAXONOMY, "emergency")
+                .await
+                .unwrap();
+            assert!(cash
+                .assign_category(id, SPENDING_TAXONOMY, "food")
+                .await
+                .is_err());
+            cash.validate_splits(id, &[split("emergency", amount, SAVINGS_TAXONOMY)])
+                .await
+                .unwrap();
+            assert!(cash
+                .validate_splits(id, &[split("food", amount, SPENDING_TAXONOMY)])
+                .await
+                .is_err());
+        }
+        let saved = cash
+            .search(
+                CashActivitySearchRequest {
+                    cash_flow_buckets: Some(vec![CashFlowBucket::Saving]),
+                    limit: 50,
+                    ..Default::default()
+                },
+                None,
+                "UTC",
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.items.len(), 2);
+        assert_eq!(
+            saved.items.iter().map(|row| row.net_amount).sum::<f64>(),
+            -100.0
+        );
+        assert!(saved
+            .items
+            .iter()
+            .all(|row| row.visible_spending_amount == 0.0));
+        for id in ["purchase", "refund"] {
+            cash.assign_category(id, SPENDING_TAXONOMY, "food")
+                .await
+                .unwrap();
+        }
+        assert!(cash
+            .assign_category("reward", SPENDING_TAXONOMY, "food")
+            .await
+            .is_err());
+        assert!(cash
+            .assign_category("refund", INCOME_TAXONOMY, "rewards")
+            .await
+            .is_err());
+        cash.assign_category("reward", INCOME_TAXONOMY, "rewards")
+            .await
+            .unwrap();
+        assert!(cash
+            .validate_splits("reward", &[split("food", 25, SPENDING_TAXONOMY)])
+            .await
+            .is_err());
+        cash.validate_splits("reward", &[split("rewards", 25, INCOME_TAXONOMY)])
+            .await
+            .unwrap();
+
+        let analytics = crate::analytics::AnalyticsService::new(
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments.clone(),
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.events.clone(),
+            cash.fx.clone(),
+            cash.activity_events.clone(),
+            cash.payees.clone(),
+        );
+        let report = analytics
+            .monthly_report(
+                crate::analytics::ReportRequest {
+                    start_date: "2024-03-01T00:00:00Z".to_string(),
+                    end_date: "2024-03-31T23:59:59Z".to_string(),
+                    account_ids: None,
+                },
+                "UTC",
+                "USD",
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(report.current.income, 25.0);
+        assert_eq!(report.current.outflow, 90.0);
+        assert_eq!(report.current.saved, 100.0);
+        assert_eq!(report.current.net, -165.0);
+        assert_eq!(report.savings_breakdown[0].amount, 100.0);
+        assert_eq!(report.by_day[0].income, 25.0);
+        assert_eq!(report.by_day[0].outflow, 90.0);
+        assert_eq!(report.income_breakdown[0].category_id, "rewards");
+        assert_eq!(report.income_breakdown[0].amount, 25.0);
+        assert_eq!(report.spending_breakdown[0].category_id, "food");
+        assert_eq!(report.spending_breakdown[0].amount, 90.0);
+
+        let insight = crate::insight::InsightService::new(
+            Arc::new(EmptyBudgetRepo),
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments.clone(),
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.fx.clone(),
+            cash.payees.clone(),
+        )
+        .compute(
+            crate::insight::SpendingInsightRequest {
+                start_date: "2024-03-01T00:00:00Z".to_string(),
+                end_date: "2024-03-31T23:59:59Z".to_string(),
+                compare_start_date: None,
+                compare_end_date: None,
+                account_ids: None,
+                payee_ids: None,
+                compare: None,
+            },
+            "USD",
+            "UTC",
+        )
+        .await
+        .unwrap();
+        assert_eq!(insight.headline.spent, 90.0);
+        assert_eq!(insight.headline.income, 25.0);
+        assert_eq!(insight.headline.saved, 100.0);
+
+        let budget = crate::budget::BudgetService::new(
+            Arc::new(EmptyBudgetRepo),
+            cash.activity_repo.clone(),
+            cash.account_repo.clone(),
+            assignments,
+            cash.splits.clone(),
+            cash.settings.clone(),
+            cash.taxonomy_service.clone(),
+            cash.fx.clone(),
+        )
+        .get_readonly(Some("2024-03".to_string()), "USD", "UTC")
+        .await
+        .unwrap();
+        assert_eq!(budget.computed.totals.spending_actual, 90.0);
+        assert_eq!(budget.computed.totals.income_actual, 25.0);
+        assert_eq!(budget.computed.totals.savings_actual, 100.0);
     }
 
     #[tokio::test]

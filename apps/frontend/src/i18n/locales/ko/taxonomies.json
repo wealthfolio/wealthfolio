@@ -759,6 +759,7 @@
       "cat_income_gifts": "받은 선물",
       "cat_income_refunds": "환불",
       "cat_income_reimbursements": "환급",
+      "cat_income_cashback": "캐시백 및 리워드",
       "cat_income_tax_refund": "세금 환급"
     }
   },
