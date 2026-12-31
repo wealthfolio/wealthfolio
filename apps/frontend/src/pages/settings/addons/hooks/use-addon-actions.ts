@@ -131,7 +131,8 @@ export function useAddonActions() {
       input.style.display = "none";
 
       const filePromise = new Promise<File | null>((resolve) => {
-        input.onchange = () => {
+        // Cancelling fires no change event, and leaves no file.
+        input.onchange = input.oncancel = () => {
           const file = input.files?.[0] ?? null;
           resolve(file);
           // Cleanup
