@@ -36,7 +36,7 @@
 //!   metadata can seed a newly created asset, but does not override it later.
 //! - Drafts stay in the review queue until explicitly approved and posted.
 
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use log::debug;
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -395,6 +395,10 @@ impl<'a> TransferCandidatePool<'a> {
             .map(|(_, activity)| *activity)
     }
 }
+
+/// The warning key of a row the import check finds stored with other text. The
+/// import still adds such a row; the review screen translates the warning.
+const POSSIBLE_DUPLICATE_WARNING: &str = "_possible_duplicate";
 
 /// A file row with an import key, as the check and the import both see it:
 /// its position in the file and the asset it resolved to, if any.
@@ -4422,6 +4426,118 @@ impl ActivityService {
         Ok(duplicates)
     }
 
+    /// The rows, by position, that a stored activity of their account matches
+    /// in every value an import key hashes except the text: another column
+    /// mapped as the description, or an activity entered by hand without one.
+    ///
+    /// Current stored values are compared, not stored keys, which cannot be
+    /// read without their text. Stored rows in `claimed`, which an exact key
+    /// or its variants already matched, are skipped, and each stored row
+    /// matches at most one row, the first in file order (`rows` must be in
+    /// file order). A row with a source record ID is identified by it alone.
+    fn find_possible_duplicates(
+        &self,
+        rows: &[(usize, &ActivityImport)],
+        default_account_id: &str,
+        claimed: &HashSet<&str>,
+    ) -> Result<Vec<usize>> {
+        let mut assets: HashMap<String, Option<Asset>> = HashMap::new();
+        let mut keyed: Vec<(usize, String)> = Vec::new();
+        let mut account_ids: HashSet<String> = HashSet::new();
+        let mut dates: Vec<DateTime<Utc>> = Vec::new();
+        for (position, row) in rows {
+            let asset_id = row.asset_id.as_deref().filter(|id| !id.trim().is_empty());
+            // A symbol without an asset yet is in no stored activity.
+            if row.source_record_id().is_some()
+                || (asset_id.is_none() && !row.symbol.trim().is_empty())
+            {
+                continue;
+            }
+            let asset = asset_id.and_then(|id| {
+                assets
+                    .entry(id.to_string())
+                    .or_insert_with(|| self.asset_service.get_asset_by_id(id).ok())
+                    .as_ref()
+            });
+            let mut values = (*row).clone();
+            values.payee = None;
+            values.description = None;
+            values.comment = None;
+            values.amount = Self::imported_final_amount(row, asset);
+            values.quantity = values.quantity.filter(|value| !value.is_zero());
+            values.unit_price = values.unit_price.filter(|value| !value.is_zero());
+            let (Some(key), Some(date)) = (
+                Self::build_import_idempotency_key(&values, default_account_id),
+                Self::parse_import_date_for_idempotency(&row.date),
+            ) else {
+                continue;
+            };
+            keyed.push((*position, key));
+            account_ids.insert(
+                row.account_id
+                    .as_deref()
+                    .unwrap_or(default_account_id)
+                    .to_string(),
+            );
+            dates.push(date);
+        }
+        let (Some(first), Some(last)) = (dates.iter().min(), dates.iter().max()) else {
+            return Ok(Vec::new());
+        };
+
+        // Keys hash the UTC day, so read whole ones.
+        let day_start = |date: &DateTime<Utc>| date.date_naive().and_time(NaiveTime::MIN).and_utc();
+        let stored = self
+            .activity_repository
+            .get_activities_by_account_ids_in_date_range(
+                &account_ids.into_iter().collect::<Vec<_>>(),
+                day_start(first),
+                day_start(last) + Duration::days(1),
+            )?;
+        let mut available: HashMap<String, usize> = HashMap::new();
+        for mut activity in stored {
+            if activity.status == ActivityStatus::Void || claimed.contains(activity.id.as_str()) {
+                continue;
+            }
+            activity.description = None;
+            activity.notes = None;
+            activity.source_record_id = None;
+            activity.quantity = activity.quantity.filter(|value| !value.is_zero());
+            activity.unit_price = activity.unit_price.filter(|value| !value.is_zero());
+            *available
+                .entry(compute_activity_idempotency_key(&activity, None))
+                .or_default() += 1;
+        }
+
+        Ok(keyed
+            .into_iter()
+            .filter_map(|(position, key)| {
+                let left = available.get_mut(&key).filter(|left| **left > 0)?;
+                *left -= 1;
+                Some(position)
+            })
+            .collect())
+    }
+
+    /// The final cash the import would store for a row: a missing total is
+    /// derived and a trade's total before charges gains them.
+    fn imported_final_amount(row: &ActivityImport, asset: Option<&Asset>) -> Option<Decimal> {
+        let mut activity = NewActivity::from(row.clone());
+        Self::normalize_new_activity_economic_signs(&mut activity);
+        let cash_scale = Self::derived_cash_scale(
+            &activity.currency,
+            asset.is_some_and(|asset| asset.instrument_type == Some(InstrumentType::Crypto)),
+        );
+        Self::ensure_new_activity_final_amount(
+            &mut activity,
+            asset.map(|asset| asset.id.as_str()),
+            asset.map_or(Decimal::ONE, Asset::contract_multiplier),
+            cash_scale,
+            false,
+        );
+        activity.amount
+    }
+
     /// The stored activities that rows with a source record ID match by their
     /// values, by row position. An activity imported before its source sent
     /// IDs has no ID and is keyed by its values, so a row matches it the way
@@ -6759,6 +6875,9 @@ impl ActivityService {
             // Recomputed below: a marker from an earlier check may be stale.
             activity.duplicate_of_id = None;
             activity.duplicate_of_line_number = None;
+            if let Some(warnings) = activity.warnings.as_mut() {
+                warnings.remove(POSSIBLE_DUPLICATE_WARNING);
+            }
             activity.id = Some(Uuid::new_v4().to_string());
             if activity.account_name.is_none() {
                 activity.account_name = Some(account.name.clone());
@@ -7267,6 +7386,34 @@ impl ActivityService {
                 );
                 activity.duplicate_of_line_number = Some(duplicate_line_number);
             }
+        }
+
+        // What is left matched nothing, so only a row's text can still tell it
+        // from a stored activity. That may be a real second activity, so the
+        // row is imported unless the user leaves it out.
+        let possible_duplicates = {
+            let unmatched: Vec<(usize, &ActivityImport)> = activities_with_status
+                .iter()
+                .enumerate()
+                .filter(|(idx, activity)| {
+                    keys[*idx].is_some()
+                        && activity.duplicate_of_id.is_none()
+                        && activity.duplicate_of_line_number.is_none()
+                })
+                .collect();
+            let claimed: HashSet<&str> = existing
+                .values()
+                .chain(inexact_duplicates.values())
+                .map(String::as_str)
+                .collect();
+            self.find_possible_duplicates(&unmatched, &account_id, &claimed)?
+        };
+        for position in possible_duplicates {
+            Self::add_activity_warning(
+                &mut activities_with_status[position],
+                POSSIBLE_DUPLICATE_WARNING,
+                "Possible duplicate: an activity with the same date, type and values already exists",
+            );
         }
 
         Ok(activities_with_status)

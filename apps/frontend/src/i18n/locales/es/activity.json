@@ -1309,7 +1309,8 @@
       "duplicate": "Duplicada",
       "forcedDuplicate": "Se importará – anula la detección de duplicados",
       "duplicateOfLine": "Duplicada de la línea {{line}} en este lote de importación",
-      "duplicateExisting": "Duplicada de una actividad existente en tu cartera"
+      "duplicateExisting": "Duplicada de una actividad existente en tu cartera",
+      "possibleDuplicate": "Posible duplicado: ya existe una actividad con la misma fecha, tipo y valores"
     },
     "confirm": {
       "noActivitiesTitle": "No hay actividades para importar",

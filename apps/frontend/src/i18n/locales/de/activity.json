@@ -1262,7 +1262,8 @@
       "duplicate": "Duplikat",
       "forcedDuplicate": "Wird importiert – überschreibt Duplikaterkennung",
       "duplicateOfLine": "Duplikat von Zeile {{line}} in diesem Importstapel",
-      "duplicateExisting": "Duplikat einer bestehenden Aktivität in Ihrem Portfolio"
+      "duplicateExisting": "Duplikat einer bestehenden Aktivität in Ihrem Portfolio",
+      "possibleDuplicate": "Mögliches Duplikat: Eine Aktivität mit gleichem Datum, Typ und gleichen Werten ist bereits vorhanden"
     },
     "confirm": {
       "noActivitiesTitle": "Keine Aktivitäten zum Importieren",

@@ -1309,7 +1309,8 @@
       "duplicate": "Duplicata",
       "forcedDuplicate": "Verrà importata – ignora il rilevamento dei duplicati",
       "duplicateOfLine": "Duplicata della riga {{line}} in questo lotto di importazione",
-      "duplicateExisting": "Duplicata di un movimento esistente nel tuo portafoglio"
+      "duplicateExisting": "Duplicata di un movimento esistente nel tuo portafoglio",
+      "possibleDuplicate": "Possibile duplicato: esiste già un movimento con la stessa data, lo stesso tipo e gli stessi valori"
     },
     "confirm": {
       "noActivitiesTitle": "Nessun movimento da importare",

@@ -1249,7 +1249,8 @@
       "duplicate": "重複",
       "forcedDuplicate": "インポートされます – 重複検出を上書きします",
       "duplicateOfLine": "このインポートバッチ内の{{line}}行目と重複",
-      "duplicateExisting": "ポートフォリオ内の既存の取引と重複"
+      "duplicateExisting": "ポートフォリオ内の既存の取引と重複",
+      "possibleDuplicate": "重複の可能性：日付、種類、値が同じ取引がすでに存在します"
     },
     "confirm": {
       "noActivitiesTitle": "インポートする取引がありません",

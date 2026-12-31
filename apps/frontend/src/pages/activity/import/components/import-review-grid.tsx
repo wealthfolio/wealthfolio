@@ -1,5 +1,6 @@
 import {
   formatDraftErrors,
+  formatDraftWarnings,
   type LocalDraftErrorMessages,
 } from "../utils/draft-validation-messages";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -103,7 +104,9 @@ function getStatusTitle(
   if (warnings) {
     const warningDetails = Object.entries(warnings)
       .flatMap(([field, msgs]) =>
-        msgs.map((msg) => (field.startsWith("_") ? msg : `${field}: ${msg}`)),
+        formatDraftWarnings(t, field, msgs).map((msg) =>
+          field.startsWith("_") ? msg : `${field}: ${msg}`,
+        ),
       )
       .join("\n");
     if (warningDetails) {

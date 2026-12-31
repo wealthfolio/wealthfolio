@@ -1249,7 +1249,8 @@
       "duplicate": "중복",
       "forcedDuplicate": "가져와집니다 – 중복 감지를 무시함",
       "duplicateOfLine": "이번 가져오기 배치의 {{line}}번째 줄과 중복됨",
-      "duplicateExisting": "포트폴리오에 있는 기존 활동과 중복됨"
+      "duplicateExisting": "포트폴리오에 있는 기존 활동과 중복됨",
+      "possibleDuplicate": "중복 가능성: 날짜, 유형, 값이 같은 활동이 이미 있습니다"
     },
     "confirm": {
       "noActivitiesTitle": "가져올 활동 없음",

@@ -10,6 +10,7 @@ import zhCommon from "@/i18n/locales/zh/common.json";
 import { validateDraft } from "../utils/draft-utils";
 import type { DraftActivity } from "../context";
 import { ImportReviewGrid } from "./import-review-grid";
+import { getDraftReasons } from "./import-review-list-utils";
 
 const searchTicker = vi.hoisted(() => vi.fn());
 vi.mock("@/adapters", () => ({ searchTicker }));
@@ -109,4 +110,46 @@ it("retranslates one validated draft in the real review component without changi
   expect(draft).toEqual(original);
   expect(onDraftUpdate).not.toHaveBeenCalled();
   expect(searchTicker).not.toHaveBeenCalled();
+});
+
+it("translates the possible duplicate warning in the grid and on the phone card", async () => {
+  const i18n = createInstance();
+  await i18n.use(initReactI18next).init({
+    lng: "zh",
+    fallbackLng: "en",
+    resources: {
+      en: { activity: en, common: enCommon },
+      zh: { activity: zh, common: zhCommon },
+    },
+  });
+  const draft: DraftActivity = {
+    rowIndex: 0,
+    rawRow: [],
+    isEdited: false,
+    activityDate: "2026-01-01",
+    activityType: "DEPOSIT",
+    currency: "USD",
+    accountId: "account-1",
+    amount: "10",
+    status: "warning",
+    errors: {},
+    warnings: { _possible_duplicate: ["Possible duplicate"], _other: ["As sent"] },
+  };
+  render(
+    <I18nextProvider i18n={i18n}>
+      <ImportReviewGrid
+        drafts={[draft]}
+        selectedRows={[]}
+        onSelectionChange={vi.fn()}
+        onDraftUpdate={vi.fn()}
+      />
+    </I18nextProvider>,
+  );
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip).toHaveTextContent(zh.import.status.possibleDuplicate);
+  expect(tooltip).toHaveTextContent("As sent");
+  expect(getDraftReasons(i18n.t, draft)).toEqual([
+    { tone: "warning", text: zh.import.status.possibleDuplicate },
+    { tone: "warning", text: "As sent" },
+  ]);
 });
