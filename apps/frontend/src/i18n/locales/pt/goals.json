@@ -259,8 +259,9 @@
     "before_retirement": "Antes da aposentadoria, não contado",
     "count_while_saving": "Contar antes da aposentadoria",
     "count_while_saving_on_spending": "Pago com suas economias aos {{age}} anos, aposentado ou não, com imposto sobre o saque. Fica nessa idade mesmo que a aposentadoria mude. Desative se o aporte mensal ou outra meta já cobre esse valor.",
-    "count_while_saving_on_income": "Somado às suas economias aos {{age}} anos, aposentado ou não. Fica nessa idade mesmo que a aposentadoria mude. Desative se o aporte mensal já inclui esse valor.",
+    "count_while_saving_on_income": "Conta aos {{age}} anos, aposentado ou não: primeiro paga as despesas únicas contadas daquele ano e o restante é somado às suas economias. Fica nessa idade mesmo que a aposentadoria mude. Desative se o aporte mensal já inclui esse valor.",
     "count_while_saving_off": "Só conta se você já estiver aposentado aos {{age}} anos.",
+    "count_while_saving_past": "Os {{age}} anos já passaram, então esse valor não conta mais.",
     "before_retirement_counted": "Antes da aposentadoria, contado",
     "warnings": {
       "high_inflation": "Premissa de inflação alta. As necessidades de gastos de longo prazo tornam-se mais sensíveis a esta taxa.",

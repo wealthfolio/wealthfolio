@@ -559,6 +559,16 @@ it("says so under the verdict of a plan waiting to be funded, which still gives 
   expect(screen.queryByText(/yrs? late/)).toBeNull();
 });
 
+it("still says so when financial independence is already reached", () => {
+  // Income covers the spending, so nothing is needed to retire today, and nothing is
+  // held to pay the bill either.
+  renderOverview(null, null, { status: "at_risk", fiReached: true, savingShortfallAge: 61 });
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/financial independence/);
+  expect(
+    screen.getByText(/A one-time bill at age 61 is projected to go unpaid before retirement/),
+  ).toBeInTheDocument();
+});
+
 it("keeps the goal-age shortfall as the verdict when both are reported", () => {
   renderOverview(
     null,

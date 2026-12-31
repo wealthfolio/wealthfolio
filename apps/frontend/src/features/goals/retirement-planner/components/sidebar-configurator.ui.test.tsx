@@ -516,7 +516,7 @@ describe("SidebarConfigurator income and spending timing", () => {
     expect(countSwitch()).toBeChecked();
     expect(
       screen.getByText(
-        new RegExp(`^Added to your savings at age ${retireAge - 5}, retired or not`),
+        new RegExp(`^Counted at age ${retireAge - 5}, retired or not: it pays that year’s counted`),
       ),
     ).toBeVisible();
     typeInto(amountInput("At age"), String(retireAge - 3));
@@ -593,6 +593,24 @@ describe("SidebarConfigurator income and spending timing", () => {
       endAge: currentAge + 1,
       appliesWhileSaving: true,
     });
+  });
+
+  it("says an age already past is not counted, whichever way the switch is set", () => {
+    const plan = structuredClone(DEFAULT_RETIREMENT_PLAN);
+    plan.expenses.items[1] = {
+      ...plan.expenses.items[1],
+      startAge: currentAge - 5,
+      endAge: currentAge - 4,
+      appliesWhileSaving: true,
+    };
+    renderConfigurator(plan, vi.fn());
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByText("Healthcare").closest("button")!);
+    const past = `Age ${currentAge - 5} has passed, so this amount is no longer counted.`;
+    expect(screen.getByText(past)).toBeInTheDocument();
+    expect(screen.queryByText(/Paid from your savings/)).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Count it before retirement" }));
+    expect(screen.getByText(past)).toBeInTheDocument();
   });
 
   it("does the same for income that started in the past", () => {

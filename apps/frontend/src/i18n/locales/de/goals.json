@@ -254,8 +254,9 @@
     "before_retirement": "Vor dem Ruhestand, nicht berücksichtigt",
     "count_while_saving": "Vor dem Ruhestand berücksichtigen",
     "count_while_saving_on_spending": "Wird mit {{age}} Jahren aus Ihrem Ersparten bezahlt, ob im Ruhestand oder nicht, einschließlich Steuern auf die Entnahme. Bleibt bei diesem Alter, auch wenn sich der Ruhestand verschiebt. Schalten Sie dies aus, wenn Ihr monatlicher Beitrag oder ein anderes Ziel den Betrag bereits abdeckt.",
-    "count_while_saving_on_income": "Wird mit {{age}} Jahren Ihrem Ersparten hinzugefügt, ob im Ruhestand oder nicht. Bleibt bei diesem Alter, auch wenn sich der Ruhestand verschiebt. Schalten Sie dies aus, wenn Ihr monatlicher Beitrag den Betrag bereits enthält.",
+    "count_while_saving_on_income": "Wird mit {{age}} Jahren berücksichtigt, ob im Ruhestand oder nicht: Der Betrag deckt zuerst die berücksichtigten einmaligen Ausgaben dieses Jahres, der Rest wird Ihrem Ersparten hinzugefügt. Bleibt bei diesem Alter, auch wenn sich der Ruhestand verschiebt. Schalten Sie dies aus, wenn Ihr monatlicher Beitrag den Betrag bereits enthält.",
     "count_while_saving_off": "Wird nur berücksichtigt, wenn Sie mit {{age}} Jahren bereits im Ruhestand sind.",
+    "count_while_saving_past": "Das Alter {{age}} ist bereits vorbei, daher wird dieser Betrag nicht mehr berücksichtigt.",
     "before_retirement_counted": "Vor dem Ruhestand, berücksichtigt",
     "warnings": {
       "high_inflation": "Hohe Inflationsannahme. Langfristige Ausgabenbedarfe reagieren bei diesem Satz empfindlicher.",

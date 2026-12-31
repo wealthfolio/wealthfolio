@@ -243,6 +243,30 @@ it("drops crash paths worked out for another mode or another balance today", asy
   expect(adapters.runRetirementSorr).toHaveBeenCalledTimes(1);
 });
 
+it("takes down the last crash paths when a refresh is refused as out of date", async () => {
+  adapters.runRetirementSorr.mockResolvedValueOnce([crashPath]);
+  adapters.runRetirementSorr.mockRejectedValue(new BackendError("RETIREMENT_PROJECTION_CHANGED"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(page(client, overview(100_000, 0)));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Run paths" }))[0]);
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+  expect(screen.getByText("Earliest shortfall")).toBeInTheDocument();
+
+  await screen.findByText(/This plan has changed since the page loaded/);
+  expect(screen.queryByText("Earliest shortfall")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+});
+
+it("names a bill left unpaid at age zero on a stress result", async () => {
+  adapters.runRetirementStressTests.mockResolvedValue([
+    { ...billUnpaidStress, stressed: { ...billUnpaidStress.stressed, savingShortfallAge: 0 } },
+  ]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(page(client, overview(100_000, 0)));
+  const unpaid = await screen.findByText("Bill unpaid at 0", {}, { timeout: 3_000 });
+  expect(unpaid).toHaveClass("text-destructive");
+});
+
 it("says to reload when the crash paths are refused as out of date, and does not ask again", async () => {
   adapters.runRetirementSorr.mockRejectedValue(new BackendError("RETIREMENT_PROJECTION_CHANGED"));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -254,8 +254,9 @@
     "before_retirement": "退休前，不計入",
     "count_while_saving": "退休前也計入",
     "count_while_saving_on_spending": "無論是否已退休，都會在 {{age}} 歲時從儲蓄中支付，並計入提領稅。退休時間變動時仍維持在該年齡。如果每月投入或其他目標已涵蓋這筆金額，請關閉。",
-    "count_while_saving_on_income": "無論是否已退休，都會在 {{age}} 歲時加入儲蓄。退休時間變動時仍維持在該年齡。如果每月投入已包含這筆金額，請關閉。",
+    "count_while_saving_on_income": "無論是否已退休，都會在 {{age}} 歲時計入：先支付當年計入的一次性支出，餘額加入儲蓄。退休時間變動時仍維持在該年齡。如果每月投入已包含這筆金額，請關閉。",
     "count_while_saving_off": "僅當 {{age}} 歲時已退休才計入。",
+    "count_while_saving_past": "{{age}} 歲已過，這筆金額不再計入。",
     "before_retirement_counted": "退休前，計入",
     "warnings": {
       "high_inflation": "通膨假設偏高。這個比率會讓長期支出需求更敏感。",

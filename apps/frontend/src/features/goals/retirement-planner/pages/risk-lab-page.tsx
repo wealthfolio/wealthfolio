@@ -4,6 +4,7 @@ import {
   runRetirementSorr,
   runRetirementStressTests,
 } from "@/adapters";
+import { backendError } from "@/lib/backend-error";
 import type { RetirementOverview } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
@@ -523,7 +524,7 @@ function retirementOutcomeLabel(t: TFunction, outcome: StressTestResult["baselin
     return t("goals:risk_lab.results.runs_short_at", { age: outcome.failureAge });
   if (outcome.spendingShortfallAge)
     return t("goals:risk_lab.results.gap_starts_at", { age: outcome.spendingShortfallAge });
-  if (outcome.savingShortfallAge)
+  if (outcome.savingShortfallAge != null)
     return t("goals:risk_lab.results.bill_unpaid_at", { age: outcome.savingShortfallAge });
   if (outcome.fundedAtGoalAge) return t("goals:risk_lab.results.funded");
   if (outcome.shortfallAtGoalAge > 0) return t("goals:risk_lab.results.gap");
@@ -745,7 +746,7 @@ function StressTestsSection({
                                 stress.baseline.shortfallAtGoalAge ||
                               Boolean(stress.stressed.failureAge) ||
                               Boolean(stress.stressed.spendingShortfallAge) ||
-                              Boolean(stress.stressed.savingShortfallAge)
+                              stress.stressed.savingShortfallAge != null
                             : (stress.delta.fiAgeYears && stress.delta.fiAgeYears > 0) ||
                               stress.stressed.savingShortfallAge != null
                         )
@@ -2259,7 +2260,13 @@ export default function RiskLabPage({
       <AdvancedSection
         plan={plan}
         overview={retirementOverview}
-        sorrResult={sorr.data}
+        // A run refused as out of date leaves the last result in the cache, and that
+        // result is for figures the goal no longer gives.
+        sorrResult={
+          backendError(sorr.error)?.errorCode === "RETIREMENT_PROJECTION_CHANGED"
+            ? undefined
+            : sorr.data
+        }
         sorrRunning={sorr.isFetching}
         sorrError={sorr.error}
         onRunSorr={runSorr}

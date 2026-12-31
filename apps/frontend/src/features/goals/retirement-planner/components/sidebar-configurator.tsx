@@ -511,7 +511,8 @@ export function SidebarConfigurator({
   );
   // A one-time amount is counted while saving only when the plan says so. Making an
   // amount one-time says so; a row saved before that could be said stays off until
-  // the switch is turned on. Each position states what it does.
+  // the switch is turned on. Each position states what it does. An age already past
+  // is counted in neither.
   const countWhileSavingSwitch = (
     kind: "spending" | "income",
     on: boolean,
@@ -524,11 +525,13 @@ export function SidebarConfigurator({
           {t("goals:sidebar.count_while_saving")}
         </div>
         <div className="text-muted-foreground text-2xs mt-0.5 leading-tight">
-          {!on
-            ? t("goals:sidebar.count_while_saving_off", { age })
-            : kind === "spending"
-              ? t("goals:sidebar.count_while_saving_on_spending", { age })
-              : t("goals:sidebar.count_while_saving_on_income", { age })}
+          {age < draft.personal.currentAge
+            ? t("goals:sidebar.count_while_saving_past", { age })
+            : !on
+              ? t("goals:sidebar.count_while_saving_off", { age })
+              : kind === "spending"
+                ? t("goals:sidebar.count_while_saving_on_spending", { age })
+                : t("goals:sidebar.count_while_saving_on_income", { age })}
         </div>
       </div>
       <Switch
