@@ -21,7 +21,7 @@ use wealthfolio_spending::activity_splits::{
     ActivitySplit, ActivitySplitRepositoryTrait, NewActivitySplit,
 };
 
-#[derive(Queryable, Identifiable, Selectable, Serialize, Deserialize, Debug, Clone)]
+#[derive(Queryable, Insertable, Identifiable, Selectable, Serialize, Deserialize, Debug, Clone)]
 #[diesel(table_name = crate::schema::spending_activity_splits)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]

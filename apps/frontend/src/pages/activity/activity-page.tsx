@@ -42,10 +42,12 @@ import ActivityTable from "./components/activity-table/activity-table";
 import ActivityTableMobile from "./components/activity-table/activity-table-mobile";
 import { ActivityViewControls, type ActivityViewMode } from "./components/activity-view-controls";
 import { NeedsReviewBanner } from "./components/needs-review-banner";
+import { SuppressedActivitiesCard } from "./components/suppressed-activities-card";
 import { BulkHoldingsModal } from "./components/forms/bulk-holdings-modal";
 import { MobileActivityForm } from "./components/mobile-forms/mobile-activity-form";
 import { TransferMatchDialog } from "./components/transfer-match-dialog";
 import { useActivityActionDialogs } from "./hooks/use-activity-action-dialogs";
+import { isDeletionRemembered } from "./utils/broker-deletion";
 import { isConversionActivity } from "./utils/conversion-counterpart";
 import { useActivitySelection } from "./hooks/use-activity-selection";
 import { useActivitySearch, type ActivityStatusFilter } from "./hooks/use-activity-search";
@@ -806,6 +808,8 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         </div>
       )}
 
+      <SuppressedActivitiesCard />
+
       {isMobileViewport ? (
         <ActivityMobileControls
           accounts={investmentAccounts}
@@ -988,6 +992,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         isDeleting={isDeleting}
         linkedTransfer={!!selectedActivity?.sourceGroupId}
         conversion={isConversionActivity(selectedActivity)}
+        brokerSynced={isDeletionRemembered(selectedActivity)}
         onConfirm={handleDeleteConfirm}
         onCancel={handleDeleteCancel}
       />
@@ -997,6 +1002,11 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         note={
           selection.selected.some((activity) => activity.sourceGroupId)
             ? t("activity:delete_modal.selection_linked_desc")
+            : undefined
+        }
+        restoreNote={
+          selection.selected.some(isDeletionRemembered)
+            ? t("activity:delete_modal.selection_broker_desc")
             : undefined
         }
         isPending={selection.isSaving}

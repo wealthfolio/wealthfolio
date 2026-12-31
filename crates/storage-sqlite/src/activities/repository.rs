@@ -20,13 +20,18 @@ use wealthfolio_core::activities::{
     ActivityFinalCashMigrationUpdate, ActivityFinalCashMigrationWriteResult,
     ActivityRepositoryTrait, ActivitySearchResponse, ActivitySearchResponseMeta,
     ActivitySplitEffect, ActivityUpdate, ActivityUpsert, BulkUpsertResult, CashLedgerActivity,
-    ImportMapping, ImportTemplate, IncomeData, NewActivity, Sort, ACTIVITY_TYPE_TRANSFER_IN,
-    ACTIVITY_TYPE_TRANSFER_OUT, INCOME_ACTIVITY_TYPES, TRADING_ACTIVITY_TYPES,
+    ImportMapping, ImportTemplate, IncomeData, NewActivity, Sort, SuppressedActivity,
+    ACTIVITY_TYPE_TRANSFER_IN, ACTIVITY_TYPE_TRANSFER_OUT, INCOME_ACTIVITY_TYPES,
+    TRADING_ACTIVITY_TYPES,
 };
 use wealthfolio_core::assets::{contract_multiplier_from_asset_metadata, InstrumentType};
 use wealthfolio_core::limits::ContributionActivity;
 use wealthfolio_core::{Error, Result};
 
+use super::deletions::{
+    expand_to_source_groups_tx, list_activity_deletions_tx, load_suppressed_activity_keys_tx,
+    record_activity_deletion_tx, restore_activity_deletion_tx,
+};
 use super::model::{
     ActivityDB, ActivityDetailsDB, CashLedgerActivityDB, ImportAccountTemplateDB, ImportTemplateDB,
 };
@@ -135,6 +140,7 @@ fn delete_activity_rows_tx(
                     .find(&cid)
                     .first::<ActivityDB>(tx.conn())
                     .map_err(StorageError::from)?;
+                record_activity_deletion_tx(tx.conn(), &cp_db)?;
                 diesel::delete(activities::table.filter(activities::id.eq(&cid)))
                     .execute(tx.conn())
                     .map_err(StorageError::from)?;
@@ -145,6 +151,7 @@ fn delete_activity_rows_tx(
                 already_deleted.insert(cid);
             }
         }
+        record_activity_deletion_tx(tx.conn(), &activity_db)?;
         diesel::delete(activities::table.filter(activities::id.eq(delete_id)))
             .execute(tx.conn())
             .map_err(StorageError::from)?;
@@ -882,6 +889,48 @@ fn unlink_transfer_pair_tx(
         .map_err(StorageError::from)?;
 
     Ok((updated_in, updated_out))
+}
+
+/// Unlinks a restored transfer leg whose counterpart could not come back,
+/// because its account or asset is gone. It still claims to have moved money
+/// between the user's own accounts, with nothing on the other side. It is left as
+/// unlinking the pair by hand leaves it, which a sync does not undo. Its splits go,
+/// as they do when an edit changes the group: they were for a transfer.
+fn unlink_lone_transfer_leg_tx(conn: &mut SqliteConnection, leg: ActivityDB) -> Result<ActivityDB> {
+    let Some(group_id) = leg.source_group_id.as_deref() else {
+        return Ok(leg);
+    };
+    let counterpart_type = match effective_activity_type(&leg) {
+        ACTIVITY_TYPE_TRANSFER_IN => ACTIVITY_TYPE_TRANSFER_OUT,
+        ACTIVITY_TYPE_TRANSFER_OUT => ACTIVITY_TYPE_TRANSFER_IN,
+        _ => return Ok(leg),
+    };
+    let group = activities::table
+        .filter(activities::source_group_id.eq(group_id))
+        .select(ActivityDB::as_select())
+        .load::<ActivityDB>(conn)
+        .map_err(StorageError::from)?;
+    if group
+        .iter()
+        .any(|row| effective_activity_type(row) == counterpart_type)
+    {
+        return Ok(leg);
+    }
+    diesel::delete(
+        spending_activity_splits::table.filter(spending_activity_splits::activity_id.eq(&leg.id)),
+    )
+    .execute(conn)
+    .map_err(StorageError::from)?;
+    diesel::update(activities::table.find(&leg.id))
+        .set((
+            activities::source_group_id.eq(None::<String>),
+            activities::metadata.eq(set_transfer_flow_external(leg.metadata, true)),
+            activities::is_user_modified.eq(1),
+            activities::updated_at.eq(chrono::Utc::now().to_rfc3339()),
+        ))
+        .get_result::<ActivityDB>(conn)
+        .map_err(StorageError::from)
+        .map_err(Error::from)
 }
 
 // Inherent methods for ActivityRepository
@@ -1732,6 +1781,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
                         .load::<ActivityDB>(tx.conn())
                         .map_err(StorageError::from)?;
                     for counterpart in counterparts {
+                        record_activity_deletion_tx(tx.conn(), &counterpart)?;
                         diesel::delete(
                             activities::table.filter(activities::id.eq(&counterpart.id)),
                         )
@@ -1743,6 +1793,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     }
                 }
 
+                record_activity_deletion_tx(tx.conn(), &activity)?;
                 diesel::delete(activities::table.filter(activities::id.eq(&activity_id)))
                     .execute(tx.conn())
                     .map_err(StorageError::from)?;
@@ -1750,6 +1801,47 @@ impl ActivityRepositoryTrait for ActivityRepository {
                     tx.delete::<ActivityDB>(activity_id.clone());
                 }
                 Ok(activity.into())
+            })
+            .await
+    }
+
+    fn list_suppressed_activities(
+        &self,
+        account_ids: Option<Vec<String>>,
+    ) -> Result<Vec<SuppressedActivity>> {
+        let mut conn = get_connection(&self.pool)?;
+        let deletions = list_activity_deletions_tx(&mut conn, account_ids.as_deref())?;
+        Ok(deletions
+            .into_iter()
+            .map(|(deletion, snapshot)| SuppressedActivity {
+                id: deletion.id,
+                deleted_at: deletion.deleted_at,
+                activity: Activity::from(snapshot),
+            })
+            .collect())
+    }
+
+    async fn restore_suppressed_activities(
+        &self,
+        deletion_ids: Vec<String>,
+    ) -> Result<Vec<Activity>> {
+        if deletion_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        self.writer
+            .exec_tx(move |tx| -> Result<Vec<Activity>> {
+                let deletion_ids = expand_to_source_groups_tx(tx.conn(), &deletion_ids)?;
+                let mut restored = Vec::new();
+                for deletion_id in &deletion_ids {
+                    if let Some(row) = restore_activity_deletion_tx(tx.conn(), deletion_id)? {
+                        restored.push(row);
+                    }
+                }
+                restored
+                    .into_iter()
+                    .map(|row| unlink_lone_transfer_leg_tx(tx.conn(), row).map(Activity::from))
+                    .collect()
             })
             .await
     }
@@ -3180,6 +3272,17 @@ impl ActivityRepositoryTrait for ActivityRepository {
         let sync_state = self.writer.sync_state();
         self.writer
             .exec_tx(move |tx| -> Result<BulkUpsertResult> {
+                // A user-deleted broker record must not come back on the next sync,
+                // so the identities they were deleted under are loaded first.
+                let batch_account_ids: Vec<String> = activity_rows
+                    .iter()
+                    .map(|a| a.account_id.clone())
+                    .collect::<HashSet<_>>()
+                    .into_iter()
+                    .collect();
+                let suppressed_keys =
+                    load_suppressed_activity_keys_tx(tx.conn(), &batch_account_ids)?;
+
                 // Collect all activity IDs, source identities, and idempotency keys for batch lookup.
                 let activity_ids: Vec<String> =
                     activity_rows.iter().map(|a| a.id.clone()).collect();
@@ -3355,6 +3458,16 @@ impl ActivityRepositoryTrait for ActivityRepository {
                 let mut result = BulkUpsertResult::default();
 
                 for mut activity_db in activity_rows {
+                    if !suppressed_keys.is_empty() && suppressed_keys.suppresses(&activity_db) {
+                        log::debug!(
+                            "Suppressing re-import of activity {} (type={}): the user deleted it",
+                            activity_db.id,
+                            activity_db.activity_type
+                        );
+                        result.suppressed += 1;
+                        continue;
+                    }
+
                     let now_update = chrono::Utc::now().to_rfc3339();
                     let activity_id = activity_db.id.clone();
                     let idempotency_key = activity_db.idempotency_key.clone();
@@ -8931,6 +9044,1115 @@ mod tests {
         assert_eq!(rows[0].3.as_deref(), Some("txn-1"));
         assert_eq!(rows[0].4.as_deref(), Some("idemp-2"));
     }
+
+    fn broker_upsert(
+        id: &str,
+        account_id: &str,
+        source_record_id: Option<&str>,
+        idempotency_key: Option<&str>,
+        amount: Decimal,
+    ) -> ActivityUpsert {
+        ActivityUpsert {
+            id: id.to_string(),
+            account_id: account_id.to_string(),
+            asset_id: None,
+            activity_type: "BUY".to_string(),
+            subtype: None,
+            activity_date: "2024-03-04".to_string(),
+            quantity: Some(Decimal::ONE),
+            unit_price: Some(amount),
+            currency: "USD".to_string(),
+            fee: Some(Decimal::ZERO),
+            tax: None,
+            amount: Some(amount),
+            status: None,
+            notes: None,
+            fx_rate: None,
+            metadata: None,
+            needs_review: None,
+            source_system: Some("SNAPTRADE".to_string()),
+            source_record_id: source_record_id.map(str::to_string),
+            source_group_id: None,
+            idempotency_key: idempotency_key.map(str::to_string),
+            import_run_id: None,
+        }
+    }
+
+    #[derive(QueryableByName)]
+    struct DeletionSnapshotRow {
+        #[diesel(sql_type = Text)]
+        id: String,
+        #[diesel(sql_type = Text)]
+        activity_snapshot: String,
+    }
+
+    fn activity_ids(conn: &mut SqliteConnection, account_id: &str) -> Vec<String> {
+        activities::table
+            .filter(activities::account_id.eq(account_id))
+            .select(activities::id)
+            .order(activities::id.asc())
+            .load::<String>(conn)
+            .expect("load activity ids")
+    }
+
+    #[tokio::test]
+    async fn deleted_broker_activity_stays_deleted_across_resync() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+
+        repo.bulk_upsert(vec![broker_upsert(
+            "provider-id-1",
+            "acc-sync",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        )])
+        .await
+        .expect("first sync");
+
+        repo.delete_activity("provider-id-1".to_string())
+            .await
+            .expect("user deletes the row");
+        assert!(activity_ids(&mut conn, "acc-sync").is_empty());
+
+        // The same window, walked again: the provider still reports the record.
+        let resync = repo
+            .bulk_upsert(vec![broker_upsert(
+                "provider-id-1",
+                "acc-sync",
+                Some("txn-1"),
+                Some("idemp-1"),
+                Decimal::from(100),
+            )])
+            .await
+            .expect("re-sync");
+
+        assert_eq!(resync.suppressed, 1);
+        assert_eq!(resync.created, 0);
+        assert_eq!(resync.updated, 0);
+        assert!(
+            activity_ids(&mut conn, "acc-sync").is_empty(),
+            "a deleted broker activity must not come back on the next sync"
+        );
+    }
+
+    #[tokio::test]
+    async fn suppression_survives_a_provider_id_change() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+
+        repo.bulk_upsert(vec![broker_upsert(
+            "provider-id-1",
+            "acc-sync",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        )])
+        .await
+        .expect("first sync");
+        repo.delete_activity("provider-id-1".to_string())
+            .await
+            .expect("user deletes the row");
+
+        // Reprocessed history: new local id and a new semantic key, same provider record.
+        let resync = repo
+            .bulk_upsert(vec![broker_upsert(
+                "provider-id-2",
+                "acc-sync",
+                Some("txn-1"),
+                Some("idemp-2"),
+                Decimal::from(100),
+            )])
+            .await
+            .expect("re-sync");
+
+        assert_eq!(resync.suppressed, 1);
+        assert!(activity_ids(&mut conn, "acc-sync").is_empty());
+    }
+
+    #[tokio::test]
+    async fn suppression_falls_back_to_the_idempotency_key_without_a_record_id() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+
+        repo.bulk_upsert(vec![broker_upsert(
+            "provider-id-1",
+            "acc-sync",
+            None,
+            Some("idemp-1"),
+            Decimal::from(100),
+        )])
+        .await
+        .expect("first sync");
+        repo.delete_activity("provider-id-1".to_string())
+            .await
+            .expect("user deletes the row");
+
+        let resync = repo
+            .bulk_upsert(vec![broker_upsert(
+                "provider-id-1",
+                "acc-sync",
+                None,
+                Some("idemp-1"),
+                Decimal::from(100),
+            )])
+            .await
+            .expect("re-sync");
+
+        assert_eq!(resync.suppressed, 1);
+        assert!(activity_ids(&mut conn, "acc-sync").is_empty());
+    }
+
+    #[tokio::test]
+    async fn suppression_is_scoped_to_the_account_it_was_deleted_in() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-one");
+        insert_account(&mut conn, "acc-two");
+
+        repo.bulk_upsert(vec![broker_upsert(
+            "one-txn-1",
+            "acc-one",
+            Some("txn-1"),
+            Some("idemp-one-1"),
+            Decimal::from(100),
+        )])
+        .await
+        .expect("first sync");
+        repo.delete_activity("one-txn-1".to_string())
+            .await
+            .expect("user deletes the row");
+
+        // A second account whose provider numbers its records the same way.
+        let other = repo
+            .bulk_upsert(vec![broker_upsert(
+                "two-txn-1",
+                "acc-two",
+                Some("txn-1"),
+                Some("idemp-two-1"),
+                Decimal::from(100),
+            )])
+            .await
+            .expect("second account sync");
+
+        assert_eq!(other.suppressed, 0);
+        assert_eq!(other.created, 1);
+        assert_eq!(activity_ids(&mut conn, "acc-two"), vec!["two-txn-1"]);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_manual_activity_records_no_tombstone() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-manual");
+
+        let mut manual = broker_upsert(
+            "manual-1",
+            "acc-manual",
+            None,
+            Some("manual:11111111-1111-1111-1111-111111111111"),
+            Decimal::from(100),
+        );
+        manual.source_system = Some("MANUAL".to_string());
+        repo.bulk_upsert(vec![manual])
+            .await
+            .expect("manual row saved");
+
+        repo.delete_activity("manual-1".to_string())
+            .await
+            .expect("user deletes the row");
+
+        assert!(
+            repo.list_suppressed_activities(None)
+                .expect("list suppressed")
+                .is_empty(),
+            "a manual row is deleted once and stays deleted; nothing re-imports it"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_record_the_provider_stops_returning_is_not_a_user_deletion() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+
+        repo.bulk_upsert(vec![
+            broker_upsert(
+                "provider-id-1",
+                "acc-sync",
+                Some("txn-1"),
+                Some("idemp-1"),
+                Decimal::from(100),
+            ),
+            broker_upsert(
+                "provider-id-2",
+                "acc-sync",
+                Some("txn-2"),
+                Some("idemp-2"),
+                Decimal::from(200),
+            ),
+        ])
+        .await
+        .expect("first sync");
+
+        // A sync that no longer reports txn-2 deletes nothing locally, so it
+        // must not tombstone it either.
+        repo.bulk_upsert(vec![broker_upsert(
+            "provider-id-1",
+            "acc-sync",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        )])
+        .await
+        .expect("second sync");
+
+        assert!(repo
+            .list_suppressed_activities(None)
+            .expect("list suppressed")
+            .is_empty());
+
+        // And when the provider reports it again, it is still there.
+        let third = repo
+            .bulk_upsert(vec![broker_upsert(
+                "provider-id-2",
+                "acc-sync",
+                Some("txn-2"),
+                Some("idemp-2"),
+                Decimal::from(200),
+            )])
+            .await
+            .expect("third sync");
+        assert_eq!(third.suppressed, 0);
+        assert_eq!(
+            activity_ids(&mut conn, "acc-sync"),
+            vec!["provider-id-1", "provider-id-2"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_restored_activity_is_synced_again_rather_than_duplicated() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+
+        repo.bulk_upsert(vec![broker_upsert(
+            "provider-id-1",
+            "acc-sync",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        )])
+        .await
+        .expect("first sync");
+        repo.delete_activity("provider-id-1".to_string())
+            .await
+            .expect("user deletes the row");
+
+        let suppressed = repo
+            .list_suppressed_activities(Some(vec!["acc-sync".to_string()]))
+            .expect("list suppressed");
+        assert_eq!(suppressed.len(), 1);
+        assert_eq!(suppressed[0].activity.id, "provider-id-1");
+        assert_eq!(suppressed[0].activity.amount, Some(Decimal::from(100)));
+
+        let restored = repo
+            .restore_suppressed_activities(vec![suppressed[0].id.clone()])
+            .await
+            .expect("restore");
+        assert_eq!(restored.len(), 1);
+        assert_eq!(activity_ids(&mut conn, "acc-sync"), vec!["provider-id-1"]);
+        assert!(repo
+            .list_suppressed_activities(None)
+            .expect("list suppressed")
+            .is_empty());
+
+        // The next sync updates the restored row in place.
+        let resync = repo
+            .bulk_upsert(vec![broker_upsert(
+                "provider-id-1",
+                "acc-sync",
+                Some("txn-1"),
+                Some("idemp-1"),
+                Decimal::from(101),
+            )])
+            .await
+            .expect("re-sync");
+        assert_eq!(resync.suppressed, 0);
+        assert_eq!(resync.updated, 1);
+        assert_eq!(activity_ids(&mut conn, "acc-sync"), vec!["provider-id-1"]);
+    }
+
+    #[tokio::test]
+    async fn deleting_an_account_forgets_its_suppressions() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+
+        repo.bulk_upsert(vec![broker_upsert(
+            "provider-id-1",
+            "acc-sync",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        )])
+        .await
+        .expect("first sync");
+        repo.delete_activity("provider-id-1".to_string())
+            .await
+            .expect("user deletes the row");
+
+        diesel::sql_query("PRAGMA foreign_keys = ON")
+            .execute(&mut conn)
+            .expect("enable fks");
+        diesel::sql_query("DELETE FROM accounts WHERE id = 'acc-sync'")
+            .execute(&mut conn)
+            .expect("delete account");
+
+        assert!(repo
+            .list_suppressed_activities(None)
+            .expect("list suppressed")
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_bulk_delete_suppresses_every_row_it_removes() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+
+        let batch = vec![
+            broker_upsert(
+                "provider-id-1",
+                "acc-sync",
+                Some("txn-1"),
+                Some("idemp-1"),
+                Decimal::from(100),
+            ),
+            broker_upsert(
+                "provider-id-2",
+                "acc-sync",
+                Some("txn-2"),
+                Some("idemp-2"),
+                Decimal::from(200),
+            ),
+        ];
+        repo.bulk_upsert(batch.clone()).await.expect("first sync");
+
+        repo.bulk_mutate_activities(
+            Vec::new(),
+            Vec::new(),
+            vec!["provider-id-1".to_string(), "provider-id-2".to_string()],
+        )
+        .await
+        .expect("user deletes both rows");
+
+        let resync = repo.bulk_upsert(batch).await.expect("re-sync");
+        assert_eq!(resync.suppressed, 2);
+        assert!(activity_ids(&mut conn, "acc-sync").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_checked_delete_suppresses_the_row_it_removes() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+
+        let row = broker_upsert(
+            "provider-id-1",
+            "acc-sync",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        );
+        repo.bulk_upsert(vec![row.clone()])
+            .await
+            .expect("first sync");
+
+        repo.delete_activities_checked(vec!["provider-id-1".to_string()])
+            .await
+            .expect("reviewed delete");
+
+        let resync = repo.bulk_upsert(vec![row]).await.expect("re-sync");
+        assert_eq!(resync.suppressed, 1);
+        assert!(activity_ids(&mut conn, "acc-sync").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_written_before_a_new_column_is_still_restorable() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+
+        repo.bulk_upsert(vec![broker_upsert(
+            "provider-id-1",
+            "acc-sync",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        )])
+        .await
+        .expect("first sync");
+        repo.delete_activity("provider-id-1".to_string())
+            .await
+            .expect("user deletes the row");
+
+        // Stand in for a tombstone written before `activities` grew a column.
+        let (deletion_id, snapshot): (String, String) =
+            diesel::sql_query("SELECT id, activity_snapshot FROM activity_deletions LIMIT 1")
+                .load::<DeletionSnapshotRow>(&mut conn)
+                .expect("load snapshot")
+                .into_iter()
+                .map(|row| (row.id, row.activity_snapshot))
+                .next()
+                .expect("one tombstone");
+        let mut parsed: serde_json::Value =
+            serde_json::from_str(&snapshot).expect("snapshot is json");
+        parsed
+            .as_object_mut()
+            .expect("snapshot is an object")
+            .remove("tax")
+            .expect("tax was present");
+        diesel::sql_query("UPDATE activity_deletions SET activity_snapshot = ? WHERE id = ?")
+            .bind::<Text, _>(parsed.to_string())
+            .bind::<Text, _>(&deletion_id)
+            .execute(&mut conn)
+            .expect("rewrite snapshot");
+
+        let suppressed = repo
+            .list_suppressed_activities(None)
+            .expect("older snapshots stay readable");
+        assert_eq!(suppressed.len(), 1);
+
+        repo.restore_suppressed_activities(vec![deletion_id])
+            .await
+            .expect("older snapshots stay restorable");
+        assert_eq!(activity_ids(&mut conn, "acc-sync"), vec!["provider-id-1"]);
+    }
+
+    #[tokio::test]
+    async fn restoring_one_leg_of_a_deleted_transfer_restores_both() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-out");
+        insert_account(&mut conn, "acc-in");
+
+        let mut out_leg = broker_upsert(
+            "out-1",
+            "acc-out",
+            Some("txn-out"),
+            Some("idemp-out"),
+            Decimal::from(100),
+        );
+        out_leg.activity_type = "TRANSFER_OUT".to_string();
+        out_leg.source_group_id = Some("group-1".to_string());
+        let mut in_leg = broker_upsert(
+            "in-1",
+            "acc-in",
+            Some("txn-in"),
+            Some("idemp-in"),
+            Decimal::from(100),
+        );
+        in_leg.activity_type = "TRANSFER_IN".to_string();
+        in_leg.source_group_id = Some("group-1".to_string());
+        repo.bulk_upsert(vec![out_leg, in_leg])
+            .await
+            .expect("first sync");
+
+        repo.delete_activity("out-1".to_string())
+            .await
+            .expect("deleting one leg deletes the pair");
+        let suppressed = repo.list_suppressed_activities(None).expect("list");
+        assert_eq!(suppressed.len(), 2);
+        let out_deletion = suppressed
+            .iter()
+            .find(|s| s.activity.id == "out-1")
+            .expect("out leg tombstoned")
+            .id
+            .clone();
+
+        let restored = repo
+            .restore_suppressed_activities(vec![out_deletion])
+            .await
+            .expect("restore");
+        let mut restored_ids: Vec<String> = restored.into_iter().map(|a| a.id).collect();
+        restored_ids.sort();
+        assert_eq!(restored_ids, vec!["in-1", "out-1"]);
+        assert!(repo
+            .list_suppressed_activities(None)
+            .expect("list")
+            .is_empty());
+        assert_eq!(activity_ids(&mut conn, "acc-in"), vec!["in-1"]);
+    }
+
+    #[tokio::test]
+    async fn restoring_a_row_whose_asset_was_deleted_lets_the_next_sync_import_it() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+        diesel::sql_query(
+            "INSERT INTO assets
+             (id, kind, name, display_code, is_active, quote_mode, quote_ccy,
+              instrument_type, instrument_symbol, created_at, updated_at)
+             VALUES
+             ('asset-gone', 'INVESTMENT', 'Gone Inc', 'GONE', 1, 'MARKET', 'USD',
+              'EQUITY', 'GONE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+        )
+        .execute(&mut conn)
+        .expect("insert asset");
+
+        let mut row = broker_upsert(
+            "provider-id-1",
+            "acc-sync",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        );
+        row.asset_id = Some("asset-gone".to_string());
+        repo.bulk_upsert(vec![row.clone()])
+            .await
+            .expect("first sync");
+        repo.delete_activity("provider-id-1".to_string())
+            .await
+            .expect("user deletes the row");
+        // With its last activity gone, nothing stops the user deleting the asset.
+        diesel::sql_query("DELETE FROM assets WHERE id = 'asset-gone'")
+            .execute(&mut conn)
+            .expect("user deletes the asset");
+
+        let deletion_id = repo.list_suppressed_activities(None).expect("list")[0]
+            .id
+            .clone();
+        let restored = repo
+            .restore_suppressed_activities(vec![deletion_id])
+            .await
+            .expect("a missing asset does not fail the restore");
+        assert!(restored.is_empty());
+        assert!(repo
+            .list_suppressed_activities(None)
+            .expect("list")
+            .is_empty());
+
+        // The next sync imports the record again, resolving its asset afresh.
+        row.asset_id = None;
+        let resync = repo.bulk_upsert(vec![row]).await.expect("re-sync");
+        assert_eq!(resync.suppressed, 0);
+        assert_eq!(resync.created, 1);
+        assert_eq!(activity_ids(&mut conn, "acc-sync"), vec!["provider-id-1"]);
+    }
+
+    #[tokio::test]
+    async fn restoring_a_row_whose_import_run_was_deleted_clears_the_reference() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_broker_account_and_import_run(&mut conn);
+
+        let mut row = broker_upsert(
+            "provider-id-1",
+            "broker-local-account",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        );
+        row.import_run_id = Some("local-import-run".to_string());
+        repo.bulk_upsert(vec![row]).await.expect("first sync");
+        repo.delete_activity("provider-id-1".to_string())
+            .await
+            .expect("user deletes the row");
+        diesel::sql_query("DELETE FROM import_runs WHERE id = 'local-import-run'")
+            .execute(&mut conn)
+            .expect("delete import run");
+
+        let deletion_id = repo.list_suppressed_activities(None).expect("list")[0]
+            .id
+            .clone();
+        let restored = repo
+            .restore_suppressed_activities(vec![deletion_id])
+            .await
+            .expect("a missing import run does not fail the restore");
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].import_run_id, None);
+    }
+
+    /// The provider's row, an expense the user has worked on in Spending.
+    async fn synced_expense(repo: &ActivityRepository) {
+        let mut row = broker_upsert(
+            "expense-1",
+            "acc-sync",
+            Some("txn-1"),
+            Some("idemp-1"),
+            Decimal::from(100),
+        );
+        row.activity_type = "WITHDRAWAL".to_string();
+        repo.bulk_upsert(vec![row]).await.expect("first sync");
+    }
+
+    fn add_spending_data(conn: &mut SqliteConnection) {
+        diesel::sql_query("INSERT INTO spending_event_types (id, name) VALUES ('type-1', 'Trip')")
+            .execute(conn)
+            .expect("event type");
+        for statement in [
+            "INSERT INTO spending_events (id, name, event_type_id, start_date, end_date)
+             VALUES ('event-1', 'Lisbon', 'type-1', '2024-03-01', '2024-03-08')",
+            "INSERT INTO activity_taxonomy_assignments (id, activity_id, taxonomy_id, category_id, source)
+             VALUES ('assign-1', 'expense-1', 'spending_categories', 'cat_food', 'manual')",
+            "INSERT INTO spending_activity_splits (id, activity_id, taxonomy_id, category_id, amount, note, sort_order)
+             VALUES ('split-1', 'expense-1', 'spending_categories', 'cat_food', '60', 'dinner', 0),
+                    ('split-2', 'expense-1', 'spending_categories', 'cat_transport', '40', NULL, 1)",
+            "INSERT INTO spending_activity_events (activity_id, event_id) VALUES ('expense-1', 'event-1')",
+            "INSERT OR REPLACE INTO spending_activity_payees
+             (activity_id, payee_id, imported_name, source, subscription_id, created_at, updated_at)
+             VALUES ('expense-1', 'payee-1', 'TASCA', 'manual', 'sub-1', '2024-03-05', '2024-03-05')",
+        ] {
+            diesel::sql_query(statement).execute(conn).expect(statement);
+        }
+    }
+
+    #[derive(QueryableByName, Debug, PartialEq)]
+    struct SpendingRow {
+        #[diesel(sql_type = Text)]
+        value: String,
+    }
+
+    /// Everything Spending holds on the row, times included, one string a row.
+    fn spending_data(conn: &mut SqliteConnection) -> Vec<SpendingRow> {
+        diesel::sql_query(
+            "SELECT 'assignment ' || id || category_id || weight || source || created_at || updated_at AS value
+               FROM activity_taxonomy_assignments WHERE activity_id = 'expense-1'
+             UNION ALL
+             SELECT 'split ' || id || category_id || amount || COALESCE(note, '-') || sort_order || created_at
+               FROM spending_activity_splits WHERE activity_id = 'expense-1'
+             UNION ALL
+             SELECT 'event ' || event_id || created_at FROM spending_activity_events
+              WHERE activity_id = 'expense-1'
+             UNION ALL
+             SELECT 'payee ' || payee_id || imported_name || source || subscription_id || created_at
+               FROM spending_activity_payees WHERE activity_id = 'expense-1'
+             ORDER BY value",
+        )
+        .load(conn)
+        .expect("spending data")
+    }
+
+    async fn restore_everything(repo: &ActivityRepository) -> Vec<Activity> {
+        let ids = repo
+            .list_suppressed_activities(None)
+            .expect("list")
+            .into_iter()
+            .map(|suppressed| suppressed.id)
+            .collect();
+        repo.restore_suppressed_activities(ids)
+            .await
+            .expect("restore")
+    }
+
+    #[tokio::test]
+    async fn restoring_a_row_brings_back_its_spending_data() {
+        // Once through each delete path.
+        for bulk in [false, true] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-sync");
+            synced_expense(&repo).await;
+            add_spending_data(&mut conn);
+            let before = spending_data(&mut conn);
+            assert_eq!(before.len(), 5);
+
+            if bulk {
+                repo.delete_activities_checked(vec!["expense-1".to_string()])
+                    .await
+                    .expect("bulk delete");
+            } else {
+                repo.delete_activity("expense-1".to_string())
+                    .await
+                    .expect("delete");
+            }
+            assert!(spending_data(&mut conn).is_empty());
+
+            restore_everything(&repo).await;
+            assert_eq!(spending_data(&mut conn), before);
+        }
+    }
+
+    #[tokio::test]
+    async fn restoring_a_row_leaves_out_a_category_and_an_event_deleted_since() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+        synced_expense(&repo).await;
+        add_spending_data(&mut conn);
+        repo.delete_activity("expense-1".to_string())
+            .await
+            .expect("delete");
+        diesel::sql_query("DELETE FROM taxonomy_categories WHERE id = 'cat_transport'")
+            .execute(&mut conn)
+            .expect("delete category");
+        diesel::sql_query("DELETE FROM spending_events WHERE id = 'event-1'")
+            .execute(&mut conn)
+            .expect("delete event");
+
+        assert_eq!(restore_everything(&repo).await.len(), 1);
+        let kinds: Vec<String> = spending_data(&mut conn)
+            .into_iter()
+            .map(|row| row.value.split(' ').next().unwrap_or_default().to_string())
+            .collect();
+        // One split alone would be 60 of the 100, so neither is back.
+        assert_eq!(kinds, vec!["assignment", "payee"]);
+    }
+
+    #[tokio::test]
+    async fn restoring_a_row_follows_a_category_merged_since() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+        synced_expense(&repo).await;
+        add_spending_data(&mut conn);
+        diesel::sql_query("UPDATE activity_taxonomy_assignments SET source = 'rule'")
+            .execute(&mut conn)
+            .expect("a category a rule gave");
+        repo.delete_activity("expense-1".to_string())
+            .await
+            .expect("delete");
+        crate::taxonomies::sync::save_category_merge_redirects(
+            &mut conn,
+            &[crate::taxonomies::sync::CategoryMergeRedirect {
+                taxonomy_id: "spending_categories".to_string(),
+                source_id: "cat_food".to_string(),
+                destination_id: "cat_transport".to_string(),
+                budget_origins: Vec::new(),
+            }],
+        )
+        .expect("record the merge");
+        diesel::sql_query("DELETE FROM taxonomy_categories WHERE id = 'cat_food'")
+            .execute(&mut conn)
+            .expect("a merge removes the category");
+
+        restore_everything(&repo).await;
+        let assigned: (String, String) = activity_taxonomy_assignments::table
+            .select((
+                activity_taxonomy_assignments::category_id,
+                activity_taxonomy_assignments::source,
+            ))
+            .first(&mut conn)
+            .expect("assignment");
+        assert_eq!(assigned, ("cat_transport".into(), "manual".into()));
+        let splits: Vec<(String, String)> = spending_activity_splits::table
+            .select((
+                spending_activity_splits::category_id,
+                spending_activity_splits::amount,
+            ))
+            .order(spending_activity_splits::sort_order)
+            .load(&mut conn)
+            .expect("splits");
+        let split = |amount: &str| ("cat_transport".to_string(), amount.to_string());
+        assert_eq!(splits, [split("60"), split("40")]);
+    }
+
+    #[tokio::test]
+    async fn restoring_a_row_the_broker_sent_again_leaves_its_spending_data() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+        synced_expense(&repo).await;
+        add_spending_data(&mut conn);
+        repo.delete_activity("expense-1".to_string())
+            .await
+            .expect("delete");
+        // Corrected by the broker, under other keys but with the same ID.
+        let mut corrected = broker_upsert(
+            "expense-1",
+            "acc-sync",
+            Some("corrected-record"),
+            Some("corrected-key"),
+            Decimal::from(80),
+        );
+        corrected.activity_type = "WITHDRAWAL".to_string();
+        repo.bulk_upsert(vec![corrected]).await.expect("next sync");
+
+        let restored = restore_everything(&repo).await;
+        assert_eq!(restored[0].amount, Some(Decimal::from(80)));
+        assert!(spending_data(&mut conn).is_empty());
+    }
+
+    #[tokio::test]
+    async fn restoring_a_row_leaves_out_a_payee_deleted_since() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+        synced_expense(&repo).await;
+        diesel::sql_query(
+            "INSERT INTO spending_payees (id, name, normalized_name, created_at, updated_at)
+             VALUES ('kept', 'Kept', 'kept', '2024-03-05', '2024-03-05')",
+        )
+        .execute(&mut conn)
+        .expect("payee");
+        // The payee, what else the link holds, and what comes back of it.
+        for (payee, name, subscription, expected) in [
+            ("'kept'", "NULL", "NULL", Some((Some("kept"), "manual"))),
+            ("'gone'", "NULL", "NULL", None),
+            ("'gone'", "NULL", "'sub-1'", Some((None, "import"))),
+            ("'gone'", "'TASCA'", "NULL", Some((Some("gone"), "manual"))),
+            ("NULL", "NULL", "NULL", Some((None, "manual"))),
+        ] {
+            diesel::sql_query(format!(
+                "INSERT OR REPLACE INTO spending_activity_payees
+                 (activity_id, payee_id, imported_name, source, subscription_id, created_at, updated_at)
+                 VALUES ('expense-1', {payee}, {name}, 'manual', {subscription}, '2024-03-05', '2024-03-05')"
+            ))
+            .execute(&mut conn)
+            .expect("link");
+            repo.delete_activity("expense-1".to_string())
+                .await
+                .expect("delete");
+
+            restore_everything(&repo).await;
+            let link: Option<(Option<String>, String)> = spending_activity_payees::table
+                .select((
+                    spending_activity_payees::payee_id,
+                    spending_activity_payees::source,
+                ))
+                .first(&mut conn)
+                .optional()
+                .expect("link");
+            assert_eq!(
+                link.as_ref()
+                    .map(|(payee, source)| (payee.as_deref(), source.as_str())),
+                expected,
+                "{payee} {name} {subscription}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_row_known_only_by_its_broker_import_run_stays_deleted() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_broker_account_and_import_run(&mut conn);
+        let mut row = broker_upsert(
+            "provider-id-1",
+            "broker-local-account",
+            None,
+            Some("idemp-1"),
+            Decimal::from(100),
+        );
+        row.source_system = None;
+        row.import_run_id = Some("local-import-run".to_string());
+        repo.bulk_upsert(vec![row.clone()])
+            .await
+            .expect("first sync");
+        let stored = repo.get_activity("provider-id-1").expect("stored");
+        assert_eq!(stored.source_system, None);
+        assert!(stored.is_broker_synced());
+
+        repo.delete_activity("provider-id-1".to_string())
+            .await
+            .expect("delete");
+        let resync = repo.bulk_upsert(vec![row]).await.expect("re-sync");
+        assert_eq!(resync.suppressed, 1);
+        assert!(activity_ids(&mut conn, "broker-local-account").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_row_known_only_by_its_csv_import_run_records_no_tombstone() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_broker_account_and_import_run(&mut conn);
+        diesel::sql_query("UPDATE import_runs SET source_system = 'CSV', run_type = 'IMPORT'")
+            .execute(&mut conn)
+            .expect("a CSV run");
+        let mut row = broker_upsert(
+            "csv-1",
+            "broker-local-account",
+            None,
+            Some("idemp-1"),
+            Decimal::from(100),
+        );
+        row.source_system = None;
+        row.import_run_id = Some("local-import-run".to_string());
+        repo.bulk_upsert(vec![row]).await.expect("import");
+
+        repo.delete_activity("csv-1".to_string())
+            .await
+            .expect("delete");
+        assert!(repo
+            .list_suppressed_activities(None)
+            .expect("list")
+            .is_empty());
+    }
+
+    /// A row as the provider sends it, in a group of the provider's if given one.
+    fn grouped_row(
+        id: &str,
+        account: &str,
+        activity_type: &str,
+        group: Option<&str>,
+    ) -> ActivityUpsert {
+        let mut row = broker_upsert(id, account, Some(id), Some(id), Decimal::from(100));
+        row.activity_type = activity_type.to_string();
+        row.quantity = None;
+        row.unit_price = None;
+        row.source_group_id = group.map(str::to_string);
+        row
+    }
+
+    /// Two synced transfers in different accounts. `linked` by the user, or else
+    /// grouped by the provider; then deleted together.
+    async fn deleted_transfer(repo: &ActivityRepository, linked: bool) {
+        let group = (!linked).then_some("provider-group");
+        repo.bulk_upsert(vec![
+            grouped_row("out-1", "acc-out", "TRANSFER_OUT", group),
+            grouped_row("in-1", "acc-in", "TRANSFER_IN", group),
+        ])
+        .await
+        .expect("first sync");
+        if linked {
+            repo.link_transfer_activities("in-1".to_string(), "out-1".to_string())
+                .await
+                .expect("link");
+        }
+        repo.delete_activity("out-1".to_string())
+            .await
+            .expect("delete the pair");
+    }
+
+    #[tokio::test]
+    async fn a_transfer_leg_restored_without_its_counterpart_is_unlinked() {
+        // Linked by the user, and grouped by the provider.
+        for linked in [true, false] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-out");
+            insert_account(&mut conn, "acc-in");
+            deleted_transfer(&repo, linked).await;
+            diesel::sql_query("DELETE FROM accounts WHERE id = 'acc-in'")
+                .execute(&mut conn)
+                .expect("delete the counterpart's account");
+
+            let restored = restore_everything(&repo).await;
+            assert_eq!(restored.len(), 1);
+            // The provider still groups it, and a later sync says so again.
+            let mut again = grouped_row("out-1", "acc-out", "TRANSFER_OUT", Some("provider-group"));
+            again.metadata = Some(r#"{"flow":{"is_external":false}}"#.to_string());
+            repo.bulk_upsert(vec![again]).await.expect("next sync");
+            for leg in [
+                &restored[0],
+                &repo.get_activity("out-1").expect("stored leg"),
+            ] {
+                assert_eq!(leg.source_group_id, None);
+                assert_eq!(leg.explicit_external_transfer(), Some(true));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lone_leg_is_unlinked_beside_other_rows_of_its_group() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-out");
+        insert_account(&mut conn, "acc-in");
+        let group = Some("provider-group");
+        repo.bulk_upsert(vec![
+            grouped_row("out-1", "acc-out", "TRANSFER_OUT", group),
+            grouped_row("out-2", "acc-out", "TRANSFER_OUT", group),
+            grouped_row("in-1", "acc-in", "TRANSFER_IN", group),
+            grouped_row("credit-1", "acc-out", "CREDIT", group),
+        ])
+        .await
+        .expect("first sync");
+        diesel::sql_query(
+            "INSERT INTO spending_activity_splits (id, activity_id, taxonomy_id, category_id, amount)
+             VALUES ('split-1', 'out-1', 'spending_categories', 'cat_food', '100')",
+        )
+        .execute(&mut conn)
+        .expect("a split of the transfer");
+        repo.delete_activity("out-1".to_string())
+            .await
+            .expect("delete the group");
+        diesel::sql_query("DELETE FROM accounts WHERE id = 'acc-in'")
+            .execute(&mut conn)
+            .expect("delete the counterpart's account");
+
+        assert_eq!(restore_everything(&repo).await.len(), 3);
+        for id in ["out-1", "out-2"] {
+            let leg = repo.get_activity(id).expect("the leg");
+            assert_eq!(leg.source_group_id, None);
+            assert_eq!(leg.explicit_external_transfer(), Some(true));
+        }
+        let credit = repo.get_activity("credit-1").expect("the other row");
+        assert_eq!(credit.source_group_id.as_deref(), group);
+        let splits: i64 = spending_activity_splits::table
+            .count()
+            .get_result(&mut conn)
+            .expect("splits");
+        assert_eq!(splits, 0);
+    }
+
+    #[tokio::test]
+    async fn a_linked_pair_restored_whole_stays_linked() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-out");
+        insert_account(&mut conn, "acc-in");
+        deleted_transfer(&repo, true).await;
+
+        let restored = restore_everything(&repo).await;
+        assert_eq!(restored.len(), 2);
+        assert!(restored[0].source_group_id.is_some());
+        assert_eq!(restored[0].source_group_id, restored[1].source_group_id);
+        for leg in &restored {
+            assert_eq!(leg.explicit_external_transfer(), Some(false));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_grouped_row_that_is_no_transfer_is_restored_unchanged() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+        let mut credit = grouped_row("credit-1", "acc-sync", "CREDIT", Some("provider-group"));
+        credit.metadata = Some(r#"{"flow":{"is_external":false}}"#.to_string());
+        repo.bulk_upsert(vec![credit]).await.expect("first sync");
+        repo.delete_activity("credit-1".to_string())
+            .await
+            .expect("delete");
+
+        let restored = restore_everything(&repo).await;
+        assert_eq!(
+            restored[0].source_group_id.as_deref(),
+            Some("provider-group")
+        );
+        assert_eq!(restored[0].explicit_external_transfer(), Some(false));
+        assert!(!restored[0].is_user_modified);
+    }
+
     fn described_deposit(id: &str, description: Option<&str>) -> NewActivity {
         let mut activity = qa_floor_new_activity("DEPOSIT");
         activity.id = Some(id.to_string());

@@ -19,7 +19,7 @@ use crate::spending::activity_sync::should_sync_activity_local_id_outbox;
 use wealthfolio_core::sync::SyncEntity;
 use wealthfolio_spending::activity_events::{ActivityEvent, ActivityEventsRepositoryTrait};
 
-#[derive(Queryable, Selectable, Serialize, Deserialize, Debug, Clone)]
+#[derive(Queryable, Insertable, Selectable, Serialize, Deserialize, Debug, Clone)]
 #[diesel(table_name = crate::schema::spending_activity_events)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]

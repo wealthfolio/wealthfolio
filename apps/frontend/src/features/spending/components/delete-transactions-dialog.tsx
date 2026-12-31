@@ -27,6 +27,8 @@ interface DeleteTransactionsDialogProps {
   preview?: DeletePreview;
   /** Said after the question, such as what else is deleted with them. */
   note?: string;
+  /** Said in place of "cannot be undone", when some of them can be restored. */
+  restoreNote?: string;
   onConfirm: () => void;
   onCancel: () => void;
   isPending?: boolean;
@@ -46,10 +48,11 @@ export function DeleteTransactionsDialog({
     open &&
     (asked.count !== current.count ||
       asked.preview !== current.preview ||
-      asked.note !== current.note)
+      asked.note !== current.note ||
+      asked.restoreNote !== current.restoreNote)
   )
     setAsked(current);
-  const { count, preview, note } = open ? current : asked;
+  const { count, preview, note, restoreNote } = open ? current : asked;
   const formatting = useAmountFormatting();
   const { t } = useTranslation();
   const { isBalanceHidden } = useBalancePrivacy();
@@ -63,6 +66,7 @@ export function DeleteTransactionsDialog({
           amount: previewAmount,
         })
       : t("spending:transactions.deleteConfirmMany", { count });
+  const messageWithNote = note ? `${message} ${note}` : message;
 
   return (
     <AlertDialog open={open} onOpenChange={(o) => !o && onCancel()}>
@@ -70,9 +74,9 @@ export function DeleteTransactionsDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{t("spending:transactions.deleteTitle", { count })}</AlertDialogTitle>
           <AlertDialogDescription>
-            {t("spending:transactions.deleteMessageWithUndo", {
-              message: note ? `${message} ${note}` : message,
-            })}
+            {restoreNote
+              ? `${messageWithNote} ${restoreNote}`
+              : t("spending:transactions.deleteMessageWithUndo", { message: messageWithNote })}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
