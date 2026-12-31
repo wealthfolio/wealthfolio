@@ -179,22 +179,40 @@ export function useAddonActions() {
   const handleInstallZipAddon = async (_filePath: string, fileData: Uint8Array) => {
     try {
       // First, extract and analyze the addon to check permissions
-      const extractedAddon = await extractAddon(fileData);
+      const { metadata } = await extractAddon(fileData);
+      const installed = queryClient
+        .getQueryData<InstalledAddon[]>([QueryKeys.INSTALLED_ADDONS])
+        ?.find((addon) => addon.metadata.id === metadata.id)?.metadata;
+
+      // Start from the hosts the user approved before, never from a list
+      // shipped in the package.
+      const approvedHosts = installed?.network?.approvedHosts ?? [];
+      const manifest = metadata.network
+        ? {
+            ...metadata,
+            network: {
+              ...metadata.network,
+              approvedHosts: approvedHosts.filter((host) =>
+                metadata.network?.allowedHosts.includes(host),
+              ),
+            },
+          }
+        : metadata;
 
       // Calculate risk level based on permissions
-      const permissions = extractedAddon.metadata.permissions || [];
+      const permissions = metadata.permissions || [];
       const riskLevel = calculateRiskLevel(permissions);
 
       // Show permission dialog
       setPermissionDialog({
         open: true,
-        manifest: extractedAddon.metadata,
+        manifest,
         permissions,
         riskLevel,
         fileData,
         onApprove: async (approvedNetworkHosts) => {
           setPermissionDialog({ open: false });
-          await performAddonInstallation(fileData, approvedNetworkHosts);
+          await performAddonInstallation(fileData, approvedNetworkHosts, installed);
         },
       });
     } catch (error) {
@@ -266,10 +284,18 @@ export function useAddonActions() {
     });
   };
 
-  const performAddonInstallation = async (fileData: Uint8Array, approvedNetworkHosts: string[]) => {
+  const performAddonInstallation = async (
+    fileData: Uint8Array,
+    approvedNetworkHosts: string[],
+    installed?: AddonManifest,
+  ) => {
     try {
-      // Install the ZIP addon persistently
-      const metadata = await installAddon(fileData, true, approvedNetworkHosts);
+      // Install the ZIP addon persistently. An update stays off if it was off.
+      const metadata = await installAddon(
+        fileData,
+        installed?.enabled ?? true,
+        approvedNetworkHosts,
+      );
 
       // Invalidate and refetch installed addons query
       queryClient.invalidateQueries({ queryKey: [QueryKeys.INSTALLED_ADDONS] });
@@ -277,10 +303,20 @@ export function useAddonActions() {
       // Reload all addons to load the newly installed addon immediately
       await reloadAllAddons();
 
-      toast({
-        title: i18n.t("common:notifications.addon_installed_successfully"),
-        description: i18n.t("settings:messages.addonInstalled", { name: metadata.name }),
-      });
+      toast(
+        installed
+          ? {
+              title: i18n.t("settings:addon_update_successful"),
+              description: i18n.t("settings:addon_update_success_message", {
+                name: metadata.name,
+                version: metadata.version,
+              }),
+            }
+          : {
+              title: i18n.t("common:notifications.addon_installed_successfully"),
+              description: i18n.t("settings:messages.addonInstalled", { name: metadata.name }),
+            },
+      );
     } catch (error) {
       console.error("Error installing ZIP addon:", error);
       toast({
