@@ -11,13 +11,16 @@
     "cardDescription": "すべてのデバイス間でデータを安全に同期します。",
     "connectToSync": "このデバイスを接続して同期",
     "keepInSync": "デバイスを同期した状態に保つ",
-    "foundOtherDevices": "アカウントに他の接続済みデバイスが見つかりました。続けてこのデバイスを接続してください。",
+    "foundOtherDevices": "アカウントに他の信頼済みデバイスが見つかりました。証券連携、クラウドバックアップ、デバイス同期を使うにはこのデバイスを接続してください。",
     "encryptedInfo": "データはエンドツーエンドで暗号化されています。読み取れるのはご自身のデバイスだけです。",
     "morePreview": "他{{count}}件",
     "settingUp": "設定中...",
     "connectThisDevice": "このデバイスを接続",
     "enableDeviceSync": "デバイス同期を有効化",
-    "morePreview_other": "他{{count}}件"
+    "morePreview_other": "他{{count}}件",
+    "trustThisDeviceTitle": "このデバイスを信頼する",
+    "trustThisDeviceDescription": "証券連携、クラウドバックアップ、および任意のデバイス同期のために、このデバイスでエンドツーエンド暗号化を設定します。",
+    "trustThisDevice": "このデバイスを信頼する"
   },
   "status": {
     "syncError": "同期エラー",
@@ -39,7 +42,7 @@
     "minutesAgo_other": "{{count}}分前",
     "hoursAgo_other": "{{count}}時間前",
     "daysAgo_other": "{{count}}日前",
-    "portfolioSyncOff": "ポートフォリオ同期はオフです"
+    "portfolioSyncOff": "デバイス同期はオフです"
   },
   "engine": {
     "pauseSync": "同期を一時停止",
@@ -48,7 +51,7 @@
     "backgroundPaused": "バックグラウンド同期を一時停止しました",
     "backgroundResumed": "バックグラウンド同期を再開しました",
     "updateFailed": "バックグラウンド同期の更新に失敗しました",
-    "turnOnPortfolioSync": "ポートフォリオ同期をオンにする",
+    "turnOnPortfolioSync": "デバイス同期をオンにする",
     "turnOffPortfolioSync": "デバイス同期をオフにする",
     "portfolioSyncTurnedOn": "デバイス同期をオンにしました",
     "portfolioSyncTurnedOff": "デバイス同期をオフにしました"
@@ -205,7 +208,7 @@
     "deviceTrusted": "デバイスが信頼されました",
     "trustOnlyClaimerDescription": "このデバイスは証券口座同期とクラウドバックアップに対して信頼されました。このデバイスではデバイス同期はオフです。",
     "setUpDeviceSync": "デバイス同期を設定",
-    "keepPortfolioSyncOff": "ポートフォリオ同期をオフのままにする"
+    "keepPortfolioSyncOff": "デバイス同期をオフのままにする"
   },
   "restore": {
     "dialogTitle": "このデバイスのセットアップを完了",
@@ -281,7 +284,7 @@
       "description": "このデバイスのポートフォリオを使用してデバイス同期を開始するか、すでにポートフォリオがある別のデバイスから設定してください。",
       "confirm": "このポートフォリオを使用",
       "emptyTitle": "このデバイスにはポートフォリオデータがありません",
-      "emptyDescription": "まずポートフォリオがあるデバイスでポートフォリオ同期をオンにしてください。空のポートフォリオで開始する場合のみここで続行してください。",
+      "emptyDescription": "先にポートフォリオがあるデバイスでデバイス同期をオンにしてください。空のポートフォリオで開始したい場合のみ続行してください。",
       "confirmEmpty": "この空のポートフォリオを使用"
     }
   },
@@ -337,7 +340,7 @@
     "errorDescription": "現在同期できませんでした。自動的に再試行を続けます。",
     "clockSkew": "デバイスの時計がずれています",
     "clockSkewDescription": "デバイスの日時が5分以上ずれています。システム設定で日時の自動設定を有効にしてから再試行してください。",
-    "portfolioSyncOffDescription": "このデバイスは証券口座同期とクラウドバックアップに対して信頼済みです。デバイス間でデータを同期するにはポートフォリオ同期をオンにしてください。"
+    "portfolioSyncOffDescription": "このデバイスは証券連携とクラウドバックアップで信頼されています。デバイス間でデータを同期するにはデバイス同期をオンにしてください。"
   },
   "unresolved": {
     "retrying": "再試行中…",
@@ -395,7 +398,7 @@
     "recoverableFailedTitle": "デバイス信頼のリセットに失敗しました",
     "destructiveTitle": "信頼をリセットして証券会社を解除",
     "destructiveDescription": "信頼済みデバイスがありません。信頼をリセットすると証券会社の接続が解除され、クラウド同期データが消去されますが、ローカルのポートフォリオは保持されます。",
-    "registeredFallbackDescription": "信頼済みデバイスにアクセスできませんか？信頼をリセットすると証券会社の接続が解除され、クラウド同期データが消去されますが、ローカルのポートフォリオは保持されます。",
+    "registeredFallbackDescription": "信頼をリセットすると証券連携が解除され、クラウド同期データが消去されますが、ローカルのポートフォリオはそのまま残ります。",
     "destructiveButton": "信頼をリセットして証券会社を解除",
     "destructiveConfirmTitle": "信頼をリセットし、すべての証券会社を解除しますか？",
     "destructiveConfirmDescription": "信頼をリセットすると、証券会社の接続は解除され、クラウド同期の履歴とスナップショットは消去されます。ローカルのポートフォリオは保持され、解除完了後に証券会社を再接続し、完全なポートフォリオを持つデバイスからデバイス同期を再開できます。",
@@ -404,7 +407,8 @@
     "destructiveFailedTitle": "デバイス信頼のリセットに失敗しました",
     "recentAuthRequired": "このセキュリティリセットを確認するには、直近10分以内に再サインインしてください。",
     "resetting": "リセット中...",
-    "clearsCloudSync": "ローカルのポートフォリオはそのまま残りますが、クラウド同期の履歴とスナップショットは消去されます。デバイス同期は完全なポートフォリオを持つデバイスから再初期化する必要があります。"
+    "clearsCloudSync": "ローカルのポートフォリオはそのまま残りますが、クラウド同期の履歴とスナップショットは消去されます。デバイス同期は完全なポートフォリオを持つデバイスから再初期化する必要があります。",
+    "registeredDisclosureHeading": "信頼済みデバイスにアクセスできませんか？"
   },
   "pairAgain": {
     "description": "このデバイスの接続を解除した後、信頼済みの別のデバイスのコードで再接続します。ローカルデータは置き換えられません。デバイス同期は、再度オンにするまでオフのままです。",

@@ -3,16 +3,11 @@
 // One button: "Enable Device Sync" - handles enrollment + key init automatically
 // ===============================================================================
 
+import { DevicesIcon } from "@phosphor-icons/react/dist/csr/Devices";
 import { Icons, Spinner } from "@wealthfolio/ui";
 import { Alert, AlertDescription } from "@wealthfolio/ui/components/ui/alert";
 import { Button } from "@wealthfolio/ui/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@wealthfolio/ui/components/ui/card";
+import { Card, CardContent } from "@wealthfolio/ui/components/ui/card";
 import { useTranslation } from "react-i18next";
 import { useSyncActions, useSyncStatus } from "../hooks";
 import { SyncStates } from "../types";
@@ -31,7 +26,7 @@ export function E2EESetupCard({ onPairingNeeded }: E2EESetupCardProps) {
 
   const handleEnable = async () => {
     try {
-      const result = await enableSync.mutateAsync();
+      const result = await enableSync.mutateAsync({ portfolioSyncEnabled: false });
       if (result.needsPairing) {
         onPairingNeeded?.();
       }
@@ -47,20 +42,26 @@ export function E2EESetupCard({ onPairingNeeded }: E2EESetupCardProps) {
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-base font-medium">{t("sync:section.deviceSync")}</CardTitle>
-        <CardDescription>{t("sync:setup.cardDescription")}</CardDescription>
-      </CardHeader>
-      <CardContent>
+      <CardContent className="p-4">
+        <div className="flex items-center gap-2">
+          <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+            <DevicesIcon weight="duotone" className="text-muted-foreground h-4 w-4" />
+          </div>
+          <h3 className="text-base font-semibold">{t("sync:section.connectedDevices")}</h3>
+        </div>
         <div className="flex flex-col items-center justify-center py-6 text-center">
           <div className="bg-muted/50 mb-4 rounded-full p-3">
-            <Icons.CloudSync className="h-6 w-6 opacity-60" />
+            <Icons.Shield className="h-6 w-6 opacity-60" />
           </div>
           <p className="text-foreground font-medium">
-            {hasTrustedDevices ? t("sync:setup.connectToSync") : t("sync:setup.keepInSync")}
+            {hasTrustedDevices
+              ? t("sync:setup.connectToSync")
+              : t("sync:setup.trustThisDeviceTitle")}
           </p>
-          <p className="text-muted-foreground mt-1 max-w-xs text-xs">
-            {hasTrustedDevices ? t("sync:setup.foundOtherDevices") : t("sync:setup.encryptedInfo")}
+          <p className="text-muted-foreground mt-1 max-w-sm text-xs">
+            {hasTrustedDevices
+              ? t("sync:setup.foundOtherDevices")
+              : t("sync:setup.trustThisDeviceDescription")}
           </p>
 
           {hasTrustedDevices && (
@@ -100,7 +101,7 @@ export function E2EESetupCard({ onPairingNeeded }: E2EESetupCardProps) {
                 <Icons.Shield className="me-2 h-4 w-4" />
                 {hasTrustedDevices
                   ? t("sync:setup.connectThisDevice")
-                  : t("sync:setup.enableDeviceSync")}
+                  : t("sync:setup.trustThisDevice")}
               </>
             )}
           </Button>

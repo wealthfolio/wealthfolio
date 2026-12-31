@@ -660,6 +660,48 @@ describe("authenticated subscription view", () => {
     expect(sync.enableDeviceSync).not.toHaveBeenCalled();
   });
 
+  it("hides the duplicate setup button inside Brokerages when DeviceSyncSection is shown above for an untrusted device", async () => {
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.getBrokerReadiness.mockResolvedValue({
+      uiState: brokerUi({
+        connectAction: "set_up_trust",
+        canManageConnections: false,
+        message: "set_up_trust",
+        messageRequired: true,
+        launchPrompt: "none",
+      }),
+      status: {
+        connect_in: "app",
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: true,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: {
+          trusted: false,
+          signing_key_bound: false,
+          signing_key_id: null,
+          trusted_key_version: null,
+        },
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderView();
+
+    expect(await screen.findByTestId("broker-trust-soft-banner")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "connect:security.setUpTrust" })).toBeNull();
+  });
+
   it("does not expose legacy portal links when readiness check fails with status null", async () => {
     context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
     sync.listBrokerConnections.mockResolvedValue([]);

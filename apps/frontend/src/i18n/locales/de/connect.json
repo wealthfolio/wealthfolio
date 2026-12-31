@@ -244,7 +244,7 @@
   },
   "upgrade": {
     "title": "Upgraden, um Broker-Konten zu synchronisieren",
-    "description": "Verbinden Sie Ihre Broker-Konten für eine automatische Portfolio-Synchronisierung.",
+    "description": "Verbinde deine Broker-Konten, um Bestände und Transaktionen automatisch zu importieren.",
     "button": "Upgrade"
   },
   "privacy": {
@@ -366,7 +366,7 @@
     "reauthConfirmMessage": "Du wirst abgemeldet und kannst dich direkt wieder anmelden, um das Sicherheits-Upgrade abzuschließen. Dein lokales Portfolio bleibt unverändert.",
     "signInAgain": "Erneut anmelden",
     "trustNeededTitle": "Diesem Gerät für Broker-Verbindungen vertrauen",
-    "trustNeededDescription": "Richte das Gerätevertrauen ein, um deine Broker-Verbindungen zu verwalten und zu synchronisieren. Die Gerätesynchronisierung bleibt aus, sofern du sie nicht aktivierst.",
+    "trustNeededDescription": "Deine Broker-Verbindungen sind geräteautorisiert verschlüsselt. Vertraue diesem Gerät, um sie hier anzuzeigen und zu synchronisieren.",
     "setUpTrust": "Gerätevertrauen einrichten",
     "settingUpTrust": "Wird eingerichtet...",
     "trustSetUpSuccess": "Gerätevertrauen für Broker-Verbindungen eingerichtet",

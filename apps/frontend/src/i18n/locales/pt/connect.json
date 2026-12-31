@@ -266,7 +266,7 @@
   },
   "upgrade": {
     "title": "Faça upgrade para sincronizar contas de corretoras",
-    "description": "Conecte suas contas de corretoras para sincronizar sua carteira automaticamente.",
+    "description": "Conecte suas contas de corretora para importar posições e transações automaticamente.",
     "button": "Fazer upgrade"
   },
   "privacy": {
@@ -389,7 +389,7 @@
     "reauthConfirmMessage": "Você sairá e fará login novamente para concluir a atualização de segurança. Seu portfólio local permanece intacto.",
     "signInAgain": "Entrar novamente",
     "trustNeededTitle": "Confiar neste dispositivo para conexões de corretora",
-    "trustNeededDescription": "Configure a confiança do dispositivo para gerenciar e sincronizar corretoras. A sincronização de dispositivos continua desativada até você ativá-la.",
+    "trustNeededDescription": "Suas conexões de corretora usam criptografia autorizada por dispositivo. Confie neste dispositivo para visualizá-las e sincronizá-las aqui.",
     "setUpTrust": "Configurar confiança",
     "settingUpTrust": "Configurando...",
     "trustSetUpSuccess": "Confiança do dispositivo configurada para corretoras",

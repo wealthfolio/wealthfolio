@@ -121,4 +121,25 @@ describe("Connect sign-in choices", () => {
     expect(screen.getByRole("button", { name: googleLabel })).toBeTruthy();
     expect(screen.getByRole("button", { name: emailLabel })).toBeTruthy();
   });
+
+  it("replaces raw browser fetch errors with a friendly network error and clears stale resend notices", async () => {
+    render(<LoginForm />);
+    fireEvent.change(screen.getByLabelText("auth:connect.emailLabel"), {
+      target: { value: "demo@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: emailLabel }));
+    await waitFor(() => expect(screen.getByText("auth:connect.otp.title")).toBeTruthy());
+
+    // Resending code succeeds and shows the resent notice.
+    fireEvent.click(screen.getByRole("button", { name: "auth:connect.otp.resendCode" }));
+    await waitFor(() => expect(screen.getByText("auth:connect.codeResent")).toBeTruthy());
+
+    // A subsequent network failure clears the stale success notice and avoids showing "Failed to fetch".
+    fixture.signInWithMagicLink.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    fireEvent.click(screen.getByRole("button", { name: "auth:connect.otp.resendCode" }));
+
+    await waitFor(() => expect(screen.getByText("auth:connect.errors.networkError")).toBeTruthy());
+    expect(screen.queryByText("Failed to fetch")).toBeNull();
+    expect(screen.queryByText("auth:connect.codeResent")).toBeNull();
+  });
 });

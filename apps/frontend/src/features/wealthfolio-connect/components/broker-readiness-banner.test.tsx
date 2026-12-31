@@ -215,4 +215,21 @@ describe("BrokerReadinessBanner", () => {
     fireEvent.click(screen.getByRole("button", { name: "connect:security.openDeviceSettings" }));
     expect(onRepairDevice).toHaveBeenCalledTimes(2);
   });
+
+  it("uses evergreen device-trust copy instead of upgrade copy for v2 users on an untrusted device", () => {
+    renderBanner(
+      brokerUi({
+        connectAction: "set_up_trust",
+        message: "set_up_trust",
+        messageRequired: true,
+        launchPrompt: "none",
+      }),
+    );
+
+    expect(screen.getByTestId("broker-trust-soft-banner")).toBeInTheDocument();
+    expect(screen.getByText("connect:security.trustNeededTitle")).toBeInTheDocument();
+    expect(screen.getByText("connect:security.trustNeededDescription")).toBeInTheDocument();
+    expect(screen.queryByText("connect:security.mandatoryTitle")).not.toBeInTheDocument();
+    expect(screen.queryByText("connect:security.mandatoryDescription")).not.toBeInTheDocument();
+  });
 });

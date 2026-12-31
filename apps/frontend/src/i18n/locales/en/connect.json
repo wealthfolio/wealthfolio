@@ -244,7 +244,7 @@
   },
   "upgrade": {
     "title": "Upgrade to sync broker accounts",
-    "description": "Connect your brokerage accounts for automatic portfolio syncing.",
+    "description": "Connect your brokerage accounts to automatically import holdings and transactions.",
     "button": "Upgrade"
   },
   "privacy": {
@@ -366,7 +366,7 @@
     "reauthConfirmMessage": "You'll sign out and sign right back in to finish upgrading your broker connection security. Your local portfolio stays untouched.",
     "signInAgain": "Sign in again",
     "trustNeededTitle": "Trust this device for broker connections",
-    "trustNeededDescription": "Set up device trust to manage and sync your brokerage connections. Device Sync stays off unless you enable it.",
+    "trustNeededDescription": "Your brokerage connections use device-authorized encryption. Trust this device to view and sync them here.",
     "setUpTrust": "Set up device trust",
     "settingUpTrust": "Setting up...",
     "trustSetUpSuccess": "Device trust set up for broker connections",

@@ -242,7 +242,7 @@
   },
   "upgrade": {
     "title": "升级以同步券商账户",
-    "description": "连接您的券商账户以自动同步投资组合。",
+    "description": "连接您的券商账户，自动导入持仓和交易记录。",
     "button": "升级"
   },
   "privacy": {
@@ -364,7 +364,7 @@
     "reauthConfirmMessage": "您将退出登录并立即重新登录以完成安全升级。您的本地投资组合不会受到影响。",
     "signInAgain": "重新登录",
     "trustNeededTitle": "信任此设备以使用券商连接",
-    "trustNeededDescription": "设置设备信任即可管理和同步券商连接。除非您主动开启，否则设备同步将保持关闭。",
+    "trustNeededDescription": "您的券商连接受设备授权加密保护。信任此设备即可在此查看和同步。",
     "setUpTrust": "设置设备信任",
     "settingUpTrust": "正在设置...",
     "trustSetUpSuccess": "已为券商连接设置设备信任",

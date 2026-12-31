@@ -3,7 +3,7 @@
 // State Machine: FRESH → REGISTERED → READY (+ STALE, RECOVERY)
 // ==================================================================
 
-import { PortalLink } from "@/features/wealthfolio-connect/components/portal-link";
+import { openUrlInBrowser } from "@/adapters";
 import {
   getBrokerUiState,
   useBrokerReadiness,
@@ -153,6 +153,7 @@ export function DeviceSyncSection() {
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
   const [showReportDialog, setShowReportDialog] = useState(false);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
+  const [showRegisteredReset, setShowRegisteredReset] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isUploadingSnapshot, setIsUploadingSnapshot] = useState(false);
   const [isCheckingClockSync, setIsCheckingClockSync] = useState(false);
@@ -742,6 +743,31 @@ export function DeviceSyncSection() {
     // REGISTERED state - Needs pairing with existing trusted device
     if (status.syncState === SyncStates.REGISTERED) {
       const destructiveConfirmation = brokerStatus?.destructive_reset_confirmation ?? null;
+      const hasOtherTrustedDevices =
+        status.trustedDevices.length > 0 || (brokerStatus?.trusted_device_count ?? 0) > 0;
+      const resetPanelContent = (
+        <>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            {hasOtherTrustedDevices
+              ? t("sync:trustReset.registeredFallbackDescription")
+              : t("sync:trustReset.destructiveDescription")}
+          </p>
+          {!destructiveConfirmation && (
+            <p className="text-warning mt-1.5 text-xs">{t("sync:trustReset.recentAuthRequired")}</p>
+          )}
+          <Button
+            className="mt-2.5"
+            variant="outline"
+            size="sm"
+            onClick={() => setShowDestructiveTrustResetDialog(true)}
+            disabled={isResettingTrustDestructive || !destructiveConfirmation}
+          >
+            <Icons.RefreshCw className="me-2 h-3.5 w-3.5" />
+            {t("sync:trustReset.destructiveButton")}
+          </Button>
+        </>
+      );
+
       return (
         <Card>
           <CardContent className="p-4">
@@ -762,27 +788,27 @@ export function DeviceSyncSection() {
               />
               {hasBrokerVaultV2 && actions.resetTrustDestructive && (
                 <div className="mt-4 border-t pt-3" data-testid="registered-destructive-reset">
-                  <p className="text-muted-foreground text-xs leading-relaxed">
-                    {status.trustedDevices.length > 0 ||
-                    (brokerStatus?.trusted_device_count ?? 0) > 0
-                      ? t("sync:trustReset.registeredFallbackDescription")
-                      : t("sync:trustReset.destructiveDescription")}
-                  </p>
-                  {!destructiveConfirmation && (
-                    <p className="text-warning mt-1.5 text-xs">
-                      {t("sync:trustReset.recentAuthRequired")}
-                    </p>
+                  {hasOtherTrustedDevices ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowRegisteredReset((open) => !open)}
+                        aria-expanded={showRegisteredReset}
+                        className="text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-start text-xs font-medium"
+                      >
+                        <span>{t("sync:trustReset.registeredDisclosureHeading")}</span>
+                        <Icons.ChevronDown
+                          className={`h-4 w-4 transition-transform ${showRegisteredReset ? "rotate-180" : ""}`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                      {showRegisteredReset && (
+                        <div className="mt-3 rounded-lg border p-3">{resetPanelContent}</div>
+                      )}
+                    </>
+                  ) : (
+                    resetPanelContent
                   )}
-                  <Button
-                    className="mt-2.5"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setShowDestructiveTrustResetDialog(true)}
-                    disabled={isResettingTrustDestructive || !destructiveConfirmation}
-                  >
-                    <Icons.RefreshCw className="me-2 h-3.5 w-3.5" />
-                    {t("sync:trustReset.destructiveButton")}
-                  </Button>
                 </div>
               )}
             </div>
@@ -971,7 +997,33 @@ export function DeviceSyncSection() {
                 >
                   <Icons.RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
                 </Button>
-                <PortalLink href={PORTAL_DEVICES_URL} label={t("sync:section.manageDevices")} />
+                {isTrusted && (
+                  <Button variant="outline" size="sm" onClick={openPairingDialog}>
+                    <Icons.Plus className="me-1.5 h-3.5 w-3.5" />
+                    {t("sync:connect.connectAnotherDevice")}
+                  </Button>
+                )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:text-foreground size-11 sm:size-8"
+                        data-testid="trusted-devices-options-trigger"
+                      />
+                    }
+                  >
+                    <Icons.MoreVertical className="h-4 w-4" />
+                    <span className="sr-only">{t("sync:section.options")}</span>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => void openUrlInBrowser(PORTAL_DEVICES_URL)}>
+                      <Icons.ExternalLink className="me-2 h-4 w-4" />
+                      {t("sync:section.manageDevices")}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </div>
 
@@ -1853,16 +1905,6 @@ function ConnectedDevicesList({
           />
         ))}
       </div>
-
-      {/* Link Device button - secondary outline so required actions stand out */}
-      {mode === "trusted" && (
-        <div className="mt-4">
-          <Button variant="outline" onClick={onLinkDevice} size="sm">
-            <Icons.Link className="me-2 h-4 w-4" />
-            {t("sync:connect.connectAnotherDevice")}
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

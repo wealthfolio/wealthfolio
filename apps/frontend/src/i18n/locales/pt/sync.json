@@ -11,7 +11,7 @@
     "cardDescription": "Sincronize seus dados com segurança em todos os seus dispositivos.",
     "connectToSync": "Conecte este dispositivo para sincronizar",
     "keepInSync": "Mantenha seus dispositivos sincronizados",
-    "foundOtherDevices": "Outros dispositivos conectados foram encontrados na sua conta. Continue para conectar este dispositivo.",
+    "foundOtherDevices": "Outros dispositivos confiáveis foram encontrados na sua conta. Conecte este dispositivo para acessar corretoras, backups na nuvem e Device Sync.",
     "encryptedInfo": "Seus dados são criptografados de ponta a ponta. Somente seus dispositivos podem lê-los.",
     "morePreview": "+{{count}} mais",
     "settingUp": "Configurando...",
@@ -19,7 +19,10 @@
     "enableDeviceSync": "Ativar a sincronização de dispositivos",
     "morePreview_one": "+{{count}} mais",
     "morePreview_other": "+{{count}} mais",
-    "morePreview_many": "+{{count}} mais"
+    "morePreview_many": "+{{count}} mais",
+    "trustThisDeviceTitle": "Confiar neste dispositivo",
+    "trustThisDeviceDescription": "Configure a criptografia de ponta a ponta neste dispositivo para conexões de corretora, backups na nuvem e Device Sync opcional.",
+    "trustThisDevice": "Confiar neste dispositivo"
   },
   "status": {
     "syncError": "Erro de sincronização",
@@ -47,7 +50,7 @@
     "daysAgo_one": "há {{count}} d",
     "daysAgo_other": "há {{count}} d",
     "daysAgo_many": "há {{count}} d",
-    "portfolioSyncOff": "Sincronização do portfólio desativada"
+    "portfolioSyncOff": "Device Sync está desativado"
   },
   "engine": {
     "pauseSync": "Pausar sincronização",
@@ -56,7 +59,7 @@
     "backgroundPaused": "Sincronização em segundo plano pausada",
     "backgroundResumed": "Sincronização em segundo plano retomada",
     "updateFailed": "Erro ao atualizar a sincronização em segundo plano",
-    "turnOnPortfolioSync": "Ativar sincronização do portfólio",
+    "turnOnPortfolioSync": "Ativar Device Sync",
     "turnOffPortfolioSync": "Desativar sincronização entre dispositivos",
     "portfolioSyncTurnedOn": "Sincronização entre dispositivos ativada",
     "portfolioSyncTurnedOff": "Sincronização entre dispositivos desativada"
@@ -214,7 +217,7 @@
     "deviceTrusted": "Dispositivo confiável",
     "trustOnlyClaimerDescription": "Este dispositivo é confiável para sincronização de corretoras e backups na nuvem. A sincronização entre dispositivos está desativada aqui.",
     "setUpDeviceSync": "Configurar sincronização entre dispositivos",
-    "keepPortfolioSyncOff": "Manter sincronização do portfólio desativada"
+    "keepPortfolioSyncOff": "Manter Device Sync desativado"
   },
   "restore": {
     "dialogTitle": "Concluir a configuração deste dispositivo",
@@ -292,7 +295,7 @@
       "description": "Use o portfólio deste dispositivo para iniciar a sincronização ou configure a partir de outro dispositivo que já contenha seu portfólio.",
       "confirm": "Usar este portfólio",
       "emptyTitle": "Este dispositivo não tem dados de portfólio",
-      "emptyDescription": "Ative primeiro a sincronização do portfólio no dispositivo que contém seu portfólio. Continue aqui apenas se quiser começar com um portfólio vazio.",
+      "emptyDescription": "Ative o Device Sync primeiro no dispositivo que tem sua carteira. Continue aqui apenas se quiser começar com uma carteira vazia.",
       "confirmEmpty": "Usar este portfólio vazio"
     }
   },
@@ -350,7 +353,7 @@
     "errorDescription": "Não foi possível sincronizar agora. O Wealthfolio continuará tentando automaticamente.",
     "clockSkew": "O relógio do dispositivo está dessincronizado",
     "clockSkewDescription": "A data e a hora do dispositivo estão com mais de 5 minutos de diferença. Ative data e hora automáticas nas configurações do sistema e tente novamente.",
-    "portfolioSyncOffDescription": "Este dispositivo é confiável para sincronização de corretoras e backups na nuvem. Ative a sincronização do portfólio para manter seus dados sincronizados entre dispositivos."
+    "portfolioSyncOffDescription": "Este dispositivo é confiável para sincronização de corretoras e backups na nuvem. Ative o Device Sync para manter seus dados sincronizados entre dispositivos."
   },
   "unresolved": {
     "retrying": "Tentando novamente…",
@@ -408,7 +411,7 @@
     "recoverableFailedTitle": "Falha ao redefinir confiança do dispositivo",
     "destructiveTitle": "Redefinir confiança e desconectar corretoras",
     "destructiveDescription": "Nenhum dispositivo confiável está disponível. Redefinir a confiança desconecta suas corretoras e apaga os dados de sincronização na nuvem mantendo seus portfólios locais intactos.",
-    "registeredFallbackDescription": "Não consegue acessar nenhum dos seus dispositivos confiáveis? Redefinir a confiança desconecta suas corretoras e apaga os dados de sincronização na nuvem mantendo seus portfólios locais intactos.",
+    "registeredFallbackDescription": "Redefinir a confiança desconecta suas corretoras e limpa os dados de sincronização na nuvem, mantendo suas carteiras locais intactas.",
     "destructiveButton": "Redefinir confiança e desconectar corretoras",
     "destructiveConfirmTitle": "Redefinir confiança e desconectar todas as corretoras?",
     "destructiveConfirmDescription": "Redefinir a confiança desconectará suas conexões de corretora e apagará o histórico e os snapshots da sincronização na nuvem. Seus portfólios locais permanecem intactos. Você poderá reconectar as corretoras após a conclusão e reiniciar a sincronização a partir de um dispositivo com seu portfólio completo.",
@@ -417,7 +420,8 @@
     "destructiveFailedTitle": "Falha ao redefinir confiança do dispositivo",
     "recentAuthRequired": "Faça login novamente (nos últimos 10 minutos) para confirmar esta redefinição de segurança.",
     "resetting": "Redefinindo...",
-    "clearsCloudSync": "Seus portfólios locais permanecem intactos, mas o histórico e os snapshots da sincronização na nuvem são apagados. A sincronização de dispositivos precisará ser iniciada novamente a partir de um dispositivo com seu portfólio completo."
+    "clearsCloudSync": "Seus portfólios locais permanecem intactos, mas o histórico e os snapshots da sincronização na nuvem são apagados. A sincronização de dispositivos precisará ser iniciada novamente a partir de um dispositivo com seu portfólio completo.",
+    "registeredDisclosureHeading": "Não consegue acessar nenhum dos seus dispositivos confiáveis?"
   },
   "pairAgain": {
     "description": "Desconectaremos este dispositivo e depois você o conectará novamente com um código de outro dispositivo confiável. Nenhum dado local é substituído. A sincronização de dispositivos fica desativada até você ativá-la novamente.",

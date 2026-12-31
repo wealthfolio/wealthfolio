@@ -11,13 +11,16 @@
     "cardDescription": "在您的所有设备之间安全地同步数据。",
     "connectToSync": "连接此设备以同步",
     "keepInSync": "让您的设备保持同步",
-    "foundOtherDevices": "在您的账户上发现了其他已连接设备。继续以连接此设备。",
+    "foundOtherDevices": "您的账户中已有其他受信任的设备。连接此设备即可使用券商连接、云备份和设备同步。",
     "encryptedInfo": "您的数据经过端到端加密。只有您的设备才能读取。",
     "morePreview": "+{{count}} 个",
     "settingUp": "正在设置...",
     "connectThisDevice": "连接此设备",
     "enableDeviceSync": "启用设备同步",
-    "morePreview_other": "+{{count}} 个"
+    "morePreview_other": "+{{count}} 个",
+    "trustThisDeviceTitle": "信任此设备",
+    "trustThisDeviceDescription": "在此设备上设置端到端加密，用于券商连接、云备份以及可选的设备同步。",
+    "trustThisDevice": "信任此设备"
   },
   "status": {
     "syncError": "同步错误",
@@ -39,7 +42,7 @@
     "minutesAgo_other": "{{count}}分钟前",
     "hoursAgo_other": "{{count}}小时前",
     "daysAgo_other": "{{count}}天前",
-    "portfolioSyncOff": "投资组合同步已关闭"
+    "portfolioSyncOff": "设备同步已关闭"
   },
   "engine": {
     "pauseSync": "暂停同步",
@@ -48,7 +51,7 @@
     "backgroundPaused": "后台同步已暂停",
     "backgroundResumed": "后台同步已恢复",
     "updateFailed": "更新后台同步失败",
-    "turnOnPortfolioSync": "开启投资组合同步",
+    "turnOnPortfolioSync": "开启设备同步",
     "turnOffPortfolioSync": "关闭设备同步",
     "portfolioSyncTurnedOn": "已开启设备同步",
     "portfolioSyncTurnedOff": "已关闭设备同步"
@@ -205,7 +208,7 @@
     "deviceTrusted": "设备已受信任",
     "trustOnlyClaimerDescription": "此设备现已受信任，可用于券商同步和云端备份。此设备当前已关闭设备同步。",
     "setUpDeviceSync": "设置设备同步",
-    "keepPortfolioSyncOff": "保持投资组合同步关闭"
+    "keepPortfolioSyncOff": "保持设备同步关闭"
   },
   "restore": {
     "dialogTitle": "完成此设备的设置",
@@ -281,7 +284,7 @@
       "description": "使用此设备上的投资组合初始化设备同步，或在已包含投资组合的另一台设备上进行设置。",
       "confirm": "使用此投资组合",
       "emptyTitle": "此设备没有投资组合数据",
-      "emptyDescription": "请先在包含您投资组合的设备上开启投资组合同步。仅在您希望从空投资组合开始时才在此继续。",
+      "emptyDescription": "请先在包含您投资组合的设备上开启设备同步。仅当您希望以空投资组合开始时才在此继续。",
       "confirmEmpty": "使用此空投资组合"
     }
   },
@@ -337,7 +340,7 @@
     "errorDescription": "Wealthfolio 暂时无法同步，系统会自动继续重试。",
     "clockSkew": "设备时钟不同步",
     "clockSkewDescription": "您的设备日期和时间偏差超过 5 分钟。请在系统设置中开启自动设置日期和时间，然后重试。",
-    "portfolioSyncOffDescription": "此设备已受信任，可用于券商同步和云端备份。开启投资组合同步以在多台设备间保持数据同步。"
+    "portfolioSyncOffDescription": "此设备已获信任用于券商同步和云备份。开启设备同步可在多台设备间保持数据一致。"
   },
   "unresolved": {
     "retrying": "正在重试…",
@@ -395,7 +398,7 @@
     "recoverableFailedTitle": "重置设备信任失败",
     "destructiveTitle": "重置信任并断开券商",
     "destructiveDescription": "没有可用的受信任设备。重置信任会断开券商连接并清除云端同步数据，同时保持本地投资组合完整。",
-    "registeredFallbackDescription": "无法访问您的任何受信任设备？重置信任会断开券商连接并清除云端同步数据，同时保持本地投资组合完整。",
+    "registeredFallbackDescription": "重置信任将断开您的券商连接并清除云端同步数据，本地投资组合保持不变。",
     "destructiveButton": "重置信任并断开券商",
     "destructiveConfirmTitle": "重置信任并断开所有券商？",
     "destructiveConfirmDescription": "重置信任将断开您的券商连接，并清除云端同步历史和快照。您的本地投资组合保持不变。断开完成后可重新连接券商，并从包含完整投资组合的设备重新开启设备同步。",
@@ -404,7 +407,8 @@
     "destructiveFailedTitle": "重置设备信任失败",
     "recentAuthRequired": "请重新登录（最近 10 分钟内）以确认此安全重置。",
     "resetting": "正在重置...",
-    "clearsCloudSync": "您的本地投资组合保持不变，但云端同步历史和快照会被清除。设备同步需要从包含完整投资组合的设备重新初始化。"
+    "clearsCloudSync": "您的本地投资组合保持不变，但云端同步历史和快照会被清除。设备同步需要从包含完整投资组合的设备重新初始化。",
+    "registeredDisclosureHeading": "无法访问任何受信任的设备？"
   },
   "pairAgain": {
     "description": "我们会断开此设备，然后您使用另一台受信任设备上的代码重新连接。本地数据不会被替换。设备同步将保持关闭，直到您重新开启。",

@@ -266,7 +266,7 @@
   },
   "upgrade": {
     "title": "Esegui l'upgrade per sincronizzare i conti broker",
-    "description": "Collega i tuoi conti broker per la sincronizzazione automatica del portafoglio.",
+    "description": "Collega i tuoi conti di intermediazione per importare automaticamente posizioni e transazioni.",
     "button": "Upgrade"
   },
   "privacy": {
@@ -389,7 +389,7 @@
     "reauthConfirmMessage": "Uscirai e potrai accedere subito di nuovo per completare l'aggiornamento di sicurezza. Il tuo portafoglio locale resta invariato.",
     "signInAgain": "Accedi di nuovo",
     "trustNeededTitle": "Autorizza questo dispositivo per le connessioni broker",
-    "trustNeededDescription": "Configura l'affidabilità del dispositivo per gestire e sincronizzare i broker. La sincronizzazione dispositivi resta disattivata finché non la attivi.",
+    "trustNeededDescription": "Le tue connessioni broker usano la crittografia autorizzata dal dispositivo. Autorizza questo dispositivo per visualizzarle e sincronizzarle qui.",
     "setUpTrust": "Configura affidabilità",
     "settingUpTrust": "Configurazione...",
     "trustSetUpSuccess": "Dispositivo autorizzato per le connessioni broker",
