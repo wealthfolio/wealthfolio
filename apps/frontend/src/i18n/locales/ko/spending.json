@@ -69,6 +69,8 @@
     "deleteUndoNote": "이 작업은 되돌릴 수 없습니다.",
     "searchCategories": "카테고리 검색...",
     "noCategoriesFound": "카테고리를 찾을 수 없습니다.",
+    "countAsSaving": "저축으로 계산",
+    "automatic": "자동 분류 사용",
     "clearCategory": "카테고리 지우기"
   },
   "activityTypes": {
@@ -883,7 +885,9 @@
     "descDeposit": "이 계좌로 들어온 돈",
     "descWithdrawal": "이 계좌에서 지출하거나 지불한 돈",
     "descInterest": "이 계좌에서 발생한 이자",
-    "descCredit": "환급 또는 크레딧 조정",
+    "descCredit": "환불 또는 구매 할인",
+    "categoryNotSaved": "거래가 저장되었습니다. 거래 목록에서 카테고리를 다시 선택하세요.",
+    "descReward": "사용한 리워드는 수입에 포함됩니다",
     "descFee": "계좌 또는 거래 수수료",
     "descTax": "이 계좌에서의 세금 납부",
     "descTransfer": "계좌 간 자금 이동",

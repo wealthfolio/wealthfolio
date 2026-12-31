@@ -70,6 +70,8 @@
     "deleteUndoNote": "Cette action est irréversible.",
     "searchCategories": "Rechercher des catégories...",
     "noCategoriesFound": "Aucune catégorie trouvée.",
+    "countAsSaving": "Compter comme épargne",
+    "automatic": "Utiliser le classement automatique",
     "clearCategory": "Effacer la catégorie"
   },
   "activityTypes": {
@@ -936,7 +938,9 @@
     "descDeposit": "Argent reçu sur ce compte",
     "descWithdrawal": "Argent dépensé ou payé depuis ce compte",
     "descInterest": "Intérêts perçus sur ce compte",
-    "descCredit": "Remboursement ou ajustement de crédit",
+    "descCredit": "Remboursement ou réduction sur un achat",
+    "categoryNotSaved": "Opération enregistrée. Sélectionnez à nouveau la catégorie dans la liste des opérations.",
+    "descReward": "Les récompenses encaissées sont des revenus",
     "descFee": "Frais de compte ou de transaction",
     "descTax": "Paiement d'impôt depuis ce compte",
     "descTransfer": "Transférer de l'argent entre comptes",

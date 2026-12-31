@@ -87,6 +87,21 @@
       }
     },
     {
+      "name": "card cashback (bonus) is external income",
+      "accountType": "CREDIT_CARD",
+      "activityType": "CREDIT",
+      "subtype": "BONUS",
+      "amount": "100.00",
+      "expected": {
+        "cashDelta": "100.00",
+        "netContributionDelta": "100.00",
+        "gainDelta": "0.00",
+        "externalFlow": true,
+        "spendingDelta": "0.00",
+        "incomeDelta": "100.00"
+      }
+    },
+    {
       "name": "cash reimbursement is an external expense reversal",
       "accountType": "CASH",
       "activityType": "CREDIT",

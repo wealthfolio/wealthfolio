@@ -21,7 +21,7 @@ use wealthfolio_core::activities::{
     ActivityRepositoryTrait, ActivitySearchResponse, ActivitySearchResponseMeta,
     ActivitySplitEffect, ActivityUpdate, ActivityUpsert, BulkUpsertResult, CashLedgerActivity,
     ImportMapping, ImportTemplate, IncomeData, NewActivity, Sort, ACTIVITY_TYPE_TRANSFER_IN,
-    ACTIVITY_TYPE_TRANSFER_OUT, INCOME_ACTIVITY_TYPES, TRADING_ACTIVITY_TYPES,
+    ACTIVITY_TYPE_TRANSFER_OUT, INCOME_ACTIVITY_TYPES, MANUAL_SAVING_KEY, TRADING_ACTIVITY_TYPES,
 };
 use wealthfolio_core::assets::{contract_multiplier_from_asset_metadata, InstrumentType};
 use wealthfolio_core::limits::ContributionActivity;
@@ -285,6 +285,15 @@ pub(crate) fn activity_update_invalidates_spending_splits(
         || before.subtype != after.subtype
         || !same_decimal(before.amount.as_deref(), after.amount.as_deref())
         || before.source_group_id != after.source_group_id
+        // Changing cash-flow buckets requires the same split review as a type edit.
+        || (before.metadata != after.metadata && manual_saving(before) != manual_saving(after))
+}
+
+fn manual_saving(row: &ActivityDB) -> bool {
+    row.metadata
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .is_some_and(|m| m[MANUAL_SAVING_KEY] == true)
 }
 
 /// Whether two stored numbers are the same: "60" and "60.00" are.
@@ -6185,6 +6194,22 @@ mod tests {
             diesel::sql_query("INSERT INTO activity_taxonomy_assignments (id,activity_id,taxonomy_id,category_id,weight,source,created_at,updated_at) VALUES ('legacy','review-activity','spending_categories','cat_food',10000,'manual','2026-01-01','2026-01-01')").execute(&mut conn).expect("legacy hidden assignment");
         }
         let mut update: ActivityUpdate = serde_json::from_value(serde_json::json!({"id":"review-activity","accountId":"review-account","activityType":"WITHDRAWAL","activityDate":"2024-01-15T00:00:00Z","currency":"USD","amount":"125"})).expect("update");
+        let mut reporting = update.clone();
+        reporting.amount = None;
+        reporting.metadata = Some(serde_json::json!({"other":true}).to_string());
+        assert_eq!(
+            repo.preview_split_effect(&reporting)
+                .unwrap()
+                .removed_splits,
+            0
+        );
+        reporting.metadata = Some(serde_json::json!({MANUAL_SAVING_KEY:true}).to_string());
+        assert_eq!(
+            repo.preview_split_effect(&reporting)
+                .unwrap()
+                .removed_splits,
+            1
+        );
         let effect = repo.preview_split_effect(&update).expect("pure preview");
         assert_eq!(effect.removed_splits, 1);
         assert!(effect.has_retained_category_assignment);

@@ -4,9 +4,11 @@ import enActivity from "@/i18n/locales/en/activity.json";
 import enSpending from "@/i18n/locales/en/spending.json";
 import frActivity from "@/i18n/locales/fr/activity.json";
 import frSpending from "@/i18n/locales/fr/spending.json";
-import { AccountType } from "@/lib/constants";
+import type { Activity } from "@/lib/types";
+import { ActivityStatus, AccountType } from "@/lib/constants";
 
 import {
+  canChooseSaving,
   getActivitySpendingAmount,
   getCashActivityLabel,
   getActivityTypesForAccount,
@@ -47,6 +49,32 @@ describe("spending constants", () => {
       expect(getActivityTypesForAccount(AccountType.CASH)).toContain("TAX");
     });
   });
+
+  it.each(["WITHDRAWAL", "TRANSFER_OUT"])(
+    "offers manual saving only for posted one-sided cash %s",
+    (activityType) => {
+      const row = {
+        activityType,
+        status: ActivityStatus.POSTED,
+        amount: "50",
+        currency: "USD",
+      } as Activity;
+      expect(canChooseSaving(row, AccountType.CASH)).toBe(true);
+      expect(canChooseSaving(row, AccountType.CREDIT_CARD)).toBe(false);
+      expect(canChooseSaving({ ...row, sourceGroupId: "linked" }, AccountType.CASH)).toBe(false);
+      expect(canChooseSaving({ ...row, status: ActivityStatus.DRAFT }, AccountType.CASH)).toBe(
+        false,
+      );
+      expect(canChooseSaving({ ...row, assetId: "shares" }, AccountType.CASH)).toBe(false);
+      expect(
+        canChooseSaving({ ...row, activityTypeOverride: "TRANSFER_IN" }, AccountType.CASH),
+      ).toBe(false);
+      expect(
+        getActivitySpendingAmount({ ...row, cashFlowBucket: "saving" }, AccountType.CASH),
+      ).toBe(0);
+      expect(getActivitySpendingAmount(row, AccountType.CASH)).toBe(50);
+    },
+  );
 
   describe("getActivitySpendingAmount", () => {
     it("counts credit-card charges and fees as spending", () => {
@@ -160,7 +188,19 @@ describe("spending constants", () => {
       expect(isCashActivityIncome("CREDIT", AccountType.CASH, "BONUS")).toBe(true);
       expect(isCashActivityIncome("CREDIT", AccountType.CASH, "REFUND")).toBe(false);
       expect(isCashActivityIncome("CREDIT", AccountType.CASH, "REIMBURSEMENT")).toBe(false);
-      expect(isCashActivityIncome("CREDIT", AccountType.CREDIT_CARD, "BONUS")).toBe(false);
+      expect(isCashActivityIncome("CREDIT", AccountType.CREDIT_CARD, "BONUS")).toBe(true);
+      expect(isCashActivityIncome("CREDIT", AccountType.SECURITIES, "BONUS")).toBe(false);
+      expect(
+        getActivitySpendingAmount(
+          {
+            activityType: "TRANSFER_IN",
+            activityTypeOverride: "CREDIT",
+            subtype: "BONUS",
+            amount: "30",
+          },
+          AccountType.CREDIT_CARD,
+        ),
+      ).toBe(0);
     });
   });
 

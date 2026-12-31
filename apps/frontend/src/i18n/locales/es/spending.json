@@ -70,6 +70,8 @@
     "deleteUndoNote": "Esta acción no se puede deshacer.",
     "searchCategories": "Buscar categorías...",
     "noCategoriesFound": "No se encontraron categorías.",
+    "countAsSaving": "Contar como ahorro",
+    "automatic": "Usar la clasificación automática",
     "clearCategory": "Quitar categoría"
   },
   "activityTypes": {
@@ -936,7 +938,9 @@
     "descDeposit": "Dinero recibido en esta cuenta",
     "descWithdrawal": "Dinero gastado o pagado desde esta cuenta",
     "descInterest": "Intereses generados en esta cuenta",
-    "descCredit": "Reembolso o ajuste de abono",
+    "descCredit": "Reembolso o descuento en una compra",
+    "categoryNotSaved": "Transacción guardada. Vuelve a elegir la categoría en la lista de transacciones.",
+    "descReward": "Las recompensas canjeadas cuentan como ingresos",
     "descFee": "Comisión de cuenta o transacción",
     "descTax": "Pago de impuestos desde esta cuenta",
     "descTransfer": "Mover dinero entre cuentas",

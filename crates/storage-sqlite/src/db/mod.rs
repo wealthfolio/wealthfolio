@@ -1284,6 +1284,51 @@ mod migration_tests {
     use diesel::sql_types::BigInt;
 
     #[test]
+    fn cashback_income_migration_respects_existing_categories() {
+        const UP: &str = include_str!("../../migrations/2026-12-31-000001_cashback_income/up.sql");
+        let conn = RusqliteConnection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE taxonomy_categories (id TEXT PRIMARY KEY, taxonomy_id TEXT,
+             parent_id TEXT, name TEXT, key TEXT, color TEXT, icon TEXT, sort_order INTEGER);",
+        )
+        .unwrap();
+        let count = || {
+            conn.query_row("SELECT count(*) FROM taxonomy_categories", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        conn.execute_batch(UP).unwrap();
+        assert_eq!(count(), 0);
+        conn.execute_batch(
+            "INSERT INTO taxonomy_categories (id, taxonomy_id, name) VALUES
+             ('cat_income_other', 'income_sources', 'Renamed parent'),
+             ('custom', 'income_sources', 'Cashback & Rewards');",
+        )
+        .unwrap();
+        conn.execute_batch(UP).unwrap();
+        assert_eq!(count(), 2);
+        conn.execute_batch("DELETE FROM taxonomy_categories WHERE id = 'custom'")
+            .unwrap();
+        conn.execute_batch(UP).unwrap();
+        conn.execute_batch(
+            "UPDATE taxonomy_categories SET name = 'My rewards' WHERE id = 'cat_income_cashback'",
+        )
+        .unwrap();
+        conn.execute_batch(UP).unwrap();
+        assert_eq!(count(), 2);
+        assert_eq!(
+            conn.query_row(
+                "SELECT name FROM taxonomy_categories WHERE parent_id = 'cat_income_other'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "My rewards"
+        );
+    }
+
+    #[test]
     fn contribution_limit_settings_migrate_and_revert_together() {
         let conn = RusqliteConnection::open_in_memory().unwrap();
         conn.execute_batch(

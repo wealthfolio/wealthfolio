@@ -97,6 +97,7 @@ import type { QuickCategorizeScope } from "./quick-categorize-popover";
 import {
   CASH_ACTIVITY_TYPES,
   getEffectiveCashActivityType,
+  MANUAL_SAVING_KEY,
   isCreditCardAccountType,
   isSpendingAccountType,
 } from "../lib/constants";
@@ -131,6 +132,7 @@ import {
   useSetActivityEvent,
   useUnassignActivityCategory,
 } from "../hooks/use-cash-activities";
+import { assignActivityCategory } from "../adapters/cash-activities";
 import { usePayeeFilterOptions } from "../hooks/use-payee-filter-options";
 import {
   useRestoreClearedPayees,
@@ -1152,6 +1154,46 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
       setSelectedRowIds(new Set([id]));
     }, []);
 
+    const savingMutation = useMutation({
+      mutationFn: async ({
+        row,
+        categoryId,
+      }: {
+        row: TransactionRowVM;
+        categoryId: string | null;
+      }) => {
+        const a = row.activity;
+        // A reporting choice only. Omit financial fields and leave transfer flags alone.
+        const [reviewed] = await reviewEdits([
+          {
+            id: a.id,
+            accountId: a.accountId,
+            activityType: getEffectiveCashActivityType(a),
+            activityDate: a.activityDate,
+            currency: a.currency,
+            metadata: { [MANUAL_SAVING_KEY]: categoryId !== null },
+          },
+        ]);
+        await updateActivity(reviewed);
+        if (categoryId) {
+          try {
+            await assignActivityCategory(a.id, SAVINGS_TAXONOMY, categoryId);
+          } catch {
+            toast.error(t("spending:cashForm.categoryNotSaved"));
+          }
+        }
+      },
+      onSuccess: () => {
+        invalidateSpendingCaches(qc);
+        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });
+        qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
+      },
+      onError: (error) => {
+        if (!isActivityEditCancelled(error))
+          toast.error(t("common:notifications.failed_to_set_category"));
+      },
+    });
+
     const handleAssignCategory = useCallback(
       (activityId: string, taxonomyId: string, categoryId: string) => {
         assignMutation.mutate(
@@ -1437,6 +1479,8 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
         showBankDescription: listDisplay.bankDescription,
         isSelected: selectedRowIds.has(r.activity.id),
         onToggleSelect: handleToggleRow,
+        onSavingChange: (categoryId: string | null) =>
+          savingMutation.mutate({ row: r, categoryId }),
         onAssignCategory: handleAssignCategory,
         onClearCategory: handleClearCategory,
         onSetEvent: handleSetEvent,

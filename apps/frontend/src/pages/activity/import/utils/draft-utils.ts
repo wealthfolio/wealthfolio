@@ -203,7 +203,6 @@ const EXTERNAL_EXPENSE_REVERSAL_LABELS = new Set([
   "MERCHANTREFUND",
   "PURCHASEREFUND",
   "PURCHASERETURN",
-  "CASHBACK",
 ]);
 
 function normalizeSignAwareActivityLabel(value: string | undefined): string {

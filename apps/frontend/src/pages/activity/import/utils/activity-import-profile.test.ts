@@ -61,6 +61,7 @@ describe("activity import profiles", () => {
     expect(getActivityTypeLabelForImportProfile(ActivityType.TRANSFER_OUT, creditCard)).toBe(
       "Cash Advance / Balance Transfer",
     );
+    expect(getActivityTypeLabelForImportProfile(ActivityType.CREDIT, creditCard)).toBe("Credit");
     expect(getActivityTypeLabelForImportProfile(ActivityType.WITHDRAWAL, cash)).toBe("Withdrawal");
   });
 
@@ -74,9 +75,20 @@ describe("activity import profiles", () => {
     expect(mappings[ActivityType.WITHDRAWAL]).toContain("PURCHASE");
     expect(mappings[ActivityType.TRANSFER_IN]).toContain("PAYMENT");
     expect(mappings[ActivityType.CREDIT]).toContain("REFUND");
-    expect(mappings[ActivityType.CREDIT]).toContain("CASHBACK");
+    for (const profileMappings of [mappings, cashMappings]) {
+      expect(profileMappings[ActivityType.CREDIT]).toEqual(
+        expect.arrayContaining([
+          "CASHBACK",
+          "CASH BACK",
+          "REWARDS",
+          "REWARDS REDEMPTION",
+          "BONUS",
+          "REBATE",
+          "MERCHANT REFUND",
+        ]),
+      );
+    }
     expect(mappings[ActivityType.CREDIT]).toContain("REIMBURSEMENT");
-    expect(cashMappings[ActivityType.CREDIT]).toContain("CASHBACK");
     expect(cashMappings[ActivityType.CREDIT]).toContain("EXPENSE REIMBURSEMENT");
     expect(mappings[ActivityType.BUY]).toBeUndefined();
   });

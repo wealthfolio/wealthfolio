@@ -69,6 +69,8 @@
     "deleteUndoNote": "此操作无法撤销。",
     "searchCategories": "搜索类别……",
     "noCategoriesFound": "未找到类别。",
+    "countAsSaving": "计为储蓄",
+    "automatic": "使用自动分类",
     "clearCategory": "清除类别"
   },
   "activityTypes": {
@@ -883,7 +885,9 @@
     "descDeposit": "存入此账户的资金",
     "descWithdrawal": "从此账户花费或支付的资金",
     "descInterest": "此账户所得的利息",
-    "descCredit": "退款或贷记调整",
+    "descCredit": "退款或购物折扣",
+    "categoryNotSaved": "交易已保存。请在交易列表中重新选择类别。",
+    "descReward": "已兑换的奖励计入收入",
     "descFee": "账户或交易费用",
     "descTax": "从此账户支付的税费",
     "descTransfer": "在账户之间转移资金",

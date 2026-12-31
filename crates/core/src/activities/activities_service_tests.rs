@@ -7361,6 +7361,19 @@ pub(crate) mod tests {
         );
 
         update.activity_type = "CREDIT".to_string();
+        let mut reward = update.clone();
+        reward.subtype = Some("BONUS".into());
+        let cashback = activity_service.update_activity(reward).await.unwrap();
+        assert_eq!(cashback.subtype.as_deref(), Some("BONUS"));
+        assert_eq!(cashback.amount, payment.amount);
+
+        update.activity_type = "TRANSFER_IN".to_string();
+        let payment = activity_service
+            .update_activity(update.clone())
+            .await
+            .unwrap();
+        assert_eq!(payment.subtype, None);
+        update.activity_type = "CREDIT".to_string();
         let refund = activity_service
             .update_activity(update)
             .await
@@ -7420,7 +7433,7 @@ pub(crate) mod tests {
     }
 
     /// On a bank a credit is income or a refund: turning a one-sided transfer
-    /// into one keeps the subtype the edit sends, unlike a card's payment.
+    /// into one keeps the subtype the edit sends.
     #[tokio::test]
     async fn bank_transfer_in_becoming_a_credit_keeps_its_subtype() {
         let account_service = Arc::new(MockAccountService::new());
@@ -16103,6 +16116,16 @@ pub(crate) mod tests {
                     "2024-03-02T12:00:00Z",
                     dec!(450),
                 ),
+                Activity {
+                    subtype: Some("BONUS".into()),
+                    ..review_leg(
+                        "reward",
+                        "card",
+                        "CREDIT",
+                        "2024-03-01T12:00:00Z",
+                        dec!(450),
+                    )
+                },
                 // Another card's charge is spending, not the payment's other side.
                 review_leg(
                     "card-2-charge",

@@ -246,7 +246,16 @@ const REFUND_LABELS: [&str; 8] = [
     "PURCHASEREFUND",
     "PURCHASERETURN",
 ];
-const REBATE_LABELS: [&str; 3] = ["REBATE", "CASHBACK", "REWARDS"];
+fn credit_subtype(label: &str) -> Option<&'static str> {
+    match label {
+        "CASHBACK" | "REWARDS" | "REWARDSREDEMPTION" | "BONUS" => Some(symbols::BONUS),
+        "REBATE" => Some(symbols::REBATE),
+        _ if REIMBURSEMENT_LABELS.contains(&label) => Some(symbols::REIMBURSEMENT),
+        _ if REFUND_LABELS.contains(&label) => Some(symbols::REFUND),
+        _ => None,
+    }
+}
+
 const CASH_LIKE_TYPES: [&str; 7] = [
     "DIVIDEND",
     "INTEREST",
@@ -604,20 +613,12 @@ fn interpret_table(
             .map(str::to_string)
             .or(position_intent_subtype)
             .or(signed_fx_subtype);
-        let normalized_raw_type = normalize_label(raw_type.unwrap_or(""));
-        let normalized_raw_subtype = normalize_label(raw_subtype.unwrap_or(""));
-        let labelled = |labels: &[&str]| {
-            labels.contains(&normalized_raw_type.as_str())
-                || labels.contains(&normalized_raw_subtype.as_str())
-        };
-        let inferred_credit_subtype = if activity_type != Some("CREDIT") {
-            None
-        } else if labelled(&REIMBURSEMENT_LABELS) {
-            Some(symbols::REIMBURSEMENT.to_string())
-        } else if labelled(&REFUND_LABELS) {
-            Some(symbols::REFUND.to_string())
-        } else if labelled(&REBATE_LABELS) {
-            Some(symbols::REBATE.to_string())
+        // The subtype column can distinguish a reward from a generic statement
+        // credit, or a purchase refund from a reward. Never infer from merchant text.
+        let inferred_credit_subtype = if activity_type == Some("CREDIT") {
+            credit_subtype(&normalize_label(raw_subtype.unwrap_or("")))
+                .or_else(|| credit_subtype(&normalize_label(raw_type.unwrap_or(""))))
+                .map(str::to_string)
         } else {
             None
         };

@@ -69,6 +69,8 @@
     "deleteUndoNote": "この操作は取り消せません。",
     "searchCategories": "カテゴリを検索...",
     "noCategoriesFound": "カテゴリが見つかりません。",
+    "countAsSaving": "貯蓄に計上する",
+    "automatic": "自動分類に戻す",
     "clearCategory": "カテゴリをクリア"
   },
   "activityTypes": {
@@ -883,7 +885,9 @@
     "descDeposit": "この口座への入金",
     "descWithdrawal": "この口座からの支払い・支出",
     "descInterest": "この口座で得た利息",
-    "descCredit": "返金または調整の入金",
+    "descCredit": "返金または購入時の割引",
+    "categoryNotSaved": "取引を保存しました。取引一覧でカテゴリーをもう一度選択してください。",
+    "descReward": "交換済みの特典は収入に計上",
     "descFee": "口座または取引の手数料",
     "descTax": "この口座からの税金の支払い",
     "descTransfer": "口座間で資金を移動",

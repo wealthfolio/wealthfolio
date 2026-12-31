@@ -73,6 +73,8 @@ export function RecentActivityCard({
       { name: string; color: string | null; icon: string | null } | null
     >();
     recent.forEach((a, i) => {
+      // A reclassified credit can still have its former expense assignment.
+      if (a.cashFlowBucket !== "spending") return;
       const assignments = assignmentQueries[i]?.data ?? [];
       const spending = assignments.find((x) => x.taxonomyId === SPENDING_TAXONOMY);
       if (!spending) {

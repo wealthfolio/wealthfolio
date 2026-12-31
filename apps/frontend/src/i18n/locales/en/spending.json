@@ -69,6 +69,8 @@
     "deleteUndoNote": "This action cannot be undone.",
     "searchCategories": "Search categories...",
     "noCategoriesFound": "No categories found.",
+    "countAsSaving": "Count as savings",
+    "automatic": "Use automatic classification",
     "clearCategory": "Clear category"
   },
   "activityTypes": {
@@ -890,7 +892,9 @@
     "descDeposit": "Money received in this account",
     "descWithdrawal": "Money spent or paid from this account",
     "descInterest": "Interest earned on this account",
-    "descCredit": "Refund or credit adjustment",
+    "descCredit": "Refund or purchase discount",
+    "categoryNotSaved": "Transaction saved. Choose the category again in the transaction list.",
+    "descReward": "Redeemed rewards count as income",
     "descFee": "Account or transaction fee",
     "descTax": "Tax payment from this account",
     "descTransfer": "Move money between accounts",

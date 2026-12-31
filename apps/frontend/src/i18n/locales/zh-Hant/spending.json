@@ -69,6 +69,8 @@
     "deleteUndoNote": "此操作無法復原。",
     "searchCategories": "搜尋類別……",
     "noCategoriesFound": "找不到類別。",
+    "countAsSaving": "計為儲蓄",
+    "automatic": "使用自動分類",
     "clearCategory": "清除類別"
   },
   "activityTypes": {
@@ -890,7 +892,9 @@
     "descDeposit": "存入此帳戶的資金",
     "descWithdrawal": "從此帳戶花費或支付的資金",
     "descInterest": "此帳戶所得的利息",
-    "descCredit": "退款或貸記調整",
+    "descCredit": "退款或購物折扣",
+    "categoryNotSaved": "交易已儲存。請在交易清單中重新選擇類別。",
+    "descReward": "已兌換的獎勵計入收入",
     "descFee": "帳戶或交易費用",
     "descTax": "從此帳戶支付的稅款",
     "descTransfer": "在帳戶之間轉移資金",
