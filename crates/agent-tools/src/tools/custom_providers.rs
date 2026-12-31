@@ -9,7 +9,7 @@ use wealthfolio_core::custom_provider::{
     NewCustomProvider, NewCustomProviderSource, TestSourceRequest, TestSourceResult,
     UpdateCustomProvider, VALID_SOURCE_FORMATS, VALID_SOURCE_KINDS,
 };
-use wealthfolio_core::quotes::custom_scraper_provider::parse_date;
+use wealthfolio_core::quotes::custom_scraper_provider::parse_date_in_timezone;
 
 use crate::{
     env::AgentEnvironment,
@@ -162,7 +162,11 @@ fn provider_result(provider: CustomProviderWithSources) -> Value {
     })
 }
 
-fn test_result(result: TestSourceResult, date_format: Option<&str>) -> Value {
+fn test_result(
+    result: TestSourceResult,
+    date_format: Option<&str>,
+    date_timezone: Option<&str>,
+) -> Value {
     // The app preview can successfully discover an HTML table without extracting a quote.
     let price = result.price.filter(|price| price.is_finite());
     let success = result.success && price.is_some();
@@ -177,7 +181,7 @@ fn test_result(result: TestSourceResult, date_format: Option<&str>) -> Value {
         "currency": result.currency.filter(|currency| {
             currency.len() == 3 && currency.bytes().all(|byte| byte.is_ascii_alphabetic())
         }),
-        "date": result.date.as_deref().and_then(|date| parse_date(date, date_format)),
+        "date": result.date.as_deref().and_then(|date| parse_date_in_timezone(date, date_format, date_timezone)),
         "errorCode": result.error_code.or_else(|| (!success).then(|| "CUSTOM_PROVIDER_TEST_FAILED".into())),
     })
 }
@@ -320,6 +324,7 @@ impl AgentTool for CustomProviderTool {
                 let args: TestArgs = decode(args)?;
                 let source = args.source.into_source(false)?;
                 let date_format = source.date_format.clone();
+                let date_timezone = source.date_timezone.clone();
                 let latest_csv = source.kind == "latest";
                 let result = service.test_public_source(TestSourceRequest {
                     format: source.format,
@@ -348,7 +353,7 @@ impl AgentTool for CustomProviderTool {
                     date_timezone: source.date_timezone,
                     public_only: true,
                 }, latest_csv).await.map_err(|_| invalid("Could not test the feed. Check its URL, public reachability and source mapping."))?;
-                test_result(result, date_format.as_deref())
+                test_result(result, date_format.as_deref(), date_timezone.as_deref())
             }
         };
         Ok(AgentToolResult { content })
@@ -388,7 +393,26 @@ mod tests {
                 date: Some(raw_date.into()),
                 ..Default::default()
             };
-            assert_eq!(test_result(result, Some(format))["date"], expected);
+            assert_eq!(test_result(result, Some(format), None)["date"], expected);
+        }
+    }
+
+    #[test]
+    fn test_result_reads_epoch_dates_in_the_source_timezone() {
+        for (epoch, timezone, expected) in [
+            // Midnight on 14 July in Shanghai is 16:00 UTC on 13 July.
+            ("1783958400000", Some("Asia/Shanghai"), "2026-07-14"),
+            ("1783958400000", None, "2026-07-13"),
+            // Exactly midnight UTC is a plain date.
+            ("1783987200000", Some("America/New_York"), "2026-07-14"),
+        ] {
+            let result = TestSourceResult {
+                success: true,
+                price: Some(10.0),
+                date: Some(epoch.into()),
+                ..Default::default()
+            };
+            assert_eq!(test_result(result, None, timezone)["date"], expected);
         }
     }
 
@@ -399,7 +423,7 @@ mod tests {
             status_code: Some(200),
             ..Default::default()
         };
-        let result = test_result(preview, None);
+        let result = test_result(preview, None, None);
         assert_eq!(result["success"], false);
         assert_eq!(result["statusCode"], 200);
         assert_eq!(result["errorCode"], "CUSTOM_PROVIDER_TEST_FAILED");
