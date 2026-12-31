@@ -1677,6 +1677,26 @@ fn extra_saving_reaches_a_bill_far_above_what_retirement_needs() {
     }
 }
 
+/// 10,000 held and a 10,000 roof at 61; a pension pays the spending from 65 with room
+/// to spare. Spending 10% more is about spending that repeats: the roof stays 10,000
+/// and is still paid, so the stress has nothing to report.
+#[test]
+fn spending_more_leaves_a_one_time_bill_as_entered() {
+    let mut plan = flat_plan(60, 65, 70);
+    plan.income_streams = vec![income("pension", 65, None, 2_000.0)];
+    plan.expenses.items.push(confirmed_bill(10_000.0, 61));
+
+    for mode in BOTH_MODES {
+        let stress = run_stress_tests_with_mode(&plan, 10_000.0, mode, AS_OF)
+            .into_iter()
+            .find(|stress| stress.id == StressTestId::SpendingShock)
+            .unwrap();
+        assert_eq!(stress.baseline.saving_shortfall_age, None, "{mode:?}");
+        assert_eq!(stress.stressed.saving_shortfall_age, None, "{mode:?}");
+        assert!(stress.stressed.funded_at_goal_age, "{mode:?}");
+    }
+}
+
 /// With nothing random in a plan, every simulated path is the projection: the same
 /// opening balances, the same retirement age and the same first unpaid year.
 ///

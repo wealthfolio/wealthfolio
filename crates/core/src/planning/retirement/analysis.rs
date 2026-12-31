@@ -700,8 +700,14 @@ fn apply_save_less_stress(plan: &mut RetirementPlan) {
     plan.investment.monthly_contribution *= 0.75;
 }
 
+/// Spending that repeats. A one-time bill stays the amount entered, as on the
+/// spending map and in the Lean and Fat targets.
 fn scale_expenses(expenses: &mut ExpenseBudget, factor: f64) {
-    for item in &mut expenses.items {
+    for item in expenses
+        .items
+        .iter_mut()
+        .filter(|item| !item.is_single_year())
+    {
         item.monthly_amount *= factor;
     }
 }
@@ -1566,7 +1572,12 @@ mod tests {
         let mut actual = p.clone();
         apply_spending_shock_stress(&mut actual);
         let mut expected = p.clone();
-        for item in &mut expected.expenses.items {
+        for item in expected
+            .expenses
+            .items
+            .iter_mut()
+            .filter(|item| !item.is_single_year())
+        {
             item.monthly_amount *= 1.10;
         }
         assert_eq!(actual, expected);
