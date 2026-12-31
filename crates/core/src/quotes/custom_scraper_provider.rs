@@ -866,14 +866,10 @@ const COMMON_DATETIME_FORMATS: &[&str] = &[
 ];
 
 /// Parse the calendar date reported by a custom provider.
-pub fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
-    parse_date_in_timezone(s, explicit_format, None)
-}
-
-/// Like [`parse_date`], but an epoch timestamp is an instant, so its calendar date is
-/// read in the source's date timezone when one is set. Exactly midnight UTC is a plain
-/// date and is kept as is.
-fn parse_date_in_timezone(
+///
+/// An epoch timestamp is an instant, so its calendar date is read in the source's date
+/// timezone when one is set. Exactly midnight UTC is a plain date and is kept as is.
+pub fn parse_date_in_timezone(
     s: &str,
     explicit_format: Option<&str>,
     tz_name: Option<&str>,
@@ -1288,6 +1284,10 @@ mod tests {
     use std::borrow::Cow;
     use std::sync::Arc;
     use wealthfolio_market_data::{InstrumentId, ProviderOverrides, QuoteIdentifiers};
+
+    fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
+        parse_date_in_timezone(s, explicit_format, None)
+    }
 
     fn ymd(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
