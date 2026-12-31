@@ -90,7 +90,9 @@ it("links a community update to its release instead of offering to install it", 
 
   fireEvent.click(community.getByRole("link", { name: "View release" }));
   expect(mocks.openUrlInBrowser).toHaveBeenCalledExactlyOnceWith(RELEASE_URL);
-  expect(community.getByText(/hasn't reviewed this release.*“Install from file”/)).toBeVisible();
+  expect(
+    community.getByText(/use \+ above to install it\..*Wealthfolio doesn't review it/),
+  ).toBeVisible();
   expect(community.queryByRole("button", { name: "Update" })).toBeNull();
 
   expect(official.getByRole("button", { name: "Update" })).toBeEnabled();
