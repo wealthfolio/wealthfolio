@@ -1,6 +1,7 @@
 import { getDynamicNavItems, subscribeToNavigationUpdates } from "@/addons/addons-runtime-context";
 import { useAddonNavigationPins } from "@/pages/layouts/navigation/addon-navigation-pins";
 import { PermissionDialog } from "@/pages/settings/addons/components/addon-permission-dialog";
+import { AddonCardMenu } from "@/pages/settings/addons/components/addon-card-menu";
 import { AddonRatingBadge } from "@/pages/settings/addons/components/addon-rating-badge";
 import { AddonStoreBrowser } from "@/pages/settings/addons/components/addon-store-browser";
 import { AddonUpdateCard } from "@/pages/settings/addons/components/addon-update-card";
@@ -197,125 +198,107 @@ export default function AddonSettingsPage() {
 
         <TabsContent value="installed" className="space-y-4">
           <div className="space-y-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1">
-                <h3 className="text-base font-medium sm:text-lg">
-                  {t("settings:addons_installed_title")}
-                </h3>
-                <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm">
-                  <span>
-                    {t("settings:addons_installed_count", { count: installedAddons.length })}
-                  </span>
-                  {hasUpdates() && (
-                    <Badge
-                      variant={getCriticalUpdateCount() > 0 ? "destructive" : "default"}
-                      className="text-xs"
+            {/* With none installed, the empty state offers the same actions. */}
+            {installedAddons.length > 0 && (
+              <div className="flex items-center gap-3">
+                {hasUpdates() && (
+                  <p
+                    className={cn(
+                      "min-w-0 text-sm font-medium",
+                      getCriticalUpdateCount() > 0 && "text-destructive",
+                    )}
+                  >
+                    {t("settings:addons_updates_available", { count: getUpdateCount() })}
+                    {getCriticalUpdateCount() > 0 &&
+                      ` ${t("settings:addons_updates_critical", {
+                        count: getCriticalUpdateCount(),
+                      })}`}
+                  </p>
+                )}
+
+                {/* Tab Actions */}
+                <div className="ms-auto flex shrink-0 items-center gap-2">
+                  {/* Check Updates */}
+                  <Popover>
+                    <PopoverTrigger
+                      render={
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          onClick={handleCheckUpdates}
+                          disabled={isCheckingUpdates}
+                          className="hover:bg-muted/50"
+                          title={t("settings:addons_check_updates")}
+                        />
+                      }
                     >
-                      {t("settings:addons_updates_available", { count: getUpdateCount() })}
-                      {getCriticalUpdateCount() > 0 &&
-                        ` ${t("settings:addons_updates_critical", {
-                          count: getCriticalUpdateCount(),
-                        })}`}
-                    </Badge>
-                  )}
+                      {isCheckingUpdates ? (
+                        <Spinner className="h-4 w-4" />
+                      ) : (
+                        <Icons.Refresh className="h-4 w-4" />
+                      )}
+                    </PopoverTrigger>
+                    <PopoverContent className="w-64" side="bottom" align="end">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <Icons.Refresh className="h-4 w-4" />
+                          <span className="font-medium">{t("settings:addons_check_updates")}</span>
+                        </div>
+                        <p className="text-muted-foreground text-sm">
+                          {t("settings:addons_check_updates_description")}
+                        </p>
+                        {hasUpdates() && (
+                          <div className="border-t pt-2">
+                            <Badge
+                              variant={getCriticalUpdateCount() > 0 ? "destructive" : "default"}
+                              className="text-xs"
+                            >
+                              {t("settings:addons_updates_available", { count: getUpdateCount() })}
+                            </Badge>
+                          </div>
+                        )}
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+
+                  {/* Install from File */}
+                  <Popover>
+                    <PopoverTrigger
+                      render={
+                        <Button
+                          variant="outline"
+                          onClick={handleLoadAddon}
+                          disabled={isLoading}
+                          className="hover:bg-muted/50 max-sm:size-11 max-sm:px-0"
+                        />
+                      }
+                    >
+                      {isLoading ? (
+                        <Spinner className="h-4 w-4" />
+                      ) : (
+                        <Icons.Plus className="h-4 w-4" />
+                      )}
+                      <span className="sr-only sm:not-sr-only">
+                        {t("settings:addons_install_from_file")}
+                      </span>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-64" side="bottom" align="end">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <Icons.Plus className="h-4 w-4" />
+                          <span className="font-medium">
+                            {t("settings:addons_install_from_file")}
+                          </span>
+                        </div>
+                        <p className="text-muted-foreground text-sm">
+                          {t("settings:addons_install_from_file_description")}
+                        </p>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
                 </div>
               </div>
-
-              {/* Tab Actions */}
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Check Updates */}
-                <Popover>
-                  <PopoverTrigger
-                    render={
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={handleCheckUpdates}
-                        disabled={isCheckingUpdates || installedAddons.length === 0}
-                        className="hover:bg-muted/50 relative"
-                        title={t("settings:addons_check_updates")}
-                      />
-                    }
-                  >
-                    {isCheckingUpdates ? (
-                      <Spinner className="h-4 w-4" />
-                    ) : (
-                      <Icons.Refresh className="h-4 w-4" />
-                    )}
-                    {hasUpdates() && (
-                      <div className="bg-destructive absolute -end-1 -top-1 h-2 w-2 rounded-full" />
-                    )}
-                  </PopoverTrigger>
-                  <PopoverContent className="w-64" side="bottom" align="end">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <Icons.Refresh className="h-4 w-4" />
-                        <span className="font-medium">{t("settings:addons_check_updates")}</span>
-                      </div>
-                      <p className="text-muted-foreground text-sm">
-                        {t("settings:addons_check_updates_description")}
-                      </p>
-                      {hasUpdates() && (
-                        <div className="border-t pt-2">
-                          <Badge
-                            variant={getCriticalUpdateCount() > 0 ? "destructive" : "default"}
-                            className="text-xs"
-                          >
-                            {t("settings:addons_updates_available", { count: getUpdateCount() })}
-                          </Badge>
-                        </div>
-                      )}
-                    </div>
-                  </PopoverContent>
-                </Popover>
-
-                {/* Install from File */}
-                <Popover>
-                  <PopoverTrigger
-                    render={
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        onClick={handleLoadAddon}
-                        disabled={isLoading}
-                        className="hover:bg-muted/50"
-                        title={t("settings:addons_install_from_file")}
-                      />
-                    }
-                  >
-                    {isLoading ? (
-                      <Spinner className="h-4 w-4" />
-                    ) : (
-                      <Icons.Plus className="h-4 w-4" />
-                    )}
-                  </PopoverTrigger>
-                  <PopoverContent className="w-64" side="bottom" align="end">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <Icons.Plus className="h-4 w-4" />
-                        <span className="font-medium">
-                          {t("settings:addons_install_from_file")}
-                        </span>
-                      </div>
-                      <p className="text-muted-foreground text-sm">
-                        {t("settings:addons_install_from_file_description")}
-                      </p>
-                    </div>
-                  </PopoverContent>
-                </Popover>
-
-                {/* Browse Addons */}
-                <Button
-                  variant="outline"
-                  onClick={() => setActiveTab("store")}
-                  className="flex items-center gap-1.5"
-                >
-                  <Icons.Store className="h-4 w-4 flex-shrink-0" />
-                  <span className="hidden sm:inline">{t("settings:addons_browse_button")}</span>
-                  <span className="sm:hidden">{t("settings:addons_browse_short")}</span>
-                </Button>
-              </div>
-            </div>
+            )}
 
             {isLoadingAddons ? (
               <div className="flex items-center justify-center py-12">
@@ -375,28 +358,23 @@ export default function AddonSettingsPage() {
                             : "bg-muted/30 rounded-(--card-radius) border border-dashed opacity-75 hover:opacity-90",
                       )}
                     >
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="min-w-0 flex-1 space-y-2 sm:space-y-3">
-                          {/* Header section with name and version */}
-                          <div className="flex flex-wrap items-center gap-2">
-                            <div className="flex items-center gap-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          {/* Name, then version and author */}
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <div className="flex min-w-0 items-center gap-2">
                               {!addon.metadata.enabled && (
                                 <Icons.PauseCircle className="text-muted-foreground/60 h-5 w-5 flex-shrink-0" />
                               )}
                               <h4
-                                className={`truncate text-sm font-semibold md:text-lg ${
-                                  addon.metadata.enabled ? "" : "text-muted-foreground"
-                                }`}
+                                className={cn(
+                                  "line-clamp-2 text-sm font-semibold md:text-lg",
+                                  !addon.metadata.enabled && "text-muted-foreground",
+                                )}
                               >
                                 {addon.metadata.name}
                               </h4>
                             </div>
-                            <Badge
-                              variant="outline"
-                              className="text-muted-foreground shrink-0 text-xs"
-                            >
-                              v{addon.metadata.version}
-                            </Badge>
                             {updateResult?.rating && <AddonRatingBadge {...updateResult.rating} />}
                             {!addon.metadata.enabled && (
                               <Badge variant="warning-subtle" className="shrink-0">
@@ -405,40 +383,23 @@ export default function AddonSettingsPage() {
                               </Badge>
                             )}
                           </div>
-
-                          {/* Description */}
-                          {addon.metadata.description && (
-                            <p
-                              className={`text-xs leading-relaxed sm:text-sm ${
-                                addon.metadata.enabled || isRemoving
-                                  ? "text-muted-foreground"
-                                  : "text-muted-foreground/70"
-                              }`}
-                            >
-                              {addon.metadata.description}
-                            </p>
-                          )}
-
-                          {/* Author info */}
-                          {addon.metadata.author && (
-                            <div
-                              className={`flex items-center gap-2 text-xs sm:text-sm ${
-                                addon.metadata.enabled || isRemoving
-                                  ? "text-muted-foreground"
-                                  : "text-muted-foreground/70"
-                              }`}
-                            >
-                              <Icons.Users className="h-4 w-4 shrink-0" />
-                              <span className="truncate">
-                                {t("settings:addon_card_by", { author: addon.metadata.author })}
-                              </span>
-                            </div>
-                          )}
+                          <p
+                            className={cn(
+                              "text-xs sm:text-sm",
+                              addon.metadata.enabled || isRemoving
+                                ? "text-muted-foreground"
+                                : "text-muted-foreground/70",
+                            )}
+                          >
+                            v{addon.metadata.version}
+                            {addon.metadata.author &&
+                              ` · ${t("settings:addon_card_by", { author: addon.metadata.author })}`}
+                          </p>
                         </div>
 
                         {/* Controls section */}
-                        <div className="flex items-center justify-between gap-2 sm:ms-6 sm:justify-normal">
-                          <div className="flex items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-2">
+                          <div className="hidden items-center gap-2 sm:flex">
                             {/* Permissions button */}
                             <Button
                               variant="outline"
@@ -518,7 +479,7 @@ export default function AddonSettingsPage() {
                                 <TooltipTrigger
                                   render={
                                     <Button
-                                      variant={isPinned ? "default" : "outline"}
+                                      variant={isPinned ? "secondary" : "outline"}
                                       size="icon"
                                       disabled={isRemoving}
                                       onClick={() => setAddonPinned(addonNavItem, !isPinned)}
@@ -552,19 +513,47 @@ export default function AddonSettingsPage() {
                                 </TooltipContent>
                               </Tooltip>
                             )}
-
-                            {/* Enable/Disable Switch */}
-                            <Switch
-                              id={`addon-${addon.metadata.id}`}
-                              checked={addon.metadata.enabled}
-                              onCheckedChange={(checked) =>
-                                handleToggleAddon(addon.metadata.id, !checked)
-                              }
-                              disabled={togglingAddonId === addon.metadata.id || isRemoving}
-                            />
                           </div>
+
+                          {/* Enable/Disable Switch */}
+                          <Switch
+                            id={`addon-${addon.metadata.id}`}
+                            checked={addon.metadata.enabled}
+                            onCheckedChange={(checked) =>
+                              handleToggleAddon(addon.metadata.id, !checked)
+                            }
+                            disabled={togglingAddonId === addon.metadata.id || isRemoving}
+                          />
+
+                          <AddonCardMenu
+                            addonName={addon.metadata.name}
+                            isRemoving={isRemoving}
+                            isPinned={isPinned}
+                            onViewPermissions={() => handleViewPermissions(addon)}
+                            onRate={() => handleRateAddon(addon.metadata.id, addon.metadata.name)}
+                            onTogglePin={
+                              addon.metadata.enabled && addonNavItem
+                                ? () => setAddonPinned(addonNavItem, !isPinned)
+                                : undefined
+                            }
+                            onRemove={() => handleUninstallAddon(addon.metadata.id)}
+                          />
                         </div>
                       </div>
+
+                      {/* Description */}
+                      {addon.metadata.description && (
+                        <p
+                          className={cn(
+                            "mt-2 text-xs leading-relaxed sm:text-sm",
+                            addon.metadata.enabled || isRemoving
+                              ? "text-muted-foreground"
+                              : "text-muted-foreground/70",
+                          )}
+                        >
+                          {addon.metadata.description}
+                        </p>
+                      )}
 
                       {/* Update Card - Show if update is available */}
                       {updateResult?.updateInfo.updateAvailable && (
