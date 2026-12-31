@@ -168,18 +168,20 @@ export function comparisonQuotes(plan: RetirementPlan, overview: QuoteSource | u
   }
   // Without a reachable target the extra saving is only where the search stopped.
   if (overview.requiredCapitalReachable && overview.requiredAdditionalMonthlyContribution > 0) {
-    const extra = Math.ceil(overview.requiredAdditionalMonthlyContribution * 100) / 100;
+    // Whole amounts, as the inputs take them: rounded up, so it is still enough.
+    const extra = Math.ceil(overview.requiredAdditionalMonthlyContribution);
     quotes.push({
       kind: "save_more",
       value: extra,
       levers: {
         ...saved,
-        monthlyContribution: Math.round((saved.monthlyContribution + extra) * 100) / 100,
+        monthlyContribution: saved.monthlyContribution + extra,
       },
     });
   }
-  const spending = overview.sustainableMonthlySpending;
-  if (spending != null) {
+  // Rounded down, so it is still paid for.
+  const spending = Math.floor(overview.sustainableMonthlySpending ?? 0);
+  if (spending > 0) {
     quotes.push({
       kind: "spend",
       value: spending,

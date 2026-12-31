@@ -248,10 +248,15 @@ describe("the changes a comparison sends", () => {
     const saved = savedLevers(plan);
     expect(comparisonQuotes(plan, overview)).toEqual([
       { kind: "retire_at", value: 68, levers: { ...saved, retirementAge: 68 } },
-      // Up to the cent: a little more saving is still enough.
-      { kind: "save_more", value: 412.35, levers: { ...saved, monthlyContribution: 1_412.35 } },
-      { kind: "spend", value: 2_450.5, levers: { ...saved, monthlySpending: 2_450.5 } },
+      // Whole amounts, as the inputs show them: a little more saving is still enough,
+      // and a little less spending is still paid for.
+      { kind: "save_more", value: 413, levers: { ...saved, monthlyContribution: 1_413 } },
+      { kind: "spend", value: 2_450, levers: { ...saved, monthlySpending: 2_450 } },
     ]);
+    // Under one whole unit of spending there is nothing to offer.
+    expect(
+      comparisonQuotes(plan, { ...overview, sustainableMonthlySpending: 0.4 }).map((q) => q.kind),
+    ).toEqual(["retire_at", "save_more"]);
 
     // A plan that pays for itself has nothing to quote.
     expect(
