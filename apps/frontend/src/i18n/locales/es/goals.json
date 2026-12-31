@@ -1002,7 +1002,7 @@
       },
       "spending-shock": {
         "label": "Mayores gastos",
-        "description": "Todos los importes de gastos de jubilación son un 10% mayores."
+        "description": "Los gastos recurrentes de jubilación son un 10% mayores. Los gastos únicos se mantienen como se indicaron."
       },
       "retire-earlier": {
         "label": "Jubilación 2 años antes",

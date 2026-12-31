@@ -991,7 +991,7 @@
       },
       "spending-shock": {
         "label": "Higher spending",
-        "description": "All retirement spending amounts are 10% higher."
+        "description": "Recurring retirement spending is 10% higher. One-time bills stay as entered."
       },
       "retire-earlier": {
         "label": "Retirement 2 years earlier",

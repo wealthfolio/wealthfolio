@@ -988,7 +988,7 @@
       },
       "spending-shock": {
         "label": "支出増加",
-        "description": "退職後のすべての支出額が10%増加します。"
+        "description": "退職後の定期的な支出が10%増加します。1回のみの支出は入力額のままです。"
       },
       "retire-earlier": {
         "label": "退職を2年前倒し",

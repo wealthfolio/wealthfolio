@@ -1002,7 +1002,7 @@
       },
       "spending-shock": {
         "label": "Spese superiori",
-        "description": "Tutti gli importi delle spese pensionistiche sono superiori del 10%."
+        "description": "Le spese pensionistiche ricorrenti sono superiori del 10%. Le spese una tantum restano come inserite."
       },
       "retire-earlier": {
         "label": "Pensionamento 2 anni prima",

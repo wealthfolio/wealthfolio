@@ -457,7 +457,7 @@ pub fn run_stress_tests_with_mode(
         (
             StressTestId::SpendingShock,
             "Higher spending",
-            "All retirement spending lines are 10% higher.",
+            "Recurring retirement spending is 10% higher. One-time bills stay as entered.",
             StressCategory::Spending,
             apply_spending_shock_stress,
         ),

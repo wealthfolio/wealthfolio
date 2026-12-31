@@ -991,7 +991,7 @@
       },
       "spending-shock": {
         "label": "Höhere Ausgaben",
-        "description": "Alle Ruhestandsausgaben sind 10 % höher."
+        "description": "Regelmäßige Ruhestandsausgaben sind 10 % höher. Einmalige Ausgaben bleiben wie eingegeben."
       },
       "retire-earlier": {
         "label": "Ruhestand 2 Jahre früher",
