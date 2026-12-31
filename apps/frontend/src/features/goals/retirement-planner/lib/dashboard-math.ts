@@ -472,7 +472,8 @@ function deriveRetirementGuidance(
 
   if (overview.savingShortfallAge != null) {
     return {
-      tone: "watch",
+      // The bill is still the thing to name on a plan that is off track for its timing.
+      tone: overview.status === "off_track" ? "bad" : "watch",
       problem: "bill-unpaid",
       body: t("goals:dashboard.guidance.bill", { age: overview.savingShortfallAge }),
     };
