@@ -871,7 +871,8 @@ pub fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
 }
 
 /// Like [`parse_date`], but an epoch timestamp is an instant, so its calendar date is
-/// read in the source's date timezone when one is set.
+/// read in the source's date timezone when one is set. Exactly midnight UTC is a plain
+/// date and is kept as is.
 fn parse_date_in_timezone(
     s: &str,
     explicit_format: Option<&str>,
@@ -922,6 +923,11 @@ fn parse_numeric_date(n: i64, tz_name: Option<&str>) -> Option<NaiveDate> {
     }
     let secs = if n > 9_999_999_999 { n / 1000 } else { n };
     let instant = DateTime::from_timestamp(secs, 0)?;
+    // Daily feeds often write a plain date as midnight UTC. Reading it in a timezone
+    // behind UTC would move it to the day before.
+    if secs % 86_400 == 0 {
+        return Some(instant.date_naive());
+    }
     match tz_name.and_then(|name| name.parse::<chrono_tz::Tz>().ok()) {
         Some(tz) => Some(instant.with_timezone(&tz).date_naive()),
         None => Some(instant.date_naive()),
@@ -1885,6 +1891,29 @@ mod tests {
         source.date_timezone = None;
         let rows = extract_json_rows(body, &source, &tctx, None).unwrap();
         assert_eq!(rows[0].date, Some(ymd(2026, 7, 13)));
+    }
+
+    #[test]
+    fn epoch_dates_at_utc_midnight_keep_their_date_in_timezones_behind_utc() {
+        // One second before, exactly at, and one second after 2026-07-14T00:00:00Z.
+        let body =
+            r#"{"timestamp":[1783987199000,1783987200000,1783987201000],"close":[1.0,2.0,3.0]}"#;
+        let mut source = json_source("$.close[*]");
+        source.date_path = Some("$.timestamp[*]".to_string());
+        source.date_timezone = Some("America/New_York".to_string());
+        let tctx = TemplateContext {
+            symbol: "FUND",
+            currency: "USD",
+            isin: None,
+            mic: None,
+            from: None,
+            to: None,
+        };
+
+        let rows = extract_json_rows(body, &source, &tctx, None).unwrap();
+        let quotes = rows_to_quotes(rows, &source, "USD");
+        let days: Vec<_> = quotes.iter().map(|q| q.timestamp.date_naive()).collect();
+        assert_eq!(days, [ymd(2026, 7, 13), ymd(2026, 7, 14), ymd(2026, 7, 13)]);
     }
 
     #[test]
