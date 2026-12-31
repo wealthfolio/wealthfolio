@@ -99,7 +99,7 @@ pub struct PercentilePaths {
     pub p90: Vec<f64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinalPortfolioPercentiles {
     pub p10: f64,
@@ -120,6 +120,58 @@ pub struct MonteCarloResult {
     pub age_axis: Vec<u32>,
     pub final_portfolio_at_horizon: FinalPortfolioPercentiles,
     pub n_simulations: u32,
+}
+
+/// How a plan comes out across a set of market paths. The counts are paths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketRiskSummary {
+    pub paths: u32,
+    /// Retirement began by the plan's age, began later, or never began. A plan that
+    /// retires at its age whatever it holds is always on time.
+    pub on_time: u32,
+    pub delayed: u32,
+    pub never_started: u32,
+    /// Retired and paid every bill: what the success rate counts.
+    pub paid_in_full: u32,
+    /// Left spending unpaid in some year.
+    pub with_unpaid: u32,
+    /// Across those paths, the middle first such age and the middle number of such
+    /// years.
+    pub median_first_unpaid_age: Option<u32>,
+    pub median_unpaid_years: Option<u32>,
+    /// The middle amount left unpaid, in today's money, and the path it is from.
+    pub median_unpaid_today: Option<f64>,
+    pub unpaid_path: Option<u32>,
+    /// What is left after the last year, each path in today's money at its own prices.
+    pub close_today: FinalPortfolioPercentiles,
+}
+
+/// A saved plan and a proposal on the same market paths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedMarketRisk {
+    pub saved: MarketRiskSummary,
+    pub proposal: MarketRiskSummary,
+    /// Paths the proposal pays in full and the saved plan does not, and the reverse.
+    pub gained: u32,
+    pub lost: u32,
+    /// Paths that come out differently in any way counted here.
+    pub changed: u32,
+}
+
+/// One year of one market path. Amounts are in today's money at the path's own prices.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketPathYear {
+    pub age: u32,
+    pub retired: bool,
+    pub annual_return: f64,
+    pub annual_inflation: f64,
+    pub opening_today: f64,
+    pub planned_spending_today: f64,
+    pub unpaid_today: f64,
+    pub close_today: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

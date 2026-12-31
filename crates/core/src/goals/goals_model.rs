@@ -1,7 +1,8 @@
 //! Goals domain models.
 
 use crate::planning::retirement::{
-    RetirementOverview, RetirementPlan, RetirementTimingMode, TaxBucketBalances,
+    compare_market_paths, replay_market_path, MarketPathYear, PairedMarketRisk, RetirementOverview,
+    RetirementPlan, RetirementTimingMode, TaxBucketBalances,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -197,6 +198,49 @@ pub struct RetirementComparison {
     pub proposal: RetirementOverview,
     /// The revision of the saved plan both were worked out from.
     pub plan_version: i32,
+}
+
+/// A saved plan and the same plan with a proposal's changes, with the money both
+/// start from: what a simulation of the two runs on.
+#[derive(Debug, Clone)]
+pub struct RetirementProposalPlans {
+    pub saved: RetirementPlan,
+    pub proposal: RetirementPlan,
+    pub current_portfolio: f64,
+    pub planner_mode: RetirementTimingMode,
+}
+
+impl RetirementProposalPlans {
+    /// Both plans across the same `n_sims` market paths. Heavy: run it off the async
+    /// workers.
+    pub fn market_risk(&self, n_sims: u32) -> PairedMarketRisk {
+        compare_market_paths(
+            &self.saved,
+            &self.proposal,
+            self.current_portfolio,
+            n_sims,
+            self.planner_mode,
+        )
+    }
+
+    /// Market path `path` of both plans, year by year.
+    pub fn market_path(&self, path: u32) -> PairedMarketPath {
+        let years = |plan: &RetirementPlan| {
+            replay_market_path(plan, self.current_portfolio, self.planner_mode, path)
+        };
+        PairedMarketPath {
+            saved: years(&self.saved),
+            proposal: years(&self.proposal),
+        }
+    }
+}
+
+/// One market path as the saved plan and the proposal each go through it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedMarketPath {
+    pub saved: Vec<MarketPathYear>,
+    pub proposal: Vec<MarketPathYear>,
 }
 
 /// Account valuations map: account_id → total value in base currency

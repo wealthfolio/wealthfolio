@@ -4,7 +4,9 @@ use std::sync::Arc;
 use rust_decimal::prelude::ToPrimitive;
 
 use crate::context::ServiceContext;
-use wealthfolio_core::goals::validate_retirement_plan;
+use wealthfolio_core::goals::{
+    validate_retirement_plan, PairedMarketPath, RetirementProposal, RetirementProposalPlans,
+};
 use wealthfolio_core::planning::retirement::{
     normalize_retirement_plan_ages, RetirementPlan, RetirementTimingMode,
 };
@@ -15,7 +17,7 @@ use wealthfolio_core::portfolio::fire::{
 };
 use wealthfolio_core::portfolio::fire::{
     DecisionSensitivityMap, DecisionSensitivityMatrix, FireProjection, MonteCarloResult,
-    ScenarioResult, SorrScenario, StressTestResult,
+    PairedMarketRisk, ScenarioResult, SorrScenario, StressTestResult,
 };
 use wealthfolio_core::portfolio::valuation::CurrentAccountValuationService;
 use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_today};
@@ -190,6 +192,49 @@ pub async fn run_retirement_monte_carlo(
         run_monte_carlo_with_mode_and_seed(&plan, current_portfolio, n, planner_mode, seed)
     })
     .await
+}
+
+/// The saved plan and a proposal on the same market paths. Saves nothing.
+#[tauri::command]
+pub async fn compare_retirement_market_risk(
+    goal_id: String,
+    proposal: RetirementProposal,
+    n_sims: Option<u32>,
+    state: ProfileAccess,
+) -> Result<PairedMarketRisk, String> {
+    let plans = prepare_proposal_plans(&state, &goal_id, &proposal).await?;
+    let n = normalize_sim_count(n_sims);
+    run_retirement_blocking(move || plans.market_risk(n)).await
+}
+
+/// One market path, year by year, as the saved plan and a proposal go through it.
+#[tauri::command]
+pub async fn replay_retirement_market_path(
+    goal_id: String,
+    proposal: RetirementProposal,
+    path: u32,
+    state: ProfileAccess,
+) -> Result<PairedMarketPath, String> {
+    let plans = prepare_proposal_plans(&state, &goal_id, &proposal).await?;
+    run_retirement_blocking(move || plans.market_path(path)).await
+}
+
+async fn prepare_proposal_plans(
+    state: &ProfileAccess,
+    goal_id: &str,
+    proposal: &RetirementProposal,
+) -> Result<RetirementProposalPlans, String> {
+    let context = state.context()?;
+    let valuation_map = context
+        .goal_service()
+        .current_valuation_map()
+        .await
+        .map_err(|e| e.to_string())?;
+    context
+        .goal_service()
+        .prepare_retirement_proposal_plans(goal_id, proposal, &valuation_map)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

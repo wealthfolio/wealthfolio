@@ -7,6 +7,8 @@ import type {
   ApplyRetirementProposal,
   GoalPlan,
   NewGoal,
+  PairedMarketPath,
+  PairedMarketRisk,
   RetirementComparison,
   RetirementOverview,
   RetirementProposal,
@@ -169,6 +171,45 @@ export const applyRetirementProposal = async (
     return await invoke<GoalPlan>("apply_retirement_proposal", { goalId, request });
   } catch (error) {
     logger.error("Error applying a retirement proposal.");
+    throw error;
+  }
+};
+
+/**
+ * The saved plan and a proposal across the same market paths: how each comes out and
+ * on how many paths the answer differs. Saves nothing.
+ */
+export const compareRetirementMarketRisk = async (
+  goalId: string,
+  proposal: RetirementProposal,
+  nSims: number,
+): Promise<PairedMarketRisk> => {
+  try {
+    return await invoke<PairedMarketRisk>("compare_retirement_market_risk", {
+      goalId,
+      proposal,
+      nSims,
+    });
+  } catch (error) {
+    logger.error("Error comparing a retirement proposal on market paths.");
+    throw error;
+  }
+};
+
+/** One of those market paths, year by year, for both plans. */
+export const replayRetirementMarketPath = async (
+  goalId: string,
+  proposal: RetirementProposal,
+  path: number,
+): Promise<PairedMarketPath> => {
+  try {
+    return await invoke<PairedMarketPath>("replay_retirement_market_path", {
+      goalId,
+      proposal,
+      path,
+    });
+  } catch (error) {
+    logger.error("Error replaying a retirement market path.");
     throw error;
   }
 };

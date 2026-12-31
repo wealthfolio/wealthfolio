@@ -146,6 +146,8 @@ export {
   getGoals,
   compareRetirementProposal,
   applyRetirementProposal,
+  compareRetirementMarketRisk,
+  replayRetirementMarketPath,
   getRetirementOverview,
   getSaveUpOverview,
   previewSaveUpOverview,

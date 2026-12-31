@@ -815,6 +815,8 @@ pub fn run() {
             commands::fire::calculate_retirement_projection,
             commands::fire::run_retirement_decision_sensitivity_map,
             commands::fire::run_retirement_monte_carlo,
+            commands::fire::compare_retirement_market_risk,
+            commands::fire::replay_retirement_market_path,
             commands::fire::run_retirement_scenario_analysis,
             commands::fire::run_retirement_sorr,
             commands::fire::run_retirement_stress_tests,
