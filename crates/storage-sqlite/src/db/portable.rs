@@ -13,6 +13,9 @@ use std::{
 use zeroize::Zeroizing;
 
 use super::{copy_database, DbAccess, DbEncryptionKey};
+use crate::sync::app_sync::{
+    DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY, DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY,
+};
 
 // V1 pins SQLCipher 4 defaults explicitly. Unknown profiles are never guessed.
 const HEADER: &[u8; 16] = b"WFOLIOBACKUP\0\0\0\x01";
@@ -213,6 +216,30 @@ fn validate_foreign_keys(conn: &Connection) -> anyhow::Result<()> {
 /// A restore starts a new device-sync baseline. User data, configuration, broker
 /// associations and MCP grants belong to the backup and remain unchanged.
 fn reset_restored_sync_state(conn: &Connection) -> anyhow::Result<()> {
+    // Preserve evidence of prior local edits/deletions (e.g. deleted seeded
+    // defaults on an otherwise empty profile) before clearing sync control
+    // tables, so a subsequent Device Sync restore still asks for consent.
+    let has_sync_edit_history: bool = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM sync_outbox
+            WHERE (status = 'pending' AND sent = 0)
+               OR (status = 'dead' AND (last_error_code IS NULL OR last_error_code != 'dismissed'))
+            UNION ALL
+            SELECT 1 FROM sync_entity_metadata
+            UNION ALL
+            SELECT 1 FROM sync_pending_broker_patches
+        )",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_sync_edit_history {
+        conn.execute(
+            "INSERT INTO app_settings(setting_key, setting_value) VALUES (?1, 'true')
+             ON CONFLICT(setting_key) DO UPDATE SET setting_value = 'true'",
+            [DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY],
+        )?;
+    }
+
     for table in [
         "sync_cursor",
         "sync_outbox",
@@ -225,13 +252,17 @@ fn reset_restored_sync_state(conn: &Connection) -> anyhow::Result<()> {
     ] {
         conn.execute(&format!("DELETE FROM \"{table}\""), [])?;
     }
-    conn.execute_batch(
+    conn.execute(
         "DELETE FROM app_settings WHERE setting_key IN (
             'device_sync.paused',
             'device_sync.portfolio_sync_enabled',
-            'device_sync.last_successful_check_at'
-         );
-         INSERT INTO sync_cursor(id, cursor, updated_at)
+            'device_sync.last_successful_check_at',
+            ?1
+         )",
+        [DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY],
+    )?;
+    conn.execute_batch(
+        "INSERT INTO sync_cursor(id, cursor, updated_at)
             VALUES (1, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
          INSERT INTO sync_engine_state(id, lock_version) VALUES (1, 0);
          INSERT INTO app_settings(setting_key, setting_value) VALUES ('restore_reconnect_required','true')
@@ -940,6 +971,33 @@ mod tests {
             .optional()
             .unwrap();
         assert_eq!(restored, None);
+    }
+
+    #[test]
+    fn portable_backup_preserves_local_edit_marker_when_sync_history_existed() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = seeded(dir.path(), false);
+        {
+            let conn = source.connect_rusqlite().unwrap();
+            conn.execute_batch(
+                "DELETE FROM taxonomy_categories WHERE taxonomy_id = 'income_sources' AND id = 'cat_income_gifts';
+                 INSERT INTO sync_entity_metadata (entity, entity_id, last_event_id, last_client_timestamp, last_op, last_seq)
+                 VALUES ('taxonomy_category', 'cat_income_gifts', 'evt-del-cat', '2026-03-01T00:00:00Z', 'delete', 1);",
+            )
+            .unwrap();
+        }
+        let output = export(&source, dir.path(), None).unwrap();
+        let prepared = prepare_import(&output.path, dir.path(), None, None).unwrap();
+        let conn = prepared.access.connect_rusqlite().unwrap();
+        let marker: Option<String> = conn
+            .query_row(
+                "SELECT setting_value FROM app_settings WHERE setting_key = ?1",
+                [DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap();
+        assert_eq!(marker.as_deref(), Some("true"));
     }
 
     #[test]
