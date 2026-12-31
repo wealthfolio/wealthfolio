@@ -345,6 +345,7 @@ mod tests {
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
+                    applies_while_saving: None,
                     id: None,
                     label: None,
                     monthly_amount: 1_000.0,

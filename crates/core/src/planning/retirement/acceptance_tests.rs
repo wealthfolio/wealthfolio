@@ -50,6 +50,7 @@ fn flat_plan(current_age: u32, retirement_age: u32, last_age: u32) -> Retirement
 
 fn spending(monthly: f64, start_age: Option<u32>, end_age: Option<u32>) -> ExpenseBucket {
     ExpenseBucket {
+        applies_while_saving: None,
         id: None,
         label: None,
         monthly_amount: monthly,

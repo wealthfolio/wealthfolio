@@ -571,6 +571,73 @@ describe("SidebarConfigurator income and spending timing", () => {
     });
   });
 
+  it("keeps a confirmed one-time amount confirmed, and drops that when it stops being one", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    const at = retireAge + 2;
+    renderConfigurator(
+      {
+        ...structuredClone(DEFAULT_RETIREMENT_PLAN),
+        expenses: {
+          items: [
+            { id: "roof", label: "Roof", monthlyAmount: 500, startAge: at, endAge: at + 1 },
+            {
+              id: "car",
+              label: "Car",
+              monthlyAmount: 500,
+              startAge: at,
+              endAge: at + 1,
+              appliesWhileSaving: true,
+            },
+          ],
+        },
+        incomeStreams: [
+          {
+            id: "sale",
+            label: "Sale",
+            streamType: "db",
+            startAge: at,
+            endAge: at + 1,
+            adjustForInflation: false,
+            monthlyAmount: 1_000,
+            appliesWhileSaving: true,
+          },
+        ],
+      },
+      onSavePlan,
+    );
+    const saved = () => onSavePlan.mock.calls.at(-1)![0];
+
+    // Changing the amount or the age leaves both the legacy row and the confirmed one
+    // as they were saved.
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByText("Roof").closest("button")!);
+    typeInto(screen.getByLabelText(/^At age/), String(at + 1));
+    fireEvent.click(screen.getByText("Roof").closest("button")!);
+    fireEvent.click(screen.getByText("Car").closest("button")!);
+    typeInto(screen.getByLabelText(/^At age/), String(at + 1));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    expect(saved().expenses.items[0].appliesWhileSaving).toBeUndefined();
+    expect(saved().expenses.items[1]).toMatchObject({
+      startAge: at + 1,
+      endAge: at + 2,
+      appliesWhileSaving: true,
+    });
+
+    // Made to repeat, it is no longer the amount that was confirmed. The editor is
+    // still open on it.
+    fireEvent.click(screen.getByRole("button", { name: "Repeats" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    expect(saved().expenses.items[1].appliesWhileSaving).toBeUndefined();
+
+    // The same for a receipt that becomes a fund.
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Income" }));
+    fireEvent.click(screen.getByText("Sale").closest("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "Fund" }));
+    saveIncomeSection();
+    expect(saved().incomeStreams[0]).toMatchObject({ streamType: "dc" });
+    expect(saved().incomeStreams[0].appliesWhileSaving).toBeUndefined();
+  });
+
   it("keeps amounts that repeat to two years or more", () => {
     const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
     renderConfigurator(

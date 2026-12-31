@@ -203,6 +203,7 @@ mod tests {
     #[test]
     fn a_defined_benefit_stream_is_never_a_drawdown() {
         let stream = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "db".into(),
             label: "State pension".into(),
             stream_type: StreamKind::DefinedBenefit,
@@ -303,6 +304,11 @@ pub struct ExpenseBucket {
     pub start_age: Option<u32>,
     pub end_age: Option<u32>,
     pub essential: Option<bool>,
+    /// Set once the user has confirmed that a one-time amount is paid at its own age,
+    /// retired or not. Absent on plans saved before this existed, and absent or false
+    /// means what it always did: the amount counts in retirement only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies_while_saving: Option<bool>,
 }
 
 impl ExpenseBucket {
@@ -348,6 +354,11 @@ pub struct RetirementIncomeStream {
     /// Annual return the balance still invested earns during a `Drawdown` payout
     /// phase. Falls back to the plan's retirement return.
     pub post_payout_return: Option<f64>,
+    /// Set once the user has confirmed that a one-time receipt is paid at its own age,
+    /// retired or not. Absent or false means retirement only, as before. Never set on
+    /// a fund or on income that repeats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies_while_saving: Option<bool>,
 }
 
 impl RetirementIncomeStream {

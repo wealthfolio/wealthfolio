@@ -195,6 +195,11 @@ export interface ExpenseItem {
   startAge?: number;
   endAge?: number;
   essential?: boolean;
+  /**
+   * Set once the user has confirmed a one-time amount is paid at its own age, retired
+   * or not. Absent or false: it counts in retirement only, as before.
+   */
+  appliesWhileSaving?: boolean;
 }
 
 export interface RetirementIncomeStream {
@@ -217,6 +222,8 @@ export interface RetirementIncomeStream {
   payoutMode?: PayoutMode;
   /** Annual return the balance still invested earns during a drawdown payout phase. */
   postPayoutReturn?: number;
+  /** As on an expense item. Never set on a fund or on income that repeats. */
+  appliesWhileSaving?: boolean;
 }
 
 export type PayoutMode = "annuity" | "drawdown";
