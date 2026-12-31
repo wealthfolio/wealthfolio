@@ -404,7 +404,7 @@
     "registeredFallbackDescription": "無法存取您的任何受信任裝置？重設信任會中斷券商連線並清除雲端同步資料，同時保持本機投資組合完整。",
     "destructiveButton": "重設信任並中斷券商",
     "destructiveConfirmTitle": "重設信任並中斷所有券商？",
-    "destructiveConfirmDescription": "由於沒有可用的受信任裝置，您的券商連線將被中斷，雲端同步歷史與快照也會被清除。您的本機投資組合保持不變。中斷完成後可重新連線券商，並從包含完整投資組合的裝置重新開啟裝置同步。",
+    "destructiveConfirmDescription": "重設信任將中斷您的券商連線，並清除雲端同步歷史與快照。您的本機投資組合保持不變。中斷完成後可重新連線券商，並從包含完整投資組合的裝置重新開啟裝置同步。",
     "destructiveSuccessTitle": "已重設裝置信任",
     "destructiveSuccessDescription": "已重設裝置信任，並開始中斷券商連線。",
     "destructiveFailedTitle": "重設裝置信任失敗",

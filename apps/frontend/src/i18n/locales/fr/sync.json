@@ -411,7 +411,7 @@
     "registeredFallbackDescription": "Vous n'avez accès à aucun de vos appareils approuvés ? La réinitialisation déconnecte vos courtiers et efface les données de synchronisation cloud tout en conservant vos portefeuilles locaux.",
     "destructiveButton": "Réinitialiser et déconnecter les courtiers",
     "destructiveConfirmTitle": "Réinitialiser la confiance et déconnecter tous les courtiers ?",
-    "destructiveConfirmDescription": "Comme aucun appareil approuvé n'est disponible, vos connexions courtier seront déconnectées et l'historique ainsi que les instantanés de synchronisation cloud seront effacés. Vos portefeuilles locaux restent intacts. Vous pourrez reconnecter vos courtiers après confirmation et relancer la synchronisation depuis un appareil contenant votre portefeuille complet.",
+    "destructiveConfirmDescription": "La réinitialisation de la confiance déconnectera vos connexions courtier et effacera l'historique ainsi que les instantanés de synchronisation cloud. Vos portefeuilles locaux restent intacts. Vous pourrez reconnecter vos courtiers après confirmation et relancer la synchronisation depuis un appareil contenant votre portefeuille complet.",
     "destructiveSuccessTitle": "Confiance de l'appareil réinitialisée",
     "destructiveSuccessDescription": "La confiance a été réinitialisée et la déconnexion des courtiers a commencé.",
     "destructiveFailedTitle": "Échec de la réinitialisation de la confiance",
