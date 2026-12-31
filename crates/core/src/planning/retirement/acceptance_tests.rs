@@ -1066,12 +1066,13 @@ fn d3_a_saving_year_bill_is_paid_to_the_cent() {
         let row = year(&projection, 63);
         assert_money(row.annual_shortfall.unwrap(), unpaid, "unpaid");
         assert_money(row.portfolio_end_value, left, "left");
-        // The receipt arrives the year after and stays.
-        assert_money(
-            year(&projection, 64).portfolio_end_value,
-            left + 5_000.0,
-            "after",
-        );
+        // The receipt arrives the year after and stays. That year has no bill, which
+        // is a plain zero.
+        let after = year(&projection, 64);
+        assert_money(after.portfolio_end_value, left + 5_000.0, "after");
+        for nothing in [after.planned_expenses, after.funded_expenses] {
+            assert!(nothing.is_some_and(|zero| zero == 0.0 && zero.is_sign_positive()));
+        }
 
         for mode in BOTH_MODES {
             let path = path(&plan, held, mode, &two_flat_years);
@@ -1088,6 +1089,66 @@ fn d3_a_saving_year_bill_is_paid_to_the_cent() {
             "{held}"
         );
     }
+}
+
+/// A saving-year bill follows the prices its own path has seen. 11,000 held and one
+/// 10,000 bill in today's money at 64. Where prices have not moved it is paid and
+/// 1,000 is left. Where they rose by a fifth the year before, it is 12,000 and 1,000
+/// of it goes unpaid.
+#[test]
+fn a_saving_year_bill_follows_the_prices_its_path_has_seen() {
+    let mut plan = flat_plan(63, 65, 65);
+    plan.expenses.items = vec![ExpenseBucket {
+        inflation_rate: None,
+        ..confirmed_bill(10_000.0, 64)
+    }];
+    let unmoved = [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)];
+    let risen = [(0.0, 0.2), (0.0, 0.0), (0.0, 0.0)];
+
+    for mode in BOTH_MODES {
+        let paid = path(&plan, 11_000.0, mode, &unmoved);
+        assert_eq!(paid.first_unpaid_saving_age, None, "{mode:?}");
+        assert_money(paid.openings[2], 1_000.0, "left at 65");
+
+        let short = path(&plan, 11_000.0, mode, &risen);
+        assert_eq!(short.first_unpaid_saving_age, Some(64), "{mode:?}");
+        assert_money(short.openings[2], 0.0, "left at 65");
+    }
+}
+
+/// A saving-year bill drawn from deferred money before the penalty age costs the
+/// penalty too. 30,000 deferred, taxed at 20%, with 10% more before 60. A confirmed
+/// 7,000 bill at 58 takes 7,000 / 0.7 = 10,000, of which 3,000 is tax. At 60 the
+/// penalty is over: 12,000 of spending takes 15,000, and 5,000 is left.
+#[test]
+fn a_saving_year_bill_before_the_penalty_age_pays_the_penalty() {
+    let mut plan = flat_plan(58, 60, 60);
+    plan.expenses.items.push(confirmed_bill(7_000.0, 58));
+    plan.tax = Some(TaxProfile {
+        early_withdrawal_penalty_rate: Some(0.1),
+        early_withdrawal_penalty_age: Some(60),
+        ..tax(
+            0.0,
+            0.2,
+            TaxBucketBalances {
+                taxable: 0.0,
+                tax_deferred: 30_000.0,
+                tax_free: 0.0,
+            },
+        )
+        .unwrap()
+    });
+
+    let projection =
+        project_retirement_with_mode(&plan, 30_000.0, RetirementTimingMode::Traditional, AS_OF);
+    let bill = year(&projection, 58);
+    assert_money(bill.gross_withdrawal.unwrap(), 10_000.0, "taken at 58");
+    assert_money(bill.annual_taxes.unwrap(), 3_000.0, "tax at 58");
+    assert_money(bill.annual_shortfall.unwrap(), 0.0, "unpaid at 58");
+    assert_money(bill.portfolio_end_value, 20_000.0, "left at 58");
+    let retired = year(&projection, 60);
+    assert_money(retired.gross_withdrawal.unwrap(), 15_000.0, "taken at 60");
+    assert_money(retired.portfolio_end_value, 5_000.0, "left at 60");
 }
 
 /// B4. A confirmed 5,000 bill at 66 is paid once, at 66, whether retirement is at 65
@@ -1335,7 +1396,9 @@ fn assert_readers_agree_with_the_projection(plan: &RetirementPlan, held: f64) {
     let extra = base.required_additional_monthly_contribution;
     assert!(extra > 0.0);
     let mut saving_more = plan.clone();
-    saving_more.investment.monthly_contribution += extra + 0.01;
+    saving_more.investment.monthly_contribution = plan.investment.monthly_contribution + extra;
+    assert!(gets_there(&saving_more, held));
+    saving_more.investment.monthly_contribution += 0.01;
     assert!(gets_there(&saving_more, held));
     saving_more.investment.monthly_contribution -= 0.02;
     assert!(!gets_there(&saving_more, held));
@@ -1532,6 +1595,15 @@ fn a_missed_saving_year_bill_is_reported_apart_from_retirement() {
                 stress.id
             );
             assert_eq!(stress.severity, StressSeverity::High, "{:?}", stress.id);
+        }
+        // So does the plan's own cell on each decision map.
+        for map in [
+            DecisionSensitivityMap::ContributionReturn,
+            DecisionSensitivityMap::RetirementAgeSpending,
+        ] {
+            let matrix = run_decision_sensitivity_matrix_with_mode(&plan, 0.0, mode, map, AS_OF);
+            let cell = &matrix.cells[matrix.baseline_row.unwrap()][matrix.baseline_column.unwrap()];
+            assert_eq!(cell.saving_shortfall_age, Some(61), "{mode:?} {map:?}");
         }
         // No simulated path that missed it counts as a success.
         assert_eq!(simulate(&plan, 0.0, mode).success_rate, 0.0, "{mode:?}");

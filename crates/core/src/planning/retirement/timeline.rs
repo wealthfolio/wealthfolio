@@ -292,7 +292,8 @@ impl<'a> Timeline<'a> {
                 self.age,
             );
             self.buckets = outcome.remaining_buckets;
-            row.planned_spending = bills;
+            // No bill is a plain zero, never the negative zero an empty sum gives.
+            row.planned_spending = if bills > 0.0 { bills } else { 0.0 };
             row.receipts = receipts;
             row.one_time_income_kept = outcome.one_time_income_kept;
             row.paid_from_portfolio = outcome.spending_funded;

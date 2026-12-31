@@ -1060,6 +1060,7 @@ fn decision_cell_from_plan(
         funded_at_goal_age: outcome.funded_at_goal_age,
         shortfall_at_goal_age: outcome.shortfall_at_goal_age / target_factor,
         portfolio_at_horizon: outcome.portfolio_at_horizon / horizon_factor,
+        saving_shortfall_age: outcome.saving_shortfall_age,
     }
 }
 
