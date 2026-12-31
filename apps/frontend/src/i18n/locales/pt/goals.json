@@ -645,6 +645,45 @@
     "nominal_money": "dinheiro nominal",
     "showing": "Exibindo {{label}}"
   },
+  "comparison": {
+    "eyebrow": "Comparar",
+    "heading": "Experimente uma mudança",
+    "description": "Altere a idade de aposentadoria, o aporte mensal ou os gastos recorrentes para ver o plano salvo ao lado de uma proposta. Ambos usam os mesmos valores das contas. Nada é salvo.",
+    "saved_plan": "Plano salvo",
+    "proposal": "Proposta",
+    "recurring_spending": "Gastos recorrentes",
+    "recurring_spending_hint": "Por mês, como informado no plano. As despesas únicas permanecem como informadas.",
+    "discard": "Descartar",
+    "error": "Não foi possível calcular a comparação. Tente novamente.",
+    "prompt": "Altere um valor para comparar uma proposta com o plano salvo.",
+    "headline": {
+      "gap_moves": "O primeiro déficit de gastos passa dos {{from}} para os {{to}} anos.",
+      "gap_closed": "O déficit de gastos a partir dos {{from}} anos é eliminado.",
+      "gap_opened": "Surge um déficit de gastos aos {{to}} anos.",
+      "gap_stays": "O primeiro déficit de gastos continua aos {{age}} anos.",
+      "both_covered": "Ambos os planos pagam todos os anos.",
+      "never_starts": "Com esta proposta, a aposentadoria nunca começa.",
+      "now_starts": "Com esta proposta, a aposentadoria começa aos {{age}} anos."
+    },
+    "retirement_moves": "A aposentadoria começa aos {{to}} anos em vez de aos {{from}}.",
+    "year_shown": "Ano exibido",
+    "state": {
+      "working": "Trabalhando",
+      "covered": "Coberto",
+      "gap": "Déficit de gastos"
+    },
+    "year_heading": "Idade {{age}}, em dinheiro de hoje",
+    "year_state": "Ano",
+    "whole_plan": "Plano inteiro",
+    "retirement_starts": "Início da aposentadoria",
+    "first_gap_year": "Primeiro ano com déficit",
+    "gap_years": "Anos com déficit",
+    "unfunded_total": "Gastos sem financiamento no total, em dinheiro de hoje",
+    "never": "Nunca",
+    "none": "Nenhum",
+    "uncounted": "Não contados na proposta porque agora ficam antes da aposentadoria: {{items}}.",
+    "basis": "Ambos partem de {{amount}} hoje e usam os retornos, as taxas, a inflação e o horizonte do plano salvo."
+  },
   "coverage_chart": {
     "age_value": "Idade {{age}} · {{valueLabel}}",
     "planned_spending_yr": "Gastos planejados/ano:",

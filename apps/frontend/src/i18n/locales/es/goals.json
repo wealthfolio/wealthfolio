@@ -645,6 +645,45 @@
     "nominal_money": "dinero nominal",
     "showing": "Mostrando {{label}}"
   },
+  "comparison": {
+    "eyebrow": "Comparar",
+    "heading": "Prueba un cambio",
+    "description": "Cambia la edad de jubilación, la aportación mensual o los gastos recurrentes para ver el plan guardado junto a una propuesta. Ambos usan los mismos valores de cuenta. No se guarda nada.",
+    "saved_plan": "Plan guardado",
+    "proposal": "Propuesta",
+    "recurring_spending": "Gastos recurrentes",
+    "recurring_spending_hint": "Al mes, como se indicó en el plan. Los gastos únicos se mantienen como se indicaron.",
+    "discard": "Descartar",
+    "error": "No se pudo calcular la comparación. Inténtalo de nuevo.",
+    "prompt": "Cambia un valor para comparar una propuesta con el plan guardado.",
+    "headline": {
+      "gap_moves": "El primer déficit de gastos pasa de los {{from}} a los {{to}} años.",
+      "gap_closed": "El déficit de gastos desde los {{from}} años queda cerrado.",
+      "gap_opened": "Aparece un déficit de gastos a los {{to}} años.",
+      "gap_stays": "El primer déficit de gastos sigue a los {{age}} años.",
+      "both_covered": "Ambos planes pagan todos los años.",
+      "never_starts": "Con esta propuesta, la jubilación no empieza nunca.",
+      "now_starts": "Con esta propuesta, la jubilación empieza a los {{age}} años."
+    },
+    "retirement_moves": "La jubilación empieza a los {{to}} años en lugar de a los {{from}}.",
+    "year_shown": "Año mostrado",
+    "state": {
+      "working": "Trabajando",
+      "covered": "Cubierto",
+      "gap": "Déficit de gastos"
+    },
+    "year_heading": "Edad {{age}}, en dinero de hoy",
+    "year_state": "Año",
+    "whole_plan": "Plan completo",
+    "retirement_starts": "Inicio de la jubilación",
+    "first_gap_year": "Primer año con déficit",
+    "gap_years": "Años con déficit",
+    "unfunded_total": "Gasto sin financiar en total, en dinero de hoy",
+    "never": "Nunca",
+    "none": "Ninguno",
+    "uncounted": "No se cuentan en la propuesta porque ahora quedan antes de la jubilación: {{items}}.",
+    "basis": "Ambos parten de {{amount}} hoy y usan la rentabilidad, las comisiones, la inflación y el horizonte del plan guardado."
+  },
   "coverage_chart": {
     "age_value": "Edad {{age}} · {{valueLabel}}",
     "planned_spending_yr": "Gasto planificado/año:",

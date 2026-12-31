@@ -639,6 +639,45 @@
     "nominal_money": "명목 화폐 가치",
     "showing": "{{label}} 표시 중"
   },
+  "comparison": {
+    "eyebrow": "비교",
+    "heading": "변경해 보기",
+    "description": "은퇴 연령, 월 납입액 또는 정기 지출을 바꾸면 저장된 계획과 제안을 나란히 볼 수 있습니다. 둘 다 같은 계좌 평가액을 사용합니다. 아무것도 저장되지 않습니다.",
+    "saved_plan": "저장된 계획",
+    "proposal": "제안",
+    "recurring_spending": "정기 지출",
+    "recurring_spending_hint": "계획에 입력한 월 금액입니다. 한 번 발생하는 지출은 입력한 금액 그대로입니다.",
+    "discard": "취소",
+    "error": "비교를 계산할 수 없습니다. 다시 시도하세요.",
+    "prompt": "값을 바꾸면 제안을 저장된 계획과 비교할 수 있습니다.",
+    "headline": {
+      "gap_moves": "첫 지출 부족이 {{from}}세에서 {{to}}세로 옮겨집니다.",
+      "gap_closed": "{{from}}세부터의 지출 부족이 해소됩니다.",
+      "gap_opened": "{{to}}세에 지출 부족이 생깁니다.",
+      "gap_stays": "첫 지출 부족이 {{age}}세에 그대로 있습니다.",
+      "both_covered": "두 계획 모두 모든 해를 충당합니다.",
+      "never_starts": "이 제안으로는 은퇴가 시작되지 않습니다.",
+      "now_starts": "이 제안으로는 {{age}}세에 은퇴가 시작됩니다."
+    },
+    "retirement_moves": "은퇴가 {{from}}세가 아닌 {{to}}세에 시작됩니다.",
+    "year_shown": "표시할 연도",
+    "state": {
+      "working": "근로 중",
+      "covered": "충당됨",
+      "gap": "지출 부족"
+    },
+    "year_heading": "{{age}}세, 현재 화폐 가치",
+    "year_state": "연도",
+    "whole_plan": "계획 전체",
+    "retirement_starts": "은퇴 시작",
+    "first_gap_year": "첫 부족 연도",
+    "gap_years": "부족한 연수",
+    "unfunded_total": "미충당 지출 합계, 현재 화폐 가치",
+    "never": "없음",
+    "none": "없음",
+    "uncounted": "이제 은퇴 전에 해당하여 제안에 반영되지 않습니다: {{items}}.",
+    "basis": "둘 다 현재 {{amount}}에서 시작하며 저장된 계획의 수익률, 수수료, 물가상승률과 계획 기간을 사용합니다."
+  },
   "coverage_chart": {
     "age_value": "{{age}}세 · {{valueLabel}}",
     "planned_spending_yr": "연간 계획 지출:",

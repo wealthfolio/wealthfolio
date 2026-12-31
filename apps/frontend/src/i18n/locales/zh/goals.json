@@ -639,6 +639,45 @@
     "nominal_money": "名义金额",
     "showing": "显示{{label}}"
   },
+  "comparison": {
+    "eyebrow": "比较",
+    "heading": "试试调整",
+    "description": "调整退休年龄、每月供款或定期支出，即可并排查看已保存的计划和方案。两者使用相同的账户价值。不会保存任何内容。",
+    "saved_plan": "已保存的计划",
+    "proposal": "方案",
+    "recurring_spending": "定期支出",
+    "recurring_spending_hint": "按计划中输入的每月金额。一次性支出保持输入的金额不变。",
+    "discard": "放弃",
+    "error": "无法计算比较结果。请重试。",
+    "prompt": "调整一个数值，即可将方案与已保存的计划进行比较。",
+    "headline": {
+      "gap_moves": "首个支出缺口从{{from}}岁移到{{to}}岁。",
+      "gap_closed": "从{{from}}岁起的支出缺口已消除。",
+      "gap_opened": "{{to}}岁时出现支出缺口。",
+      "gap_stays": "首个支出缺口仍在{{age}}岁。",
+      "both_covered": "两个计划每年都能支付。",
+      "never_starts": "按此方案，退休不会开始。",
+      "now_starts": "按此方案，退休从{{age}}岁开始。"
+    },
+    "retirement_moves": "退休从{{to}}岁开始，而不是{{from}}岁。",
+    "year_shown": "显示的年份",
+    "state": {
+      "working": "工作中",
+      "covered": "已覆盖",
+      "gap": "支出缺口"
+    },
+    "year_heading": "{{age}} 岁，按今天的金额",
+    "year_state": "年份",
+    "whole_plan": "整个计划",
+    "retirement_starts": "退休开始",
+    "first_gap_year": "首个缺口年份",
+    "gap_years": "有缺口的年数",
+    "unfunded_total": "无资金支持的支出合计，按今天的金额",
+    "never": "从不",
+    "none": "无",
+    "uncounted": "因现在早于退休而未计入方案：{{items}}。",
+    "basis": "两者都从今天的{{amount}}开始，并使用已保存计划的收益率、费用、通胀率和规划期限。"
+  },
   "coverage_chart": {
     "age_value": "{{age}} 岁 · {{valueLabel}}",
     "planned_spending_yr": "计划支出/年：",

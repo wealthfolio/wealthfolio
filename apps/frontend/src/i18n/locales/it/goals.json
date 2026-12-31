@@ -645,6 +645,45 @@
     "nominal_money": "valore nominale",
     "showing": "Visualizzazione di {{label}}"
   },
+  "comparison": {
+    "eyebrow": "Confronta",
+    "heading": "Prova una modifica",
+    "description": "Modifica l’età di pensionamento, il contributo mensile o le spese ricorrenti per vedere il piano salvato accanto a una proposta. Entrambi usano gli stessi valori dei conti. Non viene salvato nulla.",
+    "saved_plan": "Piano salvato",
+    "proposal": "Proposta",
+    "recurring_spending": "Spese ricorrenti",
+    "recurring_spending_hint": "Al mese, come inserite nel piano. Le spese una tantum restano come inserite.",
+    "discard": "Scarta",
+    "error": "Non è stato possibile calcolare il confronto. Riprova.",
+    "prompt": "Modifica un valore per confrontare una proposta con il piano salvato.",
+    "headline": {
+      "gap_moves": "Il primo deficit di spesa passa da {{from}} a {{to}} anni.",
+      "gap_closed": "Il deficit di spesa da {{from}} anni è colmato.",
+      "gap_opened": "Si apre un deficit di spesa a {{to}} anni.",
+      "gap_stays": "Il primo deficit di spesa resta a {{age}} anni.",
+      "both_covered": "Entrambi i piani pagano ogni anno.",
+      "never_starts": "Con questa proposta la pensione non inizia mai.",
+      "now_starts": "Con questa proposta la pensione inizia a {{age}} anni."
+    },
+    "retirement_moves": "La pensione inizia a {{to}} anni invece che a {{from}}.",
+    "year_shown": "Anno mostrato",
+    "state": {
+      "working": "Al lavoro",
+      "covered": "Coperto",
+      "gap": "Deficit di spesa"
+    },
+    "year_heading": "Età {{age}}, in valore di oggi",
+    "year_state": "Anno",
+    "whole_plan": "Intero piano",
+    "retirement_starts": "Inizio della pensione",
+    "first_gap_year": "Primo anno con deficit",
+    "gap_years": "Anni con deficit",
+    "unfunded_total": "Spesa non finanziata in totale, in valore di oggi",
+    "never": "Mai",
+    "none": "Nessuno",
+    "uncounted": "Non conteggiati nella proposta perché ora cadono prima della pensione: {{items}}.",
+    "basis": "Entrambi partono da {{amount}} oggi e usano rendimenti, commissioni, inflazione e orizzonte del piano salvato."
+  },
   "coverage_chart": {
     "age_value": "Età {{age}} · {{valueLabel}}",
     "planned_spending_yr": "Spesa pianificata/anno:",

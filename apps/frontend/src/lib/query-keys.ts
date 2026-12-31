@@ -48,6 +48,7 @@ export const QueryKeys = {
   SAVE_UP_OVERVIEW: "saveUpOverview",
   saveUpOverview: (id: string) => [QueryKeys.SAVE_UP_OVERVIEW, id],
   SAVE_UP_PREVIEW: "saveUpPreview",
+  RETIREMENT_COMPARISON: "retirementComparison",
 
   // Settings related keys
   SETTINGS: "settings",

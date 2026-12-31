@@ -639,6 +639,45 @@
     "nominal_money": "名目値",
     "showing": "{{label}}で表示中"
   },
+  "comparison": {
+    "eyebrow": "比較",
+    "heading": "変更を試す",
+    "description": "退職年齢、毎月の積立額、定期的な支出を変更すると、保存済みのプランと提案を並べて確認できます。どちらも同じ口座の評価額を使います。何も保存されません。",
+    "saved_plan": "保存済みのプラン",
+    "proposal": "提案",
+    "recurring_spending": "定期的な支出",
+    "recurring_spending_hint": "プランに入力した月額です。1回のみの支出は入力額のままです。",
+    "discard": "破棄",
+    "error": "比較を計算できませんでした。もう一度お試しください。",
+    "prompt": "値を変更すると、提案を保存済みのプランと比較できます。",
+    "headline": {
+      "gap_moves": "最初の支出不足が{{from}}歳から{{to}}歳に移ります。",
+      "gap_closed": "{{from}}歳からの支出不足が解消されます。",
+      "gap_opened": "{{to}}歳で支出不足が生じます。",
+      "gap_stays": "最初の支出不足は{{age}}歳のままです。",
+      "both_covered": "どちらのプランもすべての年を賄えます。",
+      "never_starts": "この提案では退職が始まりません。",
+      "now_starts": "この提案では{{age}}歳で退職が始まります。"
+    },
+    "retirement_moves": "退職は{{from}}歳ではなく{{to}}歳で始まります。",
+    "year_shown": "表示する年",
+    "state": {
+      "working": "就労中",
+      "covered": "充当済み",
+      "gap": "支出不足"
+    },
+    "year_heading": "{{age}}歳、現在価値",
+    "year_state": "年",
+    "whole_plan": "プラン全体",
+    "retirement_starts": "退職開始",
+    "first_gap_year": "最初に不足する年",
+    "gap_years": "不足する年数",
+    "unfunded_total": "未充当の支出の合計、現在価値",
+    "never": "なし",
+    "none": "なし",
+    "uncounted": "退職前になったため、提案では計算に含まれません：{{items}}。",
+    "basis": "どちらも現在の{{amount}}から始まり、保存済みのプランの利回り、手数料、インフレ率、計画期間を使います。"
+  },
   "coverage_chart": {
     "age_value": "{{age}}歳 · {{valueLabel}}",
     "planned_spending_yr": "計画支出/年:",
