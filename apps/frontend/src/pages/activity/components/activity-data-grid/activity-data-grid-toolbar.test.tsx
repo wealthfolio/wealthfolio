@@ -210,6 +210,25 @@ describe("edit grid columns", () => {
     },
   );
 
+  it("takes focus back only when it was lost, not when the user moved it", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const grid = screen.getByRole("grid");
+    fireEvent.click(screen.getByRole("button", { name: "Focus symbol" }));
+    await waitFor(() => expect(grid).toHaveFocus());
+    // The grid ignores focus changes for 300 ms after focusing a cell.
+    await new Promise((resolve) => setTimeout(resolve, 350));
+
+    grid.blur();
+    await waitFor(() => expect(grid).toHaveFocus());
+
+    const panel = await openPanel(user);
+    await waitFor(() => expect(panel).toContainElement(document.activeElement as HTMLElement));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(panel).toBeInTheDocument();
+    expect(panel).toContainElement(document.activeElement as HTMLElement);
+  });
+
   it("keeps a pasted value in a cell that was also cut", async () => {
     let clipboard = "";
     Object.defineProperty(navigator, "clipboard", {
