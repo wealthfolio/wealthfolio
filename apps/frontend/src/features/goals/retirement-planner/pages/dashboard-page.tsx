@@ -51,6 +51,7 @@ import {
   type PlannerMode,
 } from "../lib/dashboard-math";
 import {
+  countsWhileSaving,
   expenseAgeRangeLabel,
   expenseItems,
   isExpenseActiveAtAge,
@@ -1456,6 +1457,7 @@ export default function DashboardPage({
                             r.startAge,
                             r.endAge,
                             fireAgeForBudget,
+                            countsWhileSaving(r, plan.personal.currentAge),
                           );
                           return (
                             <div
@@ -1529,6 +1531,10 @@ export default function DashboardPage({
                             s.startAge,
                             incomeEndAge(s),
                             fireAgeForBudget,
+                            countsWhileSaving(
+                              { ...s, endAge: incomeEndAge(s) },
+                              plan.personal.currentAge,
+                            ),
                           );
 
                           return (

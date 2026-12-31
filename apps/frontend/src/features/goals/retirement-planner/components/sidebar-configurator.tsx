@@ -27,6 +27,7 @@ import {
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
+import { Switch } from "@wealthfolio/ui/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@wealthfolio/ui/components/ui/tooltip";
 import type { TFunction } from "i18next";
 import { useCallback, useMemo, useState } from "react";
@@ -42,10 +43,12 @@ import {
 } from "../lib/dashboard-math";
 import {
   createExpenseItem,
+  countsWhileSaving,
   endsBeforeRetirement,
   expenseAgeRangeLabel,
   expenseItems,
   isOneTime,
+  overBeforeRetirementLabel,
   withoutStaleSavingMarker,
   totalMonthlyExpenseAtAge,
 } from "../lib/expense-items";
@@ -505,6 +508,36 @@ export function SidebarConfigurator({
         onValueChange={(value) => {
           if ((value === "once") !== once) onChange(value === "once");
         }}
+      />
+    </div>
+  );
+  // A one-time amount is counted while saving only when the plan says so. Making an
+  // amount one-time says so; a row saved before that could be said stays off until
+  // the switch is turned on. Each position states what it does.
+  const countWhileSavingSwitch = (
+    kind: "spending" | "income",
+    on: boolean,
+    age: number,
+    onChange: (on: boolean) => void,
+  ) => (
+    <div className="bg-muted/20 flex items-start justify-between gap-3 rounded-lg border p-3">
+      <div className="min-w-0">
+        <div className="text-foreground text-xs font-semibold">
+          {t("goals:sidebar.count_while_saving")}
+        </div>
+        <div className="text-muted-foreground text-2xs mt-0.5 leading-tight">
+          {!on
+            ? t("goals:sidebar.count_while_saving_off", { age })
+            : kind === "spending"
+              ? t("goals:sidebar.count_while_saving_on_spending", { age })
+              : t("goals:sidebar.count_while_saving_on_income", { age })}
+        </div>
+      </div>
+      <Switch
+        size="sm"
+        checked={on}
+        onCheckedChange={onChange}
+        aria-label={t("goals:sidebar.count_while_saving")}
       />
     </div>
   );
@@ -1040,7 +1073,10 @@ export function SidebarConfigurator({
                         })
                       : undefined,
                     endsBeforeRetirement(it, retirementStartsAt)
-                      ? t("goals:sidebar.before_retirement")
+                      ? overBeforeRetirementLabel(
+                          countsWhileSaving(it, draft.personal.currentAge),
+                          t,
+                        )
                       : undefined,
                   ]
                     .filter(Boolean)
@@ -1136,14 +1172,15 @@ export function SidebarConfigurator({
                         className="bg-muted/70 h-8 px-2 text-sm font-semibold shadow-none"
                       />
                       {frequencyToggle(once, (next) => {
-                        // A one-time amount before retirement would not be counted.
                         const current = expenseItems(draftWithPendingAge.expenses).find(
                           (row) => row.id === item.id,
                         );
-                        const retirementAge = draft.personal.targetRetirementAge;
-                        const at = Math.max(current?.startAge ?? retirementAge, retirementAge);
+                        const at = current?.startAge ?? draft.personal.targetRetirementAge;
                         updateExpenseItem(item.id, {
-                          ...(next ? { startAge: at, endAge: at + 1 } : { endAge: undefined }),
+                          // A new one-time amount is counted at its age, retired or not.
+                          ...(next
+                            ? { startAge: at, endAge: at + 1, appliesWhileSaving: true }
+                            : { endAge: undefined }),
                           // The number in the box stays the one that was typed.
                           monthlyAmount: (item.monthlyAmount * factor) / (next ? 12 : periodFactor),
                         });
@@ -1167,20 +1204,40 @@ export function SidebarConfigurator({
                         format={(v) => String(Math.round(v))}
                       />
                       {once ? (
-                        <AgeBoundInput
-                          label={t("goals:sidebar.at_age")}
-                          value={item.startAge}
-                          {...ageEdit((v) => {
-                            const at = v ?? draft.personal.targetRetirementAge;
-                            return patchExpenseItem(item.id, { startAge: at, endAge: at + 1 });
-                          })}
-                          placeholder={`${draft.personal.targetRetirementAge}`}
-                          min={draft.personal.targetRetirementAge}
-                          max={draft.personal.planningHorizonAge}
-                          hint={t("goals:sidebar.from_retirement_age", {
-                            age: draft.personal.targetRetirementAge,
-                          })}
-                        />
+                        <>
+                          <AgeBoundInput
+                            label={t("goals:sidebar.at_age")}
+                            value={item.startAge}
+                            {...ageEdit((v) => {
+                              const at = v ?? draft.personal.targetRetirementAge;
+                              return patchExpenseItem(item.id, { startAge: at, endAge: at + 1 });
+                            })}
+                            placeholder={`${draft.personal.targetRetirementAge}`}
+                            // Left out while saving, an earlier age would not be counted.
+                            min={
+                              item.appliesWhileSaving
+                                ? draft.personal.currentAge
+                                : draft.personal.targetRetirementAge
+                            }
+                            max={draft.personal.planningHorizonAge}
+                            hint={
+                              item.appliesWhileSaving
+                                ? undefined
+                                : t("goals:sidebar.from_retirement_age", {
+                                    age: draft.personal.targetRetirementAge,
+                                  })
+                            }
+                          />
+                          {countWhileSavingSwitch(
+                            "spending",
+                            item.appliesWhileSaving === true,
+                            item.startAge ?? draft.personal.targetRetirementAge,
+                            (on) =>
+                              updateExpenseItem(item.id, {
+                                appliesWhileSaving: on ? true : undefined,
+                              }),
+                          )}
+                        </>
                       ) : (
                         <div className="grid grid-cols-2 gap-3">
                           <AgeBoundInput
@@ -1313,7 +1370,13 @@ export function SidebarConfigurator({
                               end: incomeEndAge(s) ?? draft.personal.planningHorizonAge,
                             }),
                         endsBeforeRetirement({ endAge: incomeEndAge(s) }, retirementStartsAt)
-                          ? t("goals:sidebar.before_retirement")
+                          ? overBeforeRetirementLabel(
+                              countsWhileSaving(
+                                { ...s, endAge: incomeEndAge(s) },
+                                draft.personal.currentAge,
+                              ),
+                              t,
+                            )
                           : undefined,
                       ]
                         .filter(Boolean)
@@ -1477,10 +1540,11 @@ export function SidebarConfigurator({
                       </div>
                       {s.streamType !== "dc" &&
                         frequencyToggle(once, (next) => {
-                          // A one-time amount before retirement would not be counted.
-                          const at = Math.max(s.startAge, draft.personal.targetRetirementAge);
                           updateStream(s.id, {
-                            ...(next ? { startAge: at, endAge: at + 1 } : { endAge: undefined }),
+                            // A new one-time amount is counted at its age, retired or not.
+                            ...(next
+                              ? { endAge: s.startAge + 1, appliesWhileSaving: true }
+                              : { endAge: undefined }),
                             // The number in the box stays the one that was typed.
                             ...(s.monthlyAmount != null && {
                               monthlyAmount:
@@ -1664,7 +1728,7 @@ export function SidebarConfigurator({
                           }
                           value={s.startAge}
                           hint={
-                            once
+                            once && !s.appliesWhileSaving
                               ? t("goals:sidebar.from_retirement_age", {
                                   age: draft.personal.targetRetirementAge,
                                 })
@@ -1677,8 +1741,11 @@ export function SidebarConfigurator({
                               once ? { startAge, endAge: startAge + 1 } : { startAge },
                             );
                           }}
+                          // Left out while saving, an earlier age would not be counted.
                           min={
-                            once ? draft.personal.targetRetirementAge : draft.personal.currentAge
+                            once && !s.appliesWhileSaving
+                              ? draft.personal.targetRetirementAge
+                              : draft.personal.currentAge
                           }
                           // Income that repeats keeps two paid years, so moving its start
                           // never turns it into a one-time amount or drops its end.
@@ -1691,6 +1758,14 @@ export function SidebarConfigurator({
                           format={(v) => String(Math.round(v))}
                         />
                       </div>
+                      {s.streamType !== "dc" &&
+                        once &&
+                        countWhileSavingSwitch(
+                          "income",
+                          s.appliesWhileSaving === true,
+                          s.startAge,
+                          (on) => updateStream(s.id, { appliesWhileSaving: on ? true : undefined }),
+                        )}
                       {s.streamType !== "dc" && !once && (
                         <AgeBoundInput
                           label={t("goals:sidebar.income.until_age")}

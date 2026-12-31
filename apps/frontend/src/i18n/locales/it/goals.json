@@ -258,6 +258,11 @@
     "last_paid_age": "Ultimo pagamento a {{age}} anni",
     "before_retirement": "Prima della pensione, non conteggiato",
     "from_retirement_age": "Da {{age}} anni in poi. Conteggiato solo dall’inizio della pensione.",
+    "count_while_saving": "Conteggia prima della pensione",
+    "count_while_saving_on_spending": "Pagato con i tuoi risparmi a {{age}} anni, che tu sia in pensione o no, con le imposte sul prelievo. Resta a questa età anche se la pensione si sposta. Disattivalo se il contributo mensile o un altro obiettivo lo copre già.",
+    "count_while_saving_on_income": "Aggiunto ai tuoi risparmi a {{age}} anni, che tu sia in pensione o no. Resta a questa età anche se la pensione si sposta. Disattivalo se il contributo mensile lo include già.",
+    "count_while_saving_off": "Conteggiato solo se a {{age}} anni sei già in pensione.",
+    "before_retirement_counted": "Prima della pensione, conteggiato",
     "warnings": {
       "high_inflation": "Ipotesi di inflazione elevata. Le esigenze di spesa a lungo termine diventano più sensibili a questo tasso.",
       "high_fee": "Ipotesi di commissioni elevate. Il costo delle commissioni riduce sensibilmente i rendimenti a lungo termine.",
@@ -549,6 +554,8 @@
       "inflation_desc": "L’ipotesi di inflazione aumenta nel tempo spese e redditi indicizzati. Le singole voci possono usare tassi propri.",
       "returns_title": "Rendimenti, commissioni e volatilità",
       "returns_desc": "Il rendimento prima della pensione guida l'accumulo. Il rendimento durante la pensione guida la fase di prelievo e il capitale richiesto. Inserisci entrambi come tassi annui composti di lungo periodo (CAGR): il tasso a cui il tuo denaro cresce davvero ogni anno, non la media semplice dei rendimenti annuali. Le commissioni di investimento annue vengono sottratte da entrambi. La volatilità viene usata solo nelle verifiche sulle traiettorie di mercato: valori più alti producono un ventaglio di risultati più ampio.",
+      "one_time_title": "Importi una tantum prima della pensione",
+      "one_time_desc": "Una spesa o un’entrata una tantum ha un’età fissa. Con «Conteggia prima della pensione» attivo, viene conteggiata a quell’età anche se stai ancora risparmiando: una spesa è pagata con i tuoi risparmi, con le imposte sul prelievo, e un’entrata copre prima le spese di quell’anno e poi si aggiunge ai tuoi risparmi. L’importo è indicizzato fino alla sua età secondo l’impostazione di inflazione della voce. Lascialo disattivato se il contributo mensile o un altro obiettivo tiene già conto dell’importo, così non viene conteggiato due volte. Gli importi una tantum salvati prima di questa opzione restano disattivati finché non la attivi.",
       "horizon_title": "Età dell'orizzonte di pianificazione",
       "horizon_desc": "L’età fino alla quale vengono modellati spese pensionistiche e risultati Simulazioni. È un’ipotesi sul periodo di pianificazione, non una previsione della durata della vita."
     },

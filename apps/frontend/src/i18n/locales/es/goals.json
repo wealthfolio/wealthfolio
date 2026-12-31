@@ -258,6 +258,11 @@
     "last_paid_age": "Último pago a los {{age}}",
     "before_retirement": "Antes de la jubilación, no se cuenta",
     "from_retirement_age": "A partir de los {{age}} años. Solo cuenta una vez empieza la jubilación.",
+    "count_while_saving": "Contarlo antes de la jubilación",
+    "count_while_saving_on_spending": "Se paga con tus ahorros a los {{age}} años, estés jubilado o no, con impuestos sobre la retirada. Se queda en esa edad aunque cambie la jubilación. Desactívalo si tu aportación mensual u otro objetivo ya lo cubre.",
+    "count_while_saving_on_income": "Se suma a tus ahorros a los {{age}} años, estés jubilado o no. Se queda en esa edad aunque cambie la jubilación. Desactívalo si tu aportación mensual ya lo incluye.",
+    "count_while_saving_off": "Solo cuenta si ya te has jubilado a los {{age}} años.",
+    "before_retirement_counted": "Antes de la jubilación, se cuenta",
     "warnings": {
       "high_inflation": "Suposición de inflación alta. Las necesidades de gasto a largo plazo se vuelven más sensibles a esta tasa.",
       "high_fee": "Suposición de comisiones altas. El lastre de las comisiones reduce notablemente la rentabilidad a largo plazo.",
@@ -549,6 +554,8 @@
       "inflation_desc": "El supuesto de inflación aumenta los gastos y los ingresos indexados con el tiempo. Cada partida puede usar su propia tasa.",
       "returns_title": "Rentabilidades, comisiones y volatilidad",
       "returns_desc": "La rentabilidad antes de la jubilación impulsa la acumulación. La rentabilidad durante la jubilación impulsa la fase de retirada y el capital requerido. Introduce ambas como tasas anuales compuestas a largo plazo (TCAC): la tasa a la que tu dinero crece realmente cada año, no la media simple de las rentabilidades anuales. Las comisiones de inversión anuales se restan de ambas. La volatilidad solo se usa en las comprobaciones de trayectorias de mercado: valores más altos producen un abanico de resultados más amplio.",
+      "one_time_title": "Importes únicos antes de la jubilación",
+      "one_time_desc": "Un gasto o ingreso único tiene una edad fija. Con «Contarlo antes de la jubilación» activado, cuenta a esa edad aunque sigas ahorrando: un gasto se paga con tus ahorros, con impuestos sobre la retirada, y un ingreso cubre primero los gastos de ese año y el resto se suma a tus ahorros. El importe se actualiza hasta su edad según el ajuste de inflación de la partida. Déjalo desactivado si tu aportación mensual u otro objetivo ya tiene en cuenta el importe, para no contarlo dos veces. Los importes únicos guardados antes de que existiera esta opción siguen desactivados hasta que la actives.",
       "horizon_title": "Edad del horizonte de planificación",
       "horizon_desc": "Edad hasta la que se modelan los gastos de jubilación y los resultados de Qué pasaría si. Es un supuesto del periodo de planificación, no una predicción de longevidad."
     },

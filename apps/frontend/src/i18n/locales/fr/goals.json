@@ -258,6 +258,11 @@
     "last_paid_age": "Dernier versement à {{age}} ans",
     "before_retirement": "Avant la retraite, non pris en compte",
     "from_retirement_age": "À partir de {{age}} ans. Pris en compte seulement une fois la retraite commencée.",
+    "count_while_saving": "Compter avant la retraite",
+    "count_while_saving_on_spending": "Payé avec votre épargne à {{age}} ans, que vous soyez à la retraite ou non, impôt sur le retrait compris. Reste à cet âge si la retraite est déplacée. Désactivez-le si votre cotisation mensuelle ou un autre objectif le couvre déjà.",
+    "count_while_saving_on_income": "Ajouté à votre épargne à {{age}} ans, que vous soyez à la retraite ou non. Reste à cet âge si la retraite est déplacée. Désactivez-le si votre cotisation mensuelle l’inclut déjà.",
+    "count_while_saving_off": "Pris en compte seulement si vous êtes à la retraite à {{age}} ans.",
+    "before_retirement_counted": "Avant la retraite, pris en compte",
     "warnings": {
       "high_inflation": "Hypothèse d’inflation élevée. Les besoins de dépenses à long terme deviennent plus sensibles à ce taux.",
       "high_fee": "Hypothèse de frais élevés. Les frais réduisent sensiblement les rendements à long terme.",
@@ -549,6 +554,8 @@
       "inflation_desc": "L’hypothèse d’inflation fait augmenter les dépenses et les revenus indexés au fil du temps. Chaque poste peut utiliser son propre taux.",
       "returns_title": "Rendements, frais et volatilité",
       "returns_desc": "Le rendement avant la retraite détermine l'accumulation. Le rendement pendant la retraite détermine la phase de retrait et le capital requis. Saisissez les deux comme des taux annuels composés à long terme (TCAC) : le taux auquel votre argent croît réellement chaque année, et non la moyenne simple des rendements annuels. Les frais d'investissement annuels sont soustraits des deux. La volatilité n'est utilisée que dans les vérifications de trajectoires de marché — des valeurs plus élevées produisent un éventail de résultats plus large.",
+      "one_time_title": "Montants ponctuels avant la retraite",
+      "one_time_desc": "Une dépense ou une recette ponctuelle a un âge fixe. Avec « Compter avant la retraite » activé, elle est prise en compte à cet âge même si vous épargnez encore : une dépense est payée avec votre épargne, impôt sur le retrait compris, et une recette couvre d’abord les dépenses de l’année puis s’ajoute à votre épargne. Le montant est indexé jusqu’à son âge selon le réglage d’inflation de l’élément. Laissez l’option désactivée si votre cotisation mensuelle ou un autre objectif tient déjà compte du montant, pour ne pas le compter deux fois. Les montants ponctuels enregistrés avant cette option restent désactivés jusqu’à ce que vous l’activiez.",
       "horizon_title": "Âge de l'horizon de planification",
       "horizon_desc": "L’âge jusqu’auquel les dépenses de retraite et les résultats Simulation sont modélisés. Il s’agit d’une hypothèse de durée du plan, pas d’une prévision de longévité."
     },

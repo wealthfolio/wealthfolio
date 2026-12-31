@@ -1,6 +1,6 @@
 import i18next, { type TFunction } from "i18next";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "./constants";
-import { activeExpenseItems, isOneTime } from "./expense-items";
+import { activeExpenseItems, isOneTime, overBeforeRetirementLabel } from "./expense-items";
 import type { RetirementIncomeStream, RetirementPlan } from "../types";
 
 export type PlannerMode = "fire" | "traditional";
@@ -195,13 +195,16 @@ export function coverageTimingLabel(
   startAge: number | undefined,
   endAge: number | undefined,
   age: number,
+  countedWhileSaving = false,
   t: TFunction = i18next.t,
 ) {
   if (isActive) return null;
   if (startAge !== undefined && age < startAge)
     return t("goals:dashboard.coverage.starts_at", { age: startAge });
-  // The snapshot is the year retirement starts, so an item already over is never read.
-  if (endAge !== undefined && age >= endAge) return t("goals:sidebar.before_retirement");
+  // The snapshot is the year retirement starts, so an item already over is read only
+  // if it is a one-time amount the plan counts at its own age.
+  if (endAge !== undefined && age >= endAge)
+    return overBeforeRetirementLabel(countedWhileSaving, t);
   return t("goals:dashboard.coverage.not_active");
 }
 

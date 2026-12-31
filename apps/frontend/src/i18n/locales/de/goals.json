@@ -253,6 +253,11 @@
     "last_paid_age": "Letzte Zahlung mit {{age}}",
     "before_retirement": "Vor dem Ruhestand, nicht berücksichtigt",
     "from_retirement_age": "Ab {{age}} Jahren. Wird erst ab Beginn des Ruhestands berücksichtigt.",
+    "count_while_saving": "Vor dem Ruhestand berücksichtigen",
+    "count_while_saving_on_spending": "Wird mit {{age}} Jahren aus Ihrem Ersparten bezahlt, ob im Ruhestand oder nicht, einschließlich Steuern auf die Entnahme. Bleibt bei diesem Alter, auch wenn sich der Ruhestand verschiebt. Schalten Sie dies aus, wenn Ihr monatlicher Beitrag oder ein anderes Ziel den Betrag bereits abdeckt.",
+    "count_while_saving_on_income": "Wird mit {{age}} Jahren Ihrem Ersparten hinzugefügt, ob im Ruhestand oder nicht. Bleibt bei diesem Alter, auch wenn sich der Ruhestand verschiebt. Schalten Sie dies aus, wenn Ihr monatlicher Beitrag den Betrag bereits enthält.",
+    "count_while_saving_off": "Wird nur berücksichtigt, wenn Sie mit {{age}} Jahren bereits im Ruhestand sind.",
+    "before_retirement_counted": "Vor dem Ruhestand, berücksichtigt",
     "warnings": {
       "high_inflation": "Hohe Inflationsannahme. Langfristige Ausgabenbedarfe reagieren bei diesem Satz empfindlicher.",
       "high_fee": "Hohe Gebührenannahme. Der Gebühreneffekt verringert die langfristigen Renditen erheblich.",
@@ -544,6 +549,8 @@
       "inflation_desc": "Die Inflationsannahme erhöht Ausgaben und inflationsgebundene Einnahmen im Zeitverlauf. Einzelne Posten können eigene Raten verwenden.",
       "returns_title": "Renditen, Gebühren und Volatilität",
       "returns_desc": "Die Rendite vor dem Ruhestand bestimmt die Ansparphase. Die Rendite während des Ruhestands bestimmt die Entnahmephase und das erforderliche Kapital. Geben Sie beide als langfristige jährliche Wachstumsraten (CAGR) ein: die Rate, mit der Ihr Geld tatsächlich jedes Jahr wächst, nicht den einfachen Durchschnitt der Jahresrenditen. Jährliche Anlagegebühren werden von beiden abgezogen. Die Volatilität wird nur bei Marktpfad-Prüfungen verwendet — höhere Werte erzeugen eine breitere Spanne von Ergebnissen.",
+      "one_time_title": "Einmalbeträge vor dem Ruhestand",
+      "one_time_desc": "Eine einmalige Ausgabe oder Einnahme hat ein festes Alter. Ist „Vor dem Ruhestand berücksichtigen“ eingeschaltet, zählt sie in diesem Alter auch dann, wenn Sie noch sparen: Eine Ausgabe wird aus Ihrem Ersparten bezahlt, einschließlich Steuern auf die Entnahme; eine Einnahme deckt zuerst die Ausgaben dieses Jahres und fließt danach in Ihr Erspartes. Der Betrag wird bis zu seinem Alter nach der Inflationseinstellung des Postens angepasst. Lassen Sie den Schalter aus, wenn Ihr monatlicher Beitrag oder ein anderes Ziel den Betrag bereits berücksichtigt, damit er nicht doppelt zählt. Einmalbeträge, die vor Einführung dieser Option gespeichert wurden, bleiben aus, bis Sie sie einschalten.",
       "horizon_title": "Alter des Planungshorizonts",
       "horizon_desc": "Das Alter, bis zu dem Ruhestandsausgaben und Was-wäre-wenn-Ergebnisse modelliert werden. Eine Annahme über den Planungszeitraum, keine Vorhersage der Lebensdauer."
     },

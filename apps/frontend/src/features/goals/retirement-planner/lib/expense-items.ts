@@ -111,9 +111,35 @@ export function withoutStaleSavingMarker<T extends { appliesWhileSaving?: boolea
   return rest as T;
 }
 
-/** Over before retirement starts. The plan reads spending and income from then on. */
+/**
+ * Over before retirement starts. The plan reads spending and income from then on,
+ * except a one-time amount it was told to count at its own age.
+ */
 export function endsBeforeRetirement(item: { endAge?: number }, retirementStartAge: number) {
   return item.endAge !== undefined && item.endAge <= retirementStartAge;
+}
+
+/**
+ * A confirmed one-time amount still ahead: the plan settles it at its age, retired or
+ * not. Same rule as `settles_while_saving` in the core retirement model.
+ */
+export function countsWhileSaving(
+  item: { startAge?: number; endAge?: number; appliesWhileSaving?: boolean },
+  currentAge: number,
+) {
+  return (
+    item.appliesWhileSaving === true &&
+    isOneTime(item) &&
+    item.startAge !== undefined &&
+    item.startAge >= currentAge
+  );
+}
+
+/** What to say of an item that is over before retirement starts. */
+export function overBeforeRetirementLabel(counted: boolean, t: TFunction = i18next.t) {
+  return counted
+    ? t("goals:sidebar.before_retirement_counted")
+    : t("goals:sidebar.before_retirement");
 }
 
 export function expenseAgeRangeLabel(
