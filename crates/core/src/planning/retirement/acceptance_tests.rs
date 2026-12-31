@@ -1,0 +1,631 @@
+//! Plans small enough to work out by hand, with the answer written down first.
+//!
+//! Unless a case says otherwise: 12,000 a year of spending, no growth, inflation, fees,
+//! taxes or saving. The expected figures come from the arithmetic in each comment, not
+//! from running the planner.
+
+use super::*;
+use crate::planning::retirement::withdrawal::compute_gross_withdrawal;
+
+const AS_OF: chrono::NaiveDate = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+const BOTH_MODES: [RetirementTimingMode; 2] = [
+    RetirementTimingMode::Fire,
+    RetirementTimingMode::Traditional,
+];
+
+fn flat_plan(current_age: u32, retirement_age: u32, last_age: u32) -> RetirementPlan {
+    RetirementPlan {
+        version: None,
+        personal: PersonalProfile {
+            birth_year_month: None,
+            current_age,
+            target_retirement_age: retirement_age,
+            planning_horizon_age: last_age,
+            current_annual_salary: None,
+            salary_growth_rate: None,
+        },
+        expenses: ExpenseBudget {
+            items: vec![spending(1_000.0, None, None)],
+        },
+        income_streams: vec![],
+        investment: InvestmentAssumptions {
+            pre_retirement_annual_return: 0.0,
+            retirement_annual_return: 0.0,
+            annual_investment_fee_rate: 0.0,
+            annual_volatility: 0.0,
+            inflation_rate: 0.0,
+            monthly_contribution: 0.0,
+            contribution_growth_rate: 0.0,
+            glide_path: None,
+        },
+        tax: None,
+        currency: "USD".to_string(),
+    }
+}
+
+fn spending(monthly: f64, start_age: Option<u32>, end_age: Option<u32>) -> ExpenseBucket {
+    ExpenseBucket {
+        id: None,
+        label: None,
+        monthly_amount: monthly,
+        // Its own rate, so a simulated path's inflation leaves it alone.
+        inflation_rate: Some(0.0),
+        start_age,
+        end_age,
+        essential: None,
+    }
+}
+
+fn income(id: &str, start_age: u32, end_age: Option<u32>, monthly: f64) -> RetirementIncomeStream {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "label": id,
+        "streamType": "db",
+        "startAge": start_age,
+        "endAge": end_age,
+        "adjustForInflation": false,
+        "monthlyAmount": monthly
+    }))
+    .unwrap()
+}
+
+fn tax(taxable_rate: f64, deferred_rate: f64, buckets: TaxBucketBalances) -> Option<TaxProfile> {
+    Some(TaxProfile {
+        taxable_withdrawal_rate: taxable_rate,
+        tax_deferred_withdrawal_rate: deferred_rate,
+        tax_free_withdrawal_rate: 0.0,
+        early_withdrawal_penalty_rate: None,
+        early_withdrawal_penalty_age: None,
+        country_code: None,
+        withdrawal_buckets: buckets,
+    })
+}
+
+fn year(projection: &FireProjection, age: u32) -> &YearlySnapshot {
+    projection
+        .year_by_year
+        .iter()
+        .find(|row| row.age == age)
+        .unwrap_or_else(|| panic!("no row at {age}"))
+}
+
+fn unpaid(projection: &FireProjection, age: u32) -> f64 {
+    year(projection, age).annual_shortfall.unwrap_or(0.0)
+}
+
+fn assert_money(actual: f64, expected: f64, what: &str) {
+    assert!(
+        (actual - expected).abs() < 0.005,
+        "{what}: expected {expected}, got {actual}"
+    );
+}
+
+fn simulate(plan: &RetirementPlan, portfolio: f64, mode: RetirementTimingMode) -> MonteCarloResult {
+    run_monte_carlo_with_mode_and_seed(plan, portfolio, 200, mode, Some(42))
+}
+
+/// A1. A 12,000 pension pays both 12,000 bills, so no money is needed at all.
+#[test]
+fn a1_income_pays_every_bill_with_no_assets() {
+    let mut plan = flat_plan(65, 65, 66);
+    plan.income_streams = vec![income("pension", 65, None, 1_000.0)];
+
+    assert_eq!(compute_required_capital(&plan, 65), Some(0.0));
+    for mode in BOTH_MODES {
+        let projection = project_retirement_with_mode(&plan, 0.0, mode, AS_OF);
+        assert_eq!(projection.retirement_start_age, Some(65), "{mode:?}");
+        for age in [65, 66] {
+            let row = year(&projection, age);
+            assert_eq!(row.annual_shortfall, Some(0.0), "{mode:?} at {age}");
+            assert_eq!(row.funded_expenses, Some(12_000.0), "{mode:?} at {age}");
+            assert_eq!(row.portfolio_end_value, 0.0, "{mode:?} at {age}");
+        }
+
+        let simulated = simulate(&plan, 0.0, mode);
+        assert_eq!(simulated.success_rate, 1.0, "{mode:?}");
+        assert_eq!(simulated.final_portfolio_at_horizon.p50, 0.0, "{mode:?}");
+
+        let overview = compute_retirement_overview_with_mode(&plan, 0.0, mode, AS_OF);
+        assert_eq!(overview.required_capital_at_goal_age, 0.0, "{mode:?}");
+        assert_eq!(overview.required_additional_monthly_contribution, 0.0);
+        assert_eq!(overview.funded_through_age, Some(66), "{mode:?}");
+    }
+    // There is nothing invested for a crash to hit.
+    assert!(run_sorr(&plan, 0.0, 65).is_empty());
+}
+
+/// A2. Two 12,000 bills: 30,000 leaves 18,000 then 6,000; 24,000 leaves 12,000 then
+/// nothing; 18,000 leaves 6,000, then pays 6,000 of the second bill.
+#[test]
+fn a2_the_last_bill_can_take_the_last_of_the_money() {
+    let plan = flat_plan(65, 65, 66);
+    for (opening, closes, gap_at_66) in [
+        (30_000.0, [18_000.0, 6_000.0], 0.0),
+        (24_000.0, [12_000.0, 0.0], 0.0),
+        (18_000.0, [6_000.0, 0.0], 6_000.0),
+    ] {
+        let mode = RetirementTimingMode::Traditional;
+        let projection = project_retirement_with_mode(&plan, opening, mode, AS_OF);
+        assert_money(year(&projection, 65).portfolio_end_value, closes[0], "65");
+        assert_money(year(&projection, 66).portfolio_end_value, closes[1], "66");
+        assert_money(unpaid(&projection, 65), 0.0, "unpaid at 65");
+        assert_money(unpaid(&projection, 66), gap_at_66, "unpaid at 66");
+
+        // Every path is the same path here, so the final percentile is the last close.
+        let simulated = simulate(&plan, opening, mode);
+        assert_money(simulated.final_portfolio_at_horizon.p50, closes[1], "p50");
+        assert_eq!(
+            simulated.success_rate,
+            if gap_at_66 > 0.0 { 0.0 } else { 1.0 }
+        );
+
+        let steady = &run_sorr(&plan, opening, 65)[0];
+        assert_money(steady.final_value, closes[1], "steady crash path");
+        assert_eq!(steady.survived, gap_at_66 == 0.0);
+        assert_eq!(
+            steady.spending_shortfall_age,
+            (gap_at_66 > 0.0).then_some(66)
+        );
+    }
+
+    // Exactly enough is enough: a plan that waits to be funded starts on time.
+    let exact = project_retirement_with_mode(&plan, 24_000.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(exact.retirement_start_age, Some(65));
+    assert_eq!(
+        exact.retirement_start_reason,
+        Some(RetirementStartReason::Funded)
+    );
+    // A dollar short waits a year, when 23,999 is more than the one bill left.
+    let short = project_retirement_with_mode(&plan, 23_999.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(short.retirement_start_age, Some(66));
+}
+
+/// A3. 5, 12 and 13 short of 24,000 are each reported, to the cent, in the second year.
+#[test]
+fn a3_a_small_gap_is_still_a_gap() {
+    let plan = flat_plan(65, 65, 66);
+    for (opening, gap) in [(23_995.0, 5.0), (23_988.0, 12.0), (23_987.0, 13.0)] {
+        let projection =
+            project_retirement_with_mode(&plan, opening, RetirementTimingMode::Traditional, AS_OF);
+        assert_money(unpaid(&projection, 65), 0.0, "unpaid at 65");
+        assert_money(unpaid(&projection, 66), gap, "unpaid at 66");
+    }
+    // The quote is 24,000 to the cent: a year is unpaid only above a tenth of a cent.
+    assert_money(
+        compute_required_capital(&plan, 65).unwrap(),
+        24_000.0,
+        "needed",
+    );
+}
+
+/// The audit's 400,000 plan: 3,000 a month in today's money from 65 to 90, 2% inflation,
+/// 3.37% return before a 0.60% fee, 15% tax on withdrawals, nothing saved.
+fn audit_plan() -> RetirementPlan {
+    let mut plan = flat_plan(65, 65, 90);
+    plan.expenses.items = vec![ExpenseBucket {
+        inflation_rate: None,
+        ..spending(3_000.0, None, None)
+    }];
+    plan.investment.pre_retirement_annual_return = 0.0577;
+    plan.investment.retirement_annual_return = 0.0337;
+    plan.investment.annual_investment_fee_rate = 0.006;
+    plan.investment.inflation_rate = 0.02;
+    plan.tax = tax(
+        0.15,
+        0.0,
+        TaxBucketBalances {
+            taxable: 400_000.0,
+            tax_deferred: 0.0,
+            tax_free: 0.0,
+        },
+    );
+    plan
+}
+
+fn assert_dollars(actual: f64, expected: f64, what: &str) {
+    assert!(
+        (actual - expected).abs() <= 1.0,
+        "{what}: expected about {expected}, got {actual}"
+    );
+}
+
+/// A4. The rows the audit recorded for that plan, to the dollar. The money pays for
+/// 1,730 of the bill at 75 and none of the bill at 76.
+#[test]
+fn a4_the_audit_plan_runs_short_at_75() {
+    let plan = audit_plan();
+    let mode = RetirementTimingMode::Traditional;
+    let projection = project_retirement_with_mode(&plan, 400_000.0, mode, AS_OF);
+
+    assert_dollars(
+        compute_required_capital(&plan, 65).unwrap(),
+        976_909.0,
+        "needed at 65",
+    );
+    assert_dollars(
+        year(&projection, 65).portfolio_end_value,
+        368_727.0,
+        "first close",
+    );
+    for (age, opening, planned, paid, missed, close) in [
+        (74, 51_179.0, 43_023.0, 43_023.0, 0.0, 1_980.0),
+        (75, 1_980.0, 43_884.0, 1_730.0, 42_154.0, 0.0),
+        (76, 0.0, 44_761.0, 0.0, 44_761.0, 0.0),
+    ] {
+        let row = year(&projection, age);
+        assert_dollars(row.portfolio_value, opening, "opening");
+        assert_dollars(row.planned_expenses.unwrap(), planned, "planned");
+        assert_dollars(row.net_withdrawal_from_portfolio, paid, "paid");
+        assert_dollars(row.annual_shortfall.unwrap(), missed, "missed");
+        assert_dollars(row.portfolio_end_value, close, "close");
+    }
+    // 42,154 at 75 is 34,581 in today's money after ten years at 2%.
+    assert_dollars(unpaid(&projection, 75) / 1.02_f64.powi(10), 34_581.0, "gap");
+
+    let overview = compute_retirement_overview_with_mode(&plan, 400_000.0, mode, AS_OF);
+    assert_eq!(overview.spending_shortfall_age, Some(75));
+    assert_eq!(overview.funded_through_age, Some(74));
+}
+
+/// A4. Two more working years, saving 1,000 a month that grows 2% a year at a 5.77%
+/// return before the fee, move the first unpaid year from 75 to 78.
+#[test]
+fn a4_two_more_working_years_move_the_first_gap_to_78() {
+    let mut plan = audit_plan();
+    plan.personal.target_retirement_age = 67;
+    plan.investment.monthly_contribution = 1_000.0;
+    plan.investment.contribution_growth_rate = 0.02;
+    let mode = RetirementTimingMode::Traditional;
+    let projection = project_retirement_with_mode(&plan, 400_000.0, mode, AS_OF);
+
+    let today = 1.02_f64.powi(2);
+    assert_eq!(projection.retirement_start_age, Some(67));
+    assert_dollars(
+        year(&projection, 67).portfolio_value / today,
+        449_705.0,
+        "at 67",
+    );
+    assert_dollars(
+        compute_required_capital(&plan, 67).unwrap() / today,
+        908_355.0,
+        "needed at 67",
+    );
+    let overview = compute_retirement_overview_with_mode(&plan, 400_000.0, mode, AS_OF);
+    assert_eq!(overview.spending_shortfall_age, Some(78));
+    assert_money(
+        projection.year_by_year.last().unwrap().portfolio_end_value,
+        0.0,
+        "close at 90",
+    );
+}
+
+/// A5. A plan that never retires has no retirement year paid, a plan whose first year
+/// is short has none either, and retiring in the last year pays that one year.
+#[test]
+fn a5_no_retirement_year_paid_means_no_funded_through_age() {
+    let plan = flat_plan(65, 65, 66);
+
+    let never =
+        compute_retirement_overview_with_mode(&plan, 0.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(never.retirement_start_age, None);
+    assert_eq!(never.fi_age, None);
+    assert_eq!(never.funded_through_age, None);
+    let simulated = simulate(&plan, 0.0, RetirementTimingMode::Fire);
+    assert_eq!(simulated.success_rate, 0.0);
+    assert_eq!(simulated.median_fire_age, None);
+
+    let first_year_short =
+        compute_retirement_overview_with_mode(&plan, 0.0, RetirementTimingMode::Traditional, AS_OF);
+    assert_eq!(first_year_short.spending_shortfall_age, Some(65));
+    assert_eq!(first_year_short.funded_through_age, None);
+
+    // Retiring at the plan's last age: one bill, and 12,000 pays it.
+    let last_age = flat_plan(65, 66, 66);
+    let mode = RetirementTimingMode::Traditional;
+    let projection = project_retirement_with_mode(&last_age, 12_000.0, mode, AS_OF);
+    assert_eq!(projection.retirement_start_age, Some(66));
+    assert_money(unpaid(&projection, 66), 0.0, "unpaid at 66");
+    assert_money(year(&projection, 66).portfolio_end_value, 0.0, "close");
+    let overview = compute_retirement_overview_with_mode(&last_age, 12_000.0, mode, AS_OF);
+    assert_eq!(overview.funded_through_age, Some(66));
+}
+
+/// A5. Marking every expense flexible, as older plans could, hides none of the gap.
+#[test]
+fn a5_flexible_spending_is_still_spending() {
+    let mut plan = flat_plan(65, 65, 66);
+    plan.expenses.items[0].essential = Some(false);
+    let mode = RetirementTimingMode::Traditional;
+
+    let projection = project_retirement_with_mode(&plan, 18_000.0, mode, AS_OF);
+    assert_money(unpaid(&projection, 66), 6_000.0, "unpaid at 66");
+    assert_eq!(simulate(&plan, 18_000.0, mode).success_rate, 0.0);
+    assert_eq!(
+        compute_required_capital(&plan, 65).map(f64::round),
+        Some(24_000.0)
+    );
+}
+
+/// A6. 18,000 of income against a 12,000 bill pays 12,000; the other 6,000 pays for
+/// nothing in the plan.
+#[test]
+fn a6_income_above_the_bill_is_not_spending() {
+    let mut plan = flat_plan(65, 65, 66);
+    plan.income_streams = vec![income("pension", 65, None, 1_500.0)];
+    let projection =
+        project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Traditional, AS_OF);
+
+    let row = year(&projection, 65);
+    assert_eq!(row.annual_income, 18_000.0);
+    assert_eq!(row.funded_expenses, Some(12_000.0));
+    assert_eq!(row.net_withdrawal_from_portfolio, 0.0);
+    assert_eq!(row.annual_shortfall, Some(0.0));
+}
+
+/// A6. Half taxable at 0% and half deferred at 40%: 12,000 comes out of the taxable
+/// half, so the year's tax is nothing. A blend of the two rates would say 3,000.
+#[test]
+fn a6_tax_follows_the_bucket_the_money_came_from() {
+    let mut plan = flat_plan(65, 65, 66);
+    plan.tax = tax(
+        0.0,
+        0.4,
+        TaxBucketBalances {
+            taxable: 50_000.0,
+            tax_deferred: 50_000.0,
+            tax_free: 0.0,
+        },
+    );
+    let projection =
+        project_retirement_with_mode(&plan, 100_000.0, RetirementTimingMode::Traditional, AS_OF);
+
+    let row = year(&projection, 65);
+    assert_eq!(row.annual_taxes, Some(0.0));
+    assert_eq!(row.gross_withdrawal, Some(12_000.0));
+    assert_money(row.portfolio_end_value, 88_000.0, "close");
+    // The display estimate blends the rates: 12,000 / (1 - 20%) = 15,000 before tax.
+    let (gross, estimate) = compute_gross_withdrawal(12_000.0, &plan.tax, 65);
+    assert_money(gross, 15_000.0, "blended estimate before tax");
+    assert_money(estimate, 3_000.0, "blended tax estimate");
+}
+
+/// A7. Deferred money taxed at 40% pays 60 cents on the dollar: a 12,000 bill takes
+/// 20,000.
+#[test]
+fn a7_a_deferred_only_bill_costs_its_tax_too() {
+    let mut plan = flat_plan(65, 65, 66);
+    plan.tax = tax(
+        0.0,
+        0.4,
+        TaxBucketBalances {
+            taxable: 0.0,
+            tax_deferred: 40_000.0,
+            tax_free: 0.0,
+        },
+    );
+    let projection =
+        project_retirement_with_mode(&plan, 40_000.0, RetirementTimingMode::Traditional, AS_OF);
+
+    for (age, close) in [(65, 20_000.0), (66, 0.0)] {
+        let row = year(&projection, age);
+        assert_money(row.gross_withdrawal.unwrap(), 20_000.0, "gross");
+        assert_money(row.annual_taxes.unwrap(), 8_000.0, "tax");
+        assert_money(row.annual_shortfall.unwrap(), 0.0, "unpaid");
+        assert_money(row.portfolio_end_value, close, "close");
+    }
+    assert_money(
+        compute_required_capital(&plan, 65).unwrap(),
+        40_000.0,
+        "needed",
+    );
+}
+
+/// A7. A fund that is empty today and is paid into only until retirement pays nothing
+/// once retirement has begun at 65. Six bills from 65 to 70 need 72,000, and the four
+/// from 67 need the 48,000 still there at 67.
+///
+/// Asking afresh what retiring at 67 would need is another question: two more years of
+/// 1,000 a month put 24,000 in the fund, 10% of which pays 2,400 a year, so four years
+/// need 4 x 9,600 = 38,400.
+#[test]
+fn a7_a_fund_paid_into_until_retirement_stops_growing_there() {
+    let mut plan = flat_plan(65, 65, 70);
+    plan.income_streams = vec![serde_json::from_value(serde_json::json!({
+        "id": "fund",
+        "label": "Fund",
+        "streamType": "dc",
+        "startAge": 67,
+        "adjustForInflation": false,
+        "currentValue": 0.0,
+        "monthlyContribution": 1_000.0,
+        "accumulationReturn": 0.0,
+        "payoutRate": 0.10
+    }))
+    .unwrap()];
+    let mode = RetirementTimingMode::Traditional;
+
+    assert_money(
+        compute_required_capital(&plan, 65).unwrap(),
+        72_000.0,
+        "at 65",
+    );
+    let projection = project_retirement_with_mode(&plan, 72_000.0, mode, AS_OF);
+    assert_money(year(&projection, 67).portfolio_value, 48_000.0, "at 67");
+    assert_eq!(year(&projection, 67).annual_income, 0.0);
+    assert_money(year(&projection, 70).portfolio_end_value, 0.0, "close");
+    assert_money(unpaid(&projection, 70), 0.0, "unpaid at 70");
+
+    assert_money(
+        compute_required_capital(&plan, 67).unwrap(),
+        38_400.0,
+        "at 67",
+    );
+}
+
+/// A8. One working year, 12,000 today, then two 12,000 bills. Without saving, 12,000
+/// pays the first bill only. Saving 1,000 a month adds the missing 12,000.
+#[test]
+fn a8_a_year_of_saving_closes_the_gap() {
+    let mut plan = flat_plan(64, 65, 66);
+    assert_money(
+        compute_required_capital(&plan, 65).unwrap(),
+        24_000.0,
+        "needed",
+    );
+
+    let mode = RetirementTimingMode::Traditional;
+    let without = project_retirement_with_mode(&plan, 12_000.0, mode, AS_OF);
+    assert_money(year(&without, 64).portfolio_end_value, 12_000.0, "64");
+    assert_money(year(&without, 65).portfolio_end_value, 0.0, "65");
+    assert_money(unpaid(&without, 66), 12_000.0, "unpaid at 66");
+    let overview = compute_retirement_overview_with_mode(&plan, 12_000.0, mode, AS_OF);
+    assert!(
+        (overview.required_additional_monthly_contribution - 1_000.0).abs() < 0.01,
+        "{}",
+        overview.required_additional_monthly_contribution
+    );
+
+    plan.investment.monthly_contribution = 1_000.0;
+    for mode in BOTH_MODES {
+        let with = project_retirement_with_mode(&plan, 12_000.0, mode, AS_OF);
+        assert_eq!(year(&with, 64).annual_contribution, 12_000.0, "{mode:?}");
+        assert_money(year(&with, 64).portfolio_end_value, 24_000.0, "64");
+        assert_eq!(with.retirement_start_age, Some(65), "{mode:?}");
+        assert_money(year(&with, 65).portfolio_end_value, 12_000.0, "65");
+        assert_money(year(&with, 66).portfolio_end_value, 0.0, "66");
+        assert_money(unpaid(&with, 66), 0.0, "unpaid at 66");
+    }
+}
+
+/// B1. A job pays the 12,000 budget from 60 until 65, and a pension from 67. The two
+/// years between are unpaid, less whatever money there is.
+#[test]
+fn b1_income_stops_at_its_end_age() {
+    let mut plan = flat_plan(60, 60, 68);
+    plan.income_streams = vec![
+        income("job", 60, Some(65), 1_000.0),
+        income("pension", 67, None, 1_000.0),
+    ];
+    let mode = RetirementTimingMode::Traditional;
+
+    let projection = project_retirement_with_mode(&plan, 0.0, mode, AS_OF);
+    let job_income: f64 = (60..65)
+        .map(|age| year(&projection, age).annual_income)
+        .sum();
+    assert_eq!(job_income, 60_000.0);
+    for age in 60..=68 {
+        let gap = if age == 65 || age == 66 {
+            12_000.0
+        } else {
+            0.0
+        };
+        assert_money(unpaid(&projection, age), gap, "unpaid");
+    }
+
+    // 5,000 on hand pays that much of the first unpaid year.
+    let projection = project_retirement_with_mode(&plan, 5_000.0, mode, AS_OF);
+    assert_money(
+        year(&projection, 65).portfolio_value,
+        5_000.0,
+        "opening at 65",
+    );
+    assert_money(unpaid(&projection, 65), 7_000.0, "unpaid at 65");
+    assert_money(unpaid(&projection, 66), 12_000.0, "unpaid at 66");
+}
+
+/// B2. A 6,000 receipt and a 2,000 bill at 65 on top of the 12,000 budget: 14,000 of
+/// spending less 6,000 is 8,000 from the portfolio that year, and 12,000 the next.
+#[test]
+fn b2_one_time_amounts_land_once() {
+    let mut plan = flat_plan(65, 65, 66);
+    plan.expenses
+        .items
+        .push(spending(2_000.0 / 12.0, Some(65), Some(66)));
+    plan.income_streams = vec![income("receipt", 65, Some(66), 500.0)];
+    let projection =
+        project_retirement_with_mode(&plan, 20_000.0, RetirementTimingMode::Traditional, AS_OF);
+
+    let first = year(&projection, 65);
+    assert_money(first.planned_expenses.unwrap(), 14_000.0, "planned at 65");
+    assert_money(first.annual_income, 6_000.0, "income at 65");
+    assert_money(first.net_withdrawal_from_portfolio, 8_000.0, "draw at 65");
+    let second = year(&projection, 66);
+    assert_money(second.planned_expenses.unwrap(), 12_000.0, "planned at 66");
+    assert_eq!(second.annual_income, 0.0);
+    assert_money(second.net_withdrawal_from_portfolio, 12_000.0, "draw at 66");
+    assert_money(second.portfolio_end_value, 0.0, "close");
+}
+
+/// B3. 2,000 a month from 60 until 65, then 1,000 through 66, against a 1,000 a month
+/// job with no end: 144,000 of bills, 84,000 of income, 60,000 from the portfolio.
+#[test]
+fn b3_open_ended_income_pays_to_the_last_age() {
+    let mut plan = flat_plan(60, 60, 66);
+    plan.expenses.items = vec![
+        spending(2_000.0, Some(60), Some(65)),
+        spending(1_000.0, Some(65), None),
+    ];
+    plan.income_streams = vec![income("job", 60, None, 1_000.0)];
+    let projection =
+        project_retirement_with_mode(&plan, 60_000.0, RetirementTimingMode::Traditional, AS_OF);
+
+    let rows = &projection.year_by_year;
+    let planned: f64 = rows.iter().filter_map(|row| row.planned_expenses).sum();
+    let earned: f64 = rows.iter().map(|row| row.annual_income).sum();
+    let drawn: f64 = rows
+        .iter()
+        .map(|row| row.net_withdrawal_from_portfolio)
+        .sum();
+    assert_eq!(rows.len(), 7);
+    assert_money(planned, 144_000.0, "bills");
+    assert_money(earned, 84_000.0, "income");
+    assert_money(drawn, 60_000.0, "from the portfolio");
+    assert_money(rows[6].portfolio_end_value, 0.0, "close");
+    assert!(rows.iter().all(|row| row.annual_shortfall == Some(0.0)));
+}
+
+/// Asking for a target between two projections changes neither, a seeded simulation
+/// repeats, and the crash path with no crash is the projection's retirement years.
+#[test]
+fn calculations_do_not_disturb_each_other() {
+    let mut plan = audit_plan();
+    plan.personal.current_age = 55;
+    plan.investment.monthly_contribution = 1_500.0;
+    plan.investment.annual_volatility = 0.12;
+    let mode = RetirementTimingMode::Traditional;
+
+    let before = project_retirement_with_mode(&plan, 400_000.0, mode, AS_OF);
+    let target = compute_required_capital(&plan, 65);
+    let after = project_retirement_with_mode(&plan, 400_000.0, mode, AS_OF);
+    assert_eq!(format!("{before:?}"), format!("{after:?}"));
+    assert_eq!(target, compute_required_capital(&plan, 65));
+
+    let first = run_monte_carlo_with_mode_and_seed(&plan, 400_000.0, 64, mode, Some(7));
+    let second = run_monte_carlo_with_mode_and_seed(&plan, 400_000.0, 64, mode, Some(7));
+    assert_eq!(format!("{first:?}"), format!("{second:?}"));
+
+    let at_start = year(&before, 65).portfolio_value;
+    let steady = &run_sorr(&plan, at_start, 65)[0];
+    let retirement_years: Vec<&YearlySnapshot> = before
+        .year_by_year
+        .iter()
+        .filter(|row| row.age >= 65)
+        .collect();
+    assert_eq!(steady.portfolio_path.len(), retirement_years.len());
+    for (opening, row) in steady.portfolio_path.iter().zip(&retirement_years) {
+        assert_eq!(
+            opening.to_bits(),
+            row.portfolio_value.to_bits(),
+            "{}",
+            row.age
+        );
+    }
+    assert_eq!(
+        steady.final_value.to_bits(),
+        retirement_years
+            .last()
+            .unwrap()
+            .portfolio_end_value
+            .to_bits()
+    );
+}
