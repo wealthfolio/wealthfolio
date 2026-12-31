@@ -55,8 +55,6 @@ pub struct FireProjection {
     pub portfolio_at_fire: f64,
     /// True when retirement withdrawal phase started with portfolio >= required capital.
     pub funded_at_retirement: bool,
-    pub coast_fire_amount: f64,
-    pub coast_fire_reached: bool,
     pub year_by_year: Vec<YearlySnapshot>,
     /// Drawdown funds that empty before the horizon, earliest first. Always empty
     /// for a plan whose funds all annuitise, which is every plan by default.
@@ -165,6 +163,9 @@ pub struct DecisionSensitivityCell {
     pub funded_at_goal_age: bool,
     pub shortfall_at_goal_age: f64,
     pub portfolio_at_horizon: f64,
+    /// The first saving year that left a confirmed one-time bill unpaid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saving_shortfall_age: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -641,7 +642,8 @@ fn solve_required_additional_monthly(
             lo = mid;
         }
     }
-    (lo + hi) / 2.0
+    // The end that gets there, so the amount shown is enough when saved exactly.
+    hi
 }
 
 /// The first age a plan that goes on saving could retire at: the first year whose

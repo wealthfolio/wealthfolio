@@ -1091,6 +1091,19 @@ pub(crate) fn required_capital_for(
     required
 }
 
+/// What the goal age needs for this plan and balance: the amount its own goal-age
+/// opening needs, which is the target the overview reports.
+pub(crate) fn required_capital_at_goal_age(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    as_of: chrono::NaiveDate,
+) -> Option<f64> {
+    let mut cache = RequiredCapitalCache::new();
+    project_retirement_with_mode_cached(plan, current_portfolio, mode, &mut cache, as_of);
+    required_capital_for(plan, plan.personal.target_retirement_age, &mut cache)
+}
+
 // ─── Plan-aware Deterministic Projection ────────────────────────────────────
 
 pub fn project_retirement(
@@ -1160,13 +1173,6 @@ pub(crate) fn project_to_retirement_opening<'a>(
         (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
 
     let mut timeline = Timeline::from_today(plan, current_portfolio);
-    // Today's balance as summed from its tax buckets, which is what today's target is
-    // worked out from. The last digit can differ from the amount passed in.
-    let held_today = if current_portfolio > 0.0 {
-        timeline.total()
-    } else {
-        current_portfolio
-    };
     let mut fire_age: Option<u32> = None;
     let mut fire_year: Option<u32> = None;
     let mut retirement_start_reason: Option<RetirementStartReason> = None;
@@ -1371,24 +1377,6 @@ pub(crate) fn project_to_retirement_opening<'a>(
         .collect();
     income_stream_exhaustion.sort_by_key(|entry| entry.exhausted_age);
 
-    // Asked after the years above, so the goal age's amount is the one its own
-    // opening needs when the plan saves up to it.
-    let target_at_goal = required_capital_for(
-        plan,
-        plan.personal.target_retirement_age,
-        required_capital_cache,
-    );
-    let coast_amount = {
-        let years = plan.personal.target_retirement_age as i32 - plan.personal.current_age as i32;
-        if years <= 0 {
-            target_at_goal.unwrap_or(0.0)
-        } else {
-            target_at_goal
-                .map(|target| target / (1.0 + plan_accumulation_return(plan)).powi(years))
-                .unwrap_or(0.0)
-        }
-    };
-
     let projection = FireProjection {
         fire_age,
         fire_year,
@@ -1396,8 +1384,6 @@ pub(crate) fn project_to_retirement_opening<'a>(
         retirement_start_reason,
         portfolio_at_fire,
         funded_at_retirement,
-        coast_fire_amount: coast_amount,
-        coast_fire_reached: target_at_goal.is_some() && held_today >= coast_amount,
         year_by_year,
         income_stream_exhaustion,
     };

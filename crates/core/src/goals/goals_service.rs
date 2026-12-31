@@ -7,7 +7,7 @@ use crate::goals::goals_model::{
 };
 use crate::goals::goals_traits::{GoalRepositoryTrait, GoalServiceTrait};
 use crate::planning::retirement::{
-    normalize_retirement_plan_ages, try_compute_required_capital, RetirementPlan,
+    normalize_retirement_plan_ages, required_capital_at_goal_age, RetirementPlan,
     RetirementTimingMode, TaxBucketBalances, TaxProfile,
 };
 use crate::planning::{
@@ -69,12 +69,20 @@ pub fn summary_refresh_error_kind(error: &crate::errors::Error) -> &'static str 
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
-fn spending_scenario_target(plan: &RetirementPlan, spending_factor: f64) -> Option<f64> {
+/// The goal-age target with every expense scaled, asked the way the plan's own
+/// target is: from the opening the scaled plan saves up to.
+fn spending_scenario_target(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    as_of: NaiveDate,
+    spending_factor: f64,
+) -> Option<f64> {
     let mut scenario = plan.clone();
     for item in &mut scenario.expenses.items {
         item.monthly_amount *= spending_factor;
     }
-    try_compute_required_capital(&scenario, scenario.personal.target_retirement_age)
+    required_capital_at_goal_age(&scenario, current_portfolio, mode, as_of)
 }
 
 fn extract_plan_dc_linked_account_ids(plan: &RetirementPlan) -> HashSet<String> {
@@ -1276,10 +1284,17 @@ impl<T: GoalRepositoryTrait + Send + Sync> GoalServiceTrait for GoalService<T> {
         );
 
         if matches!(prepared.planner_mode, RetirementTimingMode::Fire) {
-            overview.lean_required_capital_at_goal_age =
-                spending_scenario_target(&prepared.plan, 0.7);
-            overview.fat_required_capital_at_goal_age =
-                spending_scenario_target(&prepared.plan, 1.5);
+            let scenario_target = |factor| {
+                spending_scenario_target(
+                    &prepared.plan,
+                    prepared.current_portfolio,
+                    prepared.planner_mode,
+                    as_of,
+                    factor,
+                )
+            };
+            overview.lean_required_capital_at_goal_age = scenario_target(0.7);
+            overview.fat_required_capital_at_goal_age = scenario_target(1.5);
         }
         overview.savings_goals_monthly_contribution =
             self.savings_goals_monthly_contribution(as_of)?;
@@ -1482,14 +1497,73 @@ mod tests {
             post_payout_return: None,
         });
         let original = plan.clone();
+        let as_of = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let scenario = |factor| {
+            spending_scenario_target(&plan, 100_000.0, RetirementTimingMode::Fire, as_of, factor)
+                .unwrap()
+        };
         let base = try_compute_required_capital(&plan, 55).unwrap();
-        let lean = spending_scenario_target(&plan, 0.7).unwrap();
-        let fat = spending_scenario_target(&plan, 1.5).unwrap();
         // Expenses change; pension income does not. Net spending is 40% / 200%
         // of the base plan here, rather than 70% / 150% of its capital target.
-        assert!((lean / base - 0.4).abs() < 0.000_001);
-        assert!((fat / base - 2.0).abs() < 0.000_001);
+        assert!((scenario(0.7) / base - 0.4).abs() < 0.000_001);
+        assert!((scenario(1.5) / base - 2.0).abs() < 0.000_001);
         assert_eq!(plan, original);
+    }
+
+    /// 18,000 taxable and 2,000 deferred, deferred money taxed at 40%. A confirmed
+    /// 18,000 bill at 64 takes the taxable money, so 65 opens with deferred money
+    /// only and 8,000 of spending needs 8,000 / 0.6. At 70% the bill is 12,600: 65
+    /// opens with 5,400 taxable and 2,000 deferred, and 5,600 of spending needs
+    /// 7,400 x 5,600 / 6,600 held in those proportions.
+    #[test]
+    fn spending_scenario_targets_are_asked_the_way_the_plan_target_is() {
+        let mut plan = valid_retirement_plan();
+        plan.personal.current_age = 64;
+        plan.personal.target_retirement_age = 65;
+        plan.personal.planning_horizon_age = 65;
+        plan.investment = InvestmentAssumptions {
+            pre_retirement_annual_return: 0.0,
+            retirement_annual_return: 0.0,
+            annual_investment_fee_rate: 0.0,
+            annual_volatility: 0.0,
+            inflation_rate: 0.0,
+            monthly_contribution: 0.0,
+            contribution_growth_rate: 0.0,
+            glide_path: None,
+        };
+        plan.expenses.items[0].monthly_amount = 8_000.0 / 12.0;
+        plan.expenses.items.push(ExpenseBucket {
+            applies_while_saving: Some(true),
+            id: None,
+            label: None,
+            monthly_amount: 18_000.0 / 12.0,
+            inflation_rate: None,
+            start_age: Some(64),
+            end_age: Some(65),
+            essential: None,
+        });
+        plan.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.0,
+            tax_deferred_withdrawal_rate: 0.4,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: None,
+            early_withdrawal_penalty_age: None,
+            country_code: None,
+            withdrawal_buckets: TaxBucketBalances {
+                taxable: 18_000.0,
+                tax_deferred: 2_000.0,
+                tax_free: 0.0,
+            },
+        });
+        let as_of = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let mode = RetirementTimingMode::Fire;
+        let scenario = |factor| spending_scenario_target(&plan, 20_000.0, mode, as_of, factor);
+
+        let overview = compute_retirement_overview_with_mode(&plan, 20_000.0, mode, as_of);
+        assert!((overview.required_capital_at_goal_age - 8_000.0 / 0.6).abs() < 0.01);
+        assert_eq!(scenario(1.0), Some(overview.required_capital_at_goal_age));
+        let lean = scenario(0.7).unwrap();
+        assert!((lean - 7_400.0 * 5_600.0 / 6_600.0).abs() < 0.01, "{lean}");
     }
 
     fn retirement_goal(id: &str, status_lifecycle: &str) -> Goal {

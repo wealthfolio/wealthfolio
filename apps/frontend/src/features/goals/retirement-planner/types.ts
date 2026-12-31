@@ -20,8 +20,6 @@ export interface FireProjection {
   portfolioAtFire: number;
   /** True when withdrawal phase started with portfolio >= required capital. */
   fundedAtRetirement: boolean;
-  coastFireAmount: number;
-  coastFireReached: boolean;
   yearByYear: YearlySnapshot[];
 }
 
@@ -122,6 +120,8 @@ export interface DecisionSensitivityCell {
   fundedAtGoalAge: boolean;
   shortfallAtGoalAge: number;
   portfolioAtHorizon: number;
+  /** The first saving year that left a confirmed one-time bill unpaid. */
+  savingShortfallAge?: number;
 }
 
 export type StressTestId =
