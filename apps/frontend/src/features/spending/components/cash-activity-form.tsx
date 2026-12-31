@@ -99,7 +99,12 @@ import { CategoryIconTile } from "./category-chips";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { QuickEventPopover } from "./quick-event-popover";
 import { PayeeField } from "./payee-picker";
-import type { ActivitySplit, CashFlowBucket, TransferLinkStatus } from "../types/cash-activity";
+import type {
+  ActivitySplit,
+  CashActivity,
+  CashFlowBucket,
+  TransferLinkStatus,
+} from "../types/cash-activity";
 import {
   cashActivityFlowMetadata,
   describeTypeChange,
@@ -221,6 +226,7 @@ interface CashActivityFormProps {
   onOpenChange: (open: boolean) => void;
   activity?: Activity & {
     cashFlowBucket?: CashFlowBucket;
+    assignments?: CashActivity["assignments"];
     splits?: ActivitySplit[];
     categoryAssignmentId?: string;
     categoryTaxonomyId?: string;
@@ -349,10 +355,15 @@ export function CashActivityForm({
 
   // Empty for a new entry, and for a draft an import or sync got no amount for.
   const initialAmount = activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : null;
-  const initialCategories =
-    activity?.categoryTaxonomyId && activity?.categoryId
-      ? { [activity.categoryTaxonomyId]: activity.categoryId }
-      : {};
+  // Switching back to a bucket restores its existing category.
+  const initialCategories = Object.fromEntries(
+    (activity?.assignments ?? []).map(({ taxonomyId, categoryId }) => [taxonomyId, categoryId]),
+  );
+  if (activity?.categoryTaxonomyId && activity.categoryId) {
+    initialCategories[activity.categoryTaxonomyId] = activity.categoryId;
+  }
+  // A category can already be saved when a later edit step fails.
+  const savedCategories = useRef(initialCategories);
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
     defaultValues: {
@@ -370,6 +381,7 @@ export function CashActivityForm({
 
   useEffectOnChange(() => {
     if (open) {
+      savedCategories.current = initialCategories;
       form.reset({
         accountId:
           presetAccountId ??
@@ -566,8 +578,8 @@ export function CashActivityForm({
           comment: values.notes ?? null,
           description: values.description,
           metadata:
-            savingEligible && manualSaving !== savedManualSaving
-              ? { ...metadata, [MANUAL_SAVING_KEY]: manualSaving }
+            savingEligible && values.manualSaving !== undefined
+              ? { ...metadata, [MANUAL_SAVING_KEY]: values.manualSaving }
               : metadata,
           // Saving the form is a review, as on the Investments form: every
           // field was on screen. A draft stays in review until it is approved.
@@ -593,11 +605,12 @@ export function CashActivityForm({
 
       // Keep assignments from other buckets intact. Only the matching one is visible.
       const oldCategory = initialCategories[categoryTaxonomy] ?? "";
+      const savedCategory = savedCategories.current[categoryTaxonomy] ?? "";
       const newCategory = showNeutralCategory
-        ? oldCategory
+        ? savedCategory
         : (values.categories[categoryTaxonomy] ?? "");
       let categorySaved = true;
-      if (newCategory !== oldCategory) {
+      if (newCategory !== savedCategory) {
         if (newCategory) {
           try {
             // Assignment upserts the selected taxonomy. Keep the old category if it fails.
@@ -608,8 +621,11 @@ export function CashActivityForm({
             categorySaved = false;
             toast.error(t("spending:cashForm.categoryNotSaved"));
           }
-        } else if (oldCategory) {
+        } else {
           await unassignActivityCategory(saved.id, categoryTaxonomy);
+        }
+        if (categorySaved) {
+          savedCategories.current = { ...savedCategories.current, [categoryTaxonomy]: newCategory };
         }
       }
 

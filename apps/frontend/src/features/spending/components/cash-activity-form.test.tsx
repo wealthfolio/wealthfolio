@@ -111,15 +111,28 @@ vi.mock("./quick-categorize-popover", () => ({
     trigger,
     onClear,
     onSelect,
+    onSavingChange,
+    selectedCategoryId,
     scope,
   }: {
     trigger: ReactNode;
     onClear?: () => void;
     onSelect: (taxonomy: string, id: string) => void;
+    onSavingChange?: (id: string | null) => void;
+    selectedCategoryId: string | null;
     scope: string;
   }) => (
     <>
       {trigger}
+      {selectedCategoryId && <span>{selectedCategoryId}</span>}
+      {onSavingChange && (
+        <button
+          type="button"
+          onClick={() => onSavingChange(scope === "saving" ? null : "cat_savings_emergency")}
+        >
+          {scope === "saving" ? "Use automatic classification" : "Count as savings"}
+        </button>
+      )}
       {scope === "income" && (
         <button type="button" onClick={() => onSelect("income_sources", "cat_income_cashback")}>
           Pick rewards
@@ -1184,6 +1197,62 @@ describe("CashActivityForm payee", () => {
     expect(setActivityEvent).toHaveBeenNthCalledWith(2, "act-1", "trip");
     expect(onSaved).toHaveBeenCalledOnce();
     expect(createActivity).not.toHaveBeenCalled();
+  });
+
+  it("sends automatic classification on retry after saving the activity but not its category", async () => {
+    categoryAdapters.assignActivityCategory.mockRejectedValueOnce(new Error("Category removed"));
+    const { user, onOpenChange } = renderPayeeForm({
+      ...charge,
+      accountId: "chequing",
+      status: ActivityStatus.POSTED,
+    });
+    await user.click(screen.getByText("Count as savings"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0].metadata).toMatchObject({
+      manual_saving: true,
+    });
+    await user.click(screen.getByText("Use automatic classification"));
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0].metadata).toMatchObject({
+      manual_saving: false,
+    });
+  });
+
+  it("shows the restored expense category and lets a retry undo a category change", async () => {
+    setActivityEvent.mockRejectedValueOnce(new Error("Tag unavailable"));
+    const { user, onOpenChange } = renderPayeeForm({
+      ...charge,
+      accountId: "chequing",
+      status: ActivityStatus.POSTED,
+      cashFlowBucket: "saving",
+      metadata: { manual_saving: true },
+      categoryTaxonomyId: "savings_categories",
+      categoryId: "cat_savings_emergency",
+      assignments: [{ taxonomyId: "spending_categories", categoryId: "cat_groceries" }],
+    } as Activity);
+    await user.click(screen.getByText("Use automatic classification"));
+    expect(screen.getByText("cat_groceries")).toBeInTheDocument();
+    await user.click(screen.getByText("Count as savings"));
+    await user.click(screen.getByText("Unpick"));
+    await user.click(screen.getByRole("button", { name: "Tag an event" }));
+    await user.click(await screen.findByText("Weekend trip"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(categoryAdapters.unassignActivityCategory).toHaveBeenCalledWith(
+      "act-1",
+      "savings_categories",
+    );
+    await user.click(screen.getByText("Use automatic classification"));
+    await user.click(screen.getByText("Count as savings"));
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(categoryAdapters.assignActivityCategory).toHaveBeenCalledWith(
+      "act-1",
+      "savings_categories",
+      "cat_savings_emergency",
+    );
   });
 
   it("leaves the payee alone when something else is edited", async () => {
