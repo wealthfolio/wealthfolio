@@ -16,13 +16,14 @@ use std::collections::HashSet;
 use uuid::Uuid;
 use wealthfolio_core::activities::ActivityError;
 use wealthfolio_core::{Error, Result};
+use wealthfolio_spending::payees::PAYEE_SOURCE_IMPORT;
 
 use super::model::ActivityDB;
 use crate::errors::StorageError;
 use crate::schema::{
     activities, activity_deletions, activity_taxonomy_assignments, assets, import_runs,
     spending_activity_events, spending_activity_payees, spending_activity_splits, spending_events,
-    taxonomy_categories,
+    spending_payees, taxonomy_categories,
 };
 use crate::spending::activity_assignments::ActivityTaxonomyAssignmentDB;
 use crate::spending::activity_events::ActivityEventDB;
@@ -134,12 +135,27 @@ impl SpendingSnapshot {
                     .map_err(StorageError::from)?;
             }
         }
-        // A payee is named without a foreign key, so there is nothing to check.
-        if let Some(row) = &self.payee {
-            diesel::insert_or_ignore_into(spending_activity_payees::table)
-                .values(row)
-                .execute(conn)
-                .map_err(StorageError::from)?;
+        if let Some(mut row) = self.payee {
+            // As deleting the payee does: a rule can name another, but an imported
+            // name keeps the link, or it would create the payee again.
+            let payee_is_gone = match &row.payee_id {
+                Some(payee_id) if row.imported_name.is_none() => {
+                    !diesel::select(diesel::dsl::exists(spending_payees::table.find(payee_id)))
+                        .get_result::<bool>(conn)
+                        .map_err(StorageError::from)?
+                }
+                _ => false,
+            };
+            if payee_is_gone {
+                row.payee_id = None;
+                row.source = PAYEE_SOURCE_IMPORT.to_string();
+            }
+            if !payee_is_gone || row.subscription_id.is_some() {
+                diesel::insert_or_ignore_into(spending_activity_payees::table)
+                    .values(&row)
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+            }
         }
         Ok(())
     }
@@ -472,11 +488,13 @@ pub(crate) fn restore_activity_deletion_tx(
         }
     }
 
-    diesel::insert_or_ignore_into(activities::table)
+    let inserted = diesel::insert_or_ignore_into(activities::table)
         .values(&snapshot)
         .execute(conn)
         .map_err(StorageError::from)?;
-    if let Some(spending) = row.spending_snapshot.as_deref() {
+    // A row the broker sent again under other keys keeps its own Spending data: the
+    // old splits need not add up to its amount.
+    if let Some(spending) = row.spending_snapshot.as_deref().filter(|_| inserted > 0) {
         match serde_json::from_str::<SpendingSnapshot>(spending) {
             Ok(spending) => spending.restore_tx(conn)?,
             // As for the row's own snapshot: one from an older version must not
