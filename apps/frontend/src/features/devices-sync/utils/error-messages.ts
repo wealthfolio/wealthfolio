@@ -115,6 +115,9 @@ export function userFacingSyncErrorMessage(
   if (lower.includes("sync_source_restore_required")) {
     return i18n.t("sync:errors.restoreRequired");
   }
+  if (lower.includes("device_limit_exceeded")) {
+    return i18n.t("sync:errors.deviceLimitExceeded");
+  }
   if (lower.includes("device_signature_expired")) {
     return i18n.t("sync:quietStatus.clockSkewDescription");
   }

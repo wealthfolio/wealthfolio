@@ -1,5 +1,6 @@
 import {
   backendError,
+  DEVICE_LIMIT_EXCEEDED,
   DEVICE_SIGNATURE_EXPIRED,
   PAIRING_INVALID_CODE,
   PAIRING_SESSION_EXPIRED,
@@ -289,7 +290,8 @@ export class SyncError extends Error {
         normalizedBackend.errorCode === SIGNING_KEY_INVALID ||
         normalizedBackend.errorCode === PAIRING_SIGNATURE_INVALID ||
         normalizedBackend.errorCode === PAIRING_UPDATE_REQUIRED ||
-        normalizedBackend.errorCode === PAIRING_SIGNING_KEY_REQUIRED
+        normalizedBackend.errorCode === PAIRING_SIGNING_KEY_REQUIRED ||
+        normalizedBackend.errorCode === DEVICE_LIMIT_EXCEEDED
       ) {
         return new SyncError(normalizedBackend.errorCode, normalizedBackend.message, false);
       }
@@ -300,7 +302,7 @@ export class SyncError extends Error {
     // Profile/subscription denials are domain decisions, including when the
     // HTTP status also resembles a generic pairing conflict or auth failure.
     const domainCode =
-      /\b(SUBSCRIPTION_[A-Z_]+|PLAN_UPGRADE_REQUIRED|BACKUP_SUBSCRIPTION_REQUIRED|BACKUP_READ_GRACE_EXPIRED)\b/.exec(
+      /\b(SUBSCRIPTION_[A-Z_]+|PLAN_UPGRADE_REQUIRED|DEVICE_LIMIT_EXCEEDED|BACKUP_SUBSCRIPTION_REQUIRED|BACKUP_READ_GRACE_EXPIRED)\b/.exec(
         message,
       )?.[1];
     if (domainCode) return new SyncError(domainCode, message, false);

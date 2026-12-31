@@ -218,6 +218,7 @@ impl DeviceSyncError {
         if self.error_code().is_some_and(|code| {
             code.starts_with("SUBSCRIPTION_")
                 || code == "PLAN_UPGRADE_REQUIRED"
+                || code == "DEVICE_LIMIT_EXCEEDED"
                 || code == "BACKUP_SUBSCRIPTION_REQUIRED"
                 || code == "BACKUP_READ_GRACE_EXPIRED"
                 || code == SYNC_UPDATE_REQUIRED
@@ -292,6 +293,7 @@ mod tests {
         for (status, code) in [
             (403, "SUBSCRIPTION_CANCELED"),
             (403, "PLAN_UPGRADE_REQUIRED"),
+            (403, "DEVICE_LIMIT_EXCEEDED"),
             (403, "BACKUP_SUBSCRIPTION_REQUIRED"),
         ] {
             let err = DeviceSyncError::api_structured(status, code, "Denied", None);

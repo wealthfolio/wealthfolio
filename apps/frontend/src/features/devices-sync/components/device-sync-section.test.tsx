@@ -1552,6 +1552,28 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
     );
     expect(setPortfolioSyncEnabled.mutateAsync).not.toHaveBeenCalled();
   });
+
+  it("shows source-choice banner copy and hides Pause Sync while setup awaits source confirmation", async () => {
+    const op = restoreOp({
+      operationId: "op-source-hidden",
+      phase: "awaiting_source_confirmation",
+      localIsEmpty: true,
+    });
+    adapterMocks.getDeviceSyncRestore.mockResolvedValue(op);
+    hookMocks.useSyncStatus.mockReturnValue(readyStatus());
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    // Hide the modal so the inline RestoreBanner is shown.
+    fireEvent.click(await screen.findByRole("button", { name: "Hide" }));
+
+    const banner = await screen.findByTestId("restore-banner");
+    expect(
+      within(banner).getByText(/Choose which device should start Device Sync/i),
+    ).toBeInTheDocument();
+    expect(within(banner).queryByText(/replace this profile's data/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Pause Sync/i })).toBeNull();
+  });
 });
 
 function renderWithQueryClient(ui: ReactElement) {

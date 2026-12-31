@@ -191,6 +191,10 @@ impl PublicError {
                 "PLAN_UPGRADE_REQUIRED",
                 "Upgrade your plan to use this feature.",
             )),
+            "DEVICE_LIMIT_EXCEEDED" => Some(Self::new(
+                "DEVICE_LIMIT_EXCEEDED",
+                "You have reached the device limit for your plan. Remove an unused device and try again.",
+            )),
             "BROKER_VAULT_V2_REQUIRED" => Some(Self::new(
                 "BROKER_VAULT_V2_REQUIRED",
                 "Upgrade your broker connection security to continue syncing.",
@@ -933,5 +937,16 @@ mod public_error_tests {
         let error = Error::from(crate::assets::loan::LoanError::EventChanged).public_error();
         assert_eq!(error.error_code, "LOAN_EVENT_CHANGED");
         assert_eq!(error.message, "LOAN_EVENT_CHANGED");
+    }
+
+    #[test]
+    fn device_limit_exceeded_keeps_its_public_code_without_leaking_details() {
+        let public = PublicError::from_control_message(
+            "API error (403): DEVICE_LIMIT_EXCEEDED: max 6 devices for user FAKE-KEY-999",
+        )
+        .expect("DEVICE_LIMIT_EXCEEDED should map to a public error");
+        assert_eq!(public.error_code, "DEVICE_LIMIT_EXCEEDED");
+        let json = serde_json::to_string(&public).unwrap();
+        assert!(!json.contains("FAKE-KEY"), "{json}");
     }
 }

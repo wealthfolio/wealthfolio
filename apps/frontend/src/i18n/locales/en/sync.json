@@ -262,7 +262,7 @@
       "transfer": "Nothing was replaced. You can try the transfer again.",
       "consent": "Nothing was replaced. Trying again asks for your approval again.",
       "new_attempt": "Nothing was replaced. Start again to use the latest copy from your other device.",
-      "schema_older": "Nothing was replaced. Update Wealthfolio on your other device, then unpair this device and pair it again."
+      "schema_older": "Nothing was replaced. Update Wealthfolio on your other device, upload a fresh copy, then click Start again."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "Device sync needs an active subscription",
@@ -282,7 +282,8 @@
       "needsApproval": "Your approval is needed to replace this profile's data.",
       "failed": "Setup stopped before it finished.",
       "cancelled": "Setup was cancelled. Finish setup when you're ready.",
-      "show": "Show progress"
+      "show": "Show progress",
+      "needsSourceChoice": "Choose which device should start Device Sync."
     },
     "sourceConfirm": {
       "title": "Set up Device Sync",
@@ -305,7 +306,8 @@
     "notFound": "Session not found or expired.",
     "security": "Security verification failed.",
     "technical": "Sync could not finish. Please try again. If this keeps happening, check the app logs.",
-    "namedPortfolioRepair": "Portfolio \"{{name}}\" contains a deleted account link. Open Settings > Portfolios, edit the portfolio, then save."
+    "namedPortfolioRepair": "Portfolio \"{{name}}\" contains a deleted account link. Open Settings > Portfolios, edit the portfolio, then save.",
+    "deviceLimitExceeded": "You have reached the device limit for your plan. Remove an unused device in Manage devices and try again."
   },
   "wizard": {
     "progressLabel": "Setup progress",

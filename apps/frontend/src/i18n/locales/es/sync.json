@@ -268,7 +268,7 @@
       "transfer": "No se reemplazó nada. Puedes intentar la transferencia de nuevo.",
       "consent": "No se reemplazó nada. Al reintentar se te pedirá aprobación de nuevo.",
       "new_attempt": "No se reemplazó nada. Empieza de nuevo para usar la copia más reciente de tu otro dispositivo.",
-      "schema_older": "No se reemplazó nada. Actualiza Wealthfolio en tu otro dispositivo; luego desempareja este dispositivo y vuelve a emparejarlo."
+      "schema_older": "No se reemplazó nada. Actualiza Wealthfolio en tu otro dispositivo, sube una copia nueva y luego haz clic en Empezar de nuevo."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "La sincronización de dispositivos requiere una suscripción activa",
@@ -288,7 +288,8 @@
       "needsApproval": "Se necesita tu aprobación para reemplazar los datos de este perfil.",
       "failed": "La configuración se detuvo antes de terminar.",
       "cancelled": "Se canceló la configuración. Termínala cuando quieras.",
-      "show": "Mostrar progreso"
+      "show": "Mostrar progreso",
+      "needsSourceChoice": "Elige qué dispositivo debe iniciar Device Sync."
     },
     "sourceConfirm": {
       "title": "Configurar sincronización entre dispositivos",
@@ -311,7 +312,8 @@
     "notFound": "No se encontró la sesión o ha caducado.",
     "security": "Falló la verificación de seguridad.",
     "technical": "No se pudo completar la sincronización. Vuelve a intentarlo. Si el problema persiste, revisa los registros de la aplicación.",
-    "namedPortfolioRepair": "La cartera «{{name}}» contiene un enlace a una cuenta eliminada. Abre Ajustes > Carteras, edita la cartera y guarda."
+    "namedPortfolioRepair": "La cartera «{{name}}» contiene un enlace a una cuenta eliminada. Abre Ajustes > Carteras, edita la cartera y guarda.",
+    "deviceLimitExceeded": "Has alcanzado el límite de dispositivos de tu plan. Elimina un dispositivo que no uses en Administrar dispositivos e inténtalo de nuevo."
   },
   "wizard": {
     "progressLabel": "Progreso de la configuración",

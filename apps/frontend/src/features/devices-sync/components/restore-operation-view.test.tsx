@@ -68,7 +68,7 @@ describe("RestoreOperationView", () => {
     expect(restore.retry.mutateAsync).not.toHaveBeenCalled();
   });
 
-  it("says to update and pair again when the copy is from an older app", () => {
+  it("says to update and upload a fresh copy when the copy is from an older app", () => {
     renderView(
       op({
         phase: "failed",
@@ -78,7 +78,7 @@ describe("RestoreOperationView", () => {
 
     expect(screen.getByText("This device needs a newer copy")).toBeInTheDocument();
     expect(
-      screen.getByText(/Update Wealthfolio on your other device, then unpair this device/),
+      screen.getByText(/Update Wealthfolio on your other device, upload a fresh copy/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Start again to use/)).not.toBeInTheDocument();
   });
