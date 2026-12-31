@@ -1218,6 +1218,7 @@
       "warningsBadge_other": "경고 {{count}}건",
       "duplicatesBadge_one": "중복 {{count}}건",
       "duplicatesBadge_other": "중복 {{count}}건",
+      "duplicatesLeftOut": "중복은 \"그래도 가져오기\"로 표시하지 않으면 가져오지 않습니다.",
       "willBeImportedTitle": "전체 {{all}}건 중 {{count}}건의 활동을 가져옵니다",
       "excludedDescription_one": "활동 {{count}}건이 제외되었습니다. 데이터를 가져올 준비가 되었습니다.",
       "excludedDescription_other": "활동 {{count}}건이 제외되었습니다. 데이터를 가져올 준비가 되었습니다.",
@@ -1254,7 +1255,7 @@
     },
     "confirm": {
       "noActivitiesTitle": "가져올 활동 없음",
-      "noActivitiesDescription": "모든 활동이 건너뛰어졌거나 검증 오류가 있습니다. 검토로 돌아가 문제를 해결하세요.",
+      "noActivitiesDescription": "모든 활동이 건너뛰어졌거나 중복이거나 검증 오류가 있습니다. 검토로 돌아가 문제를 해결하세요.",
       "readyTitle": "가져올 준비가 된 활동 {{count}}건",
       "warningsDescription": "활동 {{count}}건에 경고가 있지만 그대로 가져옵니다.",
       "forcedDuplicatesDescription_one": "\"그래도 가져오기\"로 표시된 중복 {{count}}건이 포함됩니다.",

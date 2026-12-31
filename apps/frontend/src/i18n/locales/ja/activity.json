@@ -1218,6 +1218,7 @@
       "warningsBadge_other": "{{count}}件の警告",
       "duplicatesBadge_one": "{{count}}件の重複",
       "duplicatesBadge_other": "{{count}}件の重複",
+      "duplicatesLeftOut": "重複は「強制インポート」に指定しない限りインポートされません。",
       "willBeImportedTitle": "{{all}}件中{{count}}件の取引がインポートされます",
       "excludedDescription_one": "{{count}}件の取引が除外されています。データはインポートの準備ができています。",
       "excludedDescription_other": "{{count}}件の取引が除外されています。データはインポートの準備ができています。",
@@ -1254,7 +1255,7 @@
     },
     "confirm": {
       "noActivitiesTitle": "インポートする取引がありません",
-      "noActivitiesDescription": "すべての取引がスキップされたか、検証エラーがあります。前に戻って問題を確認・修正してください。",
+      "noActivitiesDescription": "すべての取引がスキップされたか、重複しているか、検証エラーがあります。前に戻って問題を確認・修正してください。",
       "readyTitle": "{{count}}件の取引をインポートする準備ができました",
       "warningsDescription": "{{count}}件の取引に警告がありますが、そのままインポートされます。",
       "forcedDuplicatesDescription_one": "「強制インポート」に指定された重複{{count}}件を含みます。",
