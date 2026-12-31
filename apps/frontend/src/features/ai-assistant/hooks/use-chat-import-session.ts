@@ -760,9 +760,7 @@ export function useChatImportSession({
       for (const item of preview) {
         if (!item.draft) continue;
         if (item.status === "EXISTING_ASSET") {
-          nextDrafts = applyAssetResolution(nextDrafts, item.key, item.draft, {
-            assetId: item.assetId,
-          });
+          nextDrafts = applyAssetResolution(nextDrafts, item.key, item.draft, item);
         } else if (item.status === "AUTO_RESOLVED_NEW_ASSET") {
           nextDrafts = applyAssetResolution(nextDrafts, item.key, item.draft, {
             importAssetKey: item.key,

@@ -18,13 +18,18 @@ export function applyAssetResolution(
   drafts: DraftActivity[],
   key: string,
   draft: NewAsset,
-  options: { assetId?: string; importAssetKey?: string },
+  options: { assetId?: string; importAssetKey?: string; resolutionSource?: string },
 ): DraftActivity[] {
   return drafts.map((row) => {
     if (row.assetCandidateKey !== key && buildImportAssetCandidateKeyFromDraft(row) !== key) {
       return row;
     }
-    const resolvedDefaultCurrency = resolvedActivityCurrencyFromAssetQuote(row, draft.quoteCcy);
+    // A settlement listing shares the holding, not its price currency.
+    // Submit the account default explicitly so validation cannot infer the other quote.
+    const resolvedDefaultCurrency =
+      options.resolutionSource === "xbue_settlement_listing" && row.currencySource === "default"
+        ? row.currency
+        : resolvedActivityCurrencyFromAssetQuote(row, draft.quoteCcy);
     const resolvedCurrency = resolvedDefaultCurrency ?? row.currency;
     return {
       ...row,
