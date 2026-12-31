@@ -85,7 +85,9 @@ struct CachedYearCurves {
 /// Whether a cached year can still be used at `now`. Past years never
 /// change, so they stay fresh; the current and future years expire.
 fn cached_curves_are_fresh(year: i32, fetched_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
-    year < now.year() || now.signed_duration_since(fetched_at) < CURRENT_YEAR_CURVE_TTL
+    year < now.year()
+        || now.signed_duration_since(fetched_at).num_seconds()
+            < CURRENT_YEAR_CURVE_TTL.as_secs() as i64
 }
 
 // ---------------------------------------------------------------------------
