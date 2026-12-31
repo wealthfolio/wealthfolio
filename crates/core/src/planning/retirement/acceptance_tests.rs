@@ -1999,6 +1999,39 @@ fn a_fund_starting_while_still_saving_is_paid_into_until_it_starts() {
     }
 }
 
+/// Two funds while still saving: one in drawdown from 62 and one paid as an annuity
+/// from 65, with 1,000 a month going in from 60. The second is paid into until its
+/// own start, five years and 60,000, so it is named at 5% of that: the first fund
+/// opening earlier does not fix its figure.
+#[test]
+fn a_fund_opening_earlier_does_not_fix_a_later_funds_payout() {
+    let mut plan = flat_plan(60, 60, 67);
+    plan.expenses.items = vec![spending(20_000.0, None, None)];
+    plan.income_streams = vec![
+        serde_json::from_value(serde_json::json!({
+            "id": "drawdown", "label": "Drawdown", "streamType": "dc", "startAge": 62,
+            "adjustForInflation": false, "currentValue": 10_000.0, "monthlyContribution": 0.0,
+            "accumulationReturn": 0.0, "payoutRate": 0.1, "payoutMode": "drawdown",
+            "postPayoutReturn": 0.0
+        }))
+        .unwrap(),
+        serde_json::from_value(serde_json::json!({
+            "id": "annuity", "label": "Annuity", "streamType": "dc", "startAge": 65,
+            "adjustForInflation": false, "currentValue": 0.0, "monthlyContribution": 1_000.0,
+            "accumulationReturn": 0.0, "payoutRate": 0.05, "payoutMode": "annuity"
+        }))
+        .unwrap(),
+    ];
+    let projection = project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(projection.retirement_start_age, None);
+    for age in 65..=67 {
+        let listed = paid(&projection, age);
+        assert_eq!(listed.len(), 2, "at {age}");
+        assert_money(listed[0].1, 1_000.0, &format!("drawdown at {age}"));
+        assert_money(listed[1].1, 3_000.0, &format!("annuity at {age}"));
+    }
+}
+
 // ── 4.4 The recurring spending the goal age can pay for ──────────────────────
 
 fn recurring_monthly(plan: &RetirementPlan) -> f64 {
@@ -2118,6 +2151,10 @@ fn a_spending_quote_is_given_only_where_one_exists() {
         missed.investment.monthly_contribution = 1_000.0;
         missed.expenses.items.push(confirmed_bill(60_000.0, 61));
         assert_eq!(quote(&missed, 0.0), None, "{mode:?}");
+
+        // Nothing held, nothing saved and no income: no spending at all is paid for,
+        // so no amount is offered.
+        assert_eq!(quote(&flat_plan(64, 65, 66), 0.0), None, "{mode:?}");
 
         // A pension that pays the spending needs nothing held.
         let mut pensioned = flat_plan(60, 65, 70);

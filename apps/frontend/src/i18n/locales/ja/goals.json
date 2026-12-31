@@ -648,7 +648,7 @@
     "saved_plan": "保存済みのプラン",
     "proposal": "提案",
     "recurring_spending": "定期的な支出",
-    "recurring_spending_hint": "プランに入力した月額です。1回のみの支出は入力額のままです。",
+    "recurring_spending_hint": "プランの定期的な支出項目すべての月額合計です。各項目は同じ割合で変わり、1回のみの支出は入力額のままです。",
     "discard": "破棄",
     "review_apply": "確認して適用",
     "applying": "適用中...",
@@ -658,6 +658,7 @@
     "plan_changed": "この比較の後で、プランまたは口座の評価額が変更されました。再計算しましたので、確認してから適用してください。",
     "apply_failed": "変更は保存されませんでした。提案はそのまま残っています。もう一度お試しください。",
     "quotes_heading": "次のいずれか1つで、すべての年を賄えます：",
+    "quotes_heading_fire": "次のいずれか1つで、希望する年齢での退職を賄えます：",
     "quote": {
       "retire_at": "{{age}}歳で退職",
       "save_more": "毎月{{amount}}多く積み立てる",

@@ -648,7 +648,7 @@
     "saved_plan": "已保存的计划",
     "proposal": "方案",
     "recurring_spending": "定期支出",
-    "recurring_spending_hint": "按计划中输入的每月金额。一次性支出保持输入的金额不变。",
+    "recurring_spending_hint": "计划中所有定期支出项目的每月合计。各项目按相同比例变动；一次性支出保持输入的金额不变。",
     "discard": "放弃",
     "review_apply": "检查并应用",
     "applying": "正在应用...",
@@ -658,6 +658,7 @@
     "plan_changed": "自这次比较以来，计划或其账户价值已更改。已重新计算：请检查后再应用。",
     "apply_failed": "调整未保存。你的方案仍在：请重试。",
     "quotes_heading": "以下任一调整都能支付每一年：",
+    "quotes_heading_fire": "以下任一调整都能支付在期望年龄开始的退休：",
     "quote": {
       "retire_at": "{{age}}岁退休",
       "save_more": "每月多存{{amount}}",

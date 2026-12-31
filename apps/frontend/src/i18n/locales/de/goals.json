@@ -648,7 +648,7 @@
     "saved_plan": "Gespeicherter Plan",
     "proposal": "Vorschlag",
     "recurring_spending": "Regelmäßige Ausgaben",
-    "recurring_spending_hint": "Pro Monat, wie im Plan eingegeben. Einmalige Ausgaben bleiben wie eingegeben.",
+    "recurring_spending_hint": "Summe aller regelmäßigen Ausgabenposten des Plans pro Monat. Jeder Posten ändert sich um denselben Anteil; einmalige Ausgaben bleiben wie eingegeben.",
     "discard": "Verwerfen",
     "review_apply": "Prüfen und anwenden",
     "applying": "Wird angewendet...",
@@ -658,6 +658,7 @@
     "plan_changed": "Der Plan oder seine Kontowerte haben sich seit diesem Vergleich geändert. Er wurde neu berechnet: Prüfen Sie ihn und wenden Sie ihn dann an.",
     "apply_failed": "Die Änderung wurde nicht gespeichert. Ihr Vorschlag ist noch da: Versuchen Sie es erneut.",
     "quotes_heading": "Jede dieser Änderungen allein deckt jedes Jahr:",
+    "quotes_heading_fire": "Jede dieser Änderungen allein finanziert den Ruhestand im gewünschten Alter:",
     "quote": {
       "retire_at": "Mit {{age}} in den Ruhestand",
       "save_more": "{{amount}} mehr pro Monat sparen",

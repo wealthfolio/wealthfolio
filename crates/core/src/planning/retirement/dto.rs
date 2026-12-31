@@ -727,7 +727,7 @@ fn solve_required_additional_monthly(
 /// funded retirement at its goal age. Recurring amounts are scaled together and
 /// one-time bills stay as entered. Each trial is replayed. Spending less never makes
 /// a trial worse, which is what lets the amount be found by halving. None when
-/// nothing recurs, or when a plan with no recurring spending is still short.
+/// nothing recurs, or when the plan can pay for no recurring spending at all.
 fn solve_sustainable_monthly_spending(
     plan: &RetirementPlan,
     current_portfolio: f64,
@@ -769,7 +769,8 @@ fn solve_sustainable_monthly_spending(
         }
     }
     // Down to the cent, so the amount shown is paid for when spent exactly.
-    Some((lo * entered * 100.0).floor() / 100.0)
+    let affordable = (lo * entered * 100.0).floor() / 100.0;
+    (affordable > 0.0).then_some(affordable)
 }
 
 /// The first age a plan that goes on saving could retire at: the first year whose

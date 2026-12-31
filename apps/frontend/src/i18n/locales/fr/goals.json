@@ -654,7 +654,7 @@
     "saved_plan": "Plan enregistré",
     "proposal": "Proposition",
     "recurring_spending": "Dépenses récurrentes",
-    "recurring_spending_hint": "Par mois, telles que saisies dans le plan. Les dépenses ponctuelles restent telles que saisies.",
+    "recurring_spending_hint": "Somme mensuelle de toutes les dépenses récurrentes du plan. Chacune change dans la même proportion ; les dépenses ponctuelles restent telles que saisies.",
     "discard": "Abandonner",
     "review_apply": "Vérifier et appliquer",
     "applying": "Application...",
@@ -664,6 +664,7 @@
     "plan_changed": "Le plan ou les valeurs de ses comptes ont changé depuis cette comparaison. Elle a été recalculée : vérifiez-la, puis appliquez.",
     "apply_failed": "Le changement n’a pas été enregistré. Votre proposition est toujours là : réessayez.",
     "quotes_heading": "Chacun de ces changements suffit à payer chaque année :",
+    "quotes_heading_fire": "Chacun de ces changements suffit à financer la retraite à l’âge souhaité :",
     "quote": {
       "retire_at": "Retraite à {{age}} ans",
       "save_more": "Épargner {{amount}} de plus par mois",

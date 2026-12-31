@@ -477,8 +477,8 @@ fn stream_payments_in_year(
     if paying().next().is_none() {
         return Vec::new();
     }
-    // A saving year has payouts only once a fund in drawdown is due. A fund paid as an
-    // annuity can be paying before that, at the figure its own start age fixed.
+    // A saving year brings none: each fund paying is listed at the figure its own
+    // start age fixed.
     let resolved_here;
     let payouts = match payouts {
         Some(payouts) => payouts,
@@ -1316,7 +1316,14 @@ pub(crate) fn project_to_retirement_opening<'a>(
                 .retired_at()
                 .unwrap_or(plan.personal.target_retirement_age),
         );
-        let income_by_stream = stream_payments_in_year(plan, &timeline, resolved_payouts.as_ref());
+        // A saving year is listed at payouts worked out for its own age: the set
+        // carried from when a fund in drawdown opened would price a fund starting
+        // later as if its contributions had stopped then.
+        let income_by_stream = stream_payments_in_year(
+            plan,
+            &timeline,
+            resolved_payouts.as_ref().filter(|_| retired),
+        );
         // A saving year with a fund already paying still takes that payment out of
         // the fund, or the pot would be whole again at retirement.
         let row = timeline.step(

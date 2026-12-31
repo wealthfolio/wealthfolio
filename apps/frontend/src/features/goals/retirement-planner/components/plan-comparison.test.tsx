@@ -175,6 +175,23 @@ describe("PlanComparison", () => {
     expect(cells(yearTable(), "Year")).toEqual(["Covered", "Working"]);
   });
 
+  it("asks once for a value dragged through others, and offers no apply until then", async () => {
+    adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(68, null)));
+    renderComparison();
+
+    setRetirementAge(66);
+    setRetirementAge(67);
+    setRetirementAge(68);
+    expect(screen.getByRole("button", { name: "Review and apply" })).toBeDisabled();
+
+    expect(await screen.findByText("The spending gap from age 75 is closed.")).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Review and apply" })).toBeEnabled(),
+    );
+    expect(adapters.compareRetirementProposal).toHaveBeenCalledTimes(1);
+    expect(adapters.compareRetirementProposal).toHaveBeenCalledWith("goal", { retirementAge: 68 });
+  });
+
   it("keeps the latest proposal when an older answer arrives late", async () => {
     let answerFirst: (value: RetirementComparison) => void = () => undefined;
     adapters.compareRetirementProposal
@@ -183,6 +200,7 @@ describe("PlanComparison", () => {
     renderComparison();
 
     setRetirementAge(67);
+    await waitFor(() => expect(adapters.compareRetirementProposal).toHaveBeenCalledTimes(1));
     setRetirementAge(68);
     expect(await screen.findByText("The spending gap from age 75 is closed.")).toBeVisible();
 
@@ -199,6 +217,7 @@ describe("PlanComparison", () => {
     );
     renderComparison();
     setRetirementAge(67);
+    await waitFor(() => expect(adapters.compareRetirementProposal).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     answer(comparison(overview(67, 78)));
@@ -222,17 +241,32 @@ describe("PlanComparison", () => {
       requiredAdditionalMonthlyContribution: 412.345,
       sustainableMonthlySpending: 2_700,
     } as RetirementOverview;
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <FormattingProvider locale="en-US">
-          <TooltipProvider>
-            <PlanComparison plan={plan} plannerMode="traditional" goalId="goal" overview={quoted} />
-          </TooltipProvider>
-        </FormattingProvider>
-      </QueryClientProvider>,
-    );
+    const renderQuoted = (plannerMode: "traditional" | "fire") =>
+      render(
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <FormattingProvider locale="en-US">
+            <TooltipProvider>
+              <PlanComparison
+                plan={plan}
+                plannerMode={plannerMode}
+                goalId="goal"
+                overview={quoted}
+              />
+            </TooltipProvider>
+          </FormattingProvider>
+        </QueryClientProvider>,
+      );
+    // A FIRE plan can pay for every year and still retire later than wanted.
+    renderQuoted("fire");
+    expect(
+      screen.getByText("Any one of these alone funds retiring at the age you want:"),
+    ).toBeVisible();
+    cleanup();
 
+    renderQuoted("traditional");
+    expect(screen.getByText("Any one of these alone pays for every year:")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Save $412.35 more a month" }));
     await screen.findByText("The spending gap from age 75 is closed.");
     expect(adapters.compareRetirementProposal).toHaveBeenLastCalledWith("goal", {
