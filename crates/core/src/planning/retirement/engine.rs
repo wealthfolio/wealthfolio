@@ -746,22 +746,29 @@ fn initial_required_capital_upper_bound(plan: &RetirementPlan, retirement_age: u
 }
 
 /// Whether a retirement that has just begun pays every year to the plan's last age,
-/// on the plan's own returns and inflation.
+/// on the plan's own returns.
+///
+/// Prices follow the plan's inflation from today. On a sampled path they have already
+/// moved: `inflation_so_far` is what has compounded from today to this opening, and
+/// the plan's rate carries on from there. Nothing later on the path is known here.
 fn pays_every_year(
     plan: &RetirementPlan,
     mut timeline: Timeline,
     payouts: &HashMap<String, f64>,
+    inflation_so_far: Option<f64>,
 ) -> bool {
     let retirement_age = timeline.age();
     let horizon = plan.personal.planning_horizon_age;
-    for _ in 0..=(horizon as i32 - retirement_age as i32).max(0) as u32 {
+    let yearly_inflation = 1.0 + plan.investment.inflation_rate;
+    for years_on in 0..=(horizon as i32 - retirement_age as i32).max(0) {
         timeline.open_due_funds();
         let annual_return =
             plan_blended_return(plan, timeline.years_from_now(), true, retirement_age);
         let row = timeline.step(
             YearDraw {
                 annual_return,
-                cumulative_inflation: None,
+                cumulative_inflation: inflation_so_far
+                    .map(|so_far| so_far * yearly_inflation.powi(years_on)),
             },
             Some(payouts),
         );
@@ -776,10 +783,14 @@ fn pays_every_year(
 
 /// Whether retiring at this opening pays every year, with `payouts` resolved for its
 /// age. The opening is left as it is: this is one future from it, not the one taken.
+///
+/// `inflation_so_far` is `None` for the plan's own prices, or what a sampled path's
+/// prices have compounded to on reaching this opening.
 pub(crate) fn opening_funds_retirement(
     plan: &RetirementPlan,
     opening: &Timeline,
     payouts: &HashMap<String, f64>,
+    inflation_so_far: Option<f64>,
 ) -> bool {
     // Past the plan's last age there is no year left to pay, as for a plan and an age.
     if opening.age() > plan.personal.planning_horizon_age {
@@ -787,7 +798,7 @@ pub(crate) fn opening_funds_retirement(
     }
     let mut trial = opening.clone();
     trial.retire();
-    pays_every_year(plan, trial, payouts)
+    pays_every_year(plan, trial, payouts, inflation_so_far)
 }
 
 fn retirement_feasible_from_capital(
@@ -813,7 +824,7 @@ fn retirement_feasible_from_capital(
     );
     // Required capital is a target-sizing problem: can the portfolio fund
     // the planned spending schedule? This drives the dashed "need" path.
-    pays_every_year(plan, timeline, &resolved_payouts)
+    pays_every_year(plan, timeline, &resolved_payouts, None)
 }
 
 /// An amount that pays, found by doubling from `start`. None when no amount does.
@@ -882,12 +893,12 @@ pub(crate) fn required_capital_at_opening(
         plan_accumulation_return(plan),
     );
     let held = opening.total();
-    let held_pays = opening_funds_retirement(plan, opening, &payouts);
+    let held_pays = opening_funds_retirement(plan, opening, &payouts, None);
     let pays = |capital: f64| {
         if capital == held {
             held_pays
         } else {
-            opening_funds_retirement(plan, &opening.with_total(capital), &payouts)
+            opening_funds_retirement(plan, &opening.with_total(capital), &payouts, None)
         }
     };
     if pays(0.0) {
