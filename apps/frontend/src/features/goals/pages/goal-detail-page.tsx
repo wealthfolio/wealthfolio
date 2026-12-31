@@ -394,6 +394,7 @@ export default function GoalDetailPage() {
               <RetirementDetail
                 onTabChange={setActiveTab}
                 plan={retirementPlan}
+                planVersion={plan.version}
                 portfolioData={portfolioData}
                 onSavePlan={handleSaveRetirementPlan}
                 plannerMode={plan.plannerMode ?? "traditional"}
@@ -443,6 +444,7 @@ export default function GoalDetailPage() {
 function RetirementDetail({
   onTabChange,
   plan,
+  planVersion,
   portfolioData,
   onSavePlan,
   plannerMode,
@@ -456,6 +458,7 @@ function RetirementDetail({
 }: {
   onTabChange: (tab: string) => void;
   plan: RetirementPlan;
+  planVersion: number;
   portfolioData: ReturnType<typeof usePortfolioData>;
   onSavePlan: (p: RetirementPlan, plannerMode?: PlannerMode) => Promise<unknown>;
   plannerMode: PlannerMode;
@@ -504,6 +507,7 @@ function RetirementDetail({
       <TabsContent value="risk-lab">
         <RiskLabPage
           plan={plan}
+          planVersion={planVersion}
           totalValue={portfolioData.totalValue}
           isLoading={portfolioData.isLoading}
           retirementOverview={retirementOverview}

@@ -3135,7 +3135,6 @@ export interface RetirementProposal {
   recurringSpendingFactor?: number;
 }
 
-/** The saved plan and a proposal, from one plan revision and one set of account values. */
 /** A reviewed proposal to save, with what its comparison was worked out from. */
 export interface ApplyRetirementProposal {
   proposal: RetirementProposal;
@@ -3152,9 +3151,9 @@ export interface MarketRiskSummary {
   neverStarted: number;
   paidInFull: number;
   withUnpaid: number;
-  medianFirstUnpaidAge?: number | null;
-  medianUnpaidYears?: number | null;
-  medianUnpaidToday?: number | null;
+  typicalFirstUnpaidAge?: number | null;
+  typicalUnpaidYears?: number | null;
+  typicalUnpaidToday?: number | null;
   unpaidPath?: number | null;
   closeToday: { p10: number; p25: number; p50: number; p75: number; p90: number };
 }
@@ -3185,6 +3184,7 @@ export interface PairedMarketPath {
   proposal: MarketPathYear[];
 }
 
+/** The saved plan and a proposal, from one plan revision and one set of account values. */
 export interface RetirementComparison {
   saved: RetirementOverview;
   proposal: RetirementOverview;

@@ -136,13 +136,13 @@ pub struct MarketRiskSummary {
     pub paid_in_full: u32,
     /// Left spending unpaid in some year.
     pub with_unpaid: u32,
-    /// Across those paths, the middle first such age and the middle number of such
-    /// years.
-    pub median_first_unpaid_age: Option<u32>,
-    pub median_unpaid_years: Option<u32>,
-    /// The middle amount left unpaid, in today's money, and the path it is from.
-    pub median_unpaid_today: Option<f64>,
+    /// The typical one of those paths, the one with the middle amount left unpaid: its
+    /// number, the first age it was short, for how many years, and the amount in
+    /// today's money.
     pub unpaid_path: Option<u32>,
+    pub typical_first_unpaid_age: Option<u32>,
+    pub typical_unpaid_years: Option<u32>,
+    pub typical_unpaid_today: Option<f64>,
     /// What is left after the last year, each path in today's money at its own prices.
     pub close_today: FinalPortfolioPercentiles,
 }

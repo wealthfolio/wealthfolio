@@ -320,19 +320,15 @@ fn summarize_market_paths(paths: &[SimulatedPath], goal_age: u32) -> MarketRiskS
     let count = |keep: fn(&SimulatedPath, u32) -> bool| {
         paths.iter().filter(|path| keep(path, goal_age)).count() as u32
     };
-    // The paths with spending left unpaid, smallest amount first. Their middle one
-    // gives the typical figures and is the one offered to look at.
+    // The paths with spending left unpaid, smallest amount first. Their middle one is
+    // the typical short path: its figures are the ones reported, and it is the path
+    // offered to look at, so the two agree.
     let mut short: Vec<(u32, &SimulatedPath)> = (0..)
         .zip(paths)
         .filter(|(_, path)| path.unpaid_years > 0)
         .collect();
     short.sort_by(|(_, a), (_, b)| a.unpaid_today.total_cmp(&b.unpaid_today));
     let typical = short.get(short.len() / 2);
-    let middle_of = |value: fn(&SimulatedPath) -> u32| {
-        let mut values: Vec<u32> = short.iter().map(|(_, path)| value(path)).collect();
-        values.sort_unstable();
-        values.get(values.len() / 2).copied()
-    };
     // Each path is brought back to today's money at its own prices before the paths
     // are ranked: the middle close is a path's, not a mix of two.
     let mut closes: Vec<f64> = paths.iter().map(|path| path.close_today).collect();
@@ -345,9 +341,9 @@ fn summarize_market_paths(paths: &[SimulatedPath], goal_age: u32) -> MarketRiskS
         never_started: count(|path, _| path.retired_at.is_none()),
         paid_in_full: count(|path, _| path.paid_in_full()),
         with_unpaid: short.len() as u32,
-        median_first_unpaid_age: middle_of(|path| path.first_unpaid().unwrap_or_default()),
-        median_unpaid_years: middle_of(|path| path.unpaid_years),
-        median_unpaid_today: typical.map(|(_, path)| path.unpaid_today),
+        typical_first_unpaid_age: typical.and_then(|(_, path)| path.first_unpaid()),
+        typical_unpaid_years: typical.map(|(_, path)| path.unpaid_years),
+        typical_unpaid_today: typical.map(|(_, path)| path.unpaid_today),
         unpaid_path: typical.map(|(index, _)| *index),
         close_today: FinalPortfolioPercentiles {
             p10: percentile(&closes, 0.1),

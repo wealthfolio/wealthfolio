@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +40,8 @@ import { PlanComparisonRisk } from "./plan-comparison-risk";
 
 interface Props {
   plan: RetirementPlan;
+  /** The stored revision `plan` was read from. */
+  planVersion?: number;
   plannerMode?: PlannerMode;
   goalId: string;
   overview?: RetirementOverview;
@@ -95,7 +97,8 @@ function YearStrip({
  * saving and recurring spending. The backend works both out from the same plan
  * revision and account values. The proposal lives here only: nothing is saved.
  */
-export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
+export function PlanComparison({ plan, planVersion, plannerMode, goalId, overview }: Props) {
+  const queryClient = useQueryClient();
   const { t } = useTranslation();
   const formatting = usePrivateAmountFormatting();
   const currency = plan.currency;
@@ -121,11 +124,19 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
       goalId,
       plannerMode,
       planKey,
+      planVersion,
       overview?.portfolioNow,
       overview?.taxBucketBalances,
       proposal,
     ],
-    queryFn: () => compareRetirementProposal(goalId, proposal),
+    queryFn: async () => {
+      const compared = await compareRetirementProposal(goalId, proposal);
+      // The backend compared a newer plan than the one on this page: read it again.
+      if (planVersion !== undefined && compared.planVersion !== planVersion) {
+        void queryClient.invalidateQueries({ queryKey: QueryKeys.goalPlan(goalId) });
+      }
+      return compared;
+    },
     enabled: hasChanges,
     // While a newer change is worked out, the last result of the same draft stays up.
     placeholderData: (previous, previousQuery) =>
@@ -161,11 +172,17 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
     setPickedAge(null);
     setDraftId((id) => id + 1);
   };
-  // Only a comparison that is on screen and up to date can be applied.
+  // Only a comparison that is on screen, up to date and worked out from the plan this
+  // page shows can be applied: the inputs and the review list are read from that plan.
   const reviewed =
-    result && !comparison.isPlaceholderData && !comparison.isFetching ? result : undefined;
+    result &&
+    !comparison.isPlaceholderData &&
+    !comparison.isFetching &&
+    (planVersion === undefined || result.planVersion === planVersion)
+      ? result
+      : undefined;
   const apply = () => {
-    if (!reviewed) return;
+    if (!reviewed || applyProposalMutation.isPending) return;
     setApplyRefusal(null);
     applyProposalMutation.mutate(
       {
@@ -608,7 +625,9 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
           )}
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={apply}>{t("goals:comparison.apply")}</AlertDialogAction>
+            <AlertDialogAction onClick={apply} disabled={!reviewed}>
+              {t("goals:comparison.apply")}
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

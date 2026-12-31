@@ -3068,6 +3068,21 @@ mod tests {
         assert!(is_plan_changed(&refused), "{refused}");
         assert_eq!(stored(&repo), before);
 
+        // The same money, now counted in another tax bucket.
+        repo.set_funding_rules(
+            "fire",
+            vec![GoalFundingRule {
+                tax_bucket: Some("tax_free".into()),
+                ..share_rule("fire", "acct-1", 100.0)
+            }],
+        );
+        let refused = service
+            .apply_retirement_proposal("fire", &request, &valuations)
+            .await
+            .unwrap_err();
+        assert!(is_plan_changed(&refused), "{refused}");
+        assert_eq!(stored(&repo), before);
+
         // The account is worth something else now.
         repo.set_funding_rules("fire", vec![share_rule("fire", "acct-1", 100.0)]);
         let moved = HashMap::from([("acct-1".to_string(), 400_000.01)]);

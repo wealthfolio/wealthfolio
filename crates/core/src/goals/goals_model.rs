@@ -179,8 +179,6 @@ pub struct RetirementProposal {
     pub recurring_spending_factor: Option<f64>,
 }
 
-/// The saved plan and a proposal, worked out from one plan revision and one set of
-/// account values.
 /// A reviewed proposal to save, with what its comparison was worked out from.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -191,6 +189,8 @@ pub struct ApplyRetirementProposal {
     pub tax_bucket_balances: TaxBucketBalances,
 }
 
+/// The saved plan and a proposal, worked out from one plan revision and one set of
+/// account values.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetirementComparison {
