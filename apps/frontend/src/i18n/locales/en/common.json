@@ -3,6 +3,7 @@
   "known_subtotal": "Known subtotal",
   "periodReturn": "{{period}} · Return",
   "currentValue": "Current value",
+  "valueOnDate": "Value on {{date}}",
   "app_name": "Wealthfolio",
   "welcome": "Welcome",
   "loading": "Loading...",

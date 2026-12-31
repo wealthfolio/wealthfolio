@@ -3,6 +3,7 @@
   "known_subtotal": "Bekannte Zwischensumme",
   "periodReturn": "Rendite {{period}}",
   "currentValue": "Aktueller Wert",
+  "valueOnDate": "Wert am {{date}}",
   "welcome": "Willkommen",
   "success": "Erfolg",
   "filter": "Filter",

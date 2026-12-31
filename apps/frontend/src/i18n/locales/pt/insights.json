@@ -96,7 +96,8 @@
       "net_worth": "Patrimônio líquido",
       "net_worth_label": "Patrimônio líquido:",
       "assets_label": "Ativos:",
-      "liabilities_label": "Passivos:"
+      "liabilities_label": "Passivos:",
+      "select_day_hint": "Clique para ver o detalhe deste dia"
     },
     "breakdown_table": {
       "change_over": "Variação em {{period}}",
@@ -113,7 +114,8 @@
       "over_period": "em {{period}}",
       "trend_period": "Tendência · {{period}}",
       "items": "Itens",
-      "view_details": "Ver detalhes"
+      "view_details": "Ver detalhes",
+      "transactions": "Transações ({{count}})"
     },
     "trend": {
       "not_enough_history": "Histórico insuficiente"
@@ -155,6 +157,15 @@
       "other_accounts_other": "{{count}} contas menores",
       "unattributed": "Outros",
       "node_aria": "{{name}} — {{amount}}"
+    },
+    "back_to_period_end": "Voltar ao fim do período",
+    "investments_as_of_today": "Posições de hoje. O detalhamento está avaliado em {{date}}.",
+    "row_preview": {
+      "largest_transactions": "Maiores transações do período",
+      "largest_items": "Principais itens",
+      "empty": "Nada neste período",
+      "view_all": "Ver tudo ({{count}})",
+      "load_error": "Não foi possível carregar as transações."
     }
   },
   "highlights": {

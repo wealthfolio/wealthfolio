@@ -4,6 +4,7 @@ import {
   Sheet,
   SheetClose,
   SheetContent,
+  SheetDescription,
   SheetFooter,
   SheetHeader,
   SheetTitle,
@@ -40,6 +41,8 @@ interface AllocationDetailSheetProps {
   initialCategoryId?: string | null;
   /** Replaces the classification's name, e.g. with the account in `accountFilter`. */
   title?: string;
+  /** Shown under the title, e.g. when the page around the sheet is dated in the past. */
+  note?: string;
   /** The allocation is still being fetched. */
   isLoading?: boolean;
   /** The allocation could not be fetched. */
@@ -57,6 +60,7 @@ export function AllocationDetailSheet({
   baseCurrency,
   initialCategoryId,
   title,
+  note,
   isLoading = false,
   isError = false,
   onRetry,
@@ -239,6 +243,7 @@ export function AllocationDetailSheet({
                 ? getTaxonomyLabel(t, allocation.taxonomyId, allocation.taxonomyName)
                 : t("holdings:allocation"))}
           </SheetTitle>
+          {note && <SheetDescription>{note}</SheetDescription>}
         </SheetHeader>
 
         <div className="flex-1 space-y-4 overflow-y-auto py-4">

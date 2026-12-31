@@ -91,7 +91,8 @@
       "net_worth": "純資産",
       "net_worth_label": "純資産:",
       "assets_label": "資産:",
-      "liabilities_label": "負債:"
+      "liabilities_label": "負債:",
+      "select_day_hint": "クリックでこの日の内訳"
     },
     "breakdown_table": {
       "change_over": "{{period}}の変化",
@@ -108,7 +109,8 @@
       "over_period": "{{period}}の推移",
       "trend_period": "推移 · {{period}}",
       "items": "項目",
-      "view_details": "詳細を表示"
+      "view_details": "詳細を表示",
+      "transactions": "取引 ({{count}})"
     },
     "trend": {
       "not_enough_history": "履歴が不足しています"
@@ -144,6 +146,15 @@
       "other_accounts_other": "その他 {{count}} 口座",
       "unattributed": "その他",
       "node_aria": "{{name}} — {{amount}}"
+    },
+    "back_to_period_end": "期間末に戻る",
+    "investments_as_of_today": "本日時点の保有資産です。内訳は{{date}}時点の評価です。",
+    "row_preview": {
+      "largest_transactions": "期間内の大きな取引",
+      "largest_items": "主な項目",
+      "empty": "この期間には何もありません",
+      "view_all": "すべて表示 ({{count}})",
+      "load_error": "取引を読み込めませんでした。"
     }
   },
   "highlights": {

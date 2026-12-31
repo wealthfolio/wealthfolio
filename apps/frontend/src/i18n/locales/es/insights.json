@@ -96,7 +96,8 @@
       "net_worth": "Patrimonio neto",
       "net_worth_label": "Patrimonio neto:",
       "assets_label": "Activos:",
-      "liabilities_label": "Pasivos:"
+      "liabilities_label": "Pasivos:",
+      "select_day_hint": "Haz clic para ver el desglose de este día"
     },
     "breakdown_table": {
       "change_over": "Cambio en {{period}}",
@@ -113,7 +114,8 @@
       "over_period": "en {{period}}",
       "trend_period": "Tendencia · {{period}}",
       "items": "Elementos",
-      "view_details": "Ver detalles"
+      "view_details": "Ver detalles",
+      "transactions": "Transacciones ({{count}})"
     },
     "trend": {
       "not_enough_history": "Historial insuficiente"
@@ -155,6 +157,15 @@
       "other_accounts_other": "{{count}} cuentas menores",
       "unattributed": "Otros",
       "node_aria": "{{name}} — {{amount}}"
+    },
+    "back_to_period_end": "Volver al final del período",
+    "investments_as_of_today": "Posiciones de hoy. El desglose está valorado al {{date}}.",
+    "row_preview": {
+      "largest_transactions": "Mayores transacciones del período",
+      "largest_items": "Principales elementos",
+      "empty": "Nada en este período",
+      "view_all": "Ver todo ({{count}})",
+      "load_error": "No se pudieron cargar las transacciones."
     }
   },
   "highlights": {

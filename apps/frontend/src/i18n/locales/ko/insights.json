@@ -91,7 +91,8 @@
       "net_worth": "순자산",
       "net_worth_label": "순자산:",
       "assets_label": "자산:",
-      "liabilities_label": "부채:"
+      "liabilities_label": "부채:",
+      "select_day_hint": "클릭하면 이날의 내역"
     },
     "breakdown_table": {
       "change_over": "{{period}} 동안의 변화",
@@ -108,7 +109,8 @@
       "over_period": "{{period}} 동안",
       "trend_period": "추세 · {{period}}",
       "items": "항목",
-      "view_details": "세부 정보 보기"
+      "view_details": "세부 정보 보기",
+      "transactions": "거래 ({{count}})"
     },
     "trend": {
       "not_enough_history": "이력이 충분하지 않습니다"
@@ -144,6 +146,15 @@
       "other_accounts_other": "소규모 계좌 {{count}}개",
       "unattributed": "기타",
       "node_aria": "{{name}} — {{amount}}"
+    },
+    "back_to_period_end": "기간 말로 돌아가기",
+    "investments_as_of_today": "오늘 기준 보유 자산입니다. 내역은 {{date}} 기준으로 평가되었습니다.",
+    "row_preview": {
+      "largest_transactions": "이 기간의 큰 거래",
+      "largest_items": "주요 항목",
+      "empty": "이 기간에는 없음",
+      "view_all": "모두 보기 ({{count}})",
+      "load_error": "거래를 불러올 수 없습니다."
     }
   },
   "highlights": {

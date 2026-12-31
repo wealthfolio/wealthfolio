@@ -92,7 +92,8 @@
       "net_worth": "Net Worth",
       "net_worth_label": "Net Worth:",
       "assets_label": "Assets:",
-      "liabilities_label": "Liabilities:"
+      "liabilities_label": "Liabilities:",
+      "select_day_hint": "Click for this day's breakdown"
     },
     "breakdown_table": {
       "change_over": "Change over {{period}}",
@@ -109,7 +110,8 @@
       "over_period": "over {{period}}",
       "trend_period": "Trend · {{period}}",
       "items": "Items",
-      "view_details": "View details"
+      "view_details": "View details",
+      "transactions": "Transactions ({{count}})"
     },
     "trend": {
       "not_enough_history": "Not enough history"
@@ -148,6 +150,15 @@
       "other_accounts_other": "{{count}} smaller accounts",
       "unattributed": "Other",
       "node_aria": "{{name}} — {{amount}}"
+    },
+    "back_to_period_end": "Back to period end",
+    "investments_as_of_today": "Holdings as of today. The breakdown is valued on {{date}}.",
+    "row_preview": {
+      "largest_transactions": "Largest transactions this period",
+      "largest_items": "Largest items",
+      "empty": "Nothing in this period",
+      "view_all": "View all ({{count}})",
+      "load_error": "Could not load transactions."
     }
   },
   "highlights": {
