@@ -268,7 +268,7 @@
       "transfer": "Non è stato sostituito nulla. Puoi riprovare il trasferimento.",
       "consent": "Non è stato sostituito nulla. Riprovando ti verrà chiesta di nuovo l'approvazione.",
       "new_attempt": "Non è stato sostituito nulla. Ricomincia per usare la copia più recente dell'altro dispositivo.",
-      "schema_older": "Non è stato sostituito nulla. Aggiorna Wealthfolio sull'altro dispositivo, poi disabbina questo dispositivo e abbinalo di nuovo."
+      "schema_older": "Non è stato sostituito nulla. Aggiorna Wealthfolio sull'altro dispositivo, carica una nuova copia e poi fai clic su Ricomincia."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "La sincronizzazione dei dispositivi richiede un abbonamento attivo",
@@ -288,7 +288,8 @@
       "needsApproval": "È necessaria la tua approvazione per sostituire i dati di questo profilo.",
       "failed": "La configurazione si è interrotta prima del termine.",
       "cancelled": "La configurazione è stata annullata. Completala quando vuoi.",
-      "show": "Mostra avanzamento"
+      "show": "Mostra avanzamento",
+      "needsSourceChoice": "Scegli quale dispositivo deve avviare Device Sync."
     },
     "sourceConfirm": {
       "title": "Configura sincronizzazione dispositivi",
@@ -311,7 +312,8 @@
     "notFound": "Sessione non trovata o scaduta.",
     "security": "Verifica di sicurezza non riuscita.",
     "technical": "Impossibile completare la sincronizzazione. Riprova. Se il problema persiste, controlla i registri dell’app.",
-    "namedPortfolioRepair": "Il portafoglio «{{name}}» contiene un collegamento a un conto eliminato. Apri Impostazioni > Portafogli, modifica il portafoglio e salva."
+    "namedPortfolioRepair": "Il portafoglio «{{name}}» contiene un collegamento a un conto eliminato. Apri Impostazioni > Portafogli, modifica il portafoglio e salva.",
+    "deviceLimitExceeded": "Hai raggiunto il limite di dispositivi del tuo piano. Rimuovi un dispositivo inutilizzato in Gestisci dispositivi e riprova."
   },
   "wizard": {
     "progressLabel": "Avanzamento della configurazione",

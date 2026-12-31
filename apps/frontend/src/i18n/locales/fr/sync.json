@@ -268,7 +268,7 @@
       "transfer": "Rien n'a été remplacé. Vous pouvez relancer le transfert.",
       "consent": "Rien n'a été remplacé. Réessayer vous redemandera votre accord.",
       "new_attempt": "Rien n'a été remplacé. Recommencez pour utiliser la copie la plus récente de votre autre appareil.",
-      "schema_older": "Rien n'a été remplacé. Mettez à jour Wealthfolio sur votre autre appareil, puis dissociez cet appareil et jumelez-le à nouveau."
+      "schema_older": "Rien n'a été remplacé. Mettez à jour Wealthfolio sur votre autre appareil, envoyez une nouvelle copie, puis cliquez sur Recommencer."
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "La synchronisation des appareils nécessite un abonnement actif",
@@ -288,7 +288,8 @@
       "needsApproval": "Votre accord est nécessaire pour remplacer les données de ce profil.",
       "failed": "La configuration s'est arrêtée avant la fin.",
       "cancelled": "La configuration a été annulée. Terminez-la quand vous êtes prêt.",
-      "show": "Afficher la progression"
+      "show": "Afficher la progression",
+      "needsSourceChoice": "Choisissez quel appareil doit démarrer Device Sync."
     },
     "sourceConfirm": {
       "title": "Configurer la synchronisation d'appareils",
@@ -311,7 +312,8 @@
     "notFound": "Session introuvable ou expirée.",
     "security": "La vérification de sécurité a échoué.",
     "technical": "La synchronisation n’a pas pu se terminer. Réessayez. Si le problème persiste, consultez les journaux de l’application.",
-    "namedPortfolioRepair": "Le portefeuille « {{name}} » contient un lien vers un compte supprimé. Ouvrez Paramètres > Portefeuilles, modifiez le portefeuille puis enregistrez."
+    "namedPortfolioRepair": "Le portefeuille « {{name}} » contient un lien vers un compte supprimé. Ouvrez Paramètres > Portefeuilles, modifiez le portefeuille puis enregistrez.",
+    "deviceLimitExceeded": "Vous avez atteint la limite d'appareils de votre offre. Supprimez un appareil inutilisé dans Gérer les appareils et réessayez."
   },
   "wizard": {
     "progressLabel": "Progression de la configuration",

@@ -168,12 +168,25 @@ export function DeviceSyncSection() {
   const restoreOperation = restore.operation;
   const restoreVisibility = useRestoreVisibility();
   const isOnline = useOnlineStatus();
+  const hasUnfinishedRestore = !!restoreOperation && restoreOperation.phase !== "ready";
+  const restoreNeedsAction =
+    !!restoreOperation &&
+    (restoreOperation.phase === "awaiting_consent" ||
+      restoreOperation.phase === "awaiting_source_confirmation" ||
+      restoreOperation.phase === "failed" ||
+      restoreOperation.phase === "cancelled");
+  const unfinishedRestoreState: "none" | "running" | "needs_action" = !hasUnfinishedRestore
+    ? "none"
+    : restoreNeedsAction
+      ? "needs_action"
+      : "running";
 
   const derivedStatus = deriveDeviceSyncStatus({
     syncState: status.syncState,
     device: status.device,
     engineStatus: status.engineStatus,
     isOnline,
+    unfinishedRestore: unfinishedRestoreState,
   });
   const isBackgroundRunning = status.engineStatus?.backgroundRunning ?? false;
   const isSyncPaused = status.engineStatus?.paused ?? !isBackgroundRunning;
@@ -486,7 +499,6 @@ export function DeviceSyncSection() {
   // restoration (active, failed or cancelled) instead of starting another.
   const needsBootstrap = engineNeedsBootstrap(status.engineStatus);
   const restoreStartPending = restore.start.isPending;
-  const hasUnfinishedRestore = !!restoreOperation && restoreOperation.phase !== "ready";
   // A Ready restore still answers the check until the committed state requires
   // another; asking again would only get it back, every couple of seconds.
   const restoreSettled =
@@ -946,7 +958,7 @@ export function DeviceSyncSection() {
                 />
               </div>
               <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap">
-                {isPortfolioSyncEnabled && (
+                {isPortfolioSyncEnabled && !hasUnfinishedRestore && (
                   <>
                     <Button
                       variant="ghost"
@@ -1588,13 +1600,15 @@ function RestoreBanner({
     operation.phase === "failed" ||
     operation.phase === "cancelled";
   const description =
-    operation.phase === "awaiting_consent" || operation.phase === "awaiting_source_confirmation"
-      ? t("sync:restore.banner.needsApproval")
-      : operation.phase === "failed"
-        ? t("sync:restore.banner.failed")
-        : operation.phase === "cancelled"
-          ? t("sync:restore.banner.cancelled")
-          : t("sync:restore.banner.running");
+    operation.phase === "awaiting_source_confirmation"
+      ? t("sync:restore.banner.needsSourceChoice")
+      : operation.phase === "awaiting_consent"
+        ? t("sync:restore.banner.needsApproval")
+        : operation.phase === "failed"
+          ? t("sync:restore.banner.failed")
+          : operation.phase === "cancelled"
+            ? t("sync:restore.banner.cancelled")
+            : t("sync:restore.banner.running");
   return (
     <div
       className="bg-muted/60 text-muted-foreground mb-3 rounded-md px-3 py-3 text-xs"

@@ -58,6 +58,8 @@ export interface DeriveDeviceSyncStatusInput {
   device: Pick<Device, "trustState"> | null;
   engineStatus: BackendSyncEngineStatusResult | null;
   isOnline?: boolean;
+  /** Active unfinished restore state so setup status does not contradict engine status. */
+  unfinishedRestore?: "none" | "running" | "needs_action";
 }
 
 /**
@@ -71,6 +73,7 @@ export function deriveDeviceSyncStatus({
   device,
   engineStatus,
   isOnline = true,
+  unfinishedRestore = "none",
 }: DeriveDeviceSyncStatusInput): DerivedDeviceSyncStatus {
   const paused = engineStatus?.paused === true;
   const portfolioSyncEnabled = engineStatus?.portfolioSyncEnabled !== false;
@@ -146,6 +149,28 @@ export function deriveDeviceSyncStatus({
       reason: "update_needed",
       labelKey: "sync:quietStatus.updateNeeded",
       descriptionKey: "sync:quietStatus.updateNeededDescription",
+      dotClass: "bg-warning",
+    };
+  }
+
+  if (unfinishedRestore === "needs_action") {
+    return {
+      ...base,
+      tier: "needs_you",
+      reason: "restore_needed",
+      labelKey: "sync:quietStatus.restoreNeeded",
+      descriptionKey: "sync:quietStatus.restoreNeededDescription",
+      dotClass: "bg-warning",
+    };
+  }
+
+  if (unfinishedRestore === "running") {
+    return {
+      ...base,
+      tier: "working",
+      reason: "syncing",
+      labelKey: "sync:quietStatus.syncing",
+      descriptionKey: null,
       dotClass: "bg-warning",
     };
   }

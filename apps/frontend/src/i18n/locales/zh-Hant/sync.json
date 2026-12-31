@@ -262,7 +262,7 @@
       "transfer": "未取代任何內容。您可以重試傳輸。",
       "consent": "未取代任何內容。重試時會再次請求您的核准。",
       "new_attempt": "未取代任何內容。請重新開始，以使用另一部裝置的最新副本。",
-      "schema_older": "未取代任何內容。請先在另一部裝置上更新 Wealthfolio，然後取消此裝置的配對並重新配對。"
+      "schema_older": "未取代任何資料。請在另一台裝置上更新 Wealthfolio，上傳最新副本，然後點擊「重新開始」。"
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "裝置同步需要有效的訂閱",
@@ -282,7 +282,8 @@
       "needsApproval": "需要您的核准才能取代此設定檔的資料。",
       "failed": "設定在完成前已停止。",
       "cancelled": "設定已取消。準備好後請完成設定。",
-      "show": "顯示進度"
+      "show": "顯示進度",
+      "needsSourceChoice": "選擇要由哪台裝置啟動裝置同步。"
     },
     "sourceConfirm": {
       "title": "設定裝置同步",
@@ -305,7 +306,8 @@
     "notFound": "找不到工作階段或已過期。",
     "security": "安全驗證失敗。",
     "technical": "同步未能完成，請重試。若問題持續，請檢查應用程式記錄。",
-    "namedPortfolioRepair": "投資組合「{{name}}」包含已刪除帳戶的連結。請開啟設定 > 投資組合，編輯該投資組合並儲存。"
+    "namedPortfolioRepair": "投資組合「{{name}}」包含已刪除帳戶的連結。請開啟設定 > 投資組合，編輯該投資組合並儲存。",
+    "deviceLimitExceeded": "您已達到目前方案的裝置數量上限。請在「管理裝置」中移除未使用的裝置後再試一次。"
   },
   "wizard": {
     "progressLabel": "設定進度",

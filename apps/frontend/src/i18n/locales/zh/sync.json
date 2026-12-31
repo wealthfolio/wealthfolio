@@ -257,7 +257,7 @@
       "transfer": "未替换任何内容。您可以重试传输。",
       "consent": "未替换任何内容。重试时会再次请求您的批准。",
       "new_attempt": "未替换任何内容。请重新开始，以使用另一台设备的最新副本。",
-      "schema_older": "未替换任何内容。请先在另一台设备上更新 Wealthfolio，然后取消此设备的配对并重新配对。"
+      "schema_older": "未替换任何数据。请在另一台设备上更新 Wealthfolio，上传最新副本，然后点击“重新开始”。"
     },
     "errors": {
       "SUBSCRIPTION_REQUIRED": "设备同步需要有效的订阅",
@@ -277,7 +277,8 @@
       "needsApproval": "需要您的批准才能替换此配置文件的数据。",
       "failed": "设置在完成前已停止。",
       "cancelled": "设置已取消。准备好后请完成设置。",
-      "show": "显示进度"
+      "show": "显示进度",
+      "needsSourceChoice": "选择要由哪台设备启动设备同步。"
     },
     "sourceConfirm": {
       "title": "设置设备同步",
@@ -300,7 +301,8 @@
     "notFound": "会话不存在或已过期。",
     "security": "安全验证失败。",
     "technical": "同步未能完成，请重试。如问题持续，请检查应用日志。",
-    "namedPortfolioRepair": "组合“{{name}}”包含已删除账户的关联。请打开设置 > 组合，编辑该组合并保存。"
+    "namedPortfolioRepair": "组合“{{name}}”包含已删除账户的关联。请打开设置 > 组合，编辑该组合并保存。",
+    "deviceLimitExceeded": "您已达到当前套餐的设备数量上限。请在“管理设备”中移除不用的设备后重试。"
   },
   "wizard": {
     "progressLabel": "设置进度",

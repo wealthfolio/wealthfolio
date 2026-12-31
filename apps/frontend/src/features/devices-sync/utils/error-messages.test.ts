@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   BackendError,
   backendError,
+  DEVICE_LIMIT_EXCEEDED,
   DEVICE_SIGNATURE_EXPIRED,
   PAIRING_INVALID_CODE,
   PAIRING_SESSION_EXPIRED,
@@ -95,5 +96,21 @@ describe("pairing error messages", () => {
         new SyncError(SyncErrorCodes.PAIRING_EXPIRED, "Pairing session expired", false),
       ),
     ).toBe(i18n.t("sync:errors.expired"));
+  });
+
+  it("maps DEVICE_LIMIT_EXCEEDED across BackendError, SyncError, and desktop API strings", () => {
+    const expected = i18n.t("sync:errors.deviceLimitExceeded");
+    expect(userFacingSyncErrorMessage(new BackendError(DEVICE_LIMIT_EXCEEDED))).toBe(expected);
+    expect(
+      userFacingSyncErrorMessage(SyncError.from(new BackendError(DEVICE_LIMIT_EXCEEDED))),
+    ).toBe(expected);
+    expect(
+      userFacingSyncErrorMessage(
+        backendError("API error (403): DEVICE_LIMIT_EXCEEDED: max 6 devices"),
+      ),
+    ).toBe(expected);
+    expect(userFacingSyncErrorMessage("API error (403): DEVICE_LIMIT_EXCEEDED: max 6")).toBe(
+      expected,
+    );
   });
 });
