@@ -186,3 +186,13 @@ it.each([false, true, undefined, "false"])(
     expect(JSON.stringify(vi.mocked(logError).mock.calls)).not.toContain("/private");
   },
 );
+
+it("keeps DEVICE_LIMIT_EXCEEDED across desktop enrollment IPC without private suffixes", async () => {
+  mocks.invoke.mockRejectedValueOnce(
+    "API error (403): DEVICE_LIMIT_EXCEEDED: Device limit reached (FAKE-KEY-2531 /private/portfolio.db)",
+  );
+  const failure = await invoke("enable_device_sync").catch((cause: unknown) => cause);
+  expect(failure).toHaveProperty("errorCode", "DEVICE_LIMIT_EXCEEDED");
+  expect(String(failure)).not.toContain("FAKE-KEY");
+  expect(JSON.stringify(vi.mocked(logError).mock.calls)).not.toContain("/private");
+});

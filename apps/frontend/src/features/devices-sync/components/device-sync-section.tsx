@@ -81,7 +81,7 @@ import {
   useRestoreVisibility,
 } from "../hooks/use-restore-operation";
 import { SyncStates, type Device } from "../types";
-import { useOnlineStatus } from "../utils/device-sync-status";
+import { unfinishedRestoreStateOf, useOnlineStatus } from "../utils/device-sync-status";
 import { logSyncError, userFacingSyncErrorMessage } from "../utils/error-messages";
 import { E2EESetupCard } from "./e2ee-setup-card";
 import { AddDeviceWizard, JoinDeviceWizard, WaitingState } from "./pairing-flow";
@@ -168,18 +168,8 @@ export function DeviceSyncSection() {
   const restoreOperation = restore.operation;
   const restoreVisibility = useRestoreVisibility();
   const isOnline = useOnlineStatus();
-  const hasUnfinishedRestore = !!restoreOperation && restoreOperation.phase !== "ready";
-  const restoreNeedsAction =
-    !!restoreOperation &&
-    (restoreOperation.phase === "awaiting_consent" ||
-      restoreOperation.phase === "awaiting_source_confirmation" ||
-      restoreOperation.phase === "failed" ||
-      restoreOperation.phase === "cancelled");
-  const unfinishedRestoreState: "none" | "running" | "needs_action" = !hasUnfinishedRestore
-    ? "none"
-    : restoreNeedsAction
-      ? "needs_action"
-      : "running";
+  const unfinishedRestoreState = unfinishedRestoreStateOf(restoreOperation);
+  const hasUnfinishedRestore = unfinishedRestoreState !== "none";
 
   const derivedStatus = deriveDeviceSyncStatus({
     syncState: status.syncState,

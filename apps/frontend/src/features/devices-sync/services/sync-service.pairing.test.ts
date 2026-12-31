@@ -39,6 +39,7 @@ const adapterMocks = vi.hoisted(() => ({
 
 vi.mock("@/adapters", () => adapterMocks);
 
+import { BackendError, DEVICE_LIMIT_EXCEEDED } from "@/lib/backend-error";
 import { SyncErrorCodes } from "../types";
 import { syncService } from "./sync-service";
 
@@ -127,5 +128,19 @@ describe("syncService pairing (Rust-owned secrets)", () => {
     expect(adapterMocks.listDevices).toHaveBeenCalledTimes(1);
     expect(devices).toHaveLength(1);
     expect(devices[0].isCurrent).toBe(false);
+  });
+
+  it("preserves DEVICE_LIMIT_EXCEEDED on enableSync instead of falling back to INIT_FAILED", async () => {
+    adapterMocks.enableDeviceSync.mockRejectedValueOnce(new BackendError(DEVICE_LIMIT_EXCEEDED));
+    await expect(syncService.enableSync()).rejects.toMatchObject({
+      code: DEVICE_LIMIT_EXCEEDED,
+    });
+
+    adapterMocks.enableDeviceSync.mockRejectedValueOnce(
+      "API error (403): DEVICE_LIMIT_EXCEEDED: max 6 devices",
+    );
+    await expect(syncService.enableSync()).rejects.toMatchObject({
+      code: DEVICE_LIMIT_EXCEEDED,
+    });
   });
 });
