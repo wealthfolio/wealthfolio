@@ -425,7 +425,13 @@ impl CustomScraperProvider {
                     .date_path
                     .as_deref()
                     .and_then(|selector| extract_html_text(&body, selector))
-                    .and_then(|date| parse_date(&date, source.date_format.as_deref()))
+                    .and_then(|date| {
+                        parse_date_in_timezone(
+                            &date,
+                            source.date_format.as_deref(),
+                            source.date_timezone.as_deref(),
+                        )
+                    })
                     .and_then(|date| {
                         // Quote IDs and storage days use the UTC calendar date.
                         let start = date.and_hms_opt(0, 0, 0)?.and_utc();
@@ -861,6 +867,17 @@ const COMMON_DATETIME_FORMATS: &[&str] = &[
 
 /// Parse the calendar date reported by a custom provider.
 pub fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
+    parse_date_in_timezone(s, explicit_format, None)
+}
+
+/// Like [`parse_date`], but an epoch timestamp is an instant, so its calendar date is
+/// read in the source's date timezone when one is set. Exactly midnight UTC is a plain
+/// date and is kept as is.
+fn parse_date_in_timezone(
+    s: &str,
+    explicit_format: Option<&str>,
+    tz_name: Option<&str>,
+) -> Option<NaiveDate> {
     let s = s.trim();
     if s.is_empty() {
         return None;
@@ -875,7 +892,7 @@ pub fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
         }
     }
     if let Ok(n) = s.parse::<i64>() {
-        return parse_numeric_date(n);
+        return parse_numeric_date(n, tz_name);
     }
     // ISO 8601 / RFC 3339 datetime with timezone (e.g. "2026-03-30T12:00:00Z", "...+00:00").
     // Use the local date from the offset so later date_timezone handling stays consistent
@@ -896,7 +913,7 @@ pub fn parse_date(s: &str, explicit_format: Option<&str>) -> Option<NaiveDate> {
     None
 }
 
-fn parse_numeric_date(n: i64) -> Option<NaiveDate> {
+fn parse_numeric_date(n: i64, tz_name: Option<&str>) -> Option<NaiveDate> {
     // Excel/Lotus day serial: days since 1899-12-30 (accounts for the 1900 leap-year bug).
     // Values below 100_000 cover years 1900–2173, which excludes plausible unix-second
     // price timestamps (Jan 1970 + 100_000 s = Jan 2 1970, never a real quote date).
@@ -905,7 +922,16 @@ fn parse_numeric_date(n: i64) -> Option<NaiveDate> {
         return base.checked_add_signed(chrono::Duration::days(n));
     }
     let secs = if n > 9_999_999_999 { n / 1000 } else { n };
-    DateTime::from_timestamp(secs, 0).map(|dt| dt.naive_utc().date())
+    let instant = DateTime::from_timestamp(secs, 0)?;
+    // Daily feeds often write a plain date as midnight UTC. Reading it in a timezone
+    // behind UTC would move it to the day before.
+    if secs % 86_400 == 0 {
+        return Some(instant.date_naive());
+    }
+    match tz_name.and_then(|name| name.parse::<chrono_tz::Tz>().ok()) {
+        Some(tz) => Some(instant.with_timezone(&tz).date_naive()),
+        None => Some(instant.date_naive()),
+    }
 }
 
 /// Extract text from a table cell, preferring the first child element's text
@@ -975,6 +1001,7 @@ fn extract_table_rows(
     };
 
     let date_fmt = source.date_format.as_deref();
+    let date_tz = source.date_timezone.as_deref();
     let mut rows = Vec::new();
 
     for tr in table_el.select(&tr_sel) {
@@ -993,7 +1020,7 @@ fn extract_table_rows(
 
         let date = date_col
             .and_then(|c| cells.get(c))
-            .and_then(|s| parse_date(s, date_fmt));
+            .and_then(|s| parse_date_in_timezone(s, date_fmt, date_tz));
         let open = open_col
             .and_then(|c| cells.get(c))
             .and_then(|s| parse_number_string(s, locale));
@@ -1071,6 +1098,7 @@ fn extract_csv_rows(
         .and_then(|p| resolve_csv_column(headers, p));
 
     let date_fmt = source.date_format.as_deref();
+    let date_tz = source.date_timezone.as_deref();
 
     records[1..]
         .iter()
@@ -1080,7 +1108,7 @@ fn extract_csv_rows(
                 .and_then(|s| parse_number_string(s, locale))?;
             let date = date_col
                 .and_then(|c| row.get(c))
-                .and_then(|s| parse_date(s, date_fmt));
+                .and_then(|s| parse_date_in_timezone(s, date_fmt, date_tz));
             let open = open_col
                 .and_then(|c| row.get(c))
                 .and_then(|s| parse_number_string(s, locale));
@@ -1167,6 +1195,7 @@ fn extract_json_rows(
     let volumes = extract_json_f64_array(&json, volume_path.as_deref(), locale);
 
     let date_fmt = source.date_format.as_deref();
+    let date_tz = source.date_timezone.as_deref();
 
     debug!(
         "extract_json_rows: {} prices, {} dates, {} volumes (pricePath={}, datePath={:?})",
@@ -1185,7 +1214,7 @@ fn extract_json_rows(
             let date = dates
                 .get(i)
                 .and_then(|s| s.as_ref())
-                .and_then(|s| parse_date(s, date_fmt));
+                .and_then(|s| parse_date_in_timezone(s, date_fmt, date_tz));
             Some(ExtractedRow {
                 date,
                 close,
@@ -1831,6 +1860,60 @@ mod tests {
         assert_eq!(rows[0].close, 1.4018);
         assert_eq!(rows[1].date, Some(ymd(2026, 7, 11)));
         assert_eq!(rows[1].close, 1.4026);
+    }
+
+    #[test]
+    fn epoch_dates_use_the_source_date_timezone() {
+        // Midnight on 2026-07-14 and 2026-07-15 in Asia/Shanghai, which is 16:00 UTC on
+        // the day before.
+        let body = r#"{"data":{"timestamp":[1783958400000,1784044800000],"close":[130.0,134.1]}}"#;
+        let mut source = json_source("$.data.close[*]");
+        source.date_path = Some("$.data.timestamp[*]".to_string());
+        source.date_timezone = Some("Asia/Shanghai".to_string());
+        let tctx = TemplateContext {
+            symbol: "127114.SZ",
+            currency: "CNY",
+            isin: None,
+            mic: None,
+            from: None,
+            to: None,
+        };
+
+        let rows = extract_json_rows(body, &source, &tctx, None).unwrap();
+        assert_eq!(rows[0].date, Some(ymd(2026, 7, 14)));
+        assert_eq!(rows[1].date, Some(ymd(2026, 7, 15)));
+
+        let quotes = rows_to_quotes(rows, &source, "CNY");
+        assert_eq!(quotes[0].timestamp.date_naive(), ymd(2026, 7, 14));
+        assert_eq!(quotes[1].timestamp.date_naive(), ymd(2026, 7, 15));
+
+        // Without a date timezone the UTC date is kept.
+        source.date_timezone = None;
+        let rows = extract_json_rows(body, &source, &tctx, None).unwrap();
+        assert_eq!(rows[0].date, Some(ymd(2026, 7, 13)));
+    }
+
+    #[test]
+    fn epoch_dates_at_utc_midnight_keep_their_date_in_timezones_behind_utc() {
+        // One second before, exactly at, and one second after 2026-07-14T00:00:00Z.
+        let body =
+            r#"{"timestamp":[1783987199000,1783987200000,1783987201000],"close":[1.0,2.0,3.0]}"#;
+        let mut source = json_source("$.close[*]");
+        source.date_path = Some("$.timestamp[*]".to_string());
+        source.date_timezone = Some("America/New_York".to_string());
+        let tctx = TemplateContext {
+            symbol: "FUND",
+            currency: "USD",
+            isin: None,
+            mic: None,
+            from: None,
+            to: None,
+        };
+
+        let rows = extract_json_rows(body, &source, &tctx, None).unwrap();
+        let quotes = rows_to_quotes(rows, &source, "USD");
+        let days: Vec<_> = quotes.iter().map(|q| q.timestamp.date_naive()).collect();
+        assert_eq!(days, [ymd(2026, 7, 13), ymd(2026, 7, 14), ymd(2026, 7, 13)]);
     }
 
     #[test]

@@ -126,8 +126,11 @@ pub struct AlternativeHolding {
     pub symbol: String,
     /// Currency
     pub currency: String,
-    /// Current market value (from latest quote)
+    /// Current market value (from latest quote); zero when `has_value` is false
     pub market_value: Decimal,
+    /// Whether a value is known: a zero value (a paid-off loan) is not a
+    /// missing one (its last quote was deleted).
+    pub has_value: bool,
     /// Purchase price (from metadata, for gain calculation)
     pub purchase_price: Option<Decimal>,
     /// Purchase date (from metadata)

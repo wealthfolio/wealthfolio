@@ -106,6 +106,20 @@ it.each(["internal_error", "future_error", undefined])(
   },
 );
 
+it.each([
+  [undefined, ""],
+  [{ includeArchived: false }, ""],
+  [{ includeArchived: true }, "?includeArchived=true"],
+])("requests accounts with %o as the query '%s'", async (payload, query) => {
+  installProfileSession({ profileId: "test", scopeId: "scope-test" });
+  const fetch = vi.fn().mockResolvedValue(new Response("[]", { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  await invoke("get_accounts", payload);
+  const url = new URL(String(fetch.mock.calls[0][0]), "http://localhost");
+  expect(url.pathname).toMatch(/\/accounts$/);
+  expect(url.search).toBe(query);
+});
+
 describe("toBase64", () => {
   it.each([0, 1, 2, 3, 256, 32767, 32768, 32769, 65535, 65536, 65537])(
     "encodes %i bytes with correct padding across chunk boundaries",

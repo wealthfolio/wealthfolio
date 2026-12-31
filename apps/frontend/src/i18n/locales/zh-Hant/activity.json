@@ -47,7 +47,7 @@
   "subtype_bonus": "贈金",
   "subtype_rebate": "交易手續費回饋",
   "subtype_refund": "手續費退還",
-  "subtype_reimbursement": "費用補償",
+  "subtype_reimbursement": "費用核銷",
   "subtype_option_expiry": "選擇權到期",
   "subtype_position_open": "建立部位",
   "subtype_position_close": "平倉",
@@ -325,7 +325,7 @@
     "investments": "投資",
     "spending": "支出",
     "health_filter_single": "正在顯示健康中心標記的交易",
-    "health_filter_multiple": "正在顯示健康中心標記的交易"
+    "health_filter_multiple": "健康中心已套用篩選條件"
   },
   "delete_modal": {
     "title": "刪除交易紀錄？",

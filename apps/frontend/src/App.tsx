@@ -64,7 +64,13 @@ function App() {
       <WealthfolioConnectProvider>
         <PrivacyProvider>
           <TooltipProvider>
-            <Toaster mobileOffset={{ top: "68px" }} closeButton expand={false} />
+            <Toaster
+              // Above the iOS app's native tab bar, which would cover them.
+              offset={{ bottom: "calc(24px + var(--native-tab-bar-height, 0px))" }}
+              mobileOffset={{ top: "68px" }}
+              closeButton
+              expand={false}
+            />
             <AddonRuntimeLoader />
             <AddonExternalUrlConfirmDialog />
             <AddonRedirectListener />

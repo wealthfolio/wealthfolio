@@ -112,6 +112,9 @@ export default function GuidePage({ country }: { country?: string }) {
           <Term t={t("goals:guide.concepts.target_calc_title")}>
             {t("goals:guide.concepts.target_calc_desc")}
           </Term>
+          <Term t={t("goals:guide.concepts.one_time_title")}>
+            {t("goals:guide.concepts.one_time_desc")}
+          </Term>
           <Term t={t("goals:guide.concepts.inflation_title")}>
             {t("goals:guide.concepts.inflation_desc")}
           </Term>

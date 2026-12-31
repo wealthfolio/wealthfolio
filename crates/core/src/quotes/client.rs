@@ -455,6 +455,12 @@ impl MarketDataClient {
         Ok(Self::convert_quote(market_quote, &asset.id))
     }
 
+    /// The providers a history request for `asset` tries, in order.
+    pub fn historical_provider_ids(&self, asset: &Asset) -> Result<Vec<&'static str>> {
+        let context = self.build_quote_context(asset)?;
+        Ok(self.registry.historical_provider_ids(&context))
+    }
+
     /// Build a QuoteContext from an Asset.
     fn build_quote_context(&self, asset: &Asset) -> Result<QuoteContext> {
         // Convert Asset to InstrumentId

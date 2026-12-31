@@ -8,6 +8,7 @@ import {
   dashboardListClassName,
   dashboardRowClassName,
 } from "@/components/dashboard-section";
+import { RetirementGoalTiming } from "@/features/goals/components/retirement-goal-timing";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Goal } from "@/lib/types";
@@ -237,7 +238,13 @@ export function SavingGoals() {
                       <span className="text-warning">{t("goals:card.at_risk")}</span> ·{" "}
                     </>
                   )}
-                  <span>{timeStr}</span>
+                  <span>
+                    {goal.goalType === "retirement" ? (
+                      <RetirementGoalTiming goalId={goal.id} />
+                    ) : (
+                      timeStr
+                    )}
+                  </span>
                 </ItemDescription>
               </ItemContent>
               <ItemActions className="shrink-0 flex-col items-end gap-1 text-end tabular-nums">

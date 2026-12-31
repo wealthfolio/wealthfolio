@@ -10,14 +10,15 @@ use wealthfolio_core::activities::ActivityType;
 
 use rust_decimal::Decimal;
 
-use super::learning::CategoryVotes;
+use super::learning::{mostly_chosen, CategoryVotes};
 use super::matcher::{
-    compile_regex_pattern, compile_rules, match_compiled, match_compiled_for_taxonomy, match_payee,
-    matches_rule, CompiledRule, RuleSubject, MAX_REGEX_PATTERN_LEN,
+    compile_regex_pattern, compile_rules, match_among_for_taxonomy, match_compiled,
+    match_compiled_for_taxonomy, match_payee, matches_rule, CompiledRule, RuleSubject,
+    MAX_REGEX_PATTERN_LEN,
 };
 use super::model::{
-    CategorizationRule, NewCategorizationRule, RuleAmountOp, RuleMatchType, RulePreview,
-    RulePreviewRow, UpdateCategorizationRule,
+    CategorizationRule, NewCategorizationRule, RuleAmountOp, RuleMatchType, RuleOffer,
+    RuleOfferText, RulePreview, RulePreviewRow, UpdateCategorizationRule,
 };
 use super::presets::{self, ImportPresetResult, RemovePresetResult, RulePresetSummary};
 use super::traits::CategorizationRulesRepositoryTrait;
@@ -26,9 +27,10 @@ use crate::activity_assignments::{
 };
 use crate::error::SpendingError;
 use crate::payees::{
-    accepts_automatic_payee, bank_text, ActivityPayee, ActivityPayees, AutomaticPayee,
-    AutomaticPayeeAssignment, PayeeDirectory, PayeeHistory, PayeeRepositoryTrait,
-    PAYEE_SOURCE_IMPORT, PAYEE_SOURCE_RULE,
+    accepts_automatic_payee, bank_text, is_transfer_text, merchant_pattern, normalize_payee_name,
+    suggested_payee, ActivityPayee, ActivityPayees, AutomaticPayee, AutomaticPayeeAssignment,
+    PayeeDirectory, PayeeHistory, PayeeRepositoryTrait, SuggestedPayee, PAYEE_SOURCE_IMPORT,
+    PAYEE_SOURCE_RULE,
 };
 
 pub struct CategorizationRulesService {
@@ -498,7 +500,7 @@ impl CategorizationRulesService {
             if !matches_rule(&compiled[0], &subject) {
                 continue;
             }
-            preview.count_match(&run, row, subject.payee_id, sets);
+            preview.count_match(&run, row, &rule[0], subject.payee_id, sets);
             matched.push((row, subject.payee_id));
         }
         matched.sort_by_key(|(row, _)| std::cmp::Reverse(row.activity.activity_date));
@@ -572,11 +574,35 @@ impl CategorizationRulesService {
             let subject = run.subject(row);
             for (index, rule) in compiled.iter().enumerate() {
                 if matches_rule(rule, &subject) {
-                    previews[index].count_match(&run, row, subject.payee_id, sets[index]);
+                    previews[index].count_match(
+                        &run,
+                        row,
+                        rule.rule,
+                        subject.payee_id,
+                        sets[index],
+                    );
                 }
             }
         }
         Ok(previews)
+    }
+
+    /// The rule to offer after the user chose this transaction's category, so
+    /// the next one like it gets it too. None when a rule or the payee's usual
+    /// category already does that, when the user's choices for the merchant
+    /// disagree, and for a transaction without one category of its own, or
+    /// with neither a payee nor a bank text that names a merchant. Writes
+    /// nothing.
+    pub async fn rule_offer(
+        &self,
+        account_ids: &[String],
+        activity_id: &str,
+    ) -> Result<Option<RuleOffer>> {
+        if account_ids.is_empty() {
+            return Ok(None);
+        }
+        let run = self.load_run(account_ids, false).await?;
+        Ok(find_rule_offer(&run, activity_id))
     }
 
     /// The transactions a preview reads. Without the payees, a rule that
@@ -940,6 +966,15 @@ fn takes_no_payee(row: &CashActivity) -> bool {
         || row.transfer_link_status == Some(TransferLinkStatus::Linked)
 }
 
+/// Whether the row, or a split of it, has a category in its own taxonomy.
+fn has_category(row: &CashActivity) -> bool {
+    row.assignments
+        .iter()
+        .map(|assignment| assignment.taxonomy_id.as_str())
+        .chain(row.splits.iter().map(|split| split.taxonomy_id.as_str()))
+        .any(|id| Some(id) == row.cash_flow_bucket.taxonomy_id())
+}
+
 fn plan_rerun(run: &RuleRun, learn: bool) -> RerunPlan {
     let compiled = run.compiled_rules();
     let votes = match &run.payees {
@@ -956,12 +991,7 @@ fn plan_rerun(run: &RuleRun, learn: bool) -> RerunPlan {
         let taxonomy_id = row.cash_flow_bucket.taxonomy_id();
         let Some(m) = match_compiled_for_taxonomy(&compiled, taxonomy_id, &subject) else {
             // Once the row has a category in its own taxonomy, it is settled.
-            let categorized = row
-                .assignments
-                .iter()
-                .map(|assignment| assignment.taxonomy_id.as_str())
-                .chain(row.splits.iter().map(|split| split.taxonomy_id.as_str()))
-                .any(|id| Some(id) == taxonomy_id);
+            let categorized = has_category(row);
             let learned = match subject.payee_id.zip(taxonomy_id) {
                 Some((payee_id, taxonomy_id)) if !categorized && row.splits.is_empty() => votes
                     .category_for(payee_id, taxonomy_id)
@@ -1009,6 +1039,125 @@ fn assignment(
     }
 }
 
+/// [`CategorizationRulesService::rule_offer`] from what a run reads.
+fn find_rule_offer(run: &RuleRun, activity_id: &str) -> Option<RuleOffer> {
+    let row = run
+        .activities
+        .iter()
+        .find(|row| row.activity.id == activity_id)?;
+    if !row.splits.is_empty() || takes_no_payee(row) {
+        return None;
+    }
+    let taxonomy_id = row.cash_flow_bucket.taxonomy_id()?;
+    let chosen = row
+        .assignments
+        .iter()
+        .find(|a| a.taxonomy_id == taxonomy_id && a.source.eq_ignore_ascii_case("manual"))?
+        .category_id
+        .as_str();
+    let payees = run.payees.as_ref()?;
+    let payee = payees.payee(activity_id);
+    let merchant = match payee {
+        Some(_) => None,
+        None => Some(merchant_of_text(row, payees)?),
+    };
+    let text = match &merchant {
+        Some((text, merchant)) => Some(RuleOfferText {
+            pattern: merchant_pattern(text, merchant)?,
+            name: merchant.name.clone(),
+        }),
+        None => None,
+    };
+
+    let compiled = run.compiled_rules();
+    let subject = run.subject(row);
+    let winning = match_compiled_for_taxonomy(&compiled, Some(taxonomy_id), &subject)
+        .map(|matched| matched.rule);
+    let given = winning.and_then(|rule| rule.category_id.as_deref());
+    if given == Some(chosen) {
+        return None;
+    }
+    if let (None, Some(payee)) = (winning, payee) {
+        let votes = CategoryVotes::new(&run.activities, payees);
+        if votes.category_for(&payee.id, taxonomy_id).is_some() {
+            return None;
+        }
+    }
+    let same_merchant = |other: &CashActivity| match (payee, &merchant) {
+        (Some(payee), _) => payees
+            .payee(&other.activity.id)
+            .is_some_and(|other| other.id == payee.id),
+        (None, Some((_, merchant))) => {
+            merchant_of_text(other, payees).is_some_and(|(_, other)| other.key == merchant.key)
+        }
+        (None, None) => false,
+    };
+    if !mostly_chosen(&run.activities, same_merchant, taxonomy_id, chosen, given) {
+        return None;
+    }
+
+    let name = match &text {
+        Some(text) => &text.pattern,
+        None => &payee?.name,
+    };
+    let own = match_among_for_taxonomy(&compiled, Some(taxonomy_id), &subject, |rule| {
+        is_rule_of_merchant(rule, name)
+    })
+    .map(|matched| matched.rule);
+    let priority = match (winning, own) {
+        (Some(winning), Some(own)) if winning.id == own.id => own.priority,
+        // On a tie the older rule wins.
+        (Some(winning), _) => winning.priority.saturating_add(1),
+        (None, _) => 0,
+    };
+    Some(RuleOffer {
+        winning_rule: winning.cloned(),
+        own_rule: own.cloned(),
+        priority,
+        text,
+    })
+}
+
+/// A transaction's bank text and the merchant it names. None for a transaction
+/// the user typed, whose words are not the bank's, and for a transfer.
+fn merchant_of_text<'a>(
+    row: &'a CashActivity,
+    payees: &'a ActivityPayees,
+) -> Option<(&'a str, SuggestedPayee)> {
+    let activity = &row.activity;
+    if activity
+        .source_system
+        .as_deref()
+        .is_some_and(|source| source.trim().eq_ignore_ascii_case("MANUAL"))
+    {
+        return None;
+    }
+    let text = bank_text(
+        payees.imported_name(&activity.id),
+        activity.description.as_deref(),
+        activity.notes.as_deref(),
+    )?;
+    if is_transfer_text(text) {
+        return None;
+    }
+    Some((text, suggested_payee(text)?))
+}
+
+/// Whether a rule that matches a transaction of this merchant is about the
+/// merchant alone, so changing it changes no one else: it matches the payee, or
+/// a text with the merchant's whole name. A regex may name many merchants, as
+/// the presets' do.
+fn is_rule_of_merchant(rule: &CategorizationRule, name: &str) -> bool {
+    match rule.match_type {
+        RuleMatchType::Payee => true,
+        RuleMatchType::Regex => false,
+        RuleMatchType::Contains | RuleMatchType::StartsWith | RuleMatchType::Exact => {
+            let name = normalize_payee_name(name);
+            !name.is_empty() && normalize_payee_name(&rule.pattern).contains(&name)
+        }
+    }
+}
+
 /// Pure native validation for previews and reviewed rule edits.
 /// Transactions a rule preview lists.
 const RULE_PREVIEW_EXAMPLES: usize = 5;
@@ -1035,6 +1184,7 @@ impl RulePreview {
         &mut self,
         run: &RuleRun,
         row: &CashActivity,
+        rule: &CategorizationRule,
         shown: Option<&str>,
         sets: Option<&str>,
     ) {
@@ -1048,6 +1198,14 @@ impl RulePreview {
             .is_some_and(|payees| payees.is_unresolved(&row.activity.id));
         if sets.is_some() && unresolved && !takes_no_payee(row) {
             self.without_payee_count += 1;
+        }
+        let taxonomy_id = row.cash_flow_bucket.taxonomy_id();
+        if rule.category_id.is_some()
+            && taxonomy_id.is_some()
+            && rule.taxonomy_id.as_deref() == taxonomy_id
+            && !has_category(row)
+        {
+            self.uncategorized_count += 1;
         }
     }
 }
@@ -3145,6 +3303,339 @@ mod tests {
             .preview_rule(&["acct1".to_string()], bad_regex)
             .await
             .is_err());
+    }
+
+    /// The offer for "chosen", a transaction of Corner Cafe that the user put
+    /// in Coffee: the winning rule, the payee's own, and the priority.
+    async fn offer_for(
+        rules: Vec<CategorizationRule>,
+        chosen_before: &[&str],
+    ) -> Option<(Option<String>, Option<String>, i32)> {
+        let payees = Arc::new(MemoryPayees::default());
+        payees.add_payee("Corner Cafe");
+        let mut activities = vec![mk_activity("chosen", "acct1", "CORNER CAFE 12")];
+        let mut assignments = vec![mk_assignment(
+            "chosen",
+            "spending_categories",
+            "cat_coffee",
+            "manual",
+        )];
+        for (n, category) in chosen_before.iter().enumerate() {
+            let id = format!("before-{n}");
+            activities.push(mk_activity(&id, "acct1", "CORNER CAFE 12"));
+            assignments.push(mk_assignment(
+                &id,
+                "spending_categories",
+                category,
+                "manual",
+            ));
+        }
+        for activity in &activities {
+            payees.set_link(&activity.id, Some("Corner Cafe"), None, "manual");
+        }
+        offer(rules, activities, assignments, payees)
+            .await
+            .map(|offer| {
+                (
+                    offer.winning_rule.map(|rule| rule.id),
+                    offer.own_rule.map(|rule| rule.id),
+                    offer.priority,
+                )
+            })
+    }
+
+    async fn offer(
+        rules: Vec<CategorizationRule>,
+        activities: Vec<Activity>,
+        assignments: Vec<ActivityTaxonomyAssignment>,
+        payees: Arc<MemoryPayees>,
+    ) -> Option<RuleOffer> {
+        let assignment_repo = Arc::new(MockAssignmentRepo::default());
+        let service = CategorizationRulesService::new(
+            Arc::new(MockRulesRepo {
+                rules: Mutex::new(rules),
+            }),
+            Arc::new(MockActivityRepo {
+                activities,
+                assignments,
+            }),
+            Arc::new(ActivityTaxonomyAssignmentService::new(
+                assignment_repo.clone(),
+            )),
+            payees.clone(),
+        );
+        let offer = service
+            .rule_offer(&["acct1".to_string()], "chosen")
+            .await
+            .unwrap();
+        assert!(assignment_repo.writes.lock().unwrap().is_empty());
+        assert_eq!(payees.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
+        offer
+    }
+
+    fn text_rule(id: &str, pattern: &str, category: &str, priority: i32) -> CategorizationRule {
+        mk_rule(id, pattern, "spending_categories", category, priority)
+    }
+
+    #[tokio::test]
+    async fn a_rule_offer_depends_on_the_rule_that_decides_now() {
+        let preset = || CategorizationRule {
+            match_type: RuleMatchType::Regex,
+            ..text_rule("preset", "CORNER CAFE|BISTRO", "cat_dining", 90)
+        };
+        let some = |id: &str| Some(id.to_string());
+
+        // No rule: a new one.
+        assert_eq!(offer_for(vec![], &[]).await, Some((None, None, 0)));
+        // A rule already gives the category.
+        assert_eq!(
+            offer_for(vec![payee_rule("own", "Corner Cafe", "cat_coffee", 0)], &[]).await,
+            None
+        );
+        // The payee's own rule gives another, by payee or by its whole name.
+        for own in [
+            payee_rule("own", "Corner Cafe", "cat_dining", 5),
+            text_rule("own", "corner cafe", "cat_dining", 5),
+        ] {
+            assert_eq!(
+                offer_for(vec![own], &[]).await,
+                Some((some("own"), some("own"), 5))
+            );
+        }
+        // A rule for more than the payee: an exception that wins over it.
+        for broad in [preset(), text_rule("preset", "CAFE", "cat_dining", 90)] {
+            assert_eq!(
+                offer_for(vec![broad], &[]).await,
+                Some((some("preset"), None, 91))
+            );
+        }
+        // The payee's own rule loses, whatever it gives: raise it.
+        for category in ["cat_coffee", "cat_dining"] {
+            assert_eq!(
+                offer_for(
+                    vec![preset(), payee_rule("own", "Corner Cafe", category, 0)],
+                    &[]
+                )
+                .await,
+                Some((some("preset"), some("own"), 91))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rule_offer_follows_the_users_choices_for_the_payee() {
+        // The payee's usual category does it without a rule.
+        assert_eq!(offer_for(vec![], &["cat_coffee"]).await, None);
+        // The choices disagree.
+        assert_eq!(offer_for(vec![], &["cat_gifts"]).await, None);
+        // Choices of what the rule gives do not count against a new one.
+        let rules = || vec![payee_rule("own", "Corner Cafe", "cat_dining", 0)];
+        assert!(offer_for(rules(), &["cat_dining", "cat_dining"])
+            .await
+            .is_some());
+        assert_eq!(offer_for(rules(), &["cat_gifts"]).await, None);
+    }
+
+    /// The offer for "chosen", a transaction with this bank text and no payee
+    /// that the user put in Coffee: the winning rule, the merchant's own, the
+    /// priority, and what a new rule matches.
+    async fn text_offer_for(
+        text: &str,
+        rules: Vec<CategorizationRule>,
+        chosen_before: &[(&str, &str)],
+    ) -> Option<(Option<String>, Option<String>, i32, String)> {
+        let row = |id: &str, text: &str| Activity {
+            notes: None,
+            description: Some(text.to_string()),
+            source_system: Some("CSV".to_string()),
+            ..mk_activity(id, "acct1", "")
+        };
+        let manual =
+            |id: &str, category| mk_assignment(id, "spending_categories", category, "manual");
+        let mut activities = vec![row("chosen", text)];
+        let mut assignments = vec![manual("chosen", "cat_coffee")];
+        for (n, (text, category)) in chosen_before.iter().enumerate() {
+            let id = format!("before-{n}");
+            activities.push(row(&id, text));
+            assignments.push(manual(&id, category));
+        }
+        offer(rules, activities, assignments, Default::default())
+            .await
+            .map(|offer| {
+                (
+                    offer.winning_rule.map(|rule| rule.id),
+                    offer.own_rule.map(|rule| rule.id),
+                    offer.priority,
+                    offer.text.unwrap().pattern,
+                )
+            })
+    }
+
+    #[tokio::test]
+    async fn without_a_payee_the_offer_is_for_the_merchant_in_the_bank_text() {
+        const TEXT: &str = "POS PURCHASE CORNER COFFEE #12 TORONTO ON";
+        let some = |id: &str| Some(id.to_string());
+        let pattern = || "CORNER COFFEE".to_string();
+
+        assert_eq!(
+            text_offer_for(TEXT, vec![], &[]).await,
+            Some((None, None, 0, pattern()))
+        );
+        // A rule already gives the category.
+        assert_eq!(
+            text_offer_for(TEXT, vec![text_rule("own", "COFFEE", "cat_coffee", 0)], &[]).await,
+            None
+        );
+        // The merchant's own rule, and one for more than the merchant.
+        assert_eq!(
+            text_offer_for(
+                TEXT,
+                vec![text_rule("own", "corner coffee", "cat_dining", 5)],
+                &[]
+            )
+            .await,
+            Some((some("own"), some("own"), 5, pattern()))
+        );
+        assert_eq!(
+            text_offer_for(
+                TEXT,
+                vec![text_rule("broad", "COFFEE", "cat_dining", 90)],
+                &[]
+            )
+            .await,
+            Some((some("broad"), None, 91, pattern()))
+        );
+        // Nothing is learned without a payee, so agreeing choices still get
+        // the offer; choices for the same merchant that disagree do not.
+        for (text, category, offered) in [
+            ("CORNER COFFEE 0042", "cat_coffee", true),
+            ("CORNER COFFEE 0042", "cat_gifts", false),
+            ("CORNER BAKERY 0042", "cat_gifts", true),
+        ] {
+            assert_eq!(
+                text_offer_for(TEXT, vec![], &[(text, category)])
+                    .await
+                    .is_some(),
+                offered,
+                "{text} {category}"
+            );
+        }
+        // Texts that name no merchant, or too short a one.
+        for text in ["E-TRANSFER ROSS SMITH", "CHEQUE 104", "BP 1234"] {
+            assert_eq!(text_offer_for(text, vec![], &[]).await, None, "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_transaction_the_user_typed_gets_no_text_rule() {
+        for (source, offered) in [
+            (Some("CSV"), true),
+            (Some("SNAPTRADE"), true),
+            (Some("MANUAL"), false),
+        ] {
+            let mut row = mk_activity("chosen", "acct1", "Lunch with Sam");
+            row.source_system = source.map(str::to_string);
+            let chosen = mk_assignment("chosen", "spending_categories", "cat_coffee", "manual");
+            let offer = offer(vec![], vec![row], vec![chosen], Default::default()).await;
+            assert_eq!(offer.is_some(), offered, "{source:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn no_rule_is_offered_without_a_choice_of_the_user() {
+        let coffee = |source| {
+            vec![mk_assignment(
+                "chosen",
+                "spending_categories",
+                "cat_coffee",
+                source,
+            )]
+        };
+        let row = || mk_activity("chosen", "acct1", "CORNER CAFE 12");
+        let payees = || {
+            let payees = Arc::new(MemoryPayees::default());
+            payees.add_payee("Corner Cafe");
+            payees.set_link("chosen", Some("Corner Cafe"), None, "manual");
+            payees
+        };
+        let mut transfer = row();
+        transfer.activity_type = "TRANSFER_OUT".to_string();
+        transfer.source_group_id = Some("g1".to_string());
+        let mut elsewhere = row();
+        elsewhere.account_id = "acct2".to_string();
+
+        assert!(offer(vec![], vec![row()], coffee("manual"), payees())
+            .await
+            .is_some());
+        for (row, assignments) in [
+            (row(), coffee("rule")),
+            (row(), vec![]),
+            (transfer, coffee("manual")),
+            (elsewhere, coffee("manual")),
+        ] {
+            assert_eq!(offer(vec![], vec![row], assignments, payees()).await, None);
+        }
+    }
+
+    /// The new priority is enough to win: the matcher picks the offered rule.
+    #[test]
+    fn the_offered_priority_wins_over_the_deciding_rule() {
+        let rules = [
+            text_rule("broad", "CAFE", "cat_dining", 90),
+            text_rule("new", "CORNER CAFE", "cat_coffee", 91),
+        ];
+        let compiled = compile_rules(&rules, &PayeeDirectory::default());
+        let activity = mk_activity("a", "acct1", "CORNER CAFE 12");
+        let subject = RuleSubject::new(&activity, None, None);
+        let winner = match_compiled_for_taxonomy(&compiled, Some("spending_categories"), &subject);
+        assert_eq!(winner.unwrap().rule.id, "new");
+    }
+
+    /// A preview counts only what saving the rule categorizes: uncategorized
+    /// transactions of the category's own kind.
+    #[tokio::test]
+    async fn a_rule_preview_counts_the_uncategorized_rows() {
+        let mut income = mk_activity("income", "acct1", "AMAZON");
+        income.activity_type = "DEPOSIT".to_string();
+        let service = CategorizationRulesService::new(
+            Arc::new(MockRulesRepo {
+                rules: Mutex::new(vec![]),
+            }),
+            Arc::new(MockActivityRepo {
+                activities: vec![
+                    mk_activity("open", "acct1", "AMAZON"),
+                    mk_activity("done", "acct1", "AMAZON"),
+                    income,
+                ],
+                assignments: vec![mk_assignment(
+                    "done",
+                    "spending_categories",
+                    "cat_x",
+                    "rule",
+                )],
+            }),
+            Arc::new(ActivityTaxonomyAssignmentService::new(Arc::new(
+                MockAssignmentRepo::default(),
+            ))),
+            Arc::new(MemoryPayees::default()),
+        );
+        let accounts = ["acct1".to_string()];
+        let preview = service
+            .preview_rule(&accounts, base_new_rule())
+            .await
+            .unwrap();
+        assert_eq!((preview.match_count, preview.uncategorized_count), (3, 1));
+        let without_category = NewCategorizationRule {
+            taxonomy_id: None,
+            category_id: None,
+            activity_type: Some("WITHDRAWAL".into()),
+            ..base_new_rule()
+        };
+        let preview = service
+            .preview_rule(&accounts, without_category)
+            .await
+            .unwrap();
+        assert_eq!(preview.uncategorized_count, 0);
     }
 
     /// Many rules are previewed from one read of the transactions, with the

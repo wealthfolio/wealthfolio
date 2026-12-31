@@ -72,6 +72,10 @@
     "years_left_other": "Quedan {{count}} años",
     "years_left_many": "Quedan {{count}} años",
     "years_months_left": "Quedan {{years}}a {{months}}m",
+    "projected_fi_at_age": "IF proyectada a los {{age}} años",
+    "fi_not_projected": "IF no proyectada",
+    "desired_age": "edad deseada {{age}} años",
+    "planned_retirement_at_age": "Jubilación planificada a los {{age}} años",
     "quote_car": "para el camino por delante",
     "quote_home": "un lugar al que volver",
     "quote_education": "para el aprendizaje que viene",
@@ -105,9 +109,7 @@
       "nominal_tip": "Muestra el importe futuro después de la inflación. Es el importe que verías en ese año futuro."
     },
     "age_label": "Edad {{age}}",
-    "failed_to_load_portfolio": "Error al cargar los datos de la cartera: {{message}}",
     "recalculating": "Recalculando la proyección de jubilación…",
-    "no_portfolio_data": "No se encontraron datos de la cartera. Añade cuentas y posiciones para ver tu proyección de jubilación.",
     "badge": {
       "runs_short": "Se queda corto",
       "shortfall": "Déficit",
@@ -124,6 +126,8 @@
       "age": "edad {{age}}",
       "spending_gap_prefix": "Se proyecta un déficit de gastos desde",
       "spending_gap_suffix": "antes de que el plan alcance la edad {{age}}.",
+      "bill_unpaid_prefix": "Se proyecta que un gasto único quede sin pagar a la",
+      "bill_unpaid_suffix": "antes de que empiece la jubilación.",
       "short_prefix": "A los {{age}} años, tu déficit proyectado es de",
       "short_suffix": "para financiar la jubilación hasta la edad {{age}}.",
       "depleted_prefix": "Se proyecta que la cartera sea insuficiente a",
@@ -147,13 +151,14 @@
       "unavailable": "Con tus supuestos actuales y una aportación de <contribution>{{contribution}}</contribution>, no se puede estimar el objetivo de capital. Compara supuestos en Qué pasaría si."
     },
     "progress": {
-      "portfolio_today": "Cartera hoy",
+      "portfolio_today": "Total incluido hoy",
       "required_at_age": "Requerido a la edad {{age}}",
       "target_at_age": "Objetivo a la edad {{age}}",
       "capital_needed_tip_traditional": "Capital estimado necesario a la edad objetivo según los supuestos de gastos, ingresos, impuestos, rentabilidades y comisiones. Se muestra en {{valueLabel}}.",
       "capital_needed_tip_fire": "Capital estimado necesario a la edad objetivo según los supuestos de gastos, ingresos, impuestos, rentabilidades y comisiones. Se muestra en {{valueLabel}}.",
       "not_available": "No disponible",
-      "funded_pct": "{{pct}} financiado"
+      "funded_pct": "{{pct}} financiado",
+      "funded_pct_todays_money": "{{pct}} financiado, en valor actual"
     },
     "chart": {
       "projection_age_range": "Proyección · edad {{start}} → {{end}}",
@@ -169,8 +174,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "Capital estimado necesario hoy",
-      "coast_tip_nominal": "Capital estimado necesario hoy, expresado en dinero a la edad de jubilación según la inflación supuesta. Es una conversión de valor, no crecimiento proyectado de la inversión.",
-      "coast_tip_real": "Capital estimado hoy al descontar el objetivo de jubilación con la rentabilidad supuesta antes de jubilarte, después de comisiones. Los supuestos de pensiones no cambian.",
+      "coast_tip": "Capital estimado hoy al descontar el objetivo de jubilación con la rentabilidad supuesta antes de jubilarte, después de comisiones. Los supuestos de pensiones no cambian.",
       "lean_fire": "Lean FIRE",
       "lean_hint": "70% del gasto planificado",
       "lean_tip": "Capital estimado para el 70% de tus gastos previstos, sin cambiar los demás supuestos. Es el escenario Lean FIRE del planificador.",
@@ -219,7 +223,6 @@
       "projection_unavailable": "La proyección de cobertura no está disponible para este plan.",
       "age_range": "Edad {{start}} → {{end}}",
       "starts_at": "Comienza a los {{age}}",
-      "ended_at": "Terminó a los {{age}}",
       "not_active": "No activo"
     },
     "disclaimer": {
@@ -230,6 +233,7 @@
       "unavailable": "No se puede estimar el objetivo con los supuestos actuales. Compara supuestos en Qué pasaría si.",
       "depleted": "Se proyecta que la cartera no alcance a partir de los {{age}} años. Compara supuestos en Qué pasaría si.",
       "gap": "Se proyecta un déficit de gastos a partir de los {{age}} años. Compara supuestos en Qué pasaría si.",
+      "bill": "Se proyecta que un gasto único a los {{age}} años quede sin pagar antes de que empiece la jubilación. Compara supuestos en Qué pasaría si.",
       "fund": "Se proyecta que {{label}} se agote a los {{age}} años; los pagos modelados cesan entonces. Compara los supuestos de pagos e ingresos.",
       "shortfall": "Se proyecta un déficit al jubilarte. Compara supuestos en Qué pasaría si.",
       "reached": "La cartera actual alcanza el objetivo estimado de independencia financiera según tus supuestos.",
@@ -242,6 +246,23 @@
   "sidebar": {
     "more_info_about": "Más información sobre {{label}}",
     "edit_section": "Editar {{title}}",
+    "amounts_per": "Mostrar importes por",
+    "period_month": "Mes",
+    "period_year": "Año",
+    "frequency": "Frecuencia",
+    "frequency_repeats": "Recurrente",
+    "frequency_once": "Una vez",
+    "amount": "Importe",
+    "at_age": "A la edad",
+    "once_at_age": "Una vez a los {{age}}",
+    "last_paid_age": "Último pago a los {{age}}",
+    "before_retirement": "Antes de la jubilación, no se cuenta",
+    "count_while_saving": "Contarlo antes de la jubilación",
+    "count_while_saving_on_spending": "Se paga con tus ahorros a los {{age}} años, estés jubilado o no, con impuestos sobre la retirada. Se queda en esa edad aunque cambie la jubilación. Desactívalo si tu aportación mensual u otro objetivo ya lo cubre.",
+    "count_while_saving_on_income": "Cuenta a los {{age}} años, estés jubilado o no: primero paga lo que vence ese año y el resto se suma a tus ahorros. Se queda en esa edad aunque cambie la jubilación. Desactívalo si tu aportación mensual ya lo incluye.",
+    "count_while_saving_off": "Solo cuenta si ya te has jubilado a los {{age}} años.",
+    "count_while_saving_past": "Los {{age}} años ya han pasado, así que este importe ya no cuenta.",
+    "before_retirement_counted": "Antes de la jubilación, se cuenta",
     "warnings": {
       "high_inflation": "Suposición de inflación alta. Las necesidades de gasto a largo plazo se vuelven más sensibles a esta tasa.",
       "high_fee": "Suposición de comisiones altas. El lastre de las comisiones reduce notablemente la rentabilidad a largo plazo.",
@@ -283,19 +304,16 @@
       "kicker": "Gasto",
       "title": "Gasto de jubilación",
       "none_configured": "No hay gasto de jubilación configurado",
-      "must_have": "Imprescindible",
-      "flexible": "Flexible",
       "inflation_meta": "{{pct}} de inflación",
       "default_label": "Gasto",
       "remove": "Eliminar {{label}}",
       "item_fallback": "elemento de gasto",
       "name_placeholder": "Nombre del gasto",
       "monthly_spending": "Gasto mensual",
+      "yearly_spending": "Gasto anual",
       "from_age": "Desde la edad",
       "from_age_placeholder": "Jubilación",
       "to_age": "Hasta la edad",
-      "spending_type": "Tipo de gasto",
-      "spending_type_help": "El gasto imprescindible está protegido antes que el gasto flexible.",
       "inflation_override": "Sustituir inflación",
       "inflation_override_help": "Déjalo en blanco para usar la inflación del plan.",
       "plan_inflation_placeholder": "Plan {{pct}}",
@@ -333,6 +351,8 @@
       "income_type_help": "Usa ingreso para pensiones pagadas mensualmente. Usa fondo para saldos que se convierten en un pago estimado (p. ej. RRSP/RRIF en Canadá, 401(k)/IRA en EE. UU.).",
       "fund": "Fondo",
       "monthly_income_after_tax": "Ingreso mensual después de impuestos",
+      "yearly_income_after_tax": "Ingreso anual después de impuestos",
+      "amount_after_tax": "Importe después de impuestos",
       "current_fund_balance": "Saldo actual del fondo",
       "monthly_fund_contribution": "Aportación mensual al fondo",
       "fund_return_before_payout": "Rentabilidad del fondo antes del pago",
@@ -347,6 +367,8 @@
       "monthly_payout_after_tax": "Pago mensual después de impuestos",
       "payout_estimate_note": "El pago estimado utiliza el {{pct}} anual del saldo del fondo. Si los pagos ya han comenzado, prevalece el importe mensual introducido.",
       "start_age": "Edad de inicio",
+      "until_age": "Hasta la edad",
+      "until_age_placeholder": "Fin del plan",
       "income_growth": "Crecimiento del ingreso",
       "income_growth_help": "Elige si este ingreso crece con la inflación del plan o se mantiene fijo.",
       "indexed": "Indexado",
@@ -484,9 +506,9 @@
     "quick_start": {
       "title": "Inicio rápido — 5 pasos",
       "step1_title": "Define los datos básicos del plan",
-      "step1_desc": "En los datos del plan, define el tipo, mes de nacimiento, edad de jubilación, horizonte y aportación mensual.",
+      "step1_desc": "Define el tipo de plan, el mes de nacimiento, la edad de jubilación y el horizonte del plan. Indica tu aportación mensual y su crecimiento anual. Usa un 0 % para una aportación fija.",
       "step2_title": "Introduce el gasto de jubilación",
-      "step2_desc": "En Gasto de jubilación, añade las líneas de gasto mensual que quieres que el plan financie. Usa dinero de hoy; la inflación la gestionan las suposiciones del plan.",
+      "step2_desc": "Indica los gastos en dinero de hoy. Elige importes mensuales o anuales para gastos e ingresos recurrentes. El último pago se realiza el año anterior a la edad final. Introduce el importe íntegro de los pagos únicos.",
       "step3_title": "Añade ingresos de jubilación",
       "step3_desc": "Añade ingresos de jubilación como pensiones, trabajo a tiempo parcial o rentas vitalicias. En un fondo de pensiones, el pago mensual estimado usa el saldo proyectado y la tasa anual configurada, salvo que introduzcas un pago mensual.",
       "step4_title": "Revisa suposiciones, impuestos y participaciones de cuenta",
@@ -512,13 +534,13 @@
     "what_if": {
       "title": "Entender Qué pasaría si",
       "market_paths_title": "Trayectorias de mercado",
-      "market_paths_desc": "Modelamos distintas trayectorias de mercado con tus supuestos. El sombreado muestra los percentiles 10–90 a cada edad; la línea muestra la mediana entre trayectorias, no una trayectoria individual. Se cuentan las trayectorias que cubren gastos esenciales y terminan con dinero restante; las de FIRE también deben alcanzar la independencia financiera.",
+      "market_paths_desc": "Modelamos distintas trayectorias de mercado con tus supuestos. El sombreado muestra los percentiles 10–90 a cada edad; la línea muestra la mediana entre trayectorias, no una trayectoria individual. Se cuentan las trayectorias que cubren los gastos planificados todos los años; las de FIRE también deben alcanzar la independencia financiera. Una trayectoria puede terminar con saldo cero si se han cubierto todos los gastos.",
       "base_case_title": "Caso base",
       "base_case_desc": "Muestra el mismo plan base determinista que Resumen, y luego señala el mayor resultado de estrés para que veas lo que más importa.",
       "stress_tests_title": "Pruebas de estrés",
       "stress_tests_desc": "Comprobaciones fijas que muestran cómo cambia el plan si las rentabilidades son más bajas, la inflación es más alta, el gasto sube, la jubilación empieza antes, el ahorro cae o ocurre una caída de mercado cerca de la jubilación.",
       "what_moves_title": "¿Qué mueve el plan?",
-      "what_moves_desc": "Compara ahorro, rentabilidades, edad de jubilación y gastos. Verde indica más dinero final que el plan base; ámbar, menos. Rojo indica un déficit o ningún dinero restante.",
+      "what_moves_desc": "Compara ahorro, rentabilidades, edad de jubilación y gastos. Verde indica más dinero final que el plan base; ámbar, menos. Rojo indica un déficit.",
       "crash_paths_title": "Trayectorias de caída temprana del mercado",
       "crash_paths_desc": "Compara varias trayectorias según el momento de la caída cerca de la jubilación. Una caída en el primer año de jubilación puede perjudicar más que la misma caída más tarde, porque las retiradas ocurren mientras la cartera está a la baja."
     },
@@ -532,6 +554,8 @@
       "inflation_desc": "El supuesto de inflación aumenta los gastos y los ingresos indexados con el tiempo. Cada partida puede usar su propia tasa.",
       "returns_title": "Rentabilidades, comisiones y volatilidad",
       "returns_desc": "La rentabilidad antes de la jubilación impulsa la acumulación. La rentabilidad durante la jubilación impulsa la fase de retirada y el capital requerido. Introduce ambas como tasas anuales compuestas a largo plazo (TCAC): la tasa a la que tu dinero crece realmente cada año, no la media simple de las rentabilidades anuales. Las comisiones de inversión anuales se restan de ambas. La volatilidad solo se usa en las comprobaciones de trayectorias de mercado: valores más altos producen un abanico de resultados más amplio.",
+      "one_time_title": "Importes únicos antes de la jubilación",
+      "one_time_desc": "Un gasto o ingreso único tiene una edad fija. Con «Contarlo antes de la jubilación» activado, cuenta a esa edad aunque sigas ahorrando: un gasto se paga con tus ahorros, con impuestos sobre la retirada, y un ingreso cubre primero los gastos de ese año y el resto se suma a tus ahorros. El importe se actualiza hasta su edad según el ajuste de inflación de la partida. Déjalo desactivado si tu aportación mensual u otro objetivo ya tiene en cuenta el importe, para no contarlo dos veces. Los importes únicos guardados antes de que existiera esta opción siguen desactivados hasta que la actives.",
       "horizon_title": "Edad del horizonte de planificación",
       "horizon_desc": "Edad hasta la que se modelan los gastos de jubilación y los resultados de Qué pasaría si. Es un supuesto del periodo de planificación, no una predicción de longevidad."
     },
@@ -573,6 +597,9 @@
     "no_plan_yet": "Este objetivo aún no tiene un plan detallado."
   },
   "funding": {
+    "review_accounts": "Revisar cuentas",
+    "requested": "Solicitado: {{percent}}",
+    "review_error": "No se pudieron cargar los porcentajes de las cuentas.",
     "account_shares": "Participaciones de cuenta",
     "saving": "Guardando...",
     "edit_account_shares": "Editar participaciones de cuenta",
@@ -742,6 +769,7 @@
     "hint_monthly_contribution": "Aportaciones planificadas a este objetivo",
     "hint_expected_annual_return": "Ponlo al 0% para objetivos de efectivo puro",
     "per_month_suffix": "/mes",
+    "per_year_suffix": "/año",
     "your_target_date": "tu fecha objetivo",
     "status_setup_needed": "Configuración necesaria",
     "headline_setup_prefix": "Define un objetivo para",
@@ -791,7 +819,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "Se produjo un error desconocido."
+      "unknown": "Se produjo un error desconocido.",
+      "projection_changed": "Este plan ha cambiado desde que se cargó la página. Recarga la página y vuelve a ejecutar las trayectorias."
     },
     "actions": {
       "refresh": "Actualizar",
@@ -810,6 +839,7 @@
       "years_late_many": "{{count}} años tarde",
       "projected_run_short": "se prevé que se quede corto",
       "short_at_retirement": "corto en la jubilación",
+      "bill_unpaid": "corto para un gasto único a los {{age}} años",
       "ahead_of_target": "por delante del objetivo"
     },
     "hero": {
@@ -855,20 +885,21 @@
       "years_short_many": "{{count}} años",
       "runs_short_at": "Se queda corto a los {{age}}",
       "gap_starts_at": "El déficit comienza a los {{age}}",
+      "bill_unpaid_at": "Gasto sin pagar a los {{age}}",
       "gap": "Déficit",
       "runs_short": "Se queda corto",
       "from": "desde",
       "change_vs_base_plan": "Variación frente al plan base",
       "shortfall_at_retirement": "Déficit en la jubilación",
-      "money_lasts_definition_traditional": "El dinero dura significa que el plan cubre el gasto esencial y aún queda dinero hasta la edad {{horizonAge}}.",
-      "money_lasts_definition_fire": "El dinero dura significa que el plan alcanza la independencia financiera, cubre el gasto esencial y aún queda dinero hasta la edad {{horizonAge}}.",
+      "money_lasts_definition_traditional": "El dinero dura significa que el plan cubre el gasto planificado hasta la edad {{horizonAge}}.",
+      "money_lasts_definition_fire": "El dinero dura significa que el plan alcanza la independencia financiera y cubre el gasto planificado hasta la edad {{horizonAge}}.",
       "money_lasts_summary_traditional": "se mantiene financiado hasta la edad {{horizonAge}}",
       "money_lasts_summary_fire": "IF alcanzada + financiado hasta la edad {{horizonAge}}",
       "money_lasts_prompt_traditional": "Ejecuta 10k trayectorias para ver con qué frecuencia el plan se mantiene financiado hasta la edad {{horizonAge}}.",
       "money_lasts_prompt_fire": "Ejecuta 10k trayectorias para ver con qué frecuencia el plan alcanza la IF y se mantiene financiado hasta la edad {{horizonAge}}.",
       "of_simulated_paths": "de las trayectorias simuladas",
-      "simulation_tooltip_traditional": "El {{percent}} de las trayectorias simuladas cubre los gastos esenciales y termina con dinero restante. Los colores usan bandas de referencia: menos del 75%, del 75% a menos del 90%, y 90% o más. Son resultados modelados, no probabilidades del mundo real.",
-      "simulation_tooltip_fire": "El {{percent}} de las trayectorias simuladas cubre los gastos esenciales y termina con dinero restante. Las trayectorias también deben alcanzar la independencia financiera. Los colores usan bandas de referencia: menos del 75%, del 75% a menos del 90%, y 90% o más. Son resultados modelados, no probabilidades del mundo real."
+      "simulation_tooltip_traditional": "El {{percent}} de las trayectorias simuladas cubre los gastos planificados todos los años. Los colores usan bandas de referencia: menos del 75%, del 75% a menos del 90%, y 90% o más. Son resultados modelados, no probabilidades del mundo real.",
+      "simulation_tooltip_fire": "El {{percent}} de las trayectorias simuladas cubre los gastos planificados todos los años. Las trayectorias también deben alcanzar la independencia financiera. Los colores usan bandas de referencia: menos del 75%, del 75% a menos del 90%, y 90% o más. Son resultados modelados, no probabilidades del mundo real."
     },
     "stress": {
       "eyebrow_with_count": "¿Qué podría romper este plan? · {{count}} escenarios",
@@ -918,12 +949,12 @@
       "market_paths_count_one": "{{count}} trayectoria de mercado",
       "market_paths_count_other": "{{count}} trayectorias de mercado",
       "market_paths_count_many": "{{count}} trayectorias de mercado",
-      "percentile_at_age": "Percentil {{percentile}} · edad {{age}}"
+      "percentile_at_age": "Percentil {{percentile}} · fin de los {{age}} años"
     },
     "moves": {
       "eyebrow": "¿Qué cambia más el plan?",
       "heading": "¿Qué mueve el plan?",
-      "description": "Compara ahorro, rentabilidades, edad de jubilación y gastos. Verde indica más dinero final que el plan base; ámbar, menos. Rojo indica un déficit o ningún dinero restante.",
+      "description": "Compara ahorro, rentabilidades, edad de jubilación y gastos. Verde indica más dinero final que el plan base; ámbar, menos. Rojo indica un déficit.",
       "empty_title": "Descubre qué cambios ayudarían más.",
       "empty_description": "Compara ahorrar más, obtener una rentabilidad diferente, gastar menos o jubilarte a una edad distinta.",
       "building": "Construyendo...",
@@ -971,7 +1002,7 @@
       },
       "spending-shock": {
         "label": "Mayores gastos",
-        "description": "Todos los importes de gastos de jubilación son un 10% mayores."
+        "description": "Los gastos recurrentes de jubilación son un 10% mayores. Los gastos únicos se mantienen como se indicaron."
       },
       "retire-earlier": {
         "label": "Jubilación 2 años antes",

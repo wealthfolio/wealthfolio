@@ -164,7 +164,7 @@ describe("IncomePage comparisons", () => {
     await renderPeriod(
       [
         summary("ALL", { ...lastYear, ...thisYear }, 2100 / 21, null),
-        summary("YTD", thisYear, 90, -0.25),
+        summary("YTD", thisYear, 90, 0),
         summary("LAST_YEAR", lastYear, 100, null),
         summary("TWO_YEARS_AGO", {}, 0, null),
       ],

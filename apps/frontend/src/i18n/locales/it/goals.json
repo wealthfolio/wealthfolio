@@ -72,6 +72,10 @@
     "years_left_many": "Mancano {{count}} anni",
     "years_left_other": "Mancano {{count}} anni",
     "years_months_left": "Mancano {{years}}a {{months}}m",
+    "projected_fi_at_age": "IF prevista a {{age}} anni",
+    "fi_not_projected": "IF non prevista",
+    "desired_age": "età desiderata {{age}} anni",
+    "planned_retirement_at_age": "Pensionamento previsto a {{age}} anni",
     "quote_car": "per la strada che ti aspetta",
     "quote_home": "un posto dove tornare",
     "quote_education": "per ciò che imparerai",
@@ -105,9 +109,7 @@
       "nominal_tip": "Mostra l'importo futuro dopo l'inflazione. È l'importo che vedresti in quell'anno futuro."
     },
     "age_label": "Età {{age}}",
-    "failed_to_load_portfolio": "Impossibile caricare i dati del portafoglio: {{message}}",
     "recalculating": "Ricalcolo della proiezione pensionistica in corso…",
-    "no_portfolio_data": "Nessun dato del portafoglio trovato. Aggiungi conti e posizioni per vedere la tua proiezione pensionistica.",
     "badge": {
       "runs_short": "Si esaurisce",
       "shortfall": "Deficit",
@@ -124,6 +126,8 @@
       "age": "età {{age}}",
       "spending_gap_prefix": "Un deficit di spesa è previsto da",
       "spending_gap_suffix": "prima che il piano raggiunga l'età {{age}}.",
+      "bill_unpaid_prefix": "Una spesa una tantum risulterebbe non pagata a",
+      "bill_unpaid_suffix": "prima dell’inizio della pensione.",
       "short_prefix": "A {{age}} anni, il deficit previsto è",
       "short_suffix": "per finanziare la pensione fino all'età {{age}}.",
       "depleted_prefix": "Il portafoglio sarà presumibilmente insufficiente a",
@@ -147,13 +151,14 @@
       "unavailable": "Con le ipotesi attuali e un contributo di <contribution>{{contribution}}</contribution>, l’obiettivo di capitale non è stimabile. Confronta le ipotesi in Simulazioni."
     },
     "progress": {
-      "portfolio_today": "Portafoglio oggi",
+      "portfolio_today": "Totale incluso oggi",
       "required_at_age": "Richiesto all'età {{age}}",
       "target_at_age": "Obiettivo all'età {{age}}",
       "capital_needed_tip_traditional": "Capitale stimato necessario all’età pensionabile obiettivo secondo le ipotesi di spesa, reddito, imposte, rendimenti e commissioni. Mostrato in {{valueLabel}}.",
       "capital_needed_tip_fire": "Capitale stimato necessario all’età pensionabile obiettivo secondo le ipotesi di spesa, reddito, imposte, rendimenti e commissioni. Mostrato in {{valueLabel}}.",
       "not_available": "Non disponibile",
-      "funded_pct": "{{pct}} finanziato"
+      "funded_pct": "{{pct}} finanziato",
+      "funded_pct_todays_money": "{{pct}} finanziato, a valore attuale"
     },
     "chart": {
       "projection_age_range": "Proiezione · età {{start}} → {{end}}",
@@ -169,8 +174,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "Capitale stimato necessario oggi",
-      "coast_tip_nominal": "Capitale stimato necessario oggi, espresso in denaro all’età pensionabile usando l’inflazione ipotizzata. È una conversione di valore, non una crescita prevista degli investimenti.",
-      "coast_tip_real": "Capitale stimato oggi attualizzando l’obiettivo pensionistico al rendimento ipotizzato prima del pensionamento, al netto delle commissioni. Le ipotesi pensionistiche restano invariate.",
+      "coast_tip": "Capitale stimato oggi attualizzando l’obiettivo pensionistico al rendimento ipotizzato prima del pensionamento, al netto delle commissioni. Le ipotesi pensionistiche restano invariate.",
       "lean_fire": "Lean FIRE",
       "lean_hint": "70% della spesa pianificata",
       "lean_tip": "Capitale stimato per il 70% delle spese pianificate, con le altre ipotesi invariate. È lo scenario Lean FIRE del pianificatore.",
@@ -219,7 +223,6 @@
       "projection_unavailable": "La proiezione di copertura non è disponibile per questo piano.",
       "age_range": "Età {{start}} → {{end}}",
       "starts_at": "Inizia a {{age}} anni",
-      "ended_at": "Terminato a {{age}} anni",
       "not_active": "Non attivo"
     },
     "disclaimer": {
@@ -230,6 +233,7 @@
       "unavailable": "L’obiettivo non è stimabile con le ipotesi attuali. Confronta le ipotesi in Simulazioni.",
       "depleted": "Si prevede che il portafoglio non basti a partire da {{age}} anni. Confronta le ipotesi in Simulazioni.",
       "gap": "Si prevede un deficit di spesa a partire da {{age}} anni. Confronta le ipotesi in Simulazioni.",
+      "bill": "Una spesa una tantum a {{age}} anni risulterebbe non pagata prima dell’inizio della pensione. Confronta le ipotesi in Simulazioni.",
       "fund": "Si prevede che {{label}} si esaurisca a {{age}} anni; i pagamenti modellati cessano da quel momento. Confronta le ipotesi sui pagamenti e sul reddito.",
       "shortfall": "Si prevede un deficit al pensionamento. Confronta le ipotesi in Simulazioni.",
       "reached": "Il portafoglio attuale raggiunge l’obiettivo stimato di indipendenza finanziaria secondo le tue ipotesi.",
@@ -242,6 +246,23 @@
   "sidebar": {
     "more_info_about": "Maggiori informazioni su {{label}}",
     "edit_section": "Modifica {{title}}",
+    "amounts_per": "Mostra importi per",
+    "period_month": "Mese",
+    "period_year": "Anno",
+    "frequency": "Frequenza",
+    "frequency_repeats": "Ricorrente",
+    "frequency_once": "Una tantum",
+    "amount": "Importo",
+    "at_age": "All'età",
+    "once_at_age": "Una tantum a {{age}} anni",
+    "last_paid_age": "Ultimo pagamento a {{age}} anni",
+    "before_retirement": "Prima della pensione, non conteggiato",
+    "count_while_saving": "Conteggia prima della pensione",
+    "count_while_saving_on_spending": "Pagato con i tuoi risparmi a {{age}} anni, che tu sia in pensione o no, con le imposte sul prelievo. Resta a questa età anche se la pensione si sposta. Disattivalo se il contributo mensile o un altro obiettivo lo copre già.",
+    "count_while_saving_on_income": "Conteggiato a {{age}} anni, che tu sia in pensione o no: paga prima quanto dovuto in quell’anno e il resto si aggiunge ai tuoi risparmi. Resta a questa età anche se la pensione si sposta. Disattivalo se il contributo mensile lo include già.",
+    "count_while_saving_off": "Conteggiato solo se a {{age}} anni sei già in pensione.",
+    "count_while_saving_past": "I {{age}} anni sono già passati, quindi questo importo non viene più conteggiato.",
+    "before_retirement_counted": "Prima della pensione, conteggiato",
     "warnings": {
       "high_inflation": "Ipotesi di inflazione elevata. Le esigenze di spesa a lungo termine diventano più sensibili a questo tasso.",
       "high_fee": "Ipotesi di commissioni elevate. Il costo delle commissioni riduce sensibilmente i rendimenti a lungo termine.",
@@ -283,19 +304,16 @@
       "kicker": "Spesa",
       "title": "Spesa pensionistica",
       "none_configured": "Nessuna spesa pensionistica configurata",
-      "must_have": "Essenziale",
-      "flexible": "Flessibile",
       "inflation_meta": "{{pct}} di inflazione",
       "default_label": "Spesa",
       "remove": "Rimuovi {{label}}",
       "item_fallback": "voce di spesa",
       "name_placeholder": "Nome della spesa",
       "monthly_spending": "Spesa mensile",
+      "yearly_spending": "Spesa annuale",
       "from_age": "Dall'età",
       "from_age_placeholder": "Pensione",
       "to_age": "All'età",
-      "spending_type": "Tipo di spesa",
-      "spending_type_help": "La spesa essenziale è protetta prima di quella flessibile.",
       "inflation_override": "Sostituzione inflazione",
       "inflation_override_help": "Lascia vuoto per usare l'inflazione del piano.",
       "plan_inflation_placeholder": "Piano {{pct}}",
@@ -333,6 +351,8 @@
       "income_type_help": "Usa entrata per le pensioni pagate mensilmente. Usa fondo per i saldi che si convertono in un'erogazione stimata (es. RRSP/RRIF in Canada, 401(k)/IRA negli USA).",
       "fund": "Fondo",
       "monthly_income_after_tax": "Entrata mensile netta",
+      "yearly_income_after_tax": "Entrata annuale netta",
+      "amount_after_tax": "Importo netto",
       "current_fund_balance": "Saldo attuale del fondo",
       "monthly_fund_contribution": "Contributo mensile al fondo",
       "fund_return_before_payout": "Rendimento del fondo prima dell'erogazione",
@@ -347,6 +367,8 @@
       "monthly_payout_after_tax": "Erogazione mensile netta",
       "payout_estimate_note": "Il pagamento stimato è pari al {{pct}} annuo del saldo del fondo. Per i pagamenti già iniziati, prevale l’importo mensile inserito.",
       "start_age": "Età di inizio",
+      "until_age": "Fino all'età",
+      "until_age_placeholder": "Fine del piano",
       "income_growth": "Crescita dell'entrata",
       "income_growth_help": "Scegli se questa entrata cresce con l'inflazione del piano o resta fissa.",
       "indexed": "Indicizzata",
@@ -484,9 +506,9 @@
     "quick_start": {
       "title": "Avvio rapido — 5 passaggi",
       "step1_title": "Imposta le basi del piano",
-      "step1_desc": "Nei dati del piano, imposta tipo, mese di nascita, età pensionabile, orizzonte e contributo mensile.",
+      "step1_desc": "Imposta il tipo di piano, il mese di nascita, l’età pensionabile e l’orizzonte del piano. Inserisci il contributo mensile e la sua crescita annua. Con lo 0% il contributo resta fisso.",
       "step2_title": "Inserisci la spesa pensionistica",
-      "step2_desc": "In Spesa pensionistica, aggiungi le voci di spesa mensile che vuoi che il piano finanzi. Usa il valore di oggi; l'inflazione è gestita dalle ipotesi del piano.",
+      "step2_desc": "Indica le spese al valore di oggi. Scegli importi mensili o annuali per le spese e le entrate ricorrenti. L’ultimo pagamento avviene l’anno prima dell’età di fine. Inserisci l’intero importo per i pagamenti una tantum.",
       "step3_title": "Aggiungi entrate pensionistiche",
       "step3_desc": "Aggiungi redditi pensionistici, lavoro part-time o rendite. Per un fondo pensione, il pagamento mensile stimato usa il saldo previsto e il tasso annuo configurato, salvo inserimento di un importo mensile.",
       "step4_title": "Verifica ipotesi, imposte e quote dei conti",
@@ -512,13 +534,13 @@
     "what_if": {
       "title": "Capire Simulazioni",
       "market_paths_title": "Traiettorie di mercato",
-      "market_paths_desc": "Modelliamo diversi percorsi di mercato con le tue ipotesi. L’area ombreggiata mostra il 10°–90° percentile a ogni età; la linea mostra la mediana tra i percorsi, non un percorso individuale. Si contano i percorsi che coprono le spese essenziali e terminano con capitale residuo; quelli FIRE devono anche raggiungere l’indipendenza finanziaria.",
+      "market_paths_desc": "Modelliamo diversi percorsi di mercato con le tue ipotesi. L’area ombreggiata mostra il 10°–90° percentile a ogni età; la linea mostra la mediana tra i percorsi, non un percorso individuale. Si contano i percorsi che coprono le spese pianificate ogni anno; quelli FIRE devono anche raggiungere l’indipendenza finanziaria. Uno scenario può concludersi con saldo zero se tutte le spese sono state coperte.",
       "base_case_title": "Caso base",
       "base_case_desc": "Mostra lo stesso piano base deterministico di Panoramica, poi indica il risultato di stress più rilevante così puoi vedere cosa conta di più.",
       "stress_tests_title": "Stress test",
       "stress_tests_desc": "Verifiche fisse mostrano come cambia il piano se i rendimenti sono più bassi, l'inflazione è più alta, la spesa aumenta, la pensione inizia prima, il risparmio diminuisce o si verifica un crollo di mercato vicino alla pensione.",
       "what_moves_title": "Cosa muove il piano?",
-      "what_moves_desc": "Confronta risparmio, rendimenti, età pensionabile e spese. Verde indica più capitale finale del piano base; ambra, meno. Rosso indica un deficit o nessun capitale residuo.",
+      "what_moves_desc": "Confronta risparmio, rendimenti, età pensionabile e spese. Verde indica più capitale finale del piano base; ambra, meno. Rosso indica un deficit.",
       "crash_paths_title": "Traiettorie di crollo di mercato anticipato",
       "crash_paths_desc": "Confronta alcune traiettorie in base al momento del crollo vicino alla pensione. Un crollo nel primo anno di pensione può danneggiare più della stessa caduta più avanti, perché i prelievi avvengono mentre il portafoglio è in ribasso."
     },
@@ -532,6 +554,8 @@
       "inflation_desc": "L’ipotesi di inflazione aumenta nel tempo spese e redditi indicizzati. Le singole voci possono usare tassi propri.",
       "returns_title": "Rendimenti, commissioni e volatilità",
       "returns_desc": "Il rendimento prima della pensione guida l'accumulo. Il rendimento durante la pensione guida la fase di prelievo e il capitale richiesto. Inserisci entrambi come tassi annui composti di lungo periodo (CAGR): il tasso a cui il tuo denaro cresce davvero ogni anno, non la media semplice dei rendimenti annuali. Le commissioni di investimento annue vengono sottratte da entrambi. La volatilità viene usata solo nelle verifiche sulle traiettorie di mercato: valori più alti producono un ventaglio di risultati più ampio.",
+      "one_time_title": "Importi una tantum prima della pensione",
+      "one_time_desc": "Una spesa o un’entrata una tantum ha un’età fissa. Con «Conteggia prima della pensione» attivo, viene conteggiata a quell’età anche se stai ancora risparmiando: una spesa è pagata con i tuoi risparmi, con le imposte sul prelievo, e un’entrata copre prima le spese di quell’anno e poi si aggiunge ai tuoi risparmi. L’importo è indicizzato fino alla sua età secondo l’impostazione di inflazione della voce. Lascialo disattivato se il contributo mensile o un altro obiettivo tiene già conto dell’importo, così non viene conteggiato due volte. Gli importi una tantum salvati prima di questa opzione restano disattivati finché non la attivi.",
       "horizon_title": "Età dell'orizzonte di pianificazione",
       "horizon_desc": "L’età fino alla quale vengono modellati spese pensionistiche e risultati Simulazioni. È un’ipotesi sul periodo di pianificazione, non una previsione della durata della vita."
     },
@@ -573,6 +597,9 @@
     "no_plan_yet": "Questo obiettivo non ha ancora un piano dettagliato."
   },
   "funding": {
+    "review_accounts": "Verifica conti",
+    "requested": "Quota richiesta: {{percent}}",
+    "review_error": "Impossibile caricare le quote dei conti.",
     "account_shares": "Quote dei conti",
     "saving": "Salvataggio...",
     "edit_account_shares": "Modifica quote dei conti",
@@ -742,6 +769,7 @@
     "hint_monthly_contribution": "Versamenti pianificati per questo obiettivo",
     "hint_expected_annual_return": "Imposta a 0% per obiettivi in puro contante",
     "per_month_suffix": "/mese",
+    "per_year_suffix": "/anno",
     "your_target_date": "la tua data obiettivo",
     "status_setup_needed": "Configurazione necessaria",
     "headline_setup_prefix": "Imposta un obiettivo per",
@@ -791,7 +819,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "Si è verificato un errore sconosciuto."
+      "unknown": "Si è verificato un errore sconosciuto.",
+      "projection_changed": "Questo piano è cambiato dopo il caricamento della pagina. Ricarica la pagina, poi esegui di nuovo le traiettorie."
     },
     "actions": {
       "refresh": "Aggiorna",
@@ -810,6 +839,7 @@
       "years_late_other": "{{count}} anni di ritardo",
       "projected_run_short": "previsto esaurirsi",
       "short_at_retirement": "in deficit alla pensione",
+      "bill_unpaid": "in deficit per una spesa una tantum a {{age}} anni",
       "ahead_of_target": "avanti rispetto all'obiettivo"
     },
     "hero": {
@@ -855,20 +885,21 @@
       "years_short_other": "{{count}} anni",
       "runs_short_at": "Si esaurisce a {{age}}",
       "gap_starts_at": "Il deficit inizia a {{age}}",
+      "bill_unpaid_at": "Spesa non pagata a {{age}}",
       "gap": "Deficit",
       "runs_short": "Si esaurisce",
       "from": "da",
       "change_vs_base_plan": "Variazione rispetto al piano base",
       "shortfall_at_retirement": "Deficit alla pensione",
-      "money_lasts_definition_traditional": "Il capitale dura significa che il piano copre la spesa essenziale e rimangono ancora soldi fino all'età {{horizonAge}}.",
-      "money_lasts_definition_fire": "Il capitale dura significa che il piano raggiunge l'indipendenza finanziaria, copre la spesa essenziale e rimangono ancora soldi fino all'età {{horizonAge}}.",
+      "money_lasts_definition_traditional": "Il capitale dura significa che il piano copre la spesa pianificata fino all'età {{horizonAge}}.",
+      "money_lasts_definition_fire": "Il capitale dura significa che il piano raggiunge l'indipendenza finanziaria e copre la spesa pianificata fino all'età {{horizonAge}}.",
       "money_lasts_summary_traditional": "resta finanziato fino all'età {{horizonAge}}",
       "money_lasts_summary_fire": "IF raggiunta + finanziato fino all'età {{horizonAge}}",
       "money_lasts_prompt_traditional": "Esegui 10k traiettorie per vedere con quale frequenza il piano resta finanziato fino all'età {{horizonAge}}.",
       "money_lasts_prompt_fire": "Esegui 10k traiettorie per vedere con quale frequenza il piano raggiunge l'IF e resta finanziato fino all'età {{horizonAge}}.",
       "of_simulated_paths": "dei percorsi simulati",
-      "simulation_tooltip_traditional": "Il {{percent}} dei percorsi simulati copre le spese essenziali e termina con capitale residuo. I colori usano fasce di riferimento: meno del 75%, dal 75% a meno del 90% e almeno il 90%. Sono risultati modellati, non probabilità reali.",
-      "simulation_tooltip_fire": "Il {{percent}} dei percorsi simulati copre le spese essenziali e termina con capitale residuo. I percorsi devono anche raggiungere l’indipendenza finanziaria. I colori usano fasce di riferimento: meno del 75%, dal 75% a meno del 90% e almeno il 90%. Sono risultati modellati, non probabilità reali."
+      "simulation_tooltip_traditional": "Il {{percent}} dei percorsi simulati copre le spese pianificate ogni anno. I colori usano fasce di riferimento: meno del 75%, dal 75% a meno del 90% e almeno il 90%. Sono risultati modellati, non probabilità reali.",
+      "simulation_tooltip_fire": "Il {{percent}} dei percorsi simulati copre le spese pianificate ogni anno. I percorsi devono anche raggiungere l’indipendenza finanziaria. I colori usano fasce di riferimento: meno del 75%, dal 75% a meno del 90% e almeno il 90%. Sono risultati modellati, non probabilità reali."
     },
     "stress": {
       "eyebrow_with_count": "Cosa potrebbe compromettere questo piano? · {{count}} scenari",
@@ -918,12 +949,12 @@
       "market_paths_count_one": "{{count}} traiettoria di mercato",
       "market_paths_count_many": "{{count}} traiettorie di mercato",
       "market_paths_count_other": "{{count}} traiettorie di mercato",
-      "percentile_at_age": "Percentile {{percentile}} · età {{age}}"
+      "percentile_at_age": "Percentile {{percentile}} · fine dei {{age}} anni"
     },
     "moves": {
       "eyebrow": "Cosa cambia di più il piano?",
       "heading": "Cosa muove il piano?",
-      "description": "Confronta risparmio, rendimenti, età pensionabile e spese. Verde indica più capitale finale del piano base; ambra, meno. Rosso indica un deficit o nessun capitale residuo.",
+      "description": "Confronta risparmio, rendimenti, età pensionabile e spese. Verde indica più capitale finale del piano base; ambra, meno. Rosso indica un deficit.",
       "empty_title": "Scopri quali modifiche aiuterebbero di più.",
       "empty_description": "Confronta il risparmiare di più, ottenere un rendimento diverso, spendere meno o andare in pensione a un'età diversa.",
       "building": "Elaborazione...",
@@ -971,7 +1002,7 @@
       },
       "spending-shock": {
         "label": "Spese superiori",
-        "description": "Tutti gli importi delle spese pensionistiche sono superiori del 10%."
+        "description": "Le spese pensionistiche ricorrenti sono superiori del 10%. Le spese una tantum restano come inserite."
       },
       "retire-earlier": {
         "label": "Pensionamento 2 anni prima",

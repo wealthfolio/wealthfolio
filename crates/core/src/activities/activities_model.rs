@@ -3,7 +3,8 @@
 use crate::activities::activities_constants::{
     ACTIVITY_SUBTYPE_BONUS, ACTIVITY_SUBTYPE_CONVERSION_IN, ACTIVITY_SUBTYPE_CONVERSION_OUT,
     ACTIVITY_SUBTYPE_DIVIDEND_IN_KIND, ACTIVITY_SUBTYPE_DRIP,
-    ACTIVITY_SUBTYPE_NOTIONAL_DISTRIBUTION, ACTIVITY_SUBTYPE_OPTION_EXPIRY,
+    ACTIVITY_SUBTYPE_NOTIONAL_DISTRIBUTION, ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT,
+    ACTIVITY_SUBTYPE_OPTION_EXERCISE, ACTIVITY_SUBTYPE_OPTION_EXPIRY,
     ACTIVITY_SUBTYPE_POSITION_CLOSE, ACTIVITY_SUBTYPE_POSITION_OPEN, ACTIVITY_SUBTYPE_REBATE,
     ACTIVITY_SUBTYPE_REFUND, ACTIVITY_SUBTYPE_REIMBURSEMENT, ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL,
     ACTIVITY_SUBTYPE_STAKING_REWARD, ACTIVITY_TYPE_ADJUSTMENT, ACTIVITY_TYPE_BUY,
@@ -364,7 +365,8 @@ pub struct AssetResolutionInput {
     pub kind: Option<String>,
     /// Asset name hint for custom/manual assets.
     pub name: Option<String>,
-    /// Quote mode hint: "MARKET" or "MANUAL".
+    /// Quote mode ("MARKET" or "MANUAL") of an asset the activity creates. A
+    /// stored asset keeps its own.
     pub quote_mode: Option<String>,
     /// Optional quote currency from symbol search/provider (e.g., "GBp").
     pub quote_ccy: Option<String>,
@@ -480,6 +482,10 @@ impl NewActivity {
             ACTIVITY_SUBTYPE_REIMBURSEMENT
         } else if normalized.eq_ignore_ascii_case(ACTIVITY_SUBTYPE_OPTION_EXPIRY) {
             ACTIVITY_SUBTYPE_OPTION_EXPIRY
+        } else if normalized.eq_ignore_ascii_case(ACTIVITY_SUBTYPE_OPTION_EXERCISE) {
+            ACTIVITY_SUBTYPE_OPTION_EXERCISE
+        } else if normalized.eq_ignore_ascii_case(ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT) {
+            ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT
         } else if normalized.eq_ignore_ascii_case(ACTIVITY_SUBTYPE_POSITION_OPEN) {
             ACTIVITY_SUBTYPE_POSITION_OPEN
         } else if normalized.eq_ignore_ascii_case(ACTIVITY_SUBTYPE_POSITION_CLOSE) {

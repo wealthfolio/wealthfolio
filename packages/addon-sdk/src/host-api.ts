@@ -93,10 +93,18 @@ export type AccountScope =
  */
 export interface AccountsAPI {
   /**
-   * Get all accounts
+   * Get the accounts of the open profile.
+   *
+   * Archived accounts are left out unless `includeArchived` is `true`; they
+   * then come back with `isArchived: true`. An account missing from that full
+   * list no longer exists in the open profile.
+   *
+   * `activities.getAll(accountId)` resolves to an empty list for an archived
+   * account, so an empty list does not mean the account has no activities.
+   * @param includeArchived Whether to include archived accounts (default `false`)
    * @returns Promise resolving to array of accounts
    */
-  getAll(): Promise<Account[]>;
+  getAll(includeArchived?: boolean): Promise<Account[]>;
 
   /**
    * Create a new account

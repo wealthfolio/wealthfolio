@@ -20,8 +20,6 @@ export interface FireProjection {
   portfolioAtFire: number;
   /** True when withdrawal phase started with portfolio >= required capital. */
   fundedAtRetirement: boolean;
-  coastFireAmount: number;
-  coastFireReached: boolean;
   yearByYear: YearlySnapshot[];
 }
 
@@ -88,6 +86,7 @@ export interface ScenarioResult {
   success: boolean;
   failureAge?: number | null;
   spendingShortfallAge?: number | null;
+  savingShortfallAge?: number | null;
   yearByYear: YearlySnapshot[];
 }
 
@@ -121,6 +120,8 @@ export interface DecisionSensitivityCell {
   fundedAtGoalAge: boolean;
   shortfallAtGoalAge: number;
   portfolioAtHorizon: number;
+  /** The first saving year that left a confirmed one-time bill unpaid. */
+  savingShortfallAge?: number;
 }
 
 export type StressTestId =
@@ -143,6 +144,8 @@ export interface StressOutcome {
   portfolioAtHorizon: number;
   failureAge?: number | null;
   spendingShortfallAge?: number | null;
+  /** The first saving year that left a confirmed one-time bill unpaid. */
+  savingShortfallAge?: number | null;
 }
 
 export interface StressDelta {
@@ -195,6 +198,11 @@ export interface ExpenseItem {
   startAge?: number;
   endAge?: number;
   essential?: boolean;
+  /**
+   * Set once the user has confirmed a one-time amount is paid at its own age, retired
+   * or not. Absent or false: it counts in retirement only, as before.
+   */
+  appliesWhileSaving?: boolean;
 }
 
 export interface RetirementIncomeStream {
@@ -202,6 +210,8 @@ export interface RetirementIncomeStream {
   label: string;
   streamType: "db" | "dc";
   startAge: number;
+  /** The first age ordinary income no longer pays. A fund stops by its own payout rules. */
+  endAge?: number;
   adjustForInflation: boolean;
   annualGrowthRate?: number;
   monthlyAmount?: number;
@@ -215,6 +225,8 @@ export interface RetirementIncomeStream {
   payoutMode?: PayoutMode;
   /** Annual return the balance still invested earns during a drawdown payout phase. */
   postPayoutReturn?: number;
+  /** As on an expense item. Never set on a fund or on income that repeats. */
+  appliesWhileSaving?: boolean;
 }
 
 export type PayoutMode = "annuity" | "drawdown";

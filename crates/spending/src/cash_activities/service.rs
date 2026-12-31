@@ -2101,7 +2101,7 @@ fn suggestion_groups<'a>(
         .iter()
         .filter(|row| row.cash_flow_bucket == CashFlowBucket::Spending)
     {
-        let Some((text, SuggestedPayee { name, key })) = proposed_payee(row, payees) else {
+        let Some((text, SuggestedPayee { name, key, .. })) = proposed_payee(row, payees) else {
             continue;
         };
         let group = groups.entry(key).or_insert_with(|| SuggestionGroup {

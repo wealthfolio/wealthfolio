@@ -1,6 +1,6 @@
 import i18next, { type TFunction } from "i18next";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "./constants";
-import { activeExpenseItems } from "./expense-items";
+import { activeExpenseItems, isOneTime, overBeforeRetirementLabel } from "./expense-items";
 import type { RetirementIncomeStream, RetirementPlan } from "../types";
 
 export type PlannerMode = "fire" | "traditional";
@@ -103,10 +103,11 @@ export function projectedAnnualIncomeNominalAtAge(
   const yearsFromNow = Math.max(0, age - plan.personal.currentAge);
 
   return plan.incomeStreams.reduce((sum, stream) => {
-    if (age < stream.startAge) return sum;
+    if (!isIncomeActiveAtAge(stream, age)) return sum;
 
+    // A fund's payout is a share of its balance at the start age, so it grows from there.
     const growthYears =
-      stream.streamType === "dc" && stream.payoutMode === "drawdown"
+      stream.streamType === "dc"
         ? Math.max(0, age - Math.max(stream.startAge, plan.personal.currentAge))
         : yearsFromNow;
 
@@ -131,6 +132,27 @@ export function projectedAnnualIncomeNominalAtAge(
   }, 0);
 }
 
+/**
+ * Income in one projected year, estimating what would be paid if retirement is delayed.
+ * `retirementAge` is when work really stops: a fund is paid into until then or its start age.
+ */
+export function coverageIncomeNominalAtPoint(
+  plan: RetirementPlan,
+  point: { age: number; phase: string; annualIncome: number },
+  retirementAge: number,
+) {
+  if (point.phase === "fire") return point.annualIncome;
+  // Until retirement the projection only records what really arrived: what drawdown
+  // funds paid, and a confirmed one-time receipt in its year.
+  const incomeStreams = plan.incomeStreams.filter(
+    (s) => !(s.streamType === "dc" && s.payoutMode === "drawdown") && s.appliesWhileSaving !== true,
+  );
+  return (
+    point.annualIncome +
+    projectedAnnualIncomeNominalAtAge({ ...plan, incomeStreams }, point.age, retirementAge)
+  );
+}
+
 export function incomeStreamMonthlyAmount(plan: RetirementPlan, stream: RetirementIncomeStream) {
   if (stream.streamType === "dc") {
     return projectedDcMonthlyPayout(
@@ -148,11 +170,24 @@ export function incomeAgeRangeLabel(
   horizonAge: number,
   t: TFunction = i18next.t,
 ) {
-  return t("goals:dashboard.coverage.age_range", { start: stream.startAge, end: horizonAge });
+  const endAge = incomeEndAge(stream);
+  if (isOneTime({ startAge: stream.startAge, endAge })) {
+    return t("goals:sidebar.once_at_age", { age: stream.startAge });
+  }
+  return t("goals:dashboard.coverage.age_range", {
+    start: stream.startAge,
+    end: endAge ?? horizonAge,
+  });
+}
+
+/** Ordinary income stops at its end age. A fund stops by its own payout rules. */
+export function incomeEndAge(stream: RetirementIncomeStream) {
+  return stream.streamType === "dc" ? undefined : stream.endAge;
 }
 
 export function isIncomeActiveAtAge(stream: RetirementIncomeStream, age: number) {
-  return age >= stream.startAge;
+  const endAge = incomeEndAge(stream);
+  return age >= stream.startAge && (endAge === undefined || age < endAge);
 }
 
 export function coverageTimingLabel(
@@ -160,14 +195,89 @@ export function coverageTimingLabel(
   startAge: number | undefined,
   endAge: number | undefined,
   age: number,
+  countedWhileSaving = false,
   t: TFunction = i18next.t,
 ) {
   if (isActive) return null;
   if (startAge !== undefined && age < startAge)
     return t("goals:dashboard.coverage.starts_at", { age: startAge });
+  // The snapshot is the year retirement starts, so an item already over is read only
+  // if it is a one-time amount the plan counts at its own age.
   if (endAge !== undefined && age >= endAge)
-    return t("goals:dashboard.coverage.ended_at", { age: endAge });
+    return overBeforeRetirementLabel(countedWhileSaving, t);
   return t("goals:dashboard.coverage.not_active");
+}
+
+interface CoverageChartSource {
+  age: number;
+  phase: string;
+  annualIncome: number;
+  netWithdrawalFromPortfolio: number;
+  plannedExpenses?: number;
+  fundedExpenses?: number;
+  annualShortfall?: number;
+  annualTaxes?: number;
+}
+
+/**
+ * The first age on the coverage chart: the goal age, or the first working year that
+ * settled a confirmed one-time bill when that comes sooner. A receipt alone is not
+ * spending to cover.
+ */
+export function coverageChartStartAge(
+  trajectory: Pick<CoverageChartSource, "age" | "phase" | "plannedExpenses">[],
+  goalAge: number,
+) {
+  const firstBillAge = trajectory.find(
+    (point) => point.phase !== "fire" && (point.plannedExpenses ?? 0) > 0,
+  )?.age;
+  return Math.min(goalAge, firstBillAge ?? goalAge);
+}
+
+/**
+ * One year of the coverage chart, in that year's money.
+ *
+ * A retirement year is the engine's own. A year still waiting to be funded, at or after
+ * the goal age, shows what retiring would cost against what is there to pay it. A
+ * working year before the goal age shows only what it really settled: a confirmed
+ * one-time bill, the receipts that paid it and what was drawn for the rest. A bill a
+ * waiting year left unpaid stays unpaid in its budget.
+ */
+export function coverageChartYear(
+  plan: RetirementPlan,
+  point: CoverageChartSource,
+  workStopsAge: number,
+) {
+  const drawn = Math.max(0, point.netWithdrawalFromPortfolio);
+  let planned: number;
+  let incomeAvailable: number;
+  let unpaid: number | undefined;
+  if (point.phase === "fire") {
+    planned = point.plannedExpenses ?? projectedAnnualExpenseNominalAtAge(plan, point.age);
+    incomeAvailable = point.annualIncome;
+    unpaid = point.annualShortfall;
+  } else if (point.age >= plan.personal.targetRetirementAge) {
+    planned = projectedAnnualExpenseNominalAtAge(plan, point.age);
+    // Income that retiring would bring did not pay a bill this year left unpaid.
+    incomeAvailable = Math.min(
+      coverageIncomeNominalAtPoint(plan, point, workStopsAge),
+      planned - drawn - (point.annualShortfall ?? 0),
+    );
+  } else {
+    planned = point.plannedExpenses ?? 0;
+    incomeAvailable = (point.fundedExpenses ?? 0) - drawn;
+    unpaid = point.annualShortfall;
+  }
+  const plannedSpending = Math.max(0, planned);
+  const retirementIncome = Math.min(plannedSpending, Math.max(0, incomeAvailable));
+  const portfolioWithdrawal = Math.min(plannedSpending - retirementIncome, drawn);
+  return {
+    plannedSpending,
+    retirementIncome,
+    portfolioWithdrawal,
+    shortfall: Math.max(0, unpaid ?? plannedSpending - retirementIncome - portfolioWithdrawal),
+    taxes: Math.max(0, point.annualTaxes ?? 0),
+  };
 }
 
 interface CoverageSnapshotLike {
@@ -201,11 +311,14 @@ export function resolveCoverageAnnualNominalValues({
   fallbackMonthlyIncome,
   effectiveTaxRate,
 }: CoverageAnnualNominalValuesInput): CoverageAnnualNominalValues {
+  // A saving year's own figures are a confirmed one-time amount it settled, not the
+  // budget this card is about.
   const snapshotSpending =
-    snapshot?.plannedExpenses ?? (snapshot?.phase === "fire" ? snapshot.annualExpenses : undefined);
+    snapshot?.phase === "fire" ? (snapshot.plannedExpenses ?? snapshot.annualExpenses) : undefined;
   const snapshotIncome = snapshot?.phase === "fire" ? snapshot.annualIncome : undefined;
+  // Zero while still accumulating: a plan that never retires draws nothing for it.
   const snapshotPortfolioGap =
-    snapshot?.phase === "fire" ? snapshot.netWithdrawalFromPortfolio : undefined;
+    snapshot && snapshot.phase !== "fire" ? 0 : snapshot?.netWithdrawalFromPortfolio;
   const snapshotGrossWithdrawal = snapshot?.phase === "fire" ? snapshot.grossWithdrawal : undefined;
   const snapshotTaxes = snapshot?.phase === "fire" ? snapshot.annualTaxes : undefined;
 
@@ -277,6 +390,7 @@ interface RetirementOverviewLike {
   successStatus?: string;
   failureAge?: number | null;
   spendingShortfallAge?: number | null;
+  savingShortfallAge?: number | null;
   incomeStreamExhaustion?: { label: string; exhaustedAge: number }[] | null;
 }
 
@@ -296,6 +410,7 @@ export interface RetirementReadiness {
     | "status-only"
     | "unreachable-target"
     | "spending-gap"
+    | "bill-unpaid"
     | "portfolio-depletion"
     | "fund-exhaustion"
     | "on-track"
@@ -352,6 +467,15 @@ function deriveRetirementGuidance(
       tone: "watch",
       problem: "spending-gap",
       body: t("goals:dashboard.guidance.gap", { age: overview.spendingShortfallAge }),
+    };
+  }
+
+  if (overview.savingShortfallAge != null) {
+    return {
+      // The bill is still the thing to name on a plan that is off track for its timing.
+      tone: overview.status === "off_track" ? "bad" : "watch",
+      problem: "bill-unpaid",
+      body: t("goals:dashboard.guidance.bill", { age: overview.savingShortfallAge }),
     };
   }
 

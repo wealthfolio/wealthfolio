@@ -1242,7 +1242,7 @@ fn unknown_transfer_review_query(issues: &[&ConsistencyIssueInfo]) -> serde_json
     serde_json::Value::Object(query)
 }
 
-/// Activities on the day an account's balance first went negative.
+/// Account activities up to and including the day its balance first went negative.
 fn negative_balance_activities_query(
     issue: &ConsistencyIssueInfo,
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -1252,7 +1252,6 @@ fn negative_balance_activities_query(
     }
     if let Some(date) = issue.first_negative_date {
         let date = date.format("%Y-%m-%d").to_string();
-        query.insert("from".to_string(), serde_json::json!(date.clone()));
         query.insert("to".to_string(), serde_json::json!(date));
     }
     query.insert("healthContext".to_string(), serde_json::json!("activity"));
@@ -1296,7 +1295,7 @@ fn negative_balance_diagnostic(
             "CASH_AND_HOLDINGS_WENT_NEGATIVE",
             "cash_and_holdings_went_negative",
             "Cash and holdings went below zero",
-            "Activities on this day used cash and shares the account didn't have. Add the missing deposits, buys or transfers, dated on or before this day.",
+            "Activities on or before this day used cash and shares the account didn't have. Add the missing deposits, buys or transfers, dated on or before this day.",
         )
     };
 
@@ -2406,17 +2405,13 @@ mod tests {
             review.query,
             Some(serde_json::json!({
                 "account": "acc_123",
-                "from": "2025-01-10",
                 "to": "2025-01-10",
                 "healthContext": "activity"
             }))
         );
-        assert_eq!(
-            diagnostic.evidence[0].route.as_deref(),
-            Some(
-                "/activities?account=acc_123&from=2025-01-10&healthContext=activity&to=2025-01-10"
-            )
-        );
+        let route = Some("/activities?account=acc_123&healthContext=activity&to=2025-01-10");
+        assert_eq!(diagnostic.evidence[0].route.as_deref(), route);
+        assert_eq!(diagnostic.entities[0].route.as_deref(), route);
         assert_eq!(issue.navigate_action.as_ref(), Some(review));
     }
 
@@ -2507,12 +2502,16 @@ mod tests {
         );
         assert_eq!(diagnostic.severity, Severity::Info);
         assert_eq!(
-            primary_navigate(diagnostic)
-                .query
-                .as_ref()
-                .and_then(|query| query.get("account")),
-            Some(&serde_json::json!("bank"))
+            primary_navigate(diagnostic).query,
+            Some(serde_json::json!({
+                "account": "bank",
+                "to": "2025-01-10",
+                "healthContext": "activity"
+            }))
         );
+        let route = Some("/activities?account=bank&healthContext=activity&to=2025-01-10");
+        assert_eq!(diagnostic.entities[0].route.as_deref(), route);
+        assert_eq!(diagnostic.evidence[0].route.as_deref(), route);
     }
 
     #[test]

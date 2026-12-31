@@ -74,6 +74,7 @@ pub use allocation_targets::{
     AllocationTargetDto, GetAllocationTargets, GetAllocationTargetsArgs,
     GetAllocationTargetsOutput, TargetCategoryDto, UntargetedCategoryDto,
 };
+pub use alternative_assets::ListAlternativeAssets;
 pub use asset_lookup::ResolvedAssetDto;
 pub use asset_taxonomies::{
     AssetTaxonomyAssignmentDto, AssetTaxonomyCategoryDto, AssetTaxonomyDto,
@@ -224,6 +225,7 @@ pub fn v1_read_tools() -> Vec<Arc<dyn AgentTool>> {
         Arc::new(GetContributionLimits),
         Arc::new(GetAllocationDrift),
         Arc::new(GetAllocationTargets),
+        Arc::new(ListAlternativeAssets),
     ]
 }
 
@@ -456,6 +458,44 @@ pub(crate) fn check_review_id(
     }
 }
 
+/// A field that is either left out (keep the stored value) or sent, possibly
+/// as null (clear it).
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    <Option<T> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+/// The result of a commit that saves each row on its own. When every row
+/// failed it says `committed: false`, as a refused commit does.
+pub(crate) fn batch_result(
+    output: impl serde::Serialize,
+    saved: usize,
+    failed: usize,
+) -> Result<crate::tool::AgentToolResult, crate::tool::AgentToolError> {
+    let mut content = serde_json::to_value(output)?;
+    if saved == 0 && failed > 0 {
+        content["committed"] = serde_json::json!(false);
+    }
+    Ok(crate::tool::AgentToolResult { content })
+}
+
+/// After a stored price or snapshot is removed, do what the app's delete
+/// actions do: drop cached health results and queue a recalculation from the
+/// stored prices. The rows it affects are already marked for a revalue by the
+/// removal itself, so a job that cannot start only delays the new valuations.
+pub(crate) async fn recalculate_after_removal(env: &dyn crate::env::AgentEnvironment) {
+    env.health_service().clear_cache().await;
+    if let Err(error) = env
+        .request_portfolio_job(wealthfolio_core::quotes::MarketSyncMode::None)
+        .await
+    {
+        log::warn!("Could not queue a recalculation after a removal: {error}");
+    }
+}
+
 /// Nullable destructive choices must be explicit: missing is not an instruction
 /// to delete or clear, even when a client bypasses JSON Schema validation.
 pub(crate) fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -497,6 +537,20 @@ mod tests {
     /// The catalog order is LLM-visible (tool listing) and mirrors the
     /// read tools' historical relative order — append-only.
     #[test]
+    fn a_batch_is_refused_only_when_every_row_failed() {
+        let committed = |saved, failed| {
+            batch_result(serde_json::json!({}), saved, failed)
+                .unwrap()
+                .content
+                .get("committed")
+                .cloned()
+        };
+        assert_eq!(committed(0, 2), Some(serde_json::json!(false)));
+        assert_eq!(committed(1, 1), None);
+        assert_eq!(committed(0, 0), None);
+    }
+
+    #[test]
     fn v1_read_tools_names_and_order_are_stable() {
         let names: Vec<&str> = v1_read_tools().iter().map(|tool| tool.name()).collect();
         assert_eq!(
@@ -520,6 +574,7 @@ mod tests {
                 "get_contribution_limits",
                 "get_allocation_drift",
                 "get_allocation_targets",
+                "list_alternative_assets",
             ]
         );
     }

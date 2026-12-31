@@ -1366,6 +1366,89 @@ activities:
 }
 
 #[test]
+fn money_in_attributes_its_embedded_fee_once() {
+    for movement in [
+        "type: DEPOSIT",
+        "type: CREDIT, subtype: BONUS",
+        "type: TRANSFER_IN, metadata: { flow: { is_external: true } }",
+    ] {
+        let p = pipeline(&format!(
+            r#"
+id: DEPOSIT-FEE
+policy: {{ base_currency: USD, as_of: 2025-01-06 }}
+accounts:
+  - {{ id: a, currency: USD, account_type: CASH }}
+activities:
+  - {{ id: in, account: a, date: 2025-01-02, amount: 189.49, fee: 10.51, {movement} }}
+"#
+        ));
+        let lots = p.lots();
+        for profile in [
+            MeasureProfile::Dashboard,
+            MeasureProfile::Summary,
+            MeasureProfile::Full,
+        ] {
+            let r = measure_account(
+                &p.inputs_for(&lots, profile),
+                &AccountId::new("a"),
+                Window::default(),
+                profile,
+                false,
+            )
+            .unwrap();
+            let case = format!("{movement} {profile:?}");
+            assert_eq!(r.amounts.end_value, Some(dec!(189.49)), "{case}");
+            assert_eq!(r.amounts.money_in, Some(dec!(200)), "{case}");
+            assert_eq!(r.amounts.gain, Some(dec!(-10.51)), "{case}");
+            assert_eq!(r.summary.amount, Some(dec!(-10.51)), "{case}");
+            assert_eq!(r.data_quality.status, QualityStatus::Ok, "{case}");
+            if profile != MeasureProfile::Dashboard {
+                assert_eq!(r.attribution.fees, dec!(10.51), "{case}");
+                assert_eq!(r.attribution.pnl(), dec!(-10.51), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn internal_transfer_fee_is_charged_once_to_the_leg_that_paid_it() {
+    for ((sent, out_fee), (received, in_fee)) in [
+        ((105, 5), (100, 0)),
+        ((100, 0), (95, 5)),
+        ((103, 3), (98, 2)),
+    ] {
+        let p = pipeline(&format!(
+            r#"
+id: TRANSFER-FEE
+policy: {{ base_currency: USD, as_of: 2025-01-06 }}
+accounts:
+  - {{ id: a, currency: USD }}
+  - {{ id: b, currency: USD }}
+activities:
+  - {{ id: dep, account: a, type: DEPOSIT, date: 2025-01-02, amount: 1000 }}
+  - {{ id: out, account: a, type: TRANSFER_OUT, date: 2025-01-03T10:00:00Z, amount: {sent}, fee: {out_fee}, source_group_id: g }}
+  - {{ id: in, account: b, type: TRANSFER_IN, date: 2025-01-03T11:00:00Z, amount: {received}, fee: {in_fee}, source_group_id: g }}
+"#
+        ));
+        for (ids, end, fees) in [
+            (&["a"][..], 1000 - sent, out_fee),
+            (&["b"], received, in_fee),
+            (&["a", "b"], 995, 5),
+        ] {
+            let r = scope(&p, ids, Window::default());
+            let case = format!("{sent}/{received} {ids:?}");
+            let fees = Decimal::from(fees);
+            assert_eq!(r.amounts.end_value, Some(Decimal::from(end)), "{case}");
+            assert_eq!(r.amounts.gain, Some(-fees), "{case}");
+            assert_eq!(r.summary.amount, Some(-fees), "{case}");
+            assert_eq!(r.attribution.fees, fees, "{case}");
+            assert_eq!(r.attribution.pnl(), -fees, "{case}");
+            assert_eq!(r.data_quality.status, QualityStatus::Ok, "{case}");
+        }
+    }
+}
+
+#[test]
 fn cash_in_transit_excludes_unexplained_principal_differences_from_fx() {
     for (currency, receipt, expected_fx, gain) in [
         ("USD", "2025-01-05", dec!(0), dec!(-5)),

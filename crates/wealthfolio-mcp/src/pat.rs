@@ -60,32 +60,41 @@ pub struct AuthenticatedPat {
 /// Validates a presented bearer string against the PAT store.
 ///
 /// Returns `Some(AuthenticatedPat)` only when the token matches a stored
-/// hash (constant-time) and is neither revoked nor expired. Any failure —
-/// malformed prefix, lookup error, no match, revoked, expired, or
-/// unparseable expiry — returns `None` (fails closed).
+/// hash (constant-time) and is neither revoked nor expired. A malformed
+/// prefix, no match, or a revoked, expired or unparseable expiry returns
+/// `None`. A failed lookup is an error, so the host can say the server could
+/// not check the token rather than that the token is wrong; it never grants
+/// access.
 ///
 /// `last_used_at` is updated best-effort and never blocks or affects the
 /// result; hosts that want throttling should handle it themselves.
-pub async fn authenticate(repo: &PatRepository, presented: &str) -> Option<AuthenticatedPat> {
-    let prefix = token_prefix(presented)?;
+pub async fn authenticate(
+    repo: &PatRepository,
+    presented: &str,
+) -> wealthfolio_core::Result<Option<AuthenticatedPat>> {
+    let Some(prefix) = token_prefix(presented) else {
+        return Ok(None);
+    };
     let presented_hash = hash_token(presented);
-    let candidates = repo.find_by_prefix(prefix).ok()?;
+    let candidates = repo.find_by_prefix(prefix)?;
 
     let now = chrono::Utc::now();
-    let matched = candidates.into_iter().find(|candidate| {
+    let Some(matched) = candidates.into_iter().find(|candidate| {
         let stored = candidate.token_hash.as_bytes();
         let received = presented_hash.as_bytes();
         received.len() == stored.len() && bool::from(received.ct_eq(stored))
-    })?;
+    }) else {
+        return Ok(None);
+    };
 
     if matched.revoked_at.is_some() {
-        return None;
+        return Ok(None);
     }
     if let Some(expires_at) = &matched.expires_at {
         // Unparseable expiry fails closed.
-        let expiry = chrono::DateTime::parse_from_rfc3339(expires_at).ok()?;
-        if expiry < now {
-            return None;
+        match chrono::DateTime::parse_from_rfc3339(expires_at) {
+            Ok(expiry) if expiry >= now => {}
+            _ => return Ok(None),
         }
     }
 
@@ -95,11 +104,11 @@ pub async fn authenticate(repo: &PatRepository, presented: &str) -> Option<Authe
     }
 
     let scopes: Vec<String> = serde_json::from_str(&matched.scopes_json).unwrap_or_default();
-    Some(AuthenticatedPat {
+    Ok(Some(AuthenticatedPat {
         id: matched.id,
         scopes,
         fingerprint: format!("sha256:{}", &presented_hash[..16]),
-    })
+    }))
 }
 
 #[cfg(test)]

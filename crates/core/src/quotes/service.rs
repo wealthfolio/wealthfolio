@@ -2888,8 +2888,26 @@ where
             overwrite
         );
 
-        // Validate all quotes
-        QuoteValidator::validate_batch(&mut quotes);
+        // A zero close is valid only for an asset with manual values.
+        let zero_ids: Vec<String> = quotes
+            .iter()
+            .filter(|quote| quote.close.is_zero())
+            .map(|quote| quote.symbol.clone())
+            .collect();
+        let zero_allowed: HashSet<String> = if zero_ids.is_empty() {
+            HashSet::new()
+        } else {
+            self.asset_repo
+                .list_by_asset_ids(&zero_ids)?
+                .into_iter()
+                .filter(Asset::has_manual_values)
+                .map(|asset| asset.id)
+                .collect()
+        };
+        for quote in &mut quotes {
+            quote.validation_status =
+                QuoteValidator::validate_close(quote, zero_allowed.contains(&quote.symbol));
+        }
 
         let mut to_save = Vec::new();
 
@@ -2955,8 +2973,7 @@ where
                 // Alternative assets and liabilities priced by hand keep their
                 // values as manual quotes, which is what this import writes.
                 Some(asset)
-                    if asset.kind != AssetKind::Investment
-                        && !(asset.is_alternative() && asset.quote_mode == QuoteMode::Manual) =>
+                    if asset.kind != AssetKind::Investment && !asset.has_manual_values() =>
                 {
                     errors.push(format!(
                         "Only investment assets and manually priced alternative assets take \
@@ -2966,25 +2983,39 @@ where
                         asset.quote_mode.as_db_str()
                     ))
                 }
-                Some(asset) if row.currency != asset.quote_ccy => errors.push(format!(
-                    "Currency '{}' does not match the asset's quote currency '{}'",
-                    row.currency, asset.quote_ccy
-                )),
+                Some(asset) if !row.remove && row.currency != asset.quote_ccy => {
+                    errors.push(format!(
+                        "Currency '{}' does not match the asset's quote currency '{}'",
+                        row.currency, asset.quote_ccy
+                    ))
+                }
                 Some(_) => {}
             }
             let date = match NaiveDate::parse_from_str(&row.date, "%Y-%m-%d") {
-                Ok(date) if date > today => {
-                    errors.push(format!("Date {} is in the future", row.date));
+                Ok(date) if !row.remove && date > today => {
+                    errors.push(format!(
+                        "Date {} is in the future; the latest accepted date is {today} (UTC)",
+                        row.date
+                    ));
                     None
                 }
                 Ok(date) => Some(date),
                 Err(_) => {
-                    errors.push(format!("Invalid date '{}': expected YYYY-MM-DD", row.date));
+                    errors.push(format!(
+                        "Invalid date '{}': expected YYYY-MM-DD, such as {today}",
+                        row.date
+                    ));
                     None
                 }
             };
-            if row.close <= rust_decimal::Decimal::ZERO {
-                errors.push("Price must be greater than 0".to_string());
+            if !row.remove {
+                if asset.as_ref().is_some_and(Asset::has_manual_values) {
+                    if row.close < rust_decimal::Decimal::ZERO {
+                        errors.push("Value cannot be negative".to_string());
+                    }
+                } else if row.close <= rust_decimal::Decimal::ZERO {
+                    errors.push("Price must be greater than 0".to_string());
+                }
             }
             if let Some(date) = date {
                 match first_rows.entry((row.asset_id.as_str(), date)) {
@@ -3008,8 +3039,20 @@ where
                 }
                 _ => None,
             };
+            if row.remove && errors.is_empty() {
+                match &existing {
+                    Some(quote) if quote.data_source == DATA_SOURCE_MANUAL => {}
+                    Some(quote) => errors.push(format!(
+                        "The price stored for {} comes from {}; only a manual price can be removed",
+                        row.date, quote.data_source
+                    )),
+                    None => errors.push(format!("No price is stored for {}", row.date)),
+                }
+            }
             let outcome = if !errors.is_empty() {
                 QuoteImportOutcome::Invalid
+            } else if row.remove {
+                QuoteImportOutcome::Remove
             } else {
                 match &existing {
                     None => QuoteImportOutcome::Create,

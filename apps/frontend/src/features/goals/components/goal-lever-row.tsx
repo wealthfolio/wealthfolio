@@ -1,6 +1,7 @@
 import { MoneyInput, useNumericDraft } from "@wealthfolio/ui";
 import type { ReactNode } from "react";
 import { useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 export function sliderMaxFor(value: number, baseMax: number, increment: number) {
   const valueInclusiveMax = Math.ceil((value + increment) / increment) * increment;
@@ -23,6 +24,10 @@ interface GoalLeverRowProps {
   kind?: "money" | "number";
   value: number;
   onChange: (value: number) => void;
+  /** For an optional value: goes back to the inherited one when the field is cleared. */
+  onReset?: () => void;
+  /** Shows a reset button while the value overrides the inherited one. */
+  canReset?: boolean;
   min: number;
   max: number;
   inputMax?: number;
@@ -40,6 +45,8 @@ export function GoalLeverRow({
   kind = "number",
   value,
   onChange,
+  onReset,
+  canReset = false,
   min,
   max,
   inputMax,
@@ -50,7 +57,9 @@ export function GoalLeverRow({
   warning,
   inputWidthClassName,
 }: GoalLeverRowProps) {
+  const { t } = useTranslation();
   const labelId = useId();
+  const resetId = useId();
   const inputScale = suffix === "%" ? 100 : 1;
   // Money fields have no natural hard cap (currencies vary by orders of
   // magnitude, e.g. IDR vs USD), so typed amounts stay unclamped unless the
@@ -70,6 +79,7 @@ export function GoalLeverRow({
   const [moneyDraftValue, setMoneyDraftValue] = useState<number | undefined>(undefined);
   const [moneyInputFocused, setMoneyInputFocused] = useState(false);
   const skipNextMoneyCommitRef = useRef(false);
+  const moneyEditedRef = useRef(false);
   const numberDraft = useNumericDraft(value * inputScale, {
     acceptPercent: suffix === "%",
     decimalAliases: true,
@@ -84,15 +94,22 @@ export function GoalLeverRow({
     }
     if (!moneyInputFocused) return;
 
+    setMoneyInputFocused(false);
+    // Tabbing through shows the current value, it doesn't set it.
+    if (!moneyEditedRef.current) return;
+    if (moneyDraftValue === undefined && onReset) {
+      onReset();
+      return;
+    }
     const next = clampMoneyInputValue(moneyDraftValue);
     onChange(next);
     setMoneyDraftValue(next);
-    setMoneyInputFocused(false);
   };
 
   const commitDraftValue = () => {
     const result = numberDraft.commit();
     if (result.status === "valid") onChange(clampInputValue(result.value));
+    if (result.status === "empty") onReset?.();
   };
 
   return (
@@ -103,6 +120,17 @@ export function GoalLeverRow({
             {label}
           </div>
           {hint && <div className="text-muted-foreground mt-1 text-xs leading-tight">{hint}</div>}
+          {onReset && canReset && (
+            <button
+              type="button"
+              id={resetId}
+              aria-labelledby={`${resetId} ${labelId}`}
+              onClick={onReset}
+              className="text-muted-foreground hover:text-foreground mt-1 text-xs underline underline-offset-2 transition-colors"
+            >
+              {t("common:reset")}
+            </button>
+          )}
         </div>
         <div
           className={`bg-muted/70 flex h-8 items-center gap-1 rounded-md border px-2.5 ${
@@ -111,6 +139,7 @@ export function GoalLeverRow({
           onFocus={
             kind === "money"
               ? () => {
+                  moneyEditedRef.current = false;
                   setMoneyInputFocused(true);
                   setMoneyDraftValue(value);
                 }
@@ -123,7 +152,10 @@ export function GoalLeverRow({
             <MoneyInput
               aria-labelledby={labelId}
               value={moneyInputFocused ? moneyDraftValue : value}
-              onValueChange={setMoneyDraftValue}
+              onValueChange={(next, isUserEdit) => {
+                if (isUserEdit) moneyEditedRef.current = true;
+                setMoneyDraftValue(next);
+              }}
               thousandSeparator
               maxDecimalPlaces={0}
               onKeyDown={(event) => {

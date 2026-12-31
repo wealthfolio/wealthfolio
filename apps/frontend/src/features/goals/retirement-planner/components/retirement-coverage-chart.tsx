@@ -125,22 +125,25 @@ function CoverageProjectionTooltip({
           </span>
         </div>
       )}
-      <div className="flex items-center justify-between gap-5 border-t pt-1">
-        <span className="text-muted-foreground text-xs">
-          {t("goals:coverage_chart.spending_covered")}
-        </span>
-        <span
-          className={`text-xs font-semibold tabular-nums ${
-            coveragePct >= 100
-              ? "text-success"
-              : coveragePct >= 75
-                ? "text-warning"
-                : "text-destructive"
-          }`}
-        >
-          {numberFormatting.formatPercent(coveragePct / 100, { digits: 0 })}
-        </span>
-      </div>
+      {/* A year with nothing planned has nothing to cover. */}
+      {point.plannedSpending > 0 && (
+        <div className="flex items-center justify-between gap-5 border-t pt-1">
+          <span className="text-muted-foreground text-xs">
+            {t("goals:coverage_chart.spending_covered")}
+          </span>
+          <span
+            className={`text-xs font-semibold tabular-nums ${
+              coveragePct >= 100
+                ? "text-success"
+                : coveragePct >= 75
+                  ? "text-warning"
+                  : "text-destructive"
+            }`}
+          >
+            {numberFormatting.formatPercent(coveragePct / 100, { digits: 0 })}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

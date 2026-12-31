@@ -1,3 +1,4 @@
+import { usePersistentState } from "@/hooks/use-persistent-state";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { generateId } from "@/lib/id";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
@@ -26,12 +27,15 @@ import {
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
+import { Switch } from "@wealthfolio/ui/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@wealthfolio/ui/components/ui/tooltip";
 import type { TFunction } from "i18next";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "../lib/constants";
 import {
+  incomeAgeRangeLabel,
+  incomeEndAge,
   incomeStreamMonthlyAmount,
   payoutPhaseReturn,
   planAccumulationReturn,
@@ -39,8 +43,13 @@ import {
 } from "../lib/dashboard-math";
 import {
   createExpenseItem,
+  countsWhileSaving,
+  endsBeforeRetirement,
   expenseAgeRangeLabel,
   expenseItems,
+  isOneTime,
+  overBeforeRetirementLabel,
+  withoutStaleSavingMarker,
   totalMonthlyExpenseAtAge,
 } from "../lib/expense-items";
 import {
@@ -119,11 +128,14 @@ function SidebarMonthlyRow({
   meta,
   amount,
   currency,
+  suffix,
 }: {
   label: string;
   meta?: string;
   amount: number;
   currency: string;
+  /** Replaces "/mo": the yearly suffix, or empty for a one-time amount. */
+  suffix?: string;
 }) {
   const formatting = usePrivateAmountFormatting();
   const { t } = useTranslation();
@@ -137,14 +149,24 @@ function SidebarMonthlyRow({
         <span className="text-foreground text-sm font-semibold">
           {formatting.formatAmount(amount, currency)}
         </span>
-        <span className="text-muted-foreground text-xs">{t("goals:save_up.per_month_suffix")}</span>
+        <span className="text-muted-foreground text-xs">
+          {suffix ?? t("goals:save_up.per_month_suffix")}
+        </span>
       </div>
     </div>
   );
 }
 
 /** Sidebar totals row: uppercase tracked label on the left, amount + /mo on the right. */
-function SidebarTotalRow({ amount, currency }: { amount: number; currency: string }) {
+function SidebarTotalRow({
+  amount,
+  currency,
+  suffix,
+}: {
+  amount: number;
+  currency: string;
+  suffix?: string;
+}) {
   const formatting = usePrivateAmountFormatting();
   const { t } = useTranslation();
   return (
@@ -156,7 +178,9 @@ function SidebarTotalRow({ amount, currency }: { amount: number; currency: strin
         <span className="text-foreground text-sm font-semibold">
           {formatting.formatAmount(amount, currency)}
         </span>
-        <span className="text-muted-foreground text-xs">{t("goals:save_up.per_month_suffix")}</span>
+        <span className="text-muted-foreground text-xs">
+          {suffix ?? t("goals:save_up.per_month_suffix")}
+        </span>
       </div>
     </div>
   );
@@ -201,39 +225,40 @@ function highContributionGrowthWarning(value: number, t: TFunction) {
 function AgeBoundInput({
   label,
   value,
-  onChange,
+  onCommit,
+  onPendingChange,
   placeholder,
   min,
   max,
+  showLastPayment,
 }: {
   label: string;
   value?: number;
-  onChange: (value: number | undefined) => void;
+  onCommit: () => void;
+  onPendingChange: (age: number | undefined | null) => void;
   placeholder: string;
   min: number;
   max: number;
+  showLastPayment?: boolean;
 }) {
+  const { t } = useTranslation();
   const [draftValue, setDraftValue] = useState<string | null>(null);
-  const displayValue = draftValue ?? (value === undefined ? "" : String(value));
+  const savedValue = value === undefined ? "" : String(value);
+  const displayValue = draftValue ?? savedValue;
 
-  const commitDraftValue = () => {
-    const raw = displayValue.trim();
-    if (!raw) {
-      onChange(undefined);
-      setDraftValue(null);
-      return;
-    }
-
-    const parsed = parseInt(raw, 10);
-    if (Number.isNaN(parsed)) {
-      setDraftValue(null);
-      return;
-    }
-
-    const next = Math.min(max, Math.max(min, parsed));
-    onChange(next);
-    setDraftValue(null);
+  // null means untouched. An empty edit explicitly clears the optional age.
+  const pendingAge = (raw: string) => {
+    if (raw === savedValue) return null;
+    return raw === "" ? undefined : Math.min(max, Math.max(min, Number(raw)));
   };
+
+  // Update the hint while typing so blur cannot move the lower Save button mid-click.
+  const pending = pendingAge(displayValue);
+  const endAge = pending === null ? value : pending;
+  const visibleHint =
+    showLastPayment && endAge !== undefined
+      ? t("goals:sidebar.last_paid_age", { age: endAge - 1 })
+      : undefined;
 
   return (
     <label className="block space-y-1.5">
@@ -244,27 +269,33 @@ function AgeBoundInput({
         value={displayValue}
         placeholder={placeholder}
         onFocus={() => {
-          setDraftValue(value === undefined ? "" : String(value));
+          setDraftValue(savedValue);
         }}
         onChange={(e) => {
           const next = e.target.value;
           if (/^\d*$/.test(next)) {
             setDraftValue(next);
+            onPendingChange(pendingAge(next));
           }
         }}
         onBlur={() => {
-          commitDraftValue();
+          onCommit();
+          setDraftValue(null);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.currentTarget.blur();
           }
           if (e.key === "Escape") {
+            onPendingChange(null);
             setDraftValue(null);
           }
         }}
         className="bg-muted/70 text-foreground h-8 w-full rounded-md border px-2.5 text-end text-sm tabular-nums outline-none placeholder:text-start placeholder:text-xs"
       />
+      {visibleHint && (
+        <span className="text-muted-foreground text-2xs block leading-tight">{visibleHint}</span>
+      )}
     </label>
   );
 }
@@ -382,6 +413,8 @@ function SidebarCard({
   );
 }
 
+type PlanEdit = (plan: RetirementPlan) => RetirementPlan;
+
 /** Complete sidebar configurator — each section is its own card */
 export function SidebarConfigurator({
   plan,
@@ -391,14 +424,18 @@ export function SidebarConfigurator({
   retirementOverview,
   goalId,
   dcLinkedAccountIds,
+  fundingReviewOpen,
+  onCloseFundingReview,
 }: {
   plan: RetirementPlan;
   currency: string;
   plannerMode: PlannerMode;
-  onSavePlan?: (plan: RetirementPlan, plannerMode?: PlannerMode) => void;
+  onSavePlan?: (plan: RetirementPlan, plannerMode?: PlannerMode) => Promise<unknown> | void;
   retirementOverview?: RetirementOverview;
   goalId?: string;
   dcLinkedAccountIds?: string[];
+  fundingReviewOpen?: boolean;
+  onCloseFundingReview?: () => void;
 }) {
   const { settings } = useSettingsContext();
   const todayISO = formatZonedDateKey(new Date(), settings?.timezone);
@@ -416,32 +453,140 @@ export function SidebarConfigurator({
   const [draft, setDraft] = useState<RetirementPlan>(() => structuredClone(plan));
   const [draftMode, setDraftMode] = useState<PlannerMode>(plannerMode);
   const [dirty, setDirty] = useState(false);
+  const [pendingAgeEdit, setPendingAgeEdit] = useState<PlanEdit | null>(null);
+  const [saving, setSaving] = useState(false);
   const [editingSection, setEditingSection] = useState<string | null>(null);
   const [expandedExpenseId, setExpandedExpenseId] = useState<string | null>(null);
   const [expandedIncomeId, setExpandedIncomeId] = useState<string | null>(null);
   const moneyPrefix = amountFormatting.formatCurrencySymbol(currency);
+  // Amounts are saved per month. This only picks the unit they are typed and shown in.
+  const [storedAmountPeriod, storeAmountPeriod] = usePersistentState<"month" | "year">(
+    "retirement-planner-amount-period",
+    "month",
+  );
+  // The unit follows this page's own switch while it is open. A change made in another
+  // tab is picked up the next time the page opens, so it cannot swap the unit under an
+  // amount that is being typed.
+  const [amountPeriod, setOpenAmountPeriod] = useState(storedAmountPeriod);
+  const setAmountPeriod = (period: "month" | "year") => {
+    setOpenAmountPeriod(period);
+    storeAmountPeriod(period);
+  };
+  const perYear = amountPeriod === "year";
+  const periodFactor = perYear ? 12 : 1;
+  const periodSuffix = perYear
+    ? t("goals:save_up.per_year_suffix")
+    : t("goals:save_up.per_month_suffix");
+  const amountPeriodToggle = (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-muted-foreground text-xs">{t("goals:sidebar.amounts_per")}</span>
+      <AnimatedToggleGroup<"month" | "year">
+        variant="secondary"
+        size="xs"
+        items={[
+          { value: "month", label: t("goals:sidebar.period_month") },
+          { value: "year", label: t("goals:sidebar.period_year") },
+        ]}
+        value={amountPeriod}
+        onValueChange={setAmountPeriod}
+      />
+    </div>
+  );
+  const frequencyToggle = (once: boolean, onChange: (once: boolean) => void) => (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-foreground text-xs font-semibold">{t("goals:sidebar.frequency")}</span>
+      <AnimatedToggleGroup<"repeats" | "once">
+        variant="secondary"
+        size="xs"
+        items={[
+          { value: "repeats", label: t("goals:sidebar.frequency_repeats") },
+          { value: "once", label: t("goals:sidebar.frequency_once") },
+        ]}
+        value={once ? "once" : "repeats"}
+        onValueChange={(value) => {
+          if ((value === "once") !== once) onChange(value === "once");
+        }}
+      />
+    </div>
+  );
+  // A one-time amount is counted while saving only when the plan says so. Making an
+  // amount one-time says so; a row saved before that could be said stays off until
+  // the switch is turned on. Each position states what it does. An age already past
+  // is counted in neither.
+  const countWhileSavingSwitch = (
+    kind: "spending" | "income",
+    on: boolean,
+    age: number,
+    onChange: (on: boolean) => void,
+  ) => (
+    <div className="bg-muted/20 flex items-start justify-between gap-3 rounded-lg border p-3">
+      <div className="min-w-0">
+        <div className="text-foreground text-xs font-semibold">
+          {t("goals:sidebar.count_while_saving")}
+        </div>
+        <div className="text-muted-foreground text-2xs mt-0.5 leading-tight">
+          {age < draft.personal.currentAge
+            ? t("goals:sidebar.count_while_saving_past", { age })
+            : !on
+              ? t("goals:sidebar.count_while_saving_off", { age })
+              : kind === "spending"
+                ? t("goals:sidebar.count_while_saving_on_spending", { age })
+                : t("goals:sidebar.count_while_saving_on_income", { age })}
+        </div>
+      </div>
+      <Switch
+        size="sm"
+        checked={on}
+        onCheckedChange={onChange}
+        aria-label={t("goals:sidebar.count_while_saving")}
+      />
+    </div>
+  );
   // Savings goals plan their own monthly amounts; say so where the retirement
   // contribution is entered, so the same money isn't counted twice.
+  // The age the saved plan actually retires at, which a FIRE plan can reach late.
+  const retirementStartsAt =
+    retirementOverview?.retirementStartAge ?? draft.personal.targetRetirementAge;
   const goalsMonthly = retirementOverview?.savingsGoalsMonthlyContribution ?? 0;
   const goalsMonthlyAmount =
     goalsMonthly > 0 ? amountFormatting.formatAmount(goalsMonthly, currency) : null;
 
-  const update = useCallback((updater: (d: RetirementPlan) => RetirementPlan) => {
-    setDraft((prev) => updater(prev));
+  // A tap can edit another field before the age blurs. Queue both edits in input order.
+  const update = (edit?: PlanEdit) => {
+    if (!pendingAgeEdit && !edit) return;
+    if (pendingAgeEdit) {
+      setDraft(pendingAgeEdit);
+      setPendingAgeEdit(null);
+    }
+    if (edit) setDraft(edit);
     setDirty(true);
-  }, []);
+  };
 
-  const saveDraft = useCallback(() => {
-    onSavePlan?.(normalizeDashboardRetirementPlan(draft, today), draftMode);
+  // Dependent controls and Save must see the same age, even before blur.
+  const draftWithPendingAge = pendingAgeEdit?.(draft) ?? draft;
+  const saveDraft = useCallback(async () => {
+    setSaving(true);
+    try {
+      const submitted = normalizeDashboardRetirementPlan(draftWithPendingAge, today);
+      await onSavePlan?.(submitted, draftMode);
+      setDraft(submitted);
+    } catch {
+      // The save reports its own error. Stay in the editor so the changes aren't lost.
+      return;
+    } finally {
+      setSaving(false);
+    }
+    setPendingAgeEdit(null);
     setDirty(false);
     setEditingSection(null);
     setExpandedExpenseId(null);
     setExpandedIncomeId(null);
-  }, [draft, draftMode, onSavePlan, today]);
+  }, [draftWithPendingAge, draftMode, onSavePlan, today]);
 
   const cancelEdit = useCallback(() => {
     setDraft(structuredClone(plan));
     setDraftMode(plannerMode);
+    setPendingAgeEdit(null);
     setDirty(false);
     setEditingSection(null);
     setExpandedExpenseId(null);
@@ -476,18 +621,21 @@ export function SidebarConfigurator({
       },
     }));
 
+  const patchExpenseItem = (id: string, patch: Partial<ExpenseItem>) => (d: RetirementPlan) => ({
+    ...d,
+    expenses: {
+      items: expenseItems(d.expenses).map((item) => {
+        if (item.id !== id) return item;
+        const next = { ...item, ...patch };
+        return withoutStaleSavingMarker(next, isOneTime(next));
+      }),
+    },
+  });
   const updateExpenseItem = (id: string, patch: Partial<ExpenseItem>) =>
-    update((d) => ({
-      ...d,
-      expenses: {
-        items: expenseItems(d.expenses).map((item) =>
-          item.id === id ? { ...item, ...patch } : item,
-        ),
-      },
-    }));
+    update(patchExpenseItem(id, patch));
 
-  const addExpenseItem = (label: string, patch: Partial<ExpenseItem> = {}) => {
-    const item = createExpenseItem(label, 0, patch);
+  const addExpenseItem = (label: string) => {
+    const item = createExpenseItem(label, 0);
     update((d) => ({
       ...d,
       expenses: {
@@ -528,16 +676,40 @@ export function SidebarConfigurator({
     setExpandedIncomeId(id);
   };
 
-  const updateStream = (id: string, patch: Partial<RetirementIncomeStream>) =>
-    update((d) => ({
+  const patchStream =
+    (id: string, patch: Partial<RetirementIncomeStream>) => (d: RetirementPlan) => ({
       ...d,
-      incomeStreams: d.incomeStreams.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-    }));
+      incomeStreams: d.incomeStreams.map((s) => {
+        if (s.id !== id) return s;
+        const next = { ...s, ...patch };
+        return withoutStaleSavingMarker(
+          next,
+          isOneTime({ startAge: next.startAge, endAge: incomeEndAge(next) }),
+        );
+      }),
+    });
+  const updateStream = (id: string, patch: Partial<RetirementIncomeStream>) =>
+    update(patchStream(id, patch));
+
+  const ageEdit = (patch: (age: number | undefined) => PlanEdit) => ({
+    onPendingChange: (age: number | undefined | null) =>
+      setPendingAgeEdit(() => (age === null ? null : patch(age))),
+    onCommit: () => update(),
+  });
 
   const removeStream = (id: string) => {
     update((d) => ({ ...d, incomeStreams: d.incomeStreams.filter((s) => s.id !== id) }));
     setExpandedIncomeId((current) => (current === id ? null : current));
   };
+
+  // The total leaves out a one-time receipt and income that is over before retirement.
+  const totalledIncomeStreams = draft.incomeStreams.filter((s) => {
+    const endAge = incomeEndAge(s);
+    return (
+      !isOneTime({ startAge: s.startAge, endAge }) &&
+      !endsBeforeRetirement({ endAge }, retirementStartsAt)
+    );
+  });
 
   const taxBucketBalances = retirementOverview?.taxBucketBalances;
   const taxBucketTotal = taxBucketBalances
@@ -566,7 +738,7 @@ export function SidebarConfigurator({
     if (!nextBirthYearMonth) return;
     const nextAge = ageFromBirthYearMonth(nextBirthYearMonth, today) ?? draft.personal.currentAge;
     update((d) => {
-      const targetRetirementAge = Math.max(nextAge + 1, d.personal.targetRetirementAge);
+      const targetRetirementAge = Math.max(nextAge, d.personal.targetRetirementAge);
       const planningHorizonAge = Math.max(targetRetirementAge + 1, d.personal.planningHorizonAge);
       return {
         ...d,
@@ -582,7 +754,7 @@ export function SidebarConfigurator({
   };
 
   return (
-    <div className="space-y-4">
+    <fieldset disabled={saving} className="min-w-0 space-y-4">
       {/* ── Plan ── */}
       <SidebarCard
         kicker={t("goals:sidebar.plan.kicker")}
@@ -633,6 +805,9 @@ export function SidebarConfigurator({
               }
             >
               {amountFormatting.formatAmount(draft.investment.monthlyContribution, currency)}
+            </ConfigRow>
+            <ConfigRow label={t("goals:sidebar.assumptions.contribution_growth_per_year")}>
+              {numberFormatting.formatPercent(draft.investment.contributionGrowthRate)}
             </ConfigRow>
           </div>
         }
@@ -717,7 +892,7 @@ export function SidebarConfigurator({
                   },
                 }));
               }}
-              min={draft.personal.currentAge + 1}
+              min={draft.personal.currentAge}
               max={110}
               step={1}
               format={(v) => String(Math.round(v))}
@@ -736,7 +911,7 @@ export function SidebarConfigurator({
                   Math.max(Math.round(v), draft.personal.targetRetirementAge + 1),
                 )
               }
-              min={draft.personal.currentAge + 2}
+              min={draft.personal.currentAge + 1}
               max={110}
               step={1}
               format={(v) => String(Math.round(v))}
@@ -760,6 +935,23 @@ export function SidebarConfigurator({
               prefix={moneyPrefix}
               format={(v) => String(Math.round(v))}
               inputWidthClassName="w-56"
+            />
+            <LeverRow
+              label={t("goals:sidebar.assumptions.contribution_growth_per_year")}
+              value={draft.investment.contributionGrowthRate}
+              onChange={(v) => setInvestment("contributionGrowthRate", v)}
+              min={0}
+              max={rateSliderMaxFor(
+                draft.investment.contributionGrowthRate,
+                DEFAULT_CONTRIBUTION_GROWTH_SLIDER_MAX,
+                CONTRIBUTION_GROWTH_SLIDER_INCREMENT,
+                MAX_RETIREMENT_CONTRIBUTION_GROWTH,
+              )}
+              inputMax={MAX_RETIREMENT_CONTRIBUTION_GROWTH}
+              step={0.001}
+              suffix="%"
+              format={formatRate}
+              warning={highContributionGrowthWarning(draft.investment.contributionGrowthRate, t)}
             />
             <LeverRow
               label={t("goals:sidebar.assumptions.return_before_retirement")}
@@ -848,12 +1040,16 @@ export function SidebarConfigurator({
         }}
         onSave={saveDraft}
         onCancel={cancelEdit}
-        dirty={dirty}
+        dirty={dirty || pendingAgeEdit !== null}
         readContent={(() => {
           const retireAge = draft.personal.targetRetirementAge;
           const horizonAge = draft.personal.planningHorizonAge;
           const items = expenseItems(draft.expenses);
-          const total = totalMonthlyExpenseAtAge(draft.expenses, retireAge);
+          // The total leaves out a one-time bill and spending that is over before retirement.
+          const recurring = items.filter(
+            (it) => !isOneTime(it) && !endsBeforeRetirement(it, retirementStartsAt),
+          );
+          const total = totalMonthlyExpenseAtAge({ items: recurring }, retireAge);
           if (items.length === 0) {
             return (
               <div className="space-y-2">
@@ -872,40 +1068,53 @@ export function SidebarConfigurator({
                   label={it.label}
                   meta={[
                     expenseAgeRangeLabel(it, horizonAge),
-                    (it.essential ?? true)
-                      ? t("goals:sidebar.spending.must_have")
-                      : t("goals:sidebar.spending.flexible"),
                     it.inflationRate !== undefined
                       ? t("goals:sidebar.spending.inflation_meta", {
                           pct: numberFormatting.formatPercent(it.inflationRate, { digits: 1 }),
                         })
                       : undefined,
+                    endsBeforeRetirement(it, retirementStartsAt)
+                      ? overBeforeRetirementLabel(
+                          countsWhileSaving(it, draft.personal.currentAge),
+                          t,
+                        )
+                      : undefined,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
-                  amount={it.monthlyAmount}
+                  amount={it.monthlyAmount * (isOneTime(it) ? 12 : periodFactor)}
                   currency={currency}
+                  suffix={isOneTime(it) ? "" : periodSuffix}
                 />
               ))}
-              <SidebarTotalRow amount={total} currency={currency} />
+              {recurring.length > 0 && (
+                <SidebarTotalRow
+                  amount={total * periodFactor}
+                  currency={currency}
+                  suffix={periodSuffix}
+                />
+              )}
             </div>
           );
         })()}
         editContent={
           <div className="space-y-3">
+            {amountPeriodToggle}
             {expenseItems(draft.expenses).map((item) => {
               const expanded = expandedExpenseId === item.id;
+              const once = isOneTime(item);
+              const factor = once ? 12 : periodFactor;
+              const toAgeMin = (item.startAge ?? draft.personal.currentAge) + 2;
               const meta = [
                 expenseAgeRangeLabel(item, draft.personal.planningHorizonAge),
-                (item.essential ?? true)
-                  ? t("goals:sidebar.spending.must_have")
-                  : t("goals:sidebar.spending.flexible"),
                 item.inflationRate !== undefined
                   ? t("goals:sidebar.spending.inflation_meta", {
                       pct: numberFormatting.formatPercent(item.inflationRate, { digits: 1 }),
                     })
                   : undefined,
-              ].join(" · ");
+              ]
+                .filter(Boolean)
+                .join(" · ");
 
               return (
                 <div
@@ -935,10 +1144,12 @@ export function SidebarConfigurator({
                         </span>
                       </span>
                       <span className="text-foreground shrink-0 text-sm font-semibold tabular-nums">
-                        {amountFormatting.formatAmount(item.monthlyAmount, currency)}
-                        <span className="text-muted-foreground text-xs font-normal">
-                          {t("goals:save_up.per_month_suffix")}
-                        </span>
+                        {amountFormatting.formatAmount(item.monthlyAmount * factor, currency)}
+                        {!once && (
+                          <span className="text-muted-foreground text-xs font-normal">
+                            {periodSuffix}
+                          </span>
+                        )}
                       </span>
                     </button>
                     <button
@@ -961,60 +1172,95 @@ export function SidebarConfigurator({
                         placeholder={t("goals:sidebar.spending.name_placeholder")}
                         className="bg-muted/70 h-8 px-2 text-sm font-semibold shadow-none"
                       />
+                      {frequencyToggle(once, (next) => {
+                        const current = expenseItems(draftWithPendingAge.expenses).find(
+                          (row) => row.id === item.id,
+                        );
+                        // An age already past is moved to this year.
+                        const at = Math.max(
+                          current?.startAge ?? draft.personal.targetRetirementAge,
+                          draft.personal.currentAge,
+                        );
+                        updateExpenseItem(item.id, {
+                          // A new one-time amount is counted at its age, retired or not.
+                          ...(next
+                            ? { startAge: at, endAge: at + 1, appliesWhileSaving: true }
+                            : { endAge: undefined }),
+                          // The number in the box stays the one that was typed.
+                          monthlyAmount: (item.monthlyAmount * factor) / (next ? 12 : periodFactor),
+                        });
+                      })}
                       <LeverRow
-                        label={t("goals:sidebar.spending.monthly_spending")}
+                        label={
+                          once
+                            ? t("goals:sidebar.amount")
+                            : perYear
+                              ? t("goals:sidebar.spending.yearly_spending")
+                              : t("goals:sidebar.spending.monthly_spending")
+                        }
                         kind="money"
-                        value={item.monthlyAmount}
-                        onChange={(v) => updateExpenseItem(item.id, { monthlyAmount: v })}
+                        value={item.monthlyAmount * factor}
+                        onChange={(v) => updateExpenseItem(item.id, { monthlyAmount: v / factor })}
                         min={0}
-                        max={sliderMaxFor(item.monthlyAmount, 20000, 5000)}
-                        step={100}
+                        max={sliderMaxFor(item.monthlyAmount, 20000, 5000) * factor}
+                        step={factor === 1 ? 100 : 1000}
                         prefix={moneyPrefix}
-                        suffix={t("goals:save_up.per_month_suffix")}
+                        suffix={once ? undefined : periodSuffix}
                         format={(v) => String(Math.round(v))}
                       />
-                      <div className="grid grid-cols-2 gap-3">
-                        <AgeBoundInput
-                          label={t("goals:sidebar.spending.from_age")}
-                          value={item.startAge}
-                          onChange={(v) => updateExpenseItem(item.id, { startAge: v })}
-                          placeholder={t("goals:sidebar.spending.from_age_placeholder")}
-                          min={draft.personal.currentAge}
-                          max={draft.personal.planningHorizonAge}
-                        />
-                        <AgeBoundInput
-                          label={t("goals:sidebar.spending.to_age")}
-                          value={item.endAge}
-                          onChange={(v) => updateExpenseItem(item.id, { endAge: v })}
-                          placeholder={`${draft.personal.planningHorizonAge}`}
-                          min={draft.personal.currentAge + 1}
-                          max={draft.personal.planningHorizonAge}
-                        />
-                      </div>
-                      <div className="bg-muted/20 grid gap-3 rounded-lg border p-3">
-                        <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-3">
-                          <div className="min-w-0">
-                            <div className="text-foreground text-xs font-semibold">
-                              {t("goals:sidebar.spending.spending_type")}
-                            </div>
-                            <div className="text-muted-foreground text-2xs mt-0.5 leading-tight">
-                              {t("goals:sidebar.spending.spending_type_help")}
-                            </div>
-                          </div>
-                          <AnimatedToggleGroup<"essential" | "flexible">
-                            variant="secondary"
-                            size="xs"
-                            items={[
-                              { value: "essential", label: t("goals:sidebar.spending.must_have") },
-                              { value: "flexible", label: t("goals:sidebar.spending.flexible") },
-                            ]}
-                            value={(item.essential ?? true) ? "essential" : "flexible"}
-                            onValueChange={(value) =>
-                              updateExpenseItem(item.id, { essential: value === "essential" })
+                      {once ? (
+                        <>
+                          <AgeBoundInput
+                            label={t("goals:sidebar.at_age")}
+                            value={item.startAge}
+                            {...ageEdit((v) => {
+                              const at = v ?? draft.personal.targetRetirementAge;
+                              return patchExpenseItem(item.id, { startAge: at, endAge: at + 1 });
+                            })}
+                            placeholder={`${draft.personal.targetRetirementAge}`}
+                            // Any age ahead: the switch below says whether it is counted.
+                            min={draft.personal.currentAge}
+                            max={draft.personal.planningHorizonAge}
+                          />
+                          {countWhileSavingSwitch(
+                            "spending",
+                            item.appliesWhileSaving === true,
+                            item.startAge ?? draft.personal.targetRetirementAge,
+                            (on) =>
+                              updateExpenseItem(item.id, {
+                                appliesWhileSaving: on ? true : undefined,
+                              }),
+                          )}
+                        </>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-3">
+                          <AgeBoundInput
+                            label={t("goals:sidebar.spending.from_age")}
+                            value={item.startAge}
+                            {...ageEdit((v) => patchExpenseItem(item.id, { startAge: v }))}
+                            placeholder={t("goals:sidebar.spending.from_age_placeholder")}
+                            min={draft.personal.currentAge}
+                            // Spending that repeats covers two years or more. One year is
+                            // a one-time amount, which has its own switch and age rule.
+                            max={
+                              item.endAge === undefined
+                                ? draft.personal.planningHorizonAge
+                                : Math.max(draft.personal.currentAge, item.endAge - 2)
                             }
                           />
+                          <AgeBoundInput
+                            label={t("goals:sidebar.spending.to_age")}
+                            value={item.endAge}
+                            {...ageEdit((v) => patchExpenseItem(item.id, { endAge: v }))}
+                            placeholder={`${draft.personal.planningHorizonAge}`}
+                            min={toAgeMin}
+                            max={Math.max(draft.personal.planningHorizonAge, toAgeMin)}
+                            showLastPayment
+                          />
                         </div>
-                        <div className="border-border grid gap-2 border-t pt-3 sm:grid-cols-[1fr_8rem] sm:items-center sm:gap-3">
+                      )}
+                      <div className="bg-muted/20 grid gap-3 rounded-lg border p-3">
+                        <div className="grid gap-2 sm:grid-cols-[1fr_8rem] sm:items-center sm:gap-3">
                           <div className="min-w-0">
                             <div className="text-foreground text-xs font-semibold">
                               {t("goals:sidebar.spending.inflation_override")}
@@ -1051,43 +1297,31 @@ export function SidebarConfigurator({
             <div className="grid grid-cols-2 gap-2 pt-3">
               <button
                 className="text-muted-foreground hover:text-foreground rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_living"), { essential: true })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_living"))}
               >
                 {t("goals:sidebar.spending.add_living")}
               </button>
               <button
                 className="text-muted-foreground hover:text-foreground rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_healthcare"), {
-                    essential: true,
-                  })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_healthcare"))}
               >
                 {t("goals:sidebar.spending.add_healthcare")}
               </button>
               <button
                 className="text-muted-foreground hover:text-foreground rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_housing"), { essential: false })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_housing"))}
               >
                 {t("goals:sidebar.spending.add_housing")}
               </button>
               <button
                 className="text-muted-foreground hover:text-foreground rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_travel"), { essential: false })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_travel"))}
               >
                 {t("goals:sidebar.spending.add_travel")}
               </button>
               <button
                 className="text-muted-foreground hover:text-foreground col-span-2 rounded-md border border-dashed py-1.5 text-xs transition-colors"
-                onClick={() =>
-                  addExpenseItem(t("goals:sidebar.spending.preset_other"), { essential: false })
-                }
+                onClick={() => addExpenseItem(t("goals:sidebar.spending.preset_other"))}
               >
                 {t("goals:sidebar.spending.add_other")}
               </button>
@@ -1107,34 +1341,58 @@ export function SidebarConfigurator({
         }}
         onSave={saveDraft}
         onCancel={cancelEdit}
-        dirty={dirty}
+        dirty={dirty || pendingAgeEdit !== null}
         readContent={
           draft.incomeStreams.length > 0 ? (
             <div className="space-y-2.5">
               <div className="divide-border divide-y">
-                {draft.incomeStreams.map((s) => (
-                  <SidebarMonthlyRow
-                    key={s.id}
-                    label={s.label || t("goals:sidebar.income.stream_fallback")}
-                    meta={t("goals:sidebar.income.read_meta", {
-                      type:
-                        s.streamType === "dc"
-                          ? t("goals:sidebar.income.pension_fund")
-                          : t("goals:sidebar.income.income"),
-                      start: s.startAge,
-                      end: draft.personal.planningHorizonAge,
-                    })}
-                    amount={incomeStreamMonthlyAmount(draft, s)}
+                {draft.incomeStreams.map((s) => {
+                  const once = isOneTime({ startAge: s.startAge, endAge: incomeEndAge(s) });
+                  return (
+                    <SidebarMonthlyRow
+                      key={s.id}
+                      label={s.label || t("goals:sidebar.income.stream_fallback")}
+                      meta={[
+                        once
+                          ? incomeAgeRangeLabel(s, draft.personal.planningHorizonAge, t)
+                          : t("goals:sidebar.income.read_meta", {
+                              type:
+                                s.streamType === "dc"
+                                  ? t("goals:sidebar.income.pension_fund")
+                                  : t("goals:sidebar.income.income"),
+                              start: s.startAge,
+                              end: incomeEndAge(s) ?? draft.personal.planningHorizonAge,
+                            }),
+                        endsBeforeRetirement({ endAge: incomeEndAge(s) }, retirementStartsAt)
+                          ? overBeforeRetirementLabel(
+                              countsWhileSaving(
+                                { ...s, endAge: incomeEndAge(s) },
+                                draft.personal.currentAge,
+                              ),
+                              t,
+                            )
+                          : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                      amount={incomeStreamMonthlyAmount(draft, s) * (once ? 12 : periodFactor)}
+                      currency={currency}
+                      suffix={once ? "" : periodSuffix}
+                    />
+                  );
+                })}
+                {totalledIncomeStreams.length > 0 && (
+                  <SidebarTotalRow
+                    amount={
+                      totalledIncomeStreams.reduce(
+                        (sum, s) => sum + incomeStreamMonthlyAmount(draft, s),
+                        0,
+                      ) * periodFactor
+                    }
                     currency={currency}
+                    suffix={periodSuffix}
                   />
-                ))}
-                <SidebarTotalRow
-                  amount={draft.incomeStreams.reduce(
-                    (sum, s) => sum + incomeStreamMonthlyAmount(draft, s),
-                    0,
-                  )}
-                  currency={currency}
-                />
+                )}
               </div>
             </div>
           ) : (
@@ -1150,9 +1408,18 @@ export function SidebarConfigurator({
         }
         editContent={
           <div className="space-y-3">
-            {draft.incomeStreams.map((s) => {
+            {draft.incomeStreams.length > 0 && amountPeriodToggle}
+            {draft.incomeStreams.map((s, index) => {
               const expanded = expandedIncomeId === s.id;
               const amount = incomeStreamMonthlyAmount(draft, s);
+              const untilAge = incomeEndAge(draftWithPendingAge.incomeStreams[index]);
+              const once = isOneTime({ startAge: s.startAge, endAge: untilAge });
+              const factor = once ? 12 : periodFactor;
+              // Once a fund pays out, nothing more goes into it, and an entered payout
+              // replaces the estimate. Only a drawdown fund still needs its balance then.
+              const alreadyPaying = s.startAge <= draft.personal.currentAge;
+              const payoutEntered = alreadyPaying && s.monthlyAmount != null;
+              const usesBalance = !payoutEntered || s.payoutMode === "drawdown";
               const growthMeta =
                 s.annualGrowthRate !== undefined
                   ? t("goals:sidebar.income.growth_meta", {
@@ -1162,12 +1429,14 @@ export function SidebarConfigurator({
                     ? t("goals:sidebar.income.inflation_indexed")
                     : t("goals:sidebar.income.fixed_nominal");
               const meta = [
-                t("goals:sidebar.income.age_range", {
-                  start: s.startAge,
-                  end: draft.personal.planningHorizonAge,
-                }),
+                once
+                  ? incomeAgeRangeLabel(s, draft.personal.planningHorizonAge, t)
+                  : t("goals:sidebar.income.age_range", {
+                      start: s.startAge,
+                      end: incomeEndAge(s) ?? draft.personal.planningHorizonAge,
+                    }),
                 growthMeta,
-                ...(s.streamType === "dc"
+                ...(s.streamType === "dc" && !payoutEntered
                   ? [t("goals:sidebar.income.balance_derived_payout")]
                   : []),
               ].join(" · ");
@@ -1200,10 +1469,12 @@ export function SidebarConfigurator({
                         </span>
                       </span>
                       <span className="text-foreground shrink-0 text-sm font-semibold tabular-nums">
-                        {amountFormatting.formatAmount(amount, currency)}
-                        <span className="text-muted-foreground text-xs font-normal">
-                          {t("goals:save_up.per_month_suffix")}
-                        </span>
+                        {amountFormatting.formatAmount(amount * factor, currency)}
+                        {!once && (
+                          <span className="text-muted-foreground text-xs font-normal">
+                            {periodSuffix}
+                          </span>
+                        )}
                       </span>
                     </button>
                     <button
@@ -1243,95 +1514,135 @@ export function SidebarConfigurator({
                             { value: "dc", label: t("goals:sidebar.income.fund") },
                           ]}
                           value={s.streamType}
-                          onValueChange={(value) =>
-                            updateStream(s.id, {
-                              streamType: value,
-                              currentValue: value === "dc" ? (s.currentValue ?? 0) : s.currentValue,
-                              monthlyContribution:
-                                value === "dc"
-                                  ? (s.monthlyContribution ?? 0)
-                                  : s.monthlyContribution,
-                            })
-                          }
+                          onValueChange={(value) => {
+                            if (value === s.streamType) return;
+                            updateStream(
+                              s.id,
+                              value === "dc"
+                                ? {
+                                    streamType: value,
+                                    currentValue: s.currentValue ?? 0,
+                                    monthlyContribution: s.monthlyContribution ?? 0,
+                                    // An income amount would override the fund's payout.
+                                    monthlyAmount: undefined,
+                                    endAge: undefined,
+                                  }
+                                : { streamType: value },
+                            );
+                          }}
                         />
                       </div>
+                      {s.streamType !== "dc" &&
+                        frequencyToggle(once, (next) => {
+                          // An age already past is moved to this year.
+                          const at = Math.max(s.startAge, draft.personal.currentAge);
+                          updateStream(s.id, {
+                            // A new one-time amount is counted at its age, retired or not.
+                            ...(next
+                              ? { startAge: at, endAge: at + 1, appliesWhileSaving: true }
+                              : { endAge: undefined }),
+                            // The number in the box stays the one that was typed.
+                            ...(s.monthlyAmount != null && {
+                              monthlyAmount:
+                                (s.monthlyAmount * factor) / (next ? 12 : periodFactor),
+                            }),
+                          });
+                        })}
                       <div className="divide-border divide-y">
                         {s.streamType !== "dc" && (
                           <LeverRow
-                            label={t("goals:sidebar.income.monthly_income_after_tax")}
+                            label={
+                              once
+                                ? t("goals:sidebar.income.amount_after_tax")
+                                : perYear
+                                  ? t("goals:sidebar.income.yearly_income_after_tax")
+                                  : t("goals:sidebar.income.monthly_income_after_tax")
+                            }
                             kind="money"
-                            value={s.monthlyAmount ?? 0}
-                            onChange={(v) => updateStream(s.id, { monthlyAmount: v })}
+                            value={(s.monthlyAmount ?? 0) * factor}
+                            onChange={(v) => updateStream(s.id, { monthlyAmount: v / factor })}
                             min={0}
-                            max={sliderMaxFor(amount, 10000, 2500)}
-                            step={50}
+                            max={sliderMaxFor(amount, 10000, 2500) * factor}
+                            step={factor === 1 ? 50 : 500}
                             prefix={moneyPrefix}
-                            suffix={t("goals:save_up.per_month_suffix")}
+                            suffix={once ? undefined : periodSuffix}
                             format={(v) => String(Math.round(v))}
                           />
                         )}
                         {s.streamType === "dc" && (
                           <>
-                            <LeverRow
-                              label={t("goals:sidebar.income.current_fund_balance")}
-                              kind="money"
-                              value={s.currentValue ?? 0}
-                              onChange={(v) => updateStream(s.id, { currentValue: v })}
-                              min={0}
-                              max={sliderMaxFor(s.currentValue ?? 0, 2_000_000, 250_000)}
-                              step={1000}
-                              prefix={moneyPrefix}
-                              format={(v) => String(Math.round(v))}
-                            />
-                            <LeverRow
-                              label={t("goals:sidebar.income.monthly_fund_contribution")}
-                              kind="money"
-                              value={s.monthlyContribution ?? 0}
-                              onChange={(v) => updateStream(s.id, { monthlyContribution: v })}
-                              min={0}
-                              max={sliderMaxFor(s.monthlyContribution ?? 0, 10000, 2500)}
-                              step={50}
-                              prefix={moneyPrefix}
-                              suffix={t("goals:save_up.per_month_suffix")}
-                              format={(v) => String(Math.round(v))}
-                            />
-                            <LeverRow
-                              label={t("goals:sidebar.income.fund_return_before_payout")}
-                              hint={t("goals:sidebar.income.fund_return_hint")}
-                              value={s.accumulationReturn ?? planAccumulationReturn(draft)}
-                              onChange={(v) => updateStream(s.id, { accumulationReturn: v })}
-                              min={MIN_RETIREMENT_RETURN}
-                              max={rateSliderMaxFor(
-                                s.accumulationReturn ?? planAccumulationReturn(draft),
-                                DEFAULT_RETURN_SLIDER_MAX,
-                                RATE_SLIDER_INCREMENT,
-                                MAX_RETIREMENT_RETURN,
-                              )}
-                              inputMax={MAX_RETIREMENT_RETURN}
-                              step={0.001}
-                              suffix="%"
-                              format={formatRate}
-                              warning={highReturnWarning(
-                                s.accumulationReturn ?? planAccumulationReturn(draft),
-                                t,
-                              )}
-                            />
-                            <LeverRow
-                              label={t("goals:sidebar.income.fund_payout_rate")}
-                              value={s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE}
-                              onChange={(v) => updateStream(s.id, { payoutRate: v })}
-                              min={0}
-                              max={rateSliderMaxFor(
-                                s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
-                                DEFAULT_DC_PAYOUT_SLIDER_MAX,
-                                RATE_SLIDER_INCREMENT,
-                                MAX_RETIREMENT_DC_PAYOUT_RATE,
-                              )}
-                              inputMax={MAX_RETIREMENT_DC_PAYOUT_RATE}
-                              step={0.001}
-                              suffix="%"
-                              format={formatRate}
-                            />
+                            {usesBalance && (
+                              <LeverRow
+                                label={t("goals:sidebar.income.current_fund_balance")}
+                                kind="money"
+                                value={s.currentValue ?? 0}
+                                onChange={(v) => updateStream(s.id, { currentValue: v })}
+                                min={0}
+                                max={sliderMaxFor(s.currentValue ?? 0, 2_000_000, 250_000)}
+                                step={1000}
+                                prefix={moneyPrefix}
+                                format={(v) => String(Math.round(v))}
+                              />
+                            )}
+                            {!alreadyPaying && (
+                              <LeverRow
+                                label={t("goals:sidebar.income.monthly_fund_contribution")}
+                                kind="money"
+                                value={s.monthlyContribution ?? 0}
+                                onChange={(v) => updateStream(s.id, { monthlyContribution: v })}
+                                min={0}
+                                max={sliderMaxFor(s.monthlyContribution ?? 0, 10000, 2500)}
+                                step={50}
+                                prefix={moneyPrefix}
+                                suffix={t("goals:save_up.per_month_suffix")}
+                                format={(v) => String(Math.round(v))}
+                              />
+                            )}
+                            {!alreadyPaying && (
+                              <LeverRow
+                                label={t("goals:sidebar.income.fund_return_before_payout")}
+                                hint={t("goals:sidebar.income.fund_return_hint")}
+                                value={s.accumulationReturn ?? planAccumulationReturn(draft)}
+                                onChange={(v) => updateStream(s.id, { accumulationReturn: v })}
+                                onReset={() =>
+                                  updateStream(s.id, { accumulationReturn: undefined })
+                                }
+                                canReset={s.accumulationReturn != null}
+                                min={MIN_RETIREMENT_RETURN}
+                                max={rateSliderMaxFor(
+                                  s.accumulationReturn ?? planAccumulationReturn(draft),
+                                  DEFAULT_RETURN_SLIDER_MAX,
+                                  RATE_SLIDER_INCREMENT,
+                                  MAX_RETIREMENT_RETURN,
+                                )}
+                                inputMax={MAX_RETIREMENT_RETURN}
+                                step={0.001}
+                                suffix="%"
+                                format={formatRate}
+                                warning={highReturnWarning(
+                                  s.accumulationReturn ?? planAccumulationReturn(draft),
+                                  t,
+                                )}
+                              />
+                            )}
+                            {!payoutEntered && (
+                              <LeverRow
+                                label={t("goals:sidebar.income.fund_payout_rate")}
+                                value={s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE}
+                                onChange={(v) => updateStream(s.id, { payoutRate: v })}
+                                min={0}
+                                max={rateSliderMaxFor(
+                                  s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
+                                  DEFAULT_DC_PAYOUT_SLIDER_MAX,
+                                  RATE_SLIDER_INCREMENT,
+                                  MAX_RETIREMENT_DC_PAYOUT_RATE,
+                                )}
+                                inputMax={MAX_RETIREMENT_DC_PAYOUT_RATE}
+                                step={0.001}
+                                suffix="%"
+                                format={formatRate}
+                              />
+                            )}
                             <div className="grid gap-2 px-1 py-3 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-3">
                               <div className="min-w-0">
                                 <div className="text-foreground text-xs font-semibold">
@@ -1358,6 +1669,8 @@ export function SidebarConfigurator({
                                 hint={t("goals:sidebar.income.fund_return_hint")}
                                 value={payoutPhaseReturn(s, draft)}
                                 onChange={(v) => updateStream(s.id, { postPayoutReturn: v })}
+                                onReset={() => updateStream(s.id, { postPayoutReturn: undefined })}
+                                canReset={s.postPayoutReturn != null}
                                 min={MIN_RETIREMENT_RETURN}
                                 max={rateSliderMaxFor(
                                   payoutPhaseReturn(s, draft),
@@ -1372,12 +1685,14 @@ export function SidebarConfigurator({
                                 warning={highReturnWarning(payoutPhaseReturn(s, draft), t)}
                               />
                             )}
-                            {s.startAge <= draft.personal.currentAge && (
+                            {alreadyPaying && (
                               <LeverRow
                                 label={t("goals:sidebar.income.monthly_payout_after_tax")}
                                 kind="money"
                                 value={s.monthlyAmount ?? amount}
                                 onChange={(v) => updateStream(s.id, { monthlyAmount: v })}
+                                onReset={() => updateStream(s.id, { monthlyAmount: undefined })}
+                                canReset={s.monthlyAmount != null}
                                 min={0}
                                 max={sliderMaxFor(s.monthlyAmount ?? amount, 10000, 2500)}
                                 step={50}
@@ -1386,31 +1701,67 @@ export function SidebarConfigurator({
                                 format={(v) => String(Math.round(v))}
                               />
                             )}
-                            <p className="text-muted-foreground text-2xs px-1 leading-relaxed">
-                              {t(
-                                s.payoutMode === "drawdown"
-                                  ? "goals:sidebar.income.drawdown_note"
-                                  : "goals:sidebar.income.payout_estimate_note",
-                                {
-                                  pct: numberFormatting.formatPercent(
-                                    s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
-                                    { digits: 1 },
-                                  ),
-                                },
-                              )}
-                            </p>
+                            {usesBalance && (
+                              <p className="text-muted-foreground text-2xs px-1 leading-relaxed">
+                                {t(
+                                  s.payoutMode === "drawdown"
+                                    ? "goals:sidebar.income.drawdown_note"
+                                    : "goals:sidebar.income.payout_estimate_note",
+                                  {
+                                    pct: numberFormatting.formatPercent(
+                                      s.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
+                                      { digits: 1 },
+                                    ),
+                                  },
+                                )}
+                              </p>
+                            )}
                           </>
                         )}
                         <LeverRow
-                          label={t("goals:sidebar.income.start_age")}
+                          label={
+                            once ? t("goals:sidebar.at_age") : t("goals:sidebar.income.start_age")
+                          }
                           value={s.startAge}
-                          onChange={(v) => updateStream(s.id, { startAge: Math.round(v) })}
+                          onChange={(v) => {
+                            const startAge = Math.round(v);
+                            updateStream(
+                              s.id,
+                              once ? { startAge, endAge: startAge + 1 } : { startAge },
+                            );
+                          }}
                           min={draft.personal.currentAge}
-                          max={draft.personal.planningHorizonAge}
+                          // Income that repeats keeps two paid years, so moving its start
+                          // never turns it into a one-time amount or drops its end.
+                          max={
+                            once || untilAge === undefined
+                              ? draft.personal.planningHorizonAge
+                              : Math.max(s.startAge, untilAge - 2)
+                          }
                           step={1}
                           format={(v) => String(Math.round(v))}
                         />
                       </div>
+                      {s.streamType !== "dc" &&
+                        once &&
+                        countWhileSavingSwitch(
+                          "income",
+                          s.appliesWhileSaving === true,
+                          s.startAge,
+                          (on) => updateStream(s.id, { appliesWhileSaving: on ? true : undefined }),
+                        )}
+                      {s.streamType !== "dc" && !once && (
+                        <AgeBoundInput
+                          label={t("goals:sidebar.income.until_age")}
+                          value={s.endAge}
+                          {...ageEdit((v) => patchStream(s.id, { endAge: v }))}
+                          placeholder={t("goals:sidebar.income.until_age_placeholder")}
+                          // Two paid years or more: one year is a one-time amount.
+                          min={s.startAge + 2}
+                          max={Math.max(draft.personal.planningHorizonAge, s.startAge + 2)}
+                          showLastPayment
+                        />
+                      )}
                       <div className="bg-muted/20 grid gap-3 rounded-lg border p-3">
                         <div className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-3">
                           <div className="min-w-0">
@@ -1532,11 +1883,6 @@ export function SidebarConfigurator({
             <ConfigRow label={t("goals:sidebar.assumptions.inflation")}>
               {numberFormatting.formatPercent(draft.investment.inflationRate)}
             </ConfigRow>
-            {draft.investment.contributionGrowthRate > 0 && (
-              <ConfigRow label={t("goals:sidebar.assumptions.contribution_growth_per_year")}>
-                {numberFormatting.formatPercent(draft.investment.contributionGrowthRate)}
-              </ConfigRow>
-            )}
           </div>
         }
         editContent={
@@ -1631,23 +1977,6 @@ export function SidebarConfigurator({
               suffix="%"
               format={formatRate}
               warning={highInflationWarning(draft.investment.inflationRate, t)}
-            />
-            <LeverRow
-              label={t("goals:sidebar.assumptions.contribution_growth_per_year")}
-              value={draft.investment.contributionGrowthRate}
-              onChange={(v) => setInvestment("contributionGrowthRate", v)}
-              min={0}
-              max={rateSliderMaxFor(
-                draft.investment.contributionGrowthRate,
-                DEFAULT_CONTRIBUTION_GROWTH_SLIDER_MAX,
-                CONTRIBUTION_GROWTH_SLIDER_INCREMENT,
-                MAX_RETIREMENT_CONTRIBUTION_GROWTH,
-              )}
-              inputMax={MAX_RETIREMENT_CONTRIBUTION_GROWTH}
-              step={0.001}
-              suffix="%"
-              format={formatRate}
-              warning={highContributionGrowthWarning(draft.investment.contributionGrowthRate, t)}
             />
           </div>
         }
@@ -1876,10 +2205,12 @@ export function SidebarConfigurator({
           goalId={goalId}
           goalType="retirement"
           dcLinkedAccountIds={dcLinkedAccountIds}
+          fundingReviewOpen={fundingReviewOpen}
+          onCloseFundingReview={onCloseFundingReview}
           editing={editingSection === "funding"}
           onEditingChange={(next) => setEditingSection(next ? "funding" : null)}
         />
       )}
-    </div>
+    </fieldset>
   );
 }

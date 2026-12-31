@@ -7,9 +7,7 @@ use rayon::prelude::*;
 use super::dto::*;
 use super::engine::*;
 use super::model::*;
-use super::withdrawal::{
-    add_contribution, apply_growth, apply_planned_spending_withdrawal, initial_withdrawal_buckets,
-};
+use super::timeline::{Timeline, YearDraw};
 
 // ─── Monte Carlo ─────────────────────────────────────────────────────────────
 
@@ -30,6 +28,162 @@ pub fn run_monte_carlo_with_mode(
     run_monte_carlo_with_mode_and_seed(plan, current_portfolio, n_sims, mode, None)
 }
 
+/// One simulated path.
+pub(super) struct SimulatedPath {
+    /// The balance each year opens with.
+    pub openings: Vec<f64>,
+    /// What is left after the last year's spending.
+    pub close: f64,
+    /// The first age the balance met the amount retiring then needs.
+    pub first_funded_age: Option<u32>,
+    pub retired_at: Option<u32>,
+    /// The first retirement year whose spending was not paid in full.
+    pub first_unpaid_age: Option<u32>,
+    /// The first saving year whose confirmed one-time bills were not paid in full. A
+    /// later year going well does not undo it.
+    pub first_unpaid_saving_age: Option<u32>,
+}
+
+/// Every path of a simulation, in order. Path `k` is seeded from `base_seed ^ k`, so
+/// the paths do not depend on how many run or on which thread.
+pub(super) fn simulate_paths(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    n_sims: u32,
+    mode: RetirementTimingMode,
+    base_seed: u64,
+) -> Vec<SimulatedPath> {
+    let inflation_rate = plan.investment.inflation_rate;
+    let per_age_payouts = payouts_by_age(plan);
+    (0..n_sims)
+        .into_par_iter()
+        .map(|sim_idx| {
+            let sim_seed = splitmix64(base_seed ^ sim_idx as u64);
+            let mut rng = StdRng::seed_from_u64(sim_seed);
+            simulate_path(
+                plan,
+                current_portfolio,
+                mode,
+                &per_age_payouts,
+                |mean, std_dev| {
+                    sample_return_and_inflation(&mut rng, mean, std_dev, inflation_rate)
+                },
+            )
+        })
+        .collect()
+}
+
+/// One path from today to the plan's last age. `draw` gives each year's return and
+/// inflation, from that year's mean return and its spread, after the year's decision
+/// has been made.
+pub(super) fn simulate_path(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    per_age_payouts: &[HashMap<String, f64>],
+    mut draw: impl FnMut(f64, f64) -> (f64, f64),
+) -> SimulatedPath {
+    let current_age = plan.personal.current_age;
+    let target_fire_age = plan.personal.target_retirement_age;
+    let planning_horizon_age = plan.personal.planning_horizon_age;
+    let horizon_years = (planning_horizon_age as i32 - current_age as i32).max(1) as u32;
+    let accumulation_mean = plan_accumulation_return(plan);
+    let retirement_mean = plan_retirement_return(plan);
+    let std_dev = plan.investment.annual_volatility;
+    let annual_fee_rate = plan.investment.annual_investment_fee_rate;
+    let glide_path = plan.investment.glide_path.as_ref();
+
+    let mut timeline = Timeline::from_today(plan, current_portfolio);
+    let mut first_funded_age: Option<u32> = None;
+    let mut first_unpaid_age: Option<u32> = None;
+    let mut first_unpaid_saving_age: Option<u32> = None;
+    let mut openings = Vec::with_capacity(horizon_years as usize + 1);
+    let mut cumulative_inflation = 1.0_f64;
+    let mut payouts_at_retirement: Option<&HashMap<String, f64>> = None;
+
+    for i in 0..=horizon_years {
+        let age = timeline.age();
+        openings.push(timeline.total().max(0.0));
+
+        if timeline.retired_at().is_none() {
+            // Would retiring now pay every year? Judged on what this path holds and
+            // has seen: its balances, its funds as their payments have left them, and
+            // prices as they stand, carried on at the plan's inflation and returns.
+            // The year about to be drawn plays no part. Asked only where the answer
+            // is used: until the path is first funded, and where a plan waits to be.
+            let waits_to_be_funded =
+                matches!(mode, RetirementTimingMode::Fire) && age >= target_fire_age;
+            let funded = (first_funded_age.is_none() || waits_to_be_funded)
+                && opening_funds_retirement(
+                    plan,
+                    &timeline,
+                    &per_age_payouts[i as usize],
+                    Some(cumulative_inflation),
+                );
+            if first_funded_age.is_none() && funded {
+                first_funded_age = Some(age);
+            }
+            if retirement_start_decision(mode, age, target_fire_age, funded).is_some() {
+                timeline.retire();
+                payouts_at_retirement = Some(&per_age_payouts[i as usize]);
+            }
+        }
+
+        // A fund can start paying before this path reaches retirement, so the
+        // depletion it carries starts at the fund's own start age. Until the
+        // retirement decision picks a set of payouts, this year's set is the
+        // right one: contributions stop at the earlier of the start age and
+        // retirement either way.
+        let payouts = payouts_at_retirement.unwrap_or(&per_age_payouts[i as usize]);
+        timeline.open_due_funds();
+
+        // Glide-path-blended return distribution for this year
+        let (eff_mean, eff_std) = blended_return_params_mc(
+            accumulation_mean,
+            retirement_mean,
+            std_dev,
+            annual_fee_rate,
+            current_age,
+            timeline.retired_at().unwrap_or(target_fire_age),
+            planning_horizon_age,
+            glide_path,
+            i,
+            timeline.retired_at().is_some(),
+        );
+        let (annual_return, annual_inflation) = draw(eff_mean, eff_std);
+
+        // Nothing spends a fund's income in a saving year, but a fund paying
+        // since 65 still has to be smaller, and its payout indexed, when
+        // retirement begins at 70.
+        let row = timeline.step(
+            YearDraw {
+                annual_return,
+                cumulative_inflation: Some(cumulative_inflation),
+            },
+            Some(payouts),
+        );
+        // The same test as the main projection, so both call the same plan short.
+        if is_material_shortfall(row.unpaid) {
+            if timeline.retired_at().is_some() {
+                first_unpaid_age.get_or_insert(age);
+            } else {
+                first_unpaid_saving_age.get_or_insert(age);
+            }
+        }
+
+        cumulative_inflation *= 1.0 + annual_inflation;
+    }
+
+    SimulatedPath {
+        openings,
+        close: timeline.total().max(0.0),
+        first_funded_age,
+        retired_at: timeline.retired_at(),
+        first_unpaid_age,
+        first_unpaid_saving_age,
+    }
+}
+
 pub fn run_monte_carlo_with_mode_and_seed(
     plan: &RetirementPlan,
     current_portfolio: f64,
@@ -39,189 +193,34 @@ pub fn run_monte_carlo_with_mode_and_seed(
 ) -> MonteCarloResult {
     let n_sims = n_sims.max(1);
     let current_age = plan.personal.current_age;
-    let target_fire_age = plan.personal.target_retirement_age;
-    let planning_horizon_age = plan.personal.planning_horizon_age;
-    let horizon_years = (planning_horizon_age as i32 - current_age as i32).max(1) as u32;
-    let inflation_rate = plan.investment.inflation_rate;
-    let monthly_contribution = plan.investment.monthly_contribution;
-    let contrib_growth = plan
-        .personal
-        .salary_growth_rate
-        .unwrap_or(plan.investment.contribution_growth_rate);
-    let accumulation_mean = plan_accumulation_return(plan);
-    let retirement_mean = plan_retirement_return(plan);
-    let std_dev = plan.investment.annual_volatility;
-    let annual_fee_rate = plan.investment.annual_investment_fee_rate;
+    let horizon_years =
+        (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
     let base_seed =
         seed.unwrap_or_else(|| retirement_plan_seed(plan, current_portfolio, n_sims, mode));
-
-    // Clone fields needed inside the parallel closure
-    let expenses_clone = plan.expenses.clone();
-    let streams_clone = plan.income_streams.clone();
-    let tax_clone = plan.tax.clone();
-    let glide_path = plan.investment.glide_path.clone();
-
-    // Precompute per-age required capital and DC payouts for all possible retirement ages.
-    // These are deterministic and shared across all simulations.
-    let age_range = horizon_years as usize + 1;
-    let per_age_capitals: Vec<Option<f64>> = (0..age_range)
-        .map(|i| try_compute_required_capital(plan, current_age + i as u32))
-        .collect();
-    let per_age_payouts: Vec<HashMap<String, f64>> = (0..age_range)
-        .map(|i| {
-            resolve_plan_dc_payouts(
-                &plan.income_streams,
-                current_age,
-                current_age + i as u32,
-                plan_accumulation_return(plan),
-            )
-        })
-        .collect();
-    let accumulation_return = plan_accumulation_return(plan);
-    let default_post_payout_return = plan_retirement_return(plan);
-
-    // paths[sim] = (year_values, survived, fi_age)
-    let sim_results: Vec<(Vec<f64>, bool, Option<u32>)> = (0..n_sims)
-        .into_par_iter()
-        .map(|sim_idx| {
-            let sim_seed = splitmix64(base_seed ^ sim_idx as u64);
-            let mut rng = StdRng::seed_from_u64(sim_seed);
-            let mut buckets = initial_withdrawal_buckets(&tax_clone, current_portfolio);
-            let mut in_fire = false;
-            let mut sim_fi_age: Option<u32> = None;
-            let mut essential_funded_every_year = true;
-            let mut path = Vec::with_capacity(horizon_years as usize + 1);
-            let mut cumulative_inflation = 1.0_f64;
-            let mut sim_resolved_payouts: Option<&HashMap<String, f64>> = None;
-            let mut sim_drawdown = DrawdownLedger::default();
-            let mut sim_retirement_age = target_fire_age;
-
-            for i in 0..=horizon_years {
-                let age = current_age + i;
-                let portfolio = buckets.total();
-                path.push(portfolio.max(0.0));
-
-                if !in_fire {
-                    let required = per_age_capitals[i as usize];
-                    if sim_fi_age.is_none() && required.is_some_and(|target| portfolio >= target) {
-                        sim_fi_age = Some(age);
-                    }
-                    if retirement_start_decision(mode, age, target_fire_age, portfolio, required)
-                        .is_some()
-                    {
-                        in_fire = true;
-                        sim_retirement_age = age;
-                        sim_resolved_payouts = Some(&per_age_payouts[i as usize]);
-                    }
-                }
-
-                // A fund can start paying before this path reaches retirement, so the
-                // depletion it carries starts at the fund's own start age. Until the
-                // retirement decision picks a set of payouts, this year's set is the
-                // right one: contributions stop at the earlier of the start age and
-                // retirement either way.
-                let payouts = sim_resolved_payouts.unwrap_or(&per_age_payouts[i as usize]);
-                open_due_drawdown_funds(
-                    &mut sim_drawdown,
-                    &streams_clone,
-                    age,
-                    current_age,
-                    if in_fire { sim_retirement_age } else { age },
-                    accumulation_return,
-                );
-
-                // Glide-path-blended return distribution for this year
-                let (eff_mean, eff_std) = blended_return_params_mc(
-                    accumulation_mean,
-                    retirement_mean,
-                    std_dev,
-                    annual_fee_rate,
-                    current_age,
-                    sim_retirement_age,
-                    planning_horizon_age,
-                    glide_path.as_ref(),
-                    i,
-                    in_fire,
-                );
-                let (annual_return, annual_inflation) =
-                    sample_return_and_inflation(&mut rng, eff_mean, eff_std, inflation_rate);
-
-                if in_fire {
-                    let grown_buckets = apply_growth(buckets, annual_return);
-                    let (total_expenses, essential_expenses) = annual_expenses_at_year_stochastic(
-                        &expenses_clone,
-                        age,
-                        i,
-                        inflation_rate,
-                        cumulative_inflation,
-                    );
-                    let income = plan_income_at_age_with_drawdown(
-                        &streams_clone,
-                        payouts,
-                        &mut sim_drawdown,
-                        age,
-                        i,
-                        inflation_rate,
-                        Some(cumulative_inflation),
-                        default_post_payout_return,
-                    );
-                    let outcome = apply_planned_spending_withdrawal(
-                        &grown_buckets,
-                        total_expenses,
-                        income,
-                        &tax_clone,
-                        age,
-                    );
-
-                    // Track essential spending funding
-                    let essential_gap = (essential_expenses - income).max(0.0);
-                    if outcome.spending_funded < essential_gap * FUNDING_TOLERANCE {
-                        essential_funded_every_year = false;
-                    }
-
-                    buckets = outcome.remaining_buckets;
-                } else {
-                    // The withdrawal has to leave the fund even in a year the plan
-                    // models no spending for it to fund, or a fund paying since 65
-                    // would be whole again when retirement begins at 70.
-                    drawdown_income_at_age(
-                        &streams_clone,
-                        payouts,
-                        &mut sim_drawdown,
-                        age,
-                        i,
-                        inflation_rate,
-                        Some(cumulative_inflation),
-                        default_post_payout_return,
-                    );
-                    let year_monthly_contribution =
-                        monthly_contribution * (1.0 + contrib_growth).powi(i as i32);
-                    let annual_contribution = end_of_year_value_of_monthly_contributions(
-                        year_monthly_contribution,
-                        annual_return,
-                    );
-                    let grown_buckets = apply_growth(buckets, annual_return);
-                    buckets = add_contribution(grown_buckets, annual_contribution, &tax_clone);
-                }
-
-                cumulative_inflation *= 1.0 + annual_inflation;
-            }
-
-            // Success: essential spending funded, portfolio survives, and FIRE plans reach FI.
-            // Keep the definition aligned across market-path runs and the deterministic planner.
-            let ending_portfolio = buckets.total();
-            let portfolio_survived = ending_portfolio > 0.0;
-            let survived = essential_funded_every_year
-                && portfolio_survived
-                && (matches!(mode, RetirementTimingMode::Traditional) || sim_fi_age.is_some());
-            (path, survived, sim_fi_age)
-        })
-        .collect();
+    let paths = simulate_paths(plan, current_portfolio, n_sims, mode, base_seed);
 
     let year_count = horizon_years as usize + 1;
-    let survived_count = sim_results.iter().filter(|(_, s, _)| *s).count();
-    // Only collect ages where FI target was genuinely reached (fi_age is Some)
-    let mut fire_ages: Vec<u32> = sim_results.iter().filter_map(|(_, _, fa)| *fa).collect();
+    // Success: the path got to retire and every bill was paid, the confirmed one-time
+    // ones before retirement included. Money running out with the last bill still pays
+    // it, as in the main projection.
+    let survived_count = paths
+        .iter()
+        .filter(|path| {
+            path.retired_at.is_some()
+                && path.first_unpaid_age.is_none()
+                && path.first_unpaid_saving_age.is_none()
+        })
+        .count();
+    // Only collect ages where FI target was genuinely reached. A FIRE path that never
+    // got to retire did not reach it.
+    let mut fire_ages: Vec<u32> = paths
+        .iter()
+        .filter_map(|path| {
+            path.first_funded_age.filter(|_| {
+                path.retired_at.is_some() || matches!(mode, RetirementTimingMode::Traditional)
+            })
+        })
+        .collect();
     fire_ages.sort_unstable();
 
     let mut p10 = Vec::with_capacity(year_count);
@@ -232,7 +231,7 @@ pub fn run_monte_carlo_with_mode_and_seed(
     let mut age_axis = Vec::with_capacity(year_count);
 
     for i in 0..year_count {
-        let mut vals: Vec<f64> = sim_results.iter().map(|(path, _, _)| path[i]).collect();
+        let mut vals: Vec<f64> = paths.iter().map(|path| path.openings[i]).collect();
         vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         p10.push(percentile(&vals, 0.1));
         p25.push(percentile(&vals, 0.25));
@@ -242,10 +241,9 @@ pub fn run_monte_carlo_with_mode_and_seed(
         age_axis.push(current_age + i as u32);
     }
 
-    let mut final_vals: Vec<f64> = sim_results
-        .iter()
-        .map(|(path, _, _)| *path.last().unwrap_or(&0.0))
-        .collect();
+    // What is left after the last year's spending. The paths above hold the balance
+    // each year opens with.
+    let mut final_vals: Vec<f64> = paths.iter().map(|path| path.close).collect();
     final_vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
     // None when fewer than 50% of simulations reached FI (underfunded plan)
@@ -348,6 +346,7 @@ pub fn run_scenario_analysis_with_mode(
                 success,
                 failure_age: overview.failure_age,
                 spending_shortfall_age: overview.spending_shortfall_age,
+                saving_shortfall_age: overview.saving_shortfall_age,
                 year_by_year: proj.year_by_year,
             }
         })
@@ -356,16 +355,18 @@ pub fn run_scenario_analysis_with_mode(
 
 // ─── Stress Tests ───────────────────────────────────────────────────────────
 
-struct RiskLabPlanOutcome {
+struct RiskLabPlanOutcome<'a> {
+    /// The opening the plan retires on, when it does.
+    retirement_opening: Option<Timeline<'a>>,
     fi_age: Option<u32>,
     retirement_start_age: Option<u32>,
     funded_at_goal_age: bool,
     shortfall_at_goal_age: f64,
     portfolio_at_horizon: f64,
-    portfolio_at_retirement_start: f64,
     required_capital_at_goal_age: f64,
     failure_age: Option<u32>,
     spending_shortfall_age: Option<u32>,
+    saving_shortfall_age: Option<u32>,
 }
 
 fn risk_lab_plan_outcome(
@@ -373,49 +374,31 @@ fn risk_lab_plan_outcome(
     current_portfolio: f64,
     mode: RetirementTimingMode,
     as_of: chrono::NaiveDate,
-) -> RiskLabPlanOutcome {
+) -> RiskLabPlanOutcome<'_> {
     let mut required_capital_cache = RequiredCapitalCache::new();
-    let required_capital = required_capital_for(
-        plan,
-        plan.personal.target_retirement_age,
-        &mut required_capital_cache,
-    );
-    let required_capital_value = required_capital.unwrap_or(0.0);
-    let projection = project_retirement_with_mode_cached(
+    let (projection, retirement_opening) = project_to_retirement_opening(
         plan,
         current_portfolio,
         mode,
         &mut required_capital_cache,
         as_of,
     );
+    let required_capital = required_capital_for(
+        plan,
+        plan.personal.target_retirement_age,
+        &mut required_capital_cache,
+    );
+    let required_capital_value = required_capital.unwrap_or(0.0);
     let portfolio_at_goal = projection
         .year_by_year
         .iter()
         .find(|snap| snap.age == plan.personal.target_retirement_age)
         .map(|snap| snap.portfolio_value)
         .unwrap_or(0.0);
-    let portfolio_at_retirement_start = projection
-        .retirement_start_age
-        .and_then(|age| {
-            projection
-                .year_by_year
-                .iter()
-                .find(|snap| snap.age == age)
-                .map(|snap| snap.portfolio_value)
-        })
-        .unwrap_or(0.0);
-    let failure_age = projection
-        .year_by_year
-        .iter()
-        .find(|snap| snap.phase == "fire" && snap.portfolio_value <= 0.0)
-        .map(|snap| snap.age);
-    let spending_shortfall_age = projection
-        .year_by_year
-        .iter()
-        .find(|snap| has_material_spending_shortfall(snap))
-        .map(|snap| snap.age);
+    let (failure_age, spending_shortfall_age) = unfunded_ages(&projection.year_by_year);
 
     RiskLabPlanOutcome {
+        retirement_opening,
         fi_age: projection.fire_age,
         retirement_start_age: projection.retirement_start_age,
         funded_at_goal_age: required_capital.is_some_and(|target| portfolio_at_goal >= target),
@@ -427,10 +410,10 @@ fn risk_lab_plan_outcome(
             .last()
             .map(|snap| snap.portfolio_end_value)
             .unwrap_or(0.0),
-        portfolio_at_retirement_start,
         required_capital_at_goal_age: required_capital_value,
         failure_age,
         spending_shortfall_age,
+        saving_shortfall_age: saving_shortfall_age(&projection.year_by_year),
     }
 }
 
@@ -474,7 +457,7 @@ pub fn run_stress_tests_with_mode(
         (
             StressTestId::SpendingShock,
             "Higher spending",
-            "All retirement spending lines are 10% higher.",
+            "Recurring retirement spending is 10% higher. One-time bills stay as entered.",
             StressCategory::Spending,
             apply_spending_shock_stress,
         ),
@@ -566,11 +549,11 @@ where
 
 fn build_early_crash_stress(
     plan: &RetirementPlan,
-    baseline_outcome: &RiskLabPlanOutcome,
+    baseline_outcome: &RiskLabPlanOutcome<'_>,
     baseline: &StressOutcome,
     severity_base: f64,
 ) -> StressTestResult {
-    let Some(retirement_age) = baseline_outcome.retirement_start_age else {
+    let Some(opening) = &baseline_outcome.retirement_opening else {
         return build_stress_result(
             StressTestId::EarlyCrash,
             "Retire into a crash",
@@ -582,8 +565,10 @@ fn build_early_crash_stress(
         );
     };
 
-    let portfolio_at_start = baseline_outcome.portfolio_at_retirement_start.max(0.0);
-    let crash = run_sorr(plan, portfolio_at_start, retirement_age)
+    // From the opening the baseline retires on, so the crash is the same plan with one
+    // year changed.
+    let retirement_age = opening.age();
+    let crash = crash_scenarios(plan, opening)
         .into_iter()
         .find(|s| s.label == "Crash Year 1 (-30%)");
 
@@ -594,24 +579,13 @@ fn build_early_crash_stress(
             funded_at_goal_age: baseline.funded_at_goal_age,
             shortfall_at_goal_age: baseline.shortfall_at_goal_age,
             portfolio_at_horizon: scenario.final_value,
-            failure_age: scenario.failure_age.or({
-                if scenario.survived {
-                    None
-                } else {
-                    Some(retirement_age)
-                }
-            }),
+            failure_age: scenario.failure_age,
             spending_shortfall_age: scenario.spending_shortfall_age,
+            // The crash is in retirement: the saving years are the baseline's.
+            saving_shortfall_age: baseline.saving_shortfall_age,
         },
-        None => StressOutcome {
-            fi_age: baseline.fi_age,
-            retirement_start_age: Some(retirement_age),
-            funded_at_goal_age: false,
-            shortfall_at_goal_age: baseline.shortfall_at_goal_age,
-            portfolio_at_horizon: 0.0,
-            failure_age: Some(retirement_age),
-            spending_shortfall_age: Some(retirement_age),
-        },
+        // Nothing is invested when retirement starts, so there is nothing to crash.
+        None => baseline.clone(),
     };
 
     build_stress_result(
@@ -665,6 +639,7 @@ fn stress_outcome_from_plan_outcome(outcome: &RiskLabPlanOutcome) -> StressOutco
         portfolio_at_horizon: outcome.portfolio_at_horizon,
         failure_age: outcome.failure_age,
         spending_shortfall_age: outcome.spending_shortfall_age,
+        saving_shortfall_age: outcome.saving_shortfall_age,
     }
 }
 
@@ -677,6 +652,7 @@ fn classify_stress(
     let shortfall_increase = delta.shortfall_at_goal_age.max(0.0);
     if stressed.failure_age.is_some()
         || stressed.spending_shortfall_age.is_some()
+        || stressed.saving_shortfall_age.is_some()
         || (baseline.fi_age.is_some() && stressed.fi_age.is_none())
         || delta.fi_age_years.is_some_and(|years| years >= 3)
         || shortfall_increase >= severity_base * 0.15
@@ -717,15 +693,21 @@ fn apply_retire_earlier_stress(plan: &mut RetirementPlan) {
         .personal
         .target_retirement_age
         .saturating_sub(2)
-        .max(plan.personal.current_age + 1);
+        .max(plan.personal.current_age);
 }
 
 fn apply_save_less_stress(plan: &mut RetirementPlan) {
     plan.investment.monthly_contribution *= 0.75;
 }
 
+/// Spending that repeats. A one-time bill stays the amount entered, as on the
+/// spending map and in the Lean and Fat targets.
 fn scale_expenses(expenses: &mut ExpenseBudget, factor: f64) {
-    for item in &mut expenses.items {
+    for item in expenses
+        .items
+        .iter_mut()
+        .filter(|item| !item.is_single_year())
+    {
         item.monthly_amount *= factor;
     }
 }
@@ -747,15 +729,73 @@ pub fn run_sorr(
         retirement_start_age,
         plan_accumulation_return(plan),
     );
+    // A total and an age alone: the balance in the plan's mix, the funds as the plan
+    // expects them.
+    let opening = Timeline::from_hypothetical_capital(
+        plan,
+        retirement_start_age,
+        portfolio_at_fire,
+        &resolved_payouts,
+    );
+    crash_scenarios(plan, &opening)
+}
+
+/// The crash scenarios for a plan's own retirement, as the plan projects it.
+///
+/// The plan is projected once from today's balance to the opening it retires on, and
+/// every scenario starts there: the balances by tax bucket and the funds as that year
+/// begins. A total cannot be turned back into those, so `shown_start_age` and
+/// `shown_balance`, which the caller has on screen, are only checked against the
+/// projection. If they are no longer what it gives, nothing is run and the caller is
+/// told the projection has changed.
+///
+/// Empty when the plan never retires or has nothing invested when it does.
+pub fn run_sorr_from_projection(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    as_of: chrono::NaiveDate,
+    shown_start_age: u32,
+    shown_balance: f64,
+) -> crate::errors::Result<Vec<SorrScenario>> {
+    let (_, opening) = project_to_retirement_opening(
+        plan,
+        current_portfolio,
+        mode,
+        &mut RequiredCapitalCache::new(),
+        as_of,
+    );
+    let Some(opening) = opening else {
+        return Ok(vec![]);
+    };
+    // Half a cent: the same balance, however it was rounded on the way here.
+    if opening.age() != shown_start_age || (opening.total() - shown_balance).abs() > 0.005 {
+        return Err(crate::errors::ValidationError::RetirementProjectionChanged.into());
+    }
+    Ok(crash_scenarios(plan, &opening))
+}
+
+/// The crash scenarios for a retirement that starts from `opening`, each from its own
+/// copy of it.
+pub(crate) fn crash_scenarios(plan: &RetirementPlan, opening: &Timeline) -> Vec<SorrScenario> {
+    if opening.total() <= 0.0 {
+        return vec![]; // Nothing is invested, so there is nothing to crash.
+    }
+
+    let retirement_start_age = opening.age();
+    let resolved_payouts = resolve_plan_dc_payouts(
+        &plan.income_streams,
+        plan.personal.current_age,
+        retirement_start_age,
+        plan_accumulation_return(plan),
+    );
     let r = plan_retirement_return(plan);
+    // The plan's last age is a year of spending too, as in every other projection.
     let years =
-        (plan.personal.planning_horizon_age as i32 - retirement_start_age as i32).max(0) as usize;
+        (plan.personal.planning_horizon_age + 1).saturating_sub(retirement_start_age) as usize;
     if years == 0 {
         return vec![];
     }
-    let years_to_fire =
-        (retirement_start_age as i32 - plan.personal.current_age as i32).max(0) as u32;
-    let inflation = plan.investment.inflation_rate;
 
     let mut crash_year_1 = vec![r; years];
     crash_year_1[0] = -0.3;
@@ -787,97 +827,48 @@ pub fn run_sorr(
     scenarios
         .into_iter()
         .map(|(label, returns)| {
-            let mut buckets = initial_withdrawal_buckets(&plan.tax, portfolio_at_fire);
-            let mut path = Vec::with_capacity(years + 1);
-            let mut essential_funded_every_year = true;
-            let mut failure_age = None;
             // Each scenario depletes its own funds; a shock year does not change
             // the draw, but the fund still has to have the money. A fund that started
             // paying before retirement arrives already part-drawn.
-            let mut drawdown = drawdown_ledger_entering_retirement(
-                &plan.income_streams,
-                &resolved_payouts,
-                plan.personal.current_age,
-                retirement_start_age,
-                plan_accumulation_return(plan),
-                inflation,
-                r,
-            );
+            let mut timeline = opening.clone();
+            let mut path = Vec::with_capacity(years);
+            let mut spending_shortfall_age = None;
+            let mut failure_age = None;
 
-            #[allow(clippy::needless_range_loop)]
-            for i in 0..years {
-                path.push(buckets.total().max(0.0));
-                let age = retirement_start_age + i as u32;
-                let years_from_now = years_to_fire + i as u32;
-                open_due_drawdown_funds(
-                    &mut drawdown,
-                    &plan.income_streams,
-                    age,
-                    plan.personal.current_age,
-                    retirement_start_age,
-                    plan_accumulation_return(plan),
-                );
-                let (total_expenses, essential_expenses) =
-                    annual_expenses_at_year(&plan.expenses, age, years_from_now, inflation);
-                let income = plan_income_at_age_with_drawdown(
-                    &plan.income_streams,
-                    &resolved_payouts,
-                    &mut drawdown,
-                    age,
-                    years_from_now,
-                    inflation,
-                    None,
-                    r,
-                );
-                // Use scenario returns[i] but blend with glide path for the base-return component.
+            for &scenario_return in &returns {
+                let age = timeline.age();
+                path.push(timeline.total().max(0.0));
+                timeline.open_due_funds();
+                // Use the scenario's return but blend with glide path for the base-return component.
                 // For non-base scenarios the shock return overrides the actual return for that year.
-                let glide_mean =
-                    plan_blended_return(plan, years_from_now, true, retirement_start_age);
-                let effective_return = if (returns[i] - r).abs() < 1e-9 {
+                let annual_return = if (scenario_return - r).abs() < 1e-9 {
                     // "normal" year: use glide-path-adjusted mean
-                    glide_mean
+                    plan_blended_return(plan, timeline.years_from_now(), true, retirement_start_age)
                 } else {
                     // shock or recovery year: keep scenario return as-is
-                    returns[i]
+                    scenario_return
                 };
-                let grown_buckets = apply_growth(buckets, effective_return);
-                let outcome = apply_planned_spending_withdrawal(
-                    &grown_buckets,
-                    total_expenses,
-                    income,
-                    &plan.tax,
-                    age,
+                let row = timeline.step(
+                    YearDraw {
+                        annual_return,
+                        cumulative_inflation: None,
+                    },
+                    Some(&resolved_payouts),
                 );
-                let essential_gap = (essential_expenses - income).max(0.0);
-                if failure_age.is_none()
-                    && outcome.spending_funded < essential_gap * FUNDING_TOLERANCE
-                {
-                    essential_funded_every_year = false;
-                    failure_age = Some(age);
+                // The same test as the main projection, so both call the same plan short.
+                if is_material_shortfall(row.unpaid) {
+                    spending_shortfall_age.get_or_insert(age);
+                    if row.close <= 0.0 {
+                        failure_age.get_or_insert(age);
+                    }
                 }
-                buckets = outcome.remaining_buckets;
             }
-            let portfolio = buckets.total();
-            path.push(portfolio.max(0.0));
-
-            let portfolio_survived = portfolio > 0.0;
-            let survived = essential_funded_every_year && portfolio_survived;
-            let spending_shortfall_age = failure_age;
-            let failure_age = if !portfolio_survived {
-                // Find the first year where portfolio was depleted.
-                path.iter()
-                    .enumerate()
-                    .find(|(_, &v)| v <= 0.0)
-                    .map(|(idx, _)| retirement_start_age + idx as u32)
-            } else {
-                None
-            };
             SorrScenario {
                 label: label.to_string(),
                 returns,
                 portfolio_path: path,
-                final_value: portfolio,
-                survived,
+                final_value: timeline.total(),
+                survived: spending_shortfall_age.is_none(),
                 failure_age,
                 spending_shortfall_age,
             }
@@ -1075,6 +1066,7 @@ fn decision_cell_from_plan(
         funded_at_goal_age: outcome.funded_at_goal_age,
         shortfall_at_goal_age: outcome.shortfall_at_goal_age / target_factor,
         portfolio_at_horizon: outcome.portfolio_at_horizon / horizon_factor,
+        saving_shortfall_age: outcome.saving_shortfall_age,
     }
 }
 
@@ -1137,7 +1129,7 @@ fn spending_axis(base: f64) -> Vec<f64> {
 
 fn retirement_age_axis(plan: &RetirementPlan) -> Vec<f64> {
     let target = plan.personal.target_retirement_age as i32;
-    let min_age = plan.personal.current_age as i32 + 1;
+    let min_age = plan.personal.current_age as i32;
     let max_age = plan.personal.planning_horizon_age as i32;
     let mut values = Vec::with_capacity(5);
     for offset in [-3_i32, -1, 0, 2, 4] {
@@ -1169,7 +1161,8 @@ fn active_monthly_expense_today(plan: &RetirementPlan, age: u32) -> f64 {
         .all_buckets()
         .into_iter()
         .filter(|(bucket, _)| {
-            bucket.start_age.is_none_or(|start| age >= start)
+            !bucket.is_single_year()
+                && bucket.start_age.is_none_or(|start| age >= start)
                 && bucket.end_age.is_none_or(|end| age < end)
         })
         .map(|(bucket, _)| bucket.monthly_amount)
@@ -1178,23 +1171,30 @@ fn active_monthly_expense_today(plan: &RetirementPlan, age: u32) -> f64 {
 
 fn set_total_monthly_expense(expenses: &mut ExpenseBudget, base_total: f64, target_total: f64) {
     if base_total > 0.0 {
-        scale_expenses(expenses, target_total / base_total);
+        // The axis is recurring spending. A one-time bill stays the amount entered.
+        let factor = target_total / base_total;
+        for item in expenses
+            .items
+            .iter_mut()
+            .filter(|item| !item.is_single_year())
+        {
+            item.monthly_amount *= factor;
+        }
         return;
     }
 
-    if let Some(first) = expenses.items.first_mut() {
-        first.monthly_amount = target_total;
-    } else {
-        expenses.items.push(ExpenseBucket {
-            id: None,
-            label: None,
-            monthly_amount: target_total,
-            inflation_rate: None,
-            start_age: None,
-            end_age: None,
-            essential: Some(true),
-        });
-    }
+    // Nothing is planned at this age, so there is nothing to scale. Expenses that start
+    // later keep their amounts beside the one being tried.
+    expenses.items.push(ExpenseBucket {
+        applies_while_saving: None,
+        id: None,
+        label: None,
+        monthly_amount: target_total,
+        inflation_rate: None,
+        start_age: None,
+        end_age: None,
+        essential: Some(true),
+    });
 }
 
 fn round_money_axis(value: f64) -> f64 {
@@ -1228,6 +1228,29 @@ fn approx_eq(left: f64, right: f64, epsilon: f64) -> bool {
 mod tests {
     const AS_OF: chrono::NaiveDate = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
     use super::*;
+
+    #[test]
+    fn trying_a_spending_level_keeps_expenses_that_start_later() {
+        let mut expenses = ExpenseBudget {
+            items: vec![ExpenseBucket {
+                applies_while_saving: None,
+                id: Some("care".into()),
+                label: None,
+                monthly_amount: 4_000.0,
+                inflation_rate: None,
+                start_age: Some(75),
+                end_age: None,
+                essential: None,
+            }],
+        };
+
+        set_total_monthly_expense(&mut expenses, 0.0, 1_000.0);
+
+        assert_eq!(expenses.items.len(), 2);
+        assert_eq!(expenses.items[0].monthly_amount, 4_000.0);
+        assert_eq!(expenses.items[1].monthly_amount, 1_000.0);
+        assert_eq!(expenses.items[1].start_age, None);
+    }
     fn base_plan() -> RetirementPlan {
         RetirementPlan {
             version: None,
@@ -1241,6 +1264,7 @@ mod tests {
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
+                    applies_while_saving: None,
                     id: None,
                     label: None,
                     monthly_amount: 3_000.0,
@@ -1418,6 +1442,31 @@ mod tests {
     }
 
     #[test]
+    fn spending_axis_leaves_out_a_one_time_bill() {
+        let p = base_plan();
+        let at = p.personal.target_retirement_age;
+        let mut with_bill = p.clone();
+        with_bill.expenses.items.push(ExpenseBucket {
+            monthly_amount: 10_000.0,
+            start_age: Some(at),
+            end_age: Some(at + 1),
+            ..p.expenses.items[0].clone()
+        });
+        let axis = |plan: &RetirementPlan| {
+            run_decision_sensitivity_matrix_with_mode(
+                plan,
+                100_000.0,
+                RetirementTimingMode::Fire,
+                DecisionSensitivityMap::RetirementAgeSpending,
+                AS_OF,
+            )
+            .row_values
+        };
+
+        assert_eq!(axis(&with_bill), axis(&p));
+    }
+
+    #[test]
     fn decision_sensitivity_baseline_matches_overview() {
         let p = base_plan();
         let contribution_return = run_decision_sensitivity_matrix_with_mode(
@@ -1523,7 +1572,12 @@ mod tests {
         let mut actual = p.clone();
         apply_spending_shock_stress(&mut actual);
         let mut expected = p.clone();
-        for item in &mut expected.expenses.items {
+        for item in expected
+            .expenses
+            .items
+            .iter_mut()
+            .filter(|item| !item.is_single_year())
+        {
             item.monthly_amount *= 1.10;
         }
         assert_eq!(actual, expected);
@@ -1533,7 +1587,7 @@ mod tests {
         let mut expected = p.clone();
         expected.personal.target_retirement_age =
             (expected.personal.target_retirement_age.saturating_sub(2))
-                .max(expected.personal.current_age + 1);
+                .max(expected.personal.current_age);
         assert_eq!(actual, expected);
 
         let mut actual = p.clone();
@@ -1553,6 +1607,7 @@ mod tests {
             portfolio_at_horizon: 100_000.0,
             failure_age: None,
             spending_shortfall_age: None,
+            saving_shortfall_age: None,
         };
         let stressed = StressOutcome {
             fi_age: Some(59),
@@ -1562,6 +1617,7 @@ mod tests {
             portfolio_at_horizon: 0.0,
             failure_age: None,
             spending_shortfall_age: None,
+            saving_shortfall_age: None,
         };
         let delta = StressDelta {
             fi_age_years: Some(4),
@@ -1599,21 +1655,54 @@ mod tests {
         let scenarios = run_sorr(&p, 900_000.0, 89);
 
         assert_eq!(scenarios.len(), 5);
-        assert!(scenarios.iter().all(|scenario| scenario.returns.len() == 1));
+        assert!(scenarios.iter().all(|scenario| scenario.returns.len() == 2));
         assert!(scenarios
             .iter()
             .all(|scenario| scenario.portfolio_path.len() == 2));
     }
 
     #[test]
-    fn sorr_returns_empty_when_retirement_starts_at_horizon() {
+    fn sorr_without_a_crash_matches_the_plan() {
+        let mut p = base_plan();
+        p.personal.current_age = p.personal.target_retirement_age;
+        let mode = RetirementTimingMode::Traditional;
+
+        let mut unfunded = false;
+        for portfolio in [300_000.0, 900_000.0, 2_000_000.0] {
+            let projection = project_retirement_with_mode(&p, portfolio, mode, AS_OF);
+            let base = &run_sorr(&p, portfolio, p.personal.target_retirement_age)[0];
+            let last = projection.year_by_year.last().unwrap();
+            assert_eq!(last.age, p.personal.planning_horizon_age);
+            assert!(approx_eq(base.final_value, last.portfolio_end_value, 0.01));
+            let (failure_age, shortfall_age) = unfunded_ages(&projection.year_by_year);
+            assert_eq!(base.failure_age, failure_age);
+            assert_eq!(base.spending_shortfall_age, shortfall_age);
+            assert_eq!(base.survived, shortfall_age.is_none());
+            unfunded |= !base.survived;
+        }
+        assert!(unfunded, "one portfolio should run short");
+
+        // A bill due only in the last year counts too.
+        p.expenses.items[0].start_age = Some(p.personal.planning_horizon_age);
+        p.expenses.items[0].monthly_amount = 1_000_000.0;
+        let base = &run_sorr(&p, 900_000.0, p.personal.target_retirement_age)[0];
+        assert!(!base.survived);
+        assert_eq!(
+            base.spending_shortfall_age,
+            Some(p.personal.planning_horizon_age)
+        );
+    }
+
+    #[test]
+    fn sorr_covers_a_retirement_that_starts_at_the_horizon() {
         let mut p = base_plan();
         p.personal.target_retirement_age = 90;
         p.personal.planning_horizon_age = 90;
 
         let scenarios = run_sorr(&p, 900_000.0, 90);
 
-        assert!(scenarios.is_empty());
+        assert_eq!(scenarios.len(), 5);
+        assert!(scenarios.iter().all(|scenario| scenario.returns.len() == 1));
     }
 
     #[test]
@@ -1633,6 +1722,528 @@ mod tests {
             normal_return,
             0.000_001
         )));
+    }
+
+    /// Retire today for two years of 12,000 spending. Nothing grows and prices
+    /// stay put, so every path is the same and can be summed by hand.
+    fn two_year_plan() -> RetirementPlan {
+        let mut p = base_plan();
+        p.personal.current_age = 65;
+        p.personal.target_retirement_age = 65;
+        p.personal.planning_horizon_age = 66;
+        p.expenses.items[0].monthly_amount = 1_000.0;
+        p.expenses.items[0].inflation_rate = Some(0.0);
+        p.investment.pre_retirement_annual_return = 0.0;
+        p.investment.retirement_annual_return = 0.0;
+        p.investment.annual_volatility = 0.0;
+        p.investment.inflation_rate = 0.0;
+        p.investment.monthly_contribution = 0.0;
+        p
+    }
+
+    /// Each spending row of the map is the plan with its recurring spending edited to
+    /// that amount and nothing else changed.
+    #[test]
+    fn spending_map_rows_match_editing_recurring_spending() {
+        // 12,000 a year for two years, and a 6,000 bill in the second.
+        let mut p = two_year_plan();
+        p.expenses.items.push(ExpenseBucket {
+            monthly_amount: 500.0,
+            start_age: Some(66),
+            end_age: Some(67),
+            ..p.expenses.items[0].clone()
+        });
+        let mode = RetirementTimingMode::Traditional;
+        let map = build_retirement_age_spending_sensitivity(&p, 30_000.0, mode, AS_OF);
+        let column = map.baseline_column.expect("the plan's own retirement age");
+        assert!(map.row_values.contains(&800.0) && map.row_values.contains(&1_200.0));
+
+        for (row, &monthly) in map.row_values.iter().enumerate() {
+            let mut edited = p.clone();
+            edited.expenses.items[0].monthly_amount = monthly;
+            let direct = decision_cell_from_plan(&edited, 30_000.0, mode, AS_OF);
+            let cell = &map.cells[row][column];
+            assert_eq!(
+                (cell.portfolio_at_horizon, cell.shortfall_at_goal_age),
+                (direct.portfolio_at_horizon, direct.shortfall_at_goal_age),
+                "{monthly} a month"
+            );
+        }
+        // 30,000 less two years of 9,600 and the 6,000 bill.
+        let at_800 = map.row_values.iter().position(|v| *v == 800.0).unwrap();
+        assert_eq!(map.cells[at_800][column].portfolio_at_horizon, 4_800.0);
+    }
+
+    fn two_year_monte_carlo(p: &RetirementPlan, portfolio: f64) -> MonteCarloResult {
+        run_monte_carlo_with_mode_and_seed(
+            p,
+            portfolio,
+            200,
+            RetirementTimingMode::Traditional,
+            Some(42),
+        )
+    }
+
+    #[test]
+    fn monte_carlo_counts_a_plan_that_income_pays_for() {
+        let mut p = two_year_plan();
+        p.income_streams = serde_json::from_value(serde_json::json!([{
+            "id": "pension",
+            "label": "Pension",
+            "streamType": "db",
+            "startAge": 65,
+            "adjustForInflation": false,
+            "monthlyAmount": 1000.0
+        }]))
+        .unwrap();
+
+        let result = two_year_monte_carlo(&p, 0.0);
+
+        assert_eq!(result.success_rate, 1.0);
+        assert_eq!(result.final_portfolio_at_horizon.p50, 0.0);
+    }
+
+    #[test]
+    fn monte_carlo_lets_the_money_run_out_with_the_last_bill() {
+        let p = two_year_plan();
+
+        let exact = two_year_monte_carlo(&p, 24_000.0);
+        assert_eq!(exact.success_rate, 1.0);
+        assert!(approx_eq(exact.final_portfolio_at_horizon.p50, 0.0, 0.01));
+
+        // One bill short: 6,000 of the last year's 12,000 goes unpaid.
+        let short = two_year_monte_carlo(&p, 18_000.0);
+        assert_eq!(short.success_rate, 0.0);
+    }
+
+    /// Every calculation judges the same plan by the same rule, also at the cents either
+    /// side of exactly enough.
+    #[test]
+    fn every_calculation_agrees_at_the_edge_of_enough() {
+        use super::super::dto::compute_retirement_overview;
+
+        // Two years of 12,000 with no growth.
+        let flat = two_year_plan();
+        // 25 years of spending while the money grows at 3%.
+        let mut growing = two_year_plan();
+        growing.personal.planning_horizon_age = 89;
+        growing.expenses.items[0].monthly_amount = 3_000.05;
+        growing.investment.retirement_annual_return = 0.03;
+        // Withdrawals taxed at different rates by account.
+        let mut taxed = two_year_plan();
+        taxed.expenses.items[0].monthly_amount = 1_000.23;
+        taxed.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.15,
+            tax_deferred_withdrawal_rate: 0.30,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: None,
+            early_withdrawal_penalty_age: None,
+            country_code: None,
+            withdrawal_buckets: TaxBucketBalances {
+                taxable: 50_000.0,
+                tax_deferred: 30_000.0,
+                tax_free: 20_000.0,
+            },
+        });
+        // A fee above the return, so the money shrinks.
+        let mut shrinking = two_year_plan();
+        shrinking.personal.planning_horizon_age = 95;
+        shrinking.expenses.items[0].monthly_amount = 1_000.92;
+        shrinking.investment.annual_investment_fee_rate = 0.01;
+        // A pension that leaves 60 cents a year unpaid.
+        let mut nearly_covered = growing.clone();
+        nearly_covered.income_streams = serde_json::from_value(serde_json::json!([{
+            "id": "pension",
+            "label": "Pension",
+            "streamType": "db",
+            "startAge": 65,
+            "adjustForInflation": false,
+            "monthlyAmount": 3000.0
+        }]))
+        .unwrap();
+
+        // Plans whose exact need falls on a whole cent, where rounding decides.
+        let pension = |monthly: f64| -> Vec<RetirementIncomeStream> {
+            serde_json::from_value(serde_json::json!([{
+                "id": "pension",
+                "label": "Pension",
+                "streamType": "db",
+                "startAge": 65,
+                "adjustForInflation": false,
+                "monthlyAmount": monthly
+            }]))
+            .unwrap()
+        };
+        let mut on_a_dollar = two_year_plan();
+        on_a_dollar.expenses.items[0].monthly_amount = 1_015.52;
+        on_a_dollar.investment.retirement_annual_return = 0.03;
+        let mut on_a_cent = two_year_plan();
+        on_a_cent.income_streams = pension(804.16);
+        on_a_cent.investment.retirement_annual_return = 0.025;
+        let mut part_pension = two_year_plan();
+        part_pension.income_streams = pension(684.61);
+
+        // Income that ends. A job pays the budget through 69 and a pension from 72.
+        let income = |id: &str, start: u32, end: Option<u32>, monthly: f64| {
+            serde_json::json!({
+                "id": id,
+                "label": id,
+                "streamType": "db",
+                "startAge": start,
+                "endAge": end,
+                "adjustForInflation": false,
+                "monthlyAmount": monthly
+            })
+        };
+        let mut bridged = two_year_plan();
+        bridged.personal.planning_horizon_age = 75;
+        bridged.income_streams = serde_json::from_value(serde_json::json!([
+            income("job", 65, Some(70), 1_000.0),
+            income("pension", 72, None, 1_000.0)
+        ]))
+        .unwrap();
+        // Part of the budget for three years, while the money grows.
+        let mut ending_job = two_year_plan();
+        ending_job.personal.planning_horizon_age = 72;
+        ending_job.investment.retirement_annual_return = 0.03;
+        ending_job.income_streams =
+            serde_json::from_value(serde_json::json!([income("job", 65, Some(68), 600.0)]))
+                .unwrap();
+        // A receipt and a bill that each fall in one year.
+        let mut single_years = two_year_plan();
+        single_years.personal.planning_horizon_age = 75;
+        single_years.investment.retirement_annual_return = 0.03;
+        single_years.income_streams =
+            serde_json::from_value(serde_json::json!([income("receipt", 67, Some(68), 500.07)]))
+                .unwrap();
+        single_years.expenses.items.push(ExpenseBucket {
+            monthly_amount: 2_000.0 / 12.0,
+            start_age: Some(69),
+            end_age: Some(70),
+            ..single_years.expenses.items[0].clone()
+        });
+
+        // A receipt of five years' spending at 67: what that year leaves is kept, and
+        // it is not enough for the rest. Once more with taxed withdrawals.
+        let mut windfall = two_year_plan();
+        windfall.personal.planning_horizon_age = 75;
+        windfall.investment.retirement_annual_return = 0.03;
+        windfall.income_streams = serde_json::from_value(serde_json::json!([income(
+            "receipt",
+            67,
+            Some(68),
+            5_000.07
+        )]))
+        .unwrap();
+        let mut taxed_windfall = windfall.clone();
+        taxed_windfall.tax = taxed.tax.clone();
+
+        assert_eq!(
+            compute_required_capital(&flat, 65).map(|required| (required * 100.0).round()),
+            Some(2_400_000.0)
+        );
+        assert!(compute_required_capital(&nearly_covered, 65).unwrap() > 1.0);
+        // Ages 70 and 71, between the job and the pension.
+        assert_eq!(
+            compute_required_capital(&bridged, 65).map(|required| (required * 100.0).round()),
+            Some(2_400_000.0)
+        );
+
+        for (name, plan) in [
+            ("flat", flat),
+            ("growing", growing),
+            ("taxed", taxed),
+            ("shrinking", shrinking),
+            ("nearly covered", nearly_covered),
+            ("on a dollar", on_a_dollar),
+            ("on a cent", on_a_cent),
+            ("part pension", part_pension),
+            ("bridged", bridged),
+            ("ending job", ending_job),
+            ("single years", single_years),
+            ("windfall", windfall),
+            ("taxed windfall", taxed_windfall),
+        ] {
+            let required = compute_required_capital(&plan, 65).unwrap();
+            let cent_below = (required * 100.0).floor() / 100.0;
+            let around = [-100.0_f64, -1.0, 0.0, 1.0, 2.0, 100.0]
+                .map(|cents| ((cent_below + cents / 100.0) * 100.0).round() / 100.0);
+            // Whole cents either side, and the required amount itself.
+            for balance in around.into_iter().chain([required]) {
+                if balance <= 0.0 {
+                    continue;
+                }
+                let enough = balance >= required;
+                let label = format!("{name} with {balance}, needs {required}");
+
+                let overview = compute_retirement_overview(&plan, balance, "traditional", AS_OF);
+                assert_eq!(overview.funded_at_goal_age, enough, "funded, {label}");
+                assert_eq!(
+                    overview.shortfall_at_goal_age == 0.0,
+                    enough,
+                    "gap, {label}"
+                );
+                assert_eq!(
+                    overview.spending_shortfall_age.is_none(),
+                    enough,
+                    "unpaid, {label}"
+                );
+                assert_eq!(overview.failure_age.is_none(), enough, "runs out, {label}");
+                assert_eq!(overview.status == "on_track", enough, "status, {label}");
+
+                let simulated = two_year_monte_carlo(&plan, balance);
+                assert_eq!(simulated.success_rate == 1.0, enough, "paths, {label}");
+                assert_eq!(simulated.success_rate == 0.0, !enough, "no paths, {label}");
+
+                let steady = &run_sorr(&plan, balance, 65)[0];
+                assert_eq!(steady.survived, enough, "steady path, {label}");
+
+                let fire = compute_retirement_overview(&plan, balance, "fire", AS_OF);
+                assert_eq!(fire.status == "achieved", enough, "FIRE status, {label}");
+                assert_eq!(fire.fi_reached, enough, "FIRE reached, {label}");
+                assert_eq!(fire.coast_reached, enough, "coast, {label}");
+                // A FIRE plan waits until it is funded, so compare its two calculations.
+                let fire_lasts =
+                    fire.retirement_start_age.is_some() && fire.spending_shortfall_age.is_none();
+                let fire_paths = run_monte_carlo_with_mode_and_seed(
+                    &plan,
+                    balance,
+                    200,
+                    RetirementTimingMode::Fire,
+                    Some(42),
+                );
+                assert_eq!(
+                    fire_paths.success_rate == 1.0,
+                    fire_lasts,
+                    "FIRE paths, {label}"
+                );
+            }
+        }
+    }
+
+    /// A year of saving first: the balance at retirement comes out of growing each tax
+    /// bucket, where the other calculations split it from the total. The shortfall at
+    /// 27,073.39 is a tenth of a cent exactly, so rounding alone would decide.
+    #[test]
+    fn calculations_agree_after_a_year_of_growth_in_tax_buckets() {
+        use super::super::dto::compute_retirement_overview;
+
+        let mut p = two_year_plan();
+        p.personal.current_age = 64;
+        p.expenses.items[0].monthly_amount = 1_031.0;
+        p.investment.pre_retirement_annual_return = 0.03;
+        p.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.15,
+            tax_deferred_withdrawal_rate: 0.25,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: None,
+            early_withdrawal_penalty_age: None,
+            country_code: None,
+            withdrawal_buckets: TaxBucketBalances {
+                taxable: 7_000.50,
+                tax_deferred: 8_000.06,
+                tax_free: 12_072.83,
+            },
+        });
+
+        for cents in -3..=3 {
+            let balance = ((27_073.39 + f64::from(cents) / 100.0) * 100.0_f64).round() / 100.0;
+            let overview = compute_retirement_overview(&p, balance, "traditional", AS_OF);
+            let funded = overview.funded_at_goal_age;
+            let label = format!("{balance}");
+
+            assert_eq!(
+                overview.spending_shortfall_age.is_none(),
+                funded,
+                "unpaid, {label}"
+            );
+            assert_eq!(overview.failure_age.is_none(), funded, "runs out, {label}");
+            assert_eq!(overview.status == "on_track", funded, "status, {label}");
+            let simulated = two_year_monte_carlo(&p, balance);
+            assert_eq!(simulated.success_rate == 1.0, funded, "paths, {label}");
+            assert_eq!(simulated.success_rate == 0.0, !funded, "no paths, {label}");
+            // The crash path with no crash starts from the projection's own opening.
+            // A total and an age alone would be split by the plan's mix again, and at
+            // this balance that moves the last digit and the verdict with it.
+            let steady = &run_sorr_from_projection(
+                &p,
+                balance,
+                RetirementTimingMode::Traditional,
+                AS_OF,
+                65,
+                overview.portfolio_at_retirement_start,
+            )
+            .unwrap()[0];
+            assert_eq!(steady.survived, funded, "steady path, {label}");
+        }
+    }
+
+    /// A year of saving 1,000 a month, then two 12,000 bills from a three to one mix
+    /// with deferred money taxed at 40%.
+    fn saved_plan() -> RetirementPlan {
+        let mut p = two_year_plan();
+        p.personal.current_age = 64;
+        p.investment.monthly_contribution = 1_000.0;
+        p.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.0,
+            tax_deferred_withdrawal_rate: 0.4,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: None,
+            early_withdrawal_penalty_age: None,
+            country_code: None,
+            withdrawal_buckets: TaxBucketBalances {
+                taxable: 3.0,
+                tax_deferred: 1.0,
+                tax_free: 0.0,
+            },
+        });
+        p
+    }
+
+    /// A saved plan's crash paths start where its projection retires: 12,000 saved on
+    /// top of 12,000 is 24,000 at 65, 18,000 of it taxable. The first bill leaves
+    /// 6,000 taxable and 6,000 deferred; the second takes the 6,000 taxable and all
+    /// the deferred, which pays 3,600 of the 6,000 still owed.
+    #[test]
+    fn a_plans_crash_paths_start_where_its_projection_retires() {
+        let p = saved_plan();
+        let mode = RetirementTimingMode::Traditional;
+        let projection = project_retirement_with_mode(&p, 12_000.0, mode, AS_OF);
+        let at_65 = &projection.year_by_year[1];
+        assert_eq!((at_65.age, at_65.portfolio_value), (65, 24_000.0));
+
+        let paths = run_sorr_from_projection(&p, 12_000.0, mode, AS_OF, 65, 24_000.0).unwrap();
+        assert_eq!(paths.len(), 5);
+        let steady = &paths[0];
+        assert_eq!(steady.portfolio_path, vec![24_000.0, 12_000.0]);
+        assert_eq!(steady.final_value, 0.0);
+        assert_eq!(steady.spending_shortfall_age, Some(66));
+        // The same years as the projection, and the same first unpaid one.
+        assert_eq!(
+            steady.final_value,
+            projection.year_by_year[2].portfolio_end_value
+        );
+        assert_eq!(
+            unfunded_ages(&projection.year_by_year).1,
+            steady.spending_shortfall_age
+        );
+
+        // The stress test is that plan with its first year changed.
+        let stresses = run_stress_tests_with_mode(&p, 12_000.0, mode, AS_OF);
+        let early_crash = stresses
+            .iter()
+            .find(|stress| stress.id == StressTestId::EarlyCrash)
+            .unwrap();
+        assert_eq!(early_crash.stressed.retirement_start_age, Some(65));
+        assert_eq!(
+            early_crash.stressed.portfolio_at_horizon,
+            paths[1].final_value
+        );
+        assert_eq!(
+            early_crash.stressed.spending_shortfall_age,
+            paths[1].spending_shortfall_age
+        );
+    }
+
+    /// The age and balance sent with a request are what the page shows. They are
+    /// checked, never used to rebuild the opening.
+    #[test]
+    fn crash_paths_are_refused_when_the_page_is_out_of_date() {
+        let p = saved_plan();
+        let mode = RetirementTimingMode::Traditional;
+        let run = |age: u32, balance: f64| {
+            run_sorr_from_projection(&p, 12_000.0, mode, AS_OF, age, balance)
+        };
+
+        assert!(run(65, 24_000.0).is_ok());
+        // The same balance, rounded on its way to the page and back.
+        assert!(run(65, 24_000.004).is_ok());
+        for (age, balance) in [(66, 24_000.0), (65, 24_000.01), (65, 23_999.99), (65, 0.0)] {
+            let refused = run(age, balance).unwrap_err().public_error();
+            assert_eq!(
+                refused.error_code, "RETIREMENT_PROJECTION_CHANGED",
+                "{age} {balance}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_plan_with_no_retirement_or_no_money_has_no_crash_paths() {
+        // Waiting to be funded with nothing saved and nothing added never gets there.
+        let mut waiting = base_plan();
+        waiting.investment.monthly_contribution = 0.0;
+        let mode = RetirementTimingMode::Fire;
+        let projection = project_retirement_with_mode(&waiting, 0.0, mode, AS_OF);
+        assert_eq!(projection.retirement_start_age, None);
+        assert!(
+            run_sorr_from_projection(&waiting, 0.0, mode, AS_OF, 55, 0.0)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Retiring on time with nothing invested.
+        let empty = two_year_plan();
+        let mode = RetirementTimingMode::Traditional;
+        assert!(run_sorr_from_projection(&empty, 0.0, mode, AS_OF, 65, 0.0)
+            .unwrap()
+            .is_empty());
+    }
+
+    /// Needing nothing is reaching it: income that pays for everything is financial
+    /// independence, not a plan still on its way.
+    #[test]
+    fn a_plan_income_pays_for_has_reached_fi() {
+        use super::super::dto::compute_retirement_overview;
+
+        let mut p = two_year_plan();
+        p.income_streams = serde_json::from_value(serde_json::json!([{
+            "id": "pension",
+            "label": "Pension",
+            "streamType": "db",
+            "startAge": 65,
+            "adjustForInflation": false,
+            "monthlyAmount": 1000.0
+        }]))
+        .unwrap();
+
+        let overview = compute_retirement_overview(&p, 0.0, "fire", AS_OF);
+        assert_eq!(overview.retirement_start_age, Some(65));
+        assert_eq!(overview.progress, 1.0);
+        assert!(overview.fi_reached);
+        assert_eq!(overview.status, "achieved");
+    }
+
+    #[test]
+    fn monte_carlo_final_balance_is_after_the_last_years_spending() {
+        let p = two_year_plan();
+
+        let result = two_year_monte_carlo(&p, 30_000.0);
+        let projection =
+            project_retirement_with_mode(&p, 30_000.0, RetirementTimingMode::Traditional, AS_OF);
+        let last = projection.year_by_year.last().unwrap();
+
+        assert!(approx_eq(last.portfolio_end_value, 6_000.0, 0.01));
+        assert!(approx_eq(
+            result.final_portfolio_at_horizon.p10,
+            6_000.0,
+            0.01
+        ));
+        assert!(approx_eq(
+            result.final_portfolio_at_horizon.p50,
+            6_000.0,
+            0.01
+        ));
+        assert!(approx_eq(
+            result.final_portfolio_at_horizon.p90,
+            6_000.0,
+            0.01
+        ));
+        // The chart series keeps the balance each year opens with.
+        assert!(approx_eq(
+            *result.percentiles.p50.last().unwrap(),
+            18_000.0,
+            0.01
+        ));
     }
 
     #[test]

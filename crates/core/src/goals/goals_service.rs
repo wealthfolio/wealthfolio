@@ -7,7 +7,7 @@ use crate::goals::goals_model::{
 };
 use crate::goals::goals_traits::{GoalRepositoryTrait, GoalServiceTrait};
 use crate::planning::retirement::{
-    normalize_retirement_plan_ages, try_compute_required_capital, RetirementPlan,
+    normalize_retirement_plan_ages, required_capital_at_goal_age, RetirementPlan,
     RetirementTimingMode, TaxBucketBalances, TaxProfile,
 };
 use crate::planning::{
@@ -69,12 +69,26 @@ pub fn summary_refresh_error_kind(error: &crate::errors::Error) -> &'static str 
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
-fn spending_scenario_target(plan: &RetirementPlan, spending_factor: f64) -> Option<f64> {
+/// The goal-age target with recurring spending scaled, asked the way the plan's own
+/// target is: from the opening the scaled plan saves up to. A one-time bill stays
+/// the amount entered, as on the spending map.
+fn spending_scenario_target(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    as_of: NaiveDate,
+    spending_factor: f64,
+) -> Option<f64> {
     let mut scenario = plan.clone();
-    for item in &mut scenario.expenses.items {
+    for item in scenario
+        .expenses
+        .items
+        .iter_mut()
+        .filter(|item| !item.is_single_year())
+    {
         item.monthly_amount *= spending_factor;
     }
-    try_compute_required_capital(&scenario, scenario.personal.target_retirement_age)
+    required_capital_at_goal_age(&scenario, current_portfolio, mode, as_of)
 }
 
 fn extract_plan_dc_linked_account_ids(plan: &RetirementPlan) -> HashSet<String> {
@@ -363,8 +377,8 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
     if p.current_age >= p.planning_horizon_age {
         return invalid_input("Current age must be less than planning horizon");
     }
-    if p.target_retirement_age <= p.current_age {
-        return invalid_input("Target retirement age must be after current age");
+    if p.target_retirement_age < p.current_age {
+        return invalid_input("Target retirement age must not be before current age");
     }
     if p.target_retirement_age > p.planning_horizon_age {
         return invalid_input("Target retirement age must be before planning horizon");
@@ -384,6 +398,9 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
             if start_age >= end_age {
                 return invalid_input("Spending To age must be after From age");
             }
+        }
+        if bucket.applies_while_saving == Some(true) && !bucket.is_single_year() {
+            return invalid_input("Only a one-time expense can apply before retirement");
         }
     }
     let i = &plan.investment;
@@ -427,6 +444,16 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
     for stream in &plan.income_streams {
         if stream.start_age > p.planning_horizon_age {
             return invalid_input("Income start age must be within the planning horizon");
+        }
+        if stream
+            .end_age
+            .is_some_and(|end_age| end_age <= stream.start_age)
+        {
+            return invalid_input("Income Until age must be after its start age");
+        }
+        // A fund and income that repeats are never one-time.
+        if stream.applies_while_saving == Some(true) && !stream.is_single_year() {
+            return invalid_input("Only one-time income can apply before retirement");
         }
         if let Some(value) = stream.monthly_amount {
             validate_non_negative_amount("Income amount", value)?;
@@ -494,13 +521,6 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
         )?;
         if let Some(rate) = tax.early_withdrawal_penalty_rate {
             validate_finite_range("Early withdrawal penalty", rate, 0.0, 1.0)?;
-        }
-        if let Some(age) = tax.early_withdrawal_penalty_age {
-            if age > p.planning_horizon_age {
-                return invalid_input(
-                    "Early withdrawal penalty age must be within the planning horizon",
-                );
-            }
         }
     }
     // Reject duplicate linkedAccountId values across DC streams
@@ -743,25 +763,30 @@ impl<T: GoalRepositoryTrait> GoalService<T> {
                         prepared.planner_mode,
                         as_of,
                     );
+                    // Today's money, like the current value beside it and the planner's hero.
+                    let target = &overview.target_reconciliation;
                     update.summary_target_amount = overview
                         .required_capital_reachable
-                        .then_some(overview.required_capital_at_goal_age);
-                    update.summary_progress = update
-                        .summary_target_amount
-                        .filter(|t| *t > 0.0)
-                        .map(|t| (current / t).clamp(0.0, 1.0));
+                        .then_some(target.required_capital_today_value);
+                    update.summary_progress = update.summary_target_amount.map(|t| {
+                        if t > 0.0 {
+                            (current / t).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        }
+                    });
                     let age = match prepared.planner_mode {
-                        RetirementTimingMode::Fire => overview
-                            .fi_age
-                            .or(overview.suggested_goal_age_if_unchanged)
-                            .unwrap_or(prepared.plan.personal.target_retirement_age),
+                        RetirementTimingMode::Fire => {
+                            overview.fi_age.or(overview.suggested_goal_age_if_unchanged)
+                        }
                         RetirementTimingMode::Traditional => {
-                            prepared.plan.personal.target_retirement_age
+                            Some(prepared.plan.personal.target_retirement_age)
                         }
                     };
                     update.projected_completion_date =
-                        date_for_plan_age(&prepared.plan, age, as_of);
-                    update.projected_value_at_target_date = Some(overview.portfolio_at_goal_age);
+                        age.and_then(|age| date_for_plan_age(&prepared.plan, age, as_of));
+                    update.projected_value_at_target_date =
+                        Some(target.portfolio_at_target_today_value);
                     update.status_health =
                         retirement_goal_health_from_overview_status(&overview.status);
                 }
@@ -1265,10 +1290,17 @@ impl<T: GoalRepositoryTrait + Send + Sync> GoalServiceTrait for GoalService<T> {
         );
 
         if matches!(prepared.planner_mode, RetirementTimingMode::Fire) {
-            overview.lean_required_capital_at_goal_age =
-                spending_scenario_target(&prepared.plan, 0.7);
-            overview.fat_required_capital_at_goal_age =
-                spending_scenario_target(&prepared.plan, 1.5);
+            let scenario_target = |factor| {
+                spending_scenario_target(
+                    &prepared.plan,
+                    prepared.current_portfolio,
+                    prepared.planner_mode,
+                    as_of,
+                    factor,
+                )
+            };
+            overview.lean_required_capital_at_goal_age = scenario_target(0.7);
+            overview.fat_required_capital_at_goal_age = scenario_target(1.5);
         }
         overview.savings_goals_monthly_contribution =
             self.savings_goals_monthly_contribution(as_of)?;
@@ -1420,6 +1452,7 @@ mod tests {
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
+                    applies_while_saving: None,
                     id: None,
                     label: None,
                     monthly_amount: 3_000.0,
@@ -1452,10 +1485,12 @@ mod tests {
         plan.investment.retirement_annual_return = 0.0;
         plan.investment.annual_investment_fee_rate = 0.0;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "pension".into(),
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 55,
+            end_age: None,
             annual_growth_rate: None,
             adjust_for_inflation: false,
             monthly_amount: Some(1_500.0),
@@ -1468,14 +1503,76 @@ mod tests {
             post_payout_return: None,
         });
         let original = plan.clone();
+        let as_of = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let scenario = |factor| {
+            spending_scenario_target(&plan, 100_000.0, RetirementTimingMode::Fire, as_of, factor)
+                .unwrap()
+        };
         let base = try_compute_required_capital(&plan, 55).unwrap();
-        let lean = spending_scenario_target(&plan, 0.7).unwrap();
-        let fat = spending_scenario_target(&plan, 1.5).unwrap();
         // Expenses change; pension income does not. Net spending is 40% / 200%
         // of the base plan here, rather than 70% / 150% of its capital target.
-        assert!((lean / base - 0.4).abs() < 0.000_001);
-        assert!((fat / base - 2.0).abs() < 0.000_001);
+        assert!((scenario(0.7) / base - 0.4).abs() < 0.000_001);
+        assert!((scenario(1.5) / base - 2.0).abs() < 0.000_001);
         assert_eq!(plan, original);
+    }
+
+    /// 18,000 taxable and 2,000 deferred, deferred money taxed at 40%. A confirmed
+    /// 18,000 bill at 64 takes the taxable money, so 65 opens with deferred money
+    /// only and 8,000 of spending needs 8,000 / 0.6. The bill is the same at 70% and
+    /// at 150% of spending, so those open the same way and need 5,600 / 0.6 and
+    /// 12,000 / 0.6. Asked from the plan's own mix instead, 150% would need
+    /// 12,000 / 0.96, less than the plan itself.
+    #[test]
+    fn spending_scenario_targets_are_asked_the_way_the_plan_target_is() {
+        let mut plan = valid_retirement_plan();
+        plan.personal.current_age = 64;
+        plan.personal.target_retirement_age = 65;
+        plan.personal.planning_horizon_age = 65;
+        plan.investment = InvestmentAssumptions {
+            pre_retirement_annual_return: 0.0,
+            retirement_annual_return: 0.0,
+            annual_investment_fee_rate: 0.0,
+            annual_volatility: 0.0,
+            inflation_rate: 0.0,
+            monthly_contribution: 0.0,
+            contribution_growth_rate: 0.0,
+            glide_path: None,
+        };
+        plan.expenses.items[0].monthly_amount = 8_000.0 / 12.0;
+        plan.expenses.items.push(ExpenseBucket {
+            applies_while_saving: Some(true),
+            id: None,
+            label: None,
+            monthly_amount: 18_000.0 / 12.0,
+            inflation_rate: None,
+            start_age: Some(64),
+            end_age: Some(65),
+            essential: None,
+        });
+        plan.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.0,
+            tax_deferred_withdrawal_rate: 0.4,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: None,
+            early_withdrawal_penalty_age: None,
+            country_code: None,
+            withdrawal_buckets: TaxBucketBalances {
+                taxable: 18_000.0,
+                tax_deferred: 2_000.0,
+                tax_free: 0.0,
+            },
+        });
+        let as_of = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let mode = RetirementTimingMode::Fire;
+        let scenario = |factor| spending_scenario_target(&plan, 20_000.0, mode, as_of, factor);
+
+        let overview = compute_retirement_overview_with_mode(&plan, 20_000.0, mode, as_of);
+        assert!((overview.required_capital_at_goal_age - 8_000.0 / 0.6).abs() < 0.01);
+        assert_eq!(scenario(1.0), Some(overview.required_capital_at_goal_age));
+        let lean = scenario(0.7).unwrap();
+        assert!((lean - 5_600.0 / 0.6).abs() < 0.01, "{lean}");
+        let fat = scenario(1.5).unwrap();
+        assert!((fat - 12_000.0 / 0.6).abs() < 0.01, "{fat}");
     }
 
     fn retirement_goal(id: &str, status_lifecycle: &str) -> Goal {
@@ -1944,6 +2041,28 @@ mod tests {
     }
 
     #[test]
+    fn retirement_plan_validation_rejects_income_that_ends_before_it_starts() {
+        let mut plan = valid_retirement_plan();
+        plan.income_streams = serde_json::from_value(serde_json::json!([{
+            "id": "job",
+            "label": "Job",
+            "streamType": "db",
+            "startAge": 60,
+            "endAge": 61,
+            "adjustForInflation": false,
+            "monthlyAmount": 1000.0
+        }]))
+        .unwrap();
+        validate_retirement_plan(&plan).expect("a one-year income is valid");
+
+        plan.income_streams[0].end_age = Some(60);
+        let err = validate_retirement_plan(&plan).expect_err("end age should be rejected");
+        assert!(err
+            .to_string()
+            .contains("Until age must be after its start age"));
+    }
+
+    #[test]
     fn retirement_plan_validation_rejects_bad_numeric_assumptions() {
         let mut plan = valid_retirement_plan();
         plan.investment.monthly_contribution = -1.0;
@@ -1968,10 +2087,12 @@ mod tests {
 
         let mut plan = valid_retirement_plan();
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "cpp".into(),
             label: "CPP".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: Some(-10.0),
@@ -2002,16 +2123,31 @@ mod tests {
             .expect_err("invalid tax penalty should be rejected")
             .to_string()
             .contains("Early withdrawal penalty"));
+
+        // The planner's default penalty age is 65; a plan may end before it.
+        let tax = plan.tax.as_mut().unwrap();
+        tax.early_withdrawal_penalty_rate = Some(0.0);
+        plan.personal.planning_horizon_age = 62;
+        validate_retirement_plan(&plan).expect("a plan may end before the penalty age");
+
+        // Retiring now is a plan; a target already behind you is not.
+        let mut plan = valid_retirement_plan();
+        plan.personal.target_retirement_age = plan.personal.current_age;
+        validate_retirement_plan(&plan).expect("a plan may retire now");
+        plan.personal.target_retirement_age -= 1;
+        assert!(validate_retirement_plan(&plan).is_err());
     }
 
     #[test]
     fn retirement_plan_validation_covers_drawdown_funds() {
         let drawdown_fund =
             |current_value: Option<f64>, post_payout_return: Option<f64>| RetirementIncomeStream {
+                applies_while_saving: None,
                 id: "dc".into(),
                 label: "RRSP".into(),
                 stream_type: StreamKind::DefinedContribution,
                 start_age: 65,
+                end_age: None,
                 adjust_for_inflation: false,
                 annual_growth_rate: None,
                 monthly_amount: None,
@@ -2053,10 +2189,12 @@ mod tests {
         plan.investment.annual_investment_fee_rate = RETIREMENT_MAX_ANNUAL_INVESTMENT_FEE;
         plan.investment.annual_volatility = RETIREMENT_MAX_ANNUAL_VOLATILITY;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "Defined contribution".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 45,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -2070,6 +2208,150 @@ mod tests {
         });
 
         validate_retirement_plan(&plan).expect("frontend caps should validate");
+    }
+
+    /// The saving-year marker is the user's confirmation for one item. It is valid on a
+    /// one-time expense or receipt and nowhere else.
+    #[test]
+    fn retirement_plan_validation_keeps_the_saving_year_marker_to_one_time_items() {
+        let with_items = |expense: serde_json::Value, income: serde_json::Value| {
+            let mut settings = serde_json::to_value(valid_retirement_plan()).unwrap();
+            settings["expenses"]["items"] = serde_json::json!([expense]);
+            settings["incomeStreams"] = serde_json::json!([income]);
+            serde_json::from_value::<RetirementPlan>(settings)
+        };
+        let expense = |from: Option<u32>, to: Option<u32>, marker: serde_json::Value| {
+            let mut item = serde_json::json!({
+                "monthlyAmount": 100.0, "inflationRate": null, "startAge": from,
+                "endAge": to, "essential": true
+            });
+            if !marker.is_null() {
+                item["appliesWhileSaving"] = marker;
+            }
+            item
+        };
+        let income = |kind: &str, to: Option<u32>, marker: serde_json::Value| {
+            let mut item = serde_json::json!({
+                "id": "one", "label": "One", "streamType": kind, "startAge": 50,
+                "endAge": to, "adjustForInflation": false, "monthlyAmount": 100.0
+            });
+            if !marker.is_null() {
+                item["appliesWhileSaving"] = marker;
+            }
+            item
+        };
+        let yes = serde_json::json!(true);
+        let no = serde_json::json!(false);
+        let absent = serde_json::Value::Null;
+        let once = expense(Some(50), Some(51), absent.clone());
+        let receipt = income("db", Some(51), absent.clone());
+
+        // Rows saved before the marker existed read as they always did, and write
+        // back without it.
+        let old = with_items(once.clone(), receipt.clone()).unwrap();
+        assert_eq!(old.expenses.items[0].applies_while_saving, None);
+        assert_eq!(old.income_streams[0].applies_while_saving, None);
+        validate_retirement_plan(&old).unwrap();
+        let written = serde_json::to_string(&old).unwrap();
+        assert!(!written.contains("appliesWhileSaving"), "{written}");
+
+        // Confirmed, or explicitly declined, on a one-time item.
+        for marker in [&yes, &no] {
+            let plan = with_items(
+                expense(Some(50), Some(51), marker.clone()),
+                income("db", Some(51), marker.clone()),
+            )
+            .unwrap();
+            validate_retirement_plan(&plan).unwrap();
+            let again: RetirementPlan =
+                serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+            assert_eq!(again, plan);
+        }
+
+        // Never on an expense that repeats or has an open range.
+        for (from, to) in [
+            (Some(50), Some(52)),
+            (Some(50), None),
+            (None, Some(51)),
+            (None, None),
+        ] {
+            let plan = with_items(expense(from, to, yes.clone()), receipt.clone()).unwrap();
+            let refused = validate_retirement_plan(&plan).unwrap_err().to_string();
+            assert!(
+                refused.contains("Only a one-time expense"),
+                "{from:?} {to:?}: {refused}"
+            );
+            // Declined or absent is fine on any range.
+            validate_retirement_plan(
+                &with_items(expense(from, to, no.clone()), receipt.clone()).unwrap(),
+            )
+            .unwrap();
+        }
+        // Never on income that repeats, or on a fund, whatever its ages.
+        for (kind, to) in [
+            ("db", Some(52)),
+            ("db", None),
+            ("dc", Some(51)),
+            ("dc", None),
+        ] {
+            let plan = with_items(once.clone(), income(kind, to, yes.clone())).unwrap();
+            let refused = validate_retirement_plan(&plan).unwrap_err().to_string();
+            assert!(
+                refused.contains("Only one-time income"),
+                "{kind} {to:?}: {refused}"
+            );
+        }
+        // Anything but yes or no is not a plan.
+        assert!(with_items(
+            expense(Some(50), Some(51), serde_json::json!("yes")),
+            receipt
+        )
+        .is_err());
+    }
+
+    /// Saving keeps the settings as they were sent, so a marker set on one item is
+    /// stored, and an edit elsewhere neither adds one nor removes it.
+    #[tokio::test]
+    async fn save_goal_plan_keeps_the_saving_year_marker_as_sent() {
+        let goal = retirement_goal("goal-1", GOAL_LIFECYCLE_ACTIVE);
+        let repo = Arc::new(MockGoalRepository::new(vec![goal]));
+        let service = GoalService::new(repo.clone(), Arc::new(MockAccountService::default()));
+        let mut plan = valid_retirement_plan();
+        plan.personal.birth_year_month = None;
+        let mut settings = serde_json::to_value(&plan).unwrap();
+        settings["expenses"]["items"] = serde_json::json!([
+            { "id": "legacy", "monthlyAmount": 100.0, "inflationRate": null, "startAge": 50,
+              "endAge": 51, "essential": true },
+            { "id": "confirmed", "monthlyAmount": 100.0, "inflationRate": null, "startAge": 50,
+              "endAge": 51, "essential": true, "appliesWhileSaving": true },
+        ]);
+        let save = |settings: &serde_json::Value| SaveGoalPlan {
+            goal_id: "goal-1".into(),
+            plan_kind: "retirement".into(),
+            planner_mode: Some("fire".into()),
+            settings_json: serde_json::to_string(settings).unwrap(),
+            summary_json: None,
+        };
+        let stored = || {
+            let saved = repo.load_goal_plan("goal-1").unwrap().unwrap();
+            serde_json::from_str::<serde_json::Value>(&saved.settings_json).unwrap()
+        };
+
+        service.save_goal_plan(save(&settings)).await.unwrap();
+        let items = stored()["expenses"]["items"].clone();
+        assert!(items[0].get("appliesWhileSaving").is_none());
+        assert_eq!(items[1]["appliesWhileSaving"], true);
+
+        // An unrelated edit, saved again.
+        settings["investment"]["monthlyContribution"] = serde_json::json!(1_500.0);
+        service.save_goal_plan(save(&settings)).await.unwrap();
+        assert_eq!(stored()["expenses"]["items"], items);
+
+        // Making the confirmed item repeat without clearing its marker is refused, and
+        // what was stored stays.
+        settings["expenses"]["items"][1]["endAge"] = serde_json::json!(60);
+        assert!(service.save_goal_plan(save(&settings)).await.is_err());
+        assert_eq!(stored()["expenses"]["items"], items);
     }
 
     #[tokio::test]
@@ -2257,6 +2539,45 @@ mod tests {
         let buckets = prepared.plan.tax.unwrap().withdrawal_buckets;
         assert_eq!(buckets.tax_deferred, 75_000.0);
         assert_eq!(buckets.taxable, 0.0);
+    }
+
+    #[tokio::test]
+    async fn refreshed_summary_and_overview_count_the_same_saved_retirement_shares() {
+        let repo = Arc::new(MockGoalRepository::new(vec![
+            retirement_goal("fire", GOAL_LIFECYCLE_ACTIVE),
+            savings_goal("house", GOAL_LIFECYCLE_ACTIVE),
+        ]));
+        repo.set_funding_rules("house", vec![share_rule("house", "acct-1", 30.0)]);
+        repo.save_goal_plan(SaveGoalPlan {
+            goal_id: "fire".into(),
+            plan_kind: "retirement".into(),
+            planner_mode: Some("fire".into()),
+            settings_json: serde_json::to_string(&valid_retirement_plan()).unwrap(),
+            summary_json: None,
+        })
+        .await
+        .unwrap();
+        let service = GoalService::new(repo.clone(), Arc::new(MockAccountService::default()));
+        let valuations = HashMap::from([("acct-1".to_string(), 100_000.0)]);
+        for (share, expected) in [
+            (90.0, 70_000.0),
+            (60.0, 60_000.0),
+            (42.0, 42_000.0),
+            (0.0, 0.0),
+        ] {
+            repo.set_funding_rules("fire", vec![share_rule("fire", "acct-1", share)]);
+            let summary = service
+                .refresh_summary_with_valuations("fire", &valuations)
+                .await
+                .unwrap();
+            let overview = service
+                .compute_retirement_overview("fire", &valuations)
+                .await
+                .unwrap();
+            assert_eq!(summary.summary_current_value, Some(expected));
+            assert_eq!(overview.portfolio_now, expected);
+            assert_eq!(summary.summary_progress, Some(overview.progress));
+        }
     }
 
     #[tokio::test]
@@ -2956,7 +3277,43 @@ mod tests {
                 saved.status_health,
                 retirement_goal_health_from_overview_status(&overview.status)
             );
+            let target = &overview.target_reconciliation;
+            assert!(target.required_capital_today_value < target.required_capital_nominal);
+            assert_eq!(
+                saved.summary_target_amount,
+                Some(target.required_capital_today_value)
+            );
+            assert_eq!(saved.summary_progress, Some(overview.progress));
+            assert_eq!(
+                saved.projected_value_at_target_date,
+                Some(target.portfolio_at_target_today_value)
+            );
+            assert_eq!(
+                overview.progress,
+                (value / target.required_capital_today_value).min(1.0)
+            );
+            assert!(saved.projected_completion_date.is_some());
         }
+
+        // No date to count down to when the plan never reaches independence.
+        let mut never = valid_retirement_plan();
+        never.investment.monthly_contribution = 0.0;
+        service
+            .save_goal_plan(SaveGoalPlan {
+                goal_id: "goal-1".into(),
+                plan_kind: "retirement".into(),
+                planner_mode: Some("fire".into()),
+                settings_json: serde_json::to_string(&never).unwrap(),
+                summary_json: None,
+            })
+            .await
+            .unwrap();
+        let saved = service
+            .refresh_summary_with_valuations("goal-1", &HashMap::from([("acct-1".into(), 0.0)]))
+            .await
+            .unwrap();
+        assert_eq!(saved.status_health, "off_track");
+        assert_eq!(saved.projected_completion_date, None);
     }
 
     #[tokio::test]

@@ -36,7 +36,7 @@ describe("simulation reference bands", () => {
     renderPercentage(0.65);
     fireEvent.click(screen.getByRole("button", { name: "65%" }));
     const tooltip = await findTooltip();
-    expect(tooltip).toHaveTextContent("essential spending");
+    expect(tooltip).toHaveTextContent("planned spending");
     expect(tooltip).toHaveTextContent("also reach financial independence");
     expect(tooltip).toHaveTextContent("not real-world probabilities");
     fireEvent.keyDown(document, { key: "Escape" });
