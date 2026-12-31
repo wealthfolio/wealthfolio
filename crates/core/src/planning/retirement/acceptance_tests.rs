@@ -2253,7 +2253,7 @@ fn b6_three_paths_two_pay_the_bill_and_one_is_20_short() {
     assert_eq!(lost[1].close_today, paths[0].close_today);
 
     // A plan set against itself differs on no path.
-    assert_eq!((risk.gained, risk.lost, risk.changed), (0, 0, 0));
+    assert_eq!((risk.gained, risk.lost), (0, 0));
     assert_eq!(risk.saved, risk.proposal);
 }
 
@@ -2353,11 +2353,7 @@ fn market_paths_are_the_same_for_every_plan_and_run() {
             alone.success_rate,
             "{mode:?}"
         );
-        assert_eq!(
-            (risk.gained, risk.lost, risk.changed),
-            (0, 0, 0),
-            "{mode:?}"
-        );
+        assert_eq!((risk.gained, risk.lost), (0, 0), "{mode:?}");
         assert_eq!(risk.saved, risk.proposal, "{mode:?}");
         assert_eq!(
             risk.saved.on_time + risk.saved.delayed + risk.saved.never_started,
@@ -2374,7 +2370,6 @@ fn market_paths_are_the_same_for_every_plan_and_run() {
             risk.saved.paid_in_full + risk.gained,
             "{mode:?}"
         );
-        assert!(risk.changed >= risk.gained + risk.lost, "{mode:?}");
         // Retiring at a set age, more money on the same markets loses no path. A plan
         // that retires once funded can lose some: the extra saving lets a path start
         // sooner than it otherwise would, on markets that then turn.

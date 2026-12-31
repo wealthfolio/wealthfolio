@@ -296,5 +296,21 @@ describe("the changes a comparison sends", () => {
     expect(uncountedOneTimeLabels(plan, 67)).toEqual(["Roof", "Gift"]);
     // Never retiring leaves every unconfirmed one behind.
     expect(uncountedOneTimeLabels(plan, null)).toEqual(["Roof", "Gift"]);
+
+    // What moving retirement from 65 to 67 newly leaves out is found by age, so a
+    // second amount of the same name is not taken for the first.
+    const twoCars = {
+      ...plan,
+      incomeStreams: [],
+      expenses: {
+        items: [
+          { id: "car-1", label: "Car", monthlyAmount: 1_000, startAge: 64, endAge: 65 },
+          { id: "car-2", label: "Car", monthlyAmount: 1_000, startAge: 66, endAge: 67 },
+        ],
+      },
+    };
+    expect(uncountedOneTimeLabels(twoCars, 65)).toEqual(["Car"]);
+    expect(uncountedOneTimeLabels(twoCars, 67, 65)).toEqual(["Car"]);
+    expect(uncountedOneTimeLabels(twoCars, 65, 65)).toEqual([]);
   });
 });

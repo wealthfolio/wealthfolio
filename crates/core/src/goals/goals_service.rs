@@ -2928,7 +2928,7 @@ mod tests {
             .await
             .unwrap()
             .market_risk(50);
-        assert_eq!(unchanged.changed, 0);
+        assert_eq!((unchanged.gained, unchanged.lost), (0, 0));
         assert_eq!(unchanged.saved, unchanged.proposal);
     }
 
