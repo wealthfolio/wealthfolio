@@ -57,6 +57,7 @@ struct FakePorts {
     download_failures: AtomicUsize,
     snapshot_missing: AtomicBool,
     local_rows: AtomicI64,
+    local_portfolio_rows_fails: AtomicBool,
     local_revision: StdMutex<Option<String>>,
     is_recovery: AtomicBool,
     remote_empty: AtomicBool,
@@ -111,6 +112,7 @@ impl FakePorts {
             download_failures: AtomicUsize::new(0),
             snapshot_missing: AtomicBool::new(false),
             local_rows: AtomicI64::new(local_rows),
+            local_portfolio_rows_fails: AtomicBool::new(false),
             local_revision: StdMutex::new(None),
             is_recovery: AtomicBool::new(false),
             remote_empty: AtomicBool::new(false),
@@ -413,6 +415,13 @@ impl RestorePorts for FakePorts {
 
     fn local_rows(&self) -> Result<i64, String> {
         Ok(self.local_rows.load(Ordering::SeqCst))
+    }
+
+    fn local_portfolio_rows(&self) -> Result<i64, String> {
+        if self.local_portfolio_rows_fails.load(Ordering::SeqCst) {
+            return Err("database unreadable".to_string());
+        }
+        self.local_rows()
     }
 
     async fn local_restore_guard(&self) -> Result<(i64, String), String> {
@@ -1906,4 +1915,28 @@ async fn local_revision_change_during_automatic_restore_requests_consent() {
     let awaiting = wait_for_phase(&runtime2, RestorePhase::AwaitingConsent).await;
     assert_eq!(awaiting.phase, RestorePhase::AwaitingConsent);
     assert!(ports2.replacements().is_empty());
+}
+
+#[tokio::test]
+async fn empty_stream_source_inspection_error_fails_with_retry_instead_of_offering_populated_source(
+) {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(0));
+    ports.needs_bootstrap.store(true, Ordering::SeqCst);
+    ports.other_trusted_devices.store(true, Ordering::SeqCst);
+    ports
+        .local_portfolio_rows_fails
+        .store(true, Ordering::SeqCst);
+    *ports.reconcile_action.lock().unwrap() = "NOOP".to_string();
+    *ports.reconcile_cursor.lock().unwrap() = Some(0);
+    *ports.reconcile_generation.lock().unwrap() = Some(1);
+    *ports.latest.lock().unwrap() = None;
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let failed = wait_for_phase(&runtime, RestorePhase::Failed).await;
+    let error = failed.error.expect("inspection failure error");
+    assert_eq!(error.code, RestoreErrorCode::RestoreFailed);
+    assert_eq!(error.retry, RestoreRetry::Transfer);
+    assert_eq!(failed.local_is_empty, None);
+    assert!(ports.initial_snapshot_uploads.lock().unwrap().is_empty());
 }

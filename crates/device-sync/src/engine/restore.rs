@@ -743,10 +743,23 @@ impl DeviceSyncRuntimeState {
                     portfolio_generation,
                     requires_confirmation: true,
                 }) => {
-                    let local_is_empty = ports
-                        .local_portfolio_rows()
-                        .map(|rows| rows == 0)
-                        .unwrap_or(false);
+                    let local_is_empty = match ports.local_portfolio_rows() {
+                        Ok(rows) => rows == 0,
+                        Err(message) => {
+                            return runtime
+                                .record(
+                                    &*ports,
+                                    &operation_id,
+                                    failure(
+                                        RestoreErrorCode::RestoreFailed,
+                                        RestoreRetry::Transfer,
+                                        message,
+                                    )
+                                    .into(),
+                                )
+                                .await;
+                        }
+                    };
                     runtime.update(&*ports, &operation_id, |entry| {
                         entry.pending_empty_stream_generation = Some(portfolio_generation);
                         entry.operation.phase = RestorePhase::AwaitingSourceConfirmation;
@@ -810,10 +823,23 @@ impl DeviceSyncRuntimeState {
                         "[DeviceSync] Restore {} stream generation changed ({:?} -> {:?}) before initial upload; requesting fresh confirmation",
                         operation_id, expected_generation, portfolio_generation
                     );
-                    let local_is_empty = ports
-                        .local_portfolio_rows()
-                        .map(|rows| rows == 0)
-                        .unwrap_or(false);
+                    let local_is_empty = match ports.local_portfolio_rows() {
+                        Ok(rows) => rows == 0,
+                        Err(message) => {
+                            return self
+                                .record(
+                                    &**ports,
+                                    operation_id,
+                                    failure(
+                                        RestoreErrorCode::RestoreFailed,
+                                        RestoreRetry::Transfer,
+                                        message,
+                                    )
+                                    .into(),
+                                )
+                                .await;
+                        }
+                    };
                     let _ = self.update(&**ports, operation_id, |entry| {
                         entry.pending_empty_stream_generation = Some(portfolio_generation);
                         entry.operation.phase = RestorePhase::AwaitingSourceConfirmation;
