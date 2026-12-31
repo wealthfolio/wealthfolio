@@ -51,6 +51,7 @@ const results = [
       updateAvailable: true,
       downloadUrl: null,
       releaseUrl: RELEASE_URL,
+      minWealthfolioVersion: "3.13.0",
     },
     rating: { average: 4.25, count: 12 },
   },
@@ -62,6 +63,7 @@ const results = [
       updateAvailable: true,
       downloadUrl: "https://addons.wealthfolio.app/official.zip",
       releaseNotes: "Fixes",
+      minWealthfolioVersion: "3.6.0",
       releaseUrl: null,
     },
     rating: null,
@@ -74,7 +76,7 @@ async function renderTiles() {
       <AddonSettingsPage />
     </QueryClientProvider>,
   );
-  await screen.findByText("1.2.0");
+  await screen.findByText("Version 1.2.0 is available");
   const tile = (name: string) =>
     within(screen.getByRole("heading", { name }).closest<HTMLElement>('[class*="sm:p-6"]')!);
   return { community: tile("community"), official: tile("official") };
@@ -88,16 +90,23 @@ beforeEach(() => {
 it("links a community update to its release instead of offering to install it", async () => {
   const { community, official } = await renderTiles();
 
-  fireEvent.click(community.getByRole("link", { name: "View release" }));
+  fireEvent.click(community.getByRole("link", { name: "Get it on GitHub" }));
   expect(mocks.openUrlInBrowser).toHaveBeenCalledExactlyOnceWith(RELEASE_URL);
-  expect(
-    community.getByText(/use \+ above to install it\..*Wealthfolio doesn't review it/),
-  ).toBeVisible();
+  const openPicker = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+  fireEvent.click(community.getByRole("button", { name: "Install zip" }));
+  await vi.waitFor(() => expect(openPicker).toHaveBeenCalledOnce());
+  expect(community.getByRole("note")).toHaveTextContent(
+    "Only install add-ons you trust.This one is made and supported by its creator, not reviewed by Wealthfolio.",
+  );
   expect(community.queryByRole("button", { name: "Update" })).toBeNull();
 
   expect(official.getByRole("button", { name: "Update" })).toBeEnabled();
   expect(official.getByRole("link", { name: "Release notes" })).toBeInTheDocument();
-  expect(official.queryByRole("link", { name: "View release" })).toBeNull();
+  expect(official.queryByRole("link", { name: "Get it on GitHub" })).toBeNull();
+  expect(official.queryByRole("button", { name: "Install zip" })).toBeNull();
+  expect(official.queryByRole("note")).toBeNull();
+  // Only official add-ons can require a newer app than this one.
+  expect(screen.getByText(/^Requires Wealthfolio/)).toHaveTextContent("3.6.0");
   expect(screen.getByText("2 updates available")).toBeInTheDocument();
 });
 
