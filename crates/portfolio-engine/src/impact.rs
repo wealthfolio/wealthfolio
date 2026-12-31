@@ -133,7 +133,20 @@ pub fn impact(
                     .and_then(|previous| previous.succ_opt())
                     .unwrap_or(BEGINNING)
                     .min(*day);
-                for account in facts.accounts.keys() {
+                for (account, account_fact) in &facts.accounts {
+                    // An empty account in the base currency has zero value and
+                    // a fixed 1.0 FX rate, so FX changes cannot affect it.
+                    // Empty foreign-currency accounts still record fx_rate_to_base
+                    // and ValueStatus on their synthetic valuation row.
+                    if !fact_days.contains_key(account)
+                        && policy
+                            .major_currency(account_fact.currency.as_str())
+                            .eq_ignore_ascii_case(
+                                policy.major_currency(policy.base_currency.as_str()),
+                            )
+                    {
+                        continue;
+                    }
                     lower(&mut impact.revalue, account, reach);
                     if last_activity
                         .get(account)
@@ -272,4 +285,106 @@ fn next_to_split(
         closes.range(..*split).next_back() == Some(&day)
             || closes.range(*split..).next() == Some(&day)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::normalize::normalize;
+    use crate::resolve::resolve_surfaces;
+
+    fn d(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).expect("valid test date")
+    }
+
+    #[test]
+    fn fx_rate_change_does_not_refold_accounts_without_facts() {
+        let ts = d(2026, 6, 1).and_hms_opt(12, 0, 0).expect("noon").and_utc();
+        let raw = RawFacts {
+            policy: Policy::new(
+                Currency::parse("USD").expect("USD"),
+                chrono_tz::Tz::UTC,
+                d(2026, 6, 10),
+            ),
+            accounts: vec![
+                RawAccount {
+                    id: "empty".to_string(),
+                    currency: "USD".to_string(),
+                    account_type: "SECURITIES".to_string(),
+                    tracking_mode: "TRANSACTIONS".to_string(),
+                    is_archived: false,
+                    cost_basis_method: Some("FIFO".to_string()),
+                },
+                RawAccount {
+                    id: "empty_eur".to_string(),
+                    currency: "EUR".to_string(),
+                    account_type: "SECURITIES".to_string(),
+                    tracking_mode: "TRANSACTIONS".to_string(),
+                    is_archived: false,
+                    cost_basis_method: Some("FIFO".to_string()),
+                },
+                RawAccount {
+                    id: "funded".to_string(),
+                    currency: "EUR".to_string(),
+                    account_type: "SECURITIES".to_string(),
+                    tracking_mode: "TRANSACTIONS".to_string(),
+                    is_archived: false,
+                    cost_basis_method: Some("FIFO".to_string()),
+                },
+            ],
+            assets: Vec::new(),
+            activities: vec![RawActivity {
+                id: "dep-1".to_string(),
+                account_id: "funded".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                activity_type_override: None,
+                subtype: None,
+                status: "POSTED".to_string(),
+                timestamp: ts,
+                created_at: ts,
+                quantity: None,
+                unit_price: None,
+                amount: Some(rust_decimal_macros::dec!(100)),
+                fee: None,
+                tax: None,
+                currency: "EUR".to_string(),
+                fx_rate: None,
+                source_group_id: None,
+                external_transfer: Some(false),
+                source_system: None,
+                is_user_modified: false,
+                updated_at: ts,
+            }],
+            quotes: Vec::new(),
+            fx_rates: Vec::new(),
+            observed_snapshots: Vec::new(),
+        };
+        let facts = normalize(raw).expect("normalize").facts;
+        let surfaces = resolve_surfaces(
+            &facts,
+            DateRange {
+                start: d(2026, 6, 1),
+                end: d(2026, 6, 10),
+            },
+        );
+
+        let result = impact(
+            &facts,
+            &surfaces,
+            &[FactChange::FxRate {
+                from: "EUR".to_string(),
+                to: "USD".to_string(),
+                day: d(2026, 6, 9),
+            }],
+        );
+
+        assert!(!result.refold.contains_key(&AccountId::new("empty")));
+        assert!(!result.revalue.contains_key(&AccountId::new("empty")));
+        assert!(result.refold.contains_key(&AccountId::new("empty_eur")));
+        assert!(
+            result.revalue.contains_key(&AccountId::new("funded"))
+                || result.refold.contains_key(&AccountId::new("funded"))
+        );
+    }
 }

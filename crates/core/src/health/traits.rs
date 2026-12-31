@@ -349,6 +349,44 @@ pub trait HealthServiceTrait: Send + Sync {
         lot_repository: Arc<dyn LotRepositoryTrait>,
         client_timezone: Option<&str>,
     ) -> Result<HealthStatus>;
+
+    /// Returns a fresh cached status or runs a single coalesced check when
+    /// multiple callers request status while the cache is cold or stale.
+    #[allow(clippy::too_many_arguments)]
+    async fn get_or_run_full_checks(
+        &self,
+        read_settings: &(dyn Fn() -> (String, Option<String>) + Sync),
+        account_service: Arc<dyn AccountServiceTrait>,
+        holdings_service: Arc<dyn HoldingsServiceTrait>,
+        quote_service: Arc<dyn QuoteServiceTrait>,
+        asset_service: Arc<dyn AssetServiceTrait>,
+        taxonomy_service: Arc<dyn TaxonomyServiceTrait>,
+        valuation_service: Arc<dyn ValuationServiceTrait>,
+        snapshot_service: Arc<dyn SnapshotServiceTrait>,
+        activity_service: Arc<dyn ActivityServiceTrait>,
+        lot_repository: Arc<dyn LotRepositoryTrait>,
+        client_timezone: Option<&str>,
+    ) -> Result<HealthStatus> {
+        if let Some(status) = self.get_cached_status().await {
+            if !status.is_stale {
+                return Ok(status);
+            }
+        }
+        self.run_full_checks(
+            read_settings,
+            account_service,
+            holdings_service,
+            quote_service,
+            asset_service,
+            taxonomy_service,
+            valuation_service,
+            snapshot_service,
+            activity_service,
+            lot_repository,
+            client_timezone,
+        )
+        .await
+    }
 }
 
 #[cfg(test)]

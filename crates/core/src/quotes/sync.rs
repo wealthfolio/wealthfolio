@@ -181,7 +181,7 @@ pub(super) const STORAGE_ERROR_PREFIX: &str = "Storage error:";
 /// Determine the effective data provider for an asset.
 ///
 /// Priority: sync state `data_source` (if non-empty) → asset `preferred_provider` → Yahoo default.
-fn effective_provider(state: Option<&QuoteSyncState>, asset: &Asset) -> String {
+pub(super) fn effective_provider(state: Option<&QuoteSyncState>, asset: &Asset) -> String {
     state
         .map(|s| &s.data_source)
         .filter(|ds| !ds.is_empty())

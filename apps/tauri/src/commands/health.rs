@@ -14,7 +14,7 @@ use wealthfolio_core::health::{
 };
 use wealthfolio_core::quotes::{MarketSyncMode, SyncMode};
 
-/// Get current health status (cached or fresh check).
+/// Get current health status (cached or coalesced fresh check).
 #[tauri::command]
 pub async fn get_health_status(
     client_timezone: Option<String>,
@@ -23,17 +23,23 @@ pub async fn get_health_status(
     let context = state.context()?;
     debug!("Getting health status...");
 
-    let health_service = context.health_service();
-
-    // Try to get cached status first
-    if let Some(status) = health_service.get_cached_status().await {
-        if !status.is_stale {
-            return Ok(status);
-        }
-    }
-
-    // Run fresh checks
-    run_health_checks_internal(&context, client_timezone.as_deref()).await
+    context
+        .health_service()
+        .get_or_run_full_checks(
+            &|| (context.get_base_currency(), Some(context.get_timezone())),
+            context.account_service(),
+            context.holdings_service(),
+            context.quote_service(),
+            context.asset_service(),
+            context.taxonomy_service(),
+            context.valuation_service(),
+            context.snapshot_service(),
+            context.activity_service(),
+            context.lots_repository.clone(),
+            client_timezone.as_deref(),
+        )
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Run health checks and return fresh status.

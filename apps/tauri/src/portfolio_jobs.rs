@@ -56,7 +56,6 @@ impl JobObserver for TauriJobObserver {
     }
 
     fn market_sync_completed(&self, result: &SyncResult) {
-        self.clear_health_cache();
         self.emit(
             MARKET_SYNC_COMPLETE,
             &MarketSyncResult {
@@ -91,8 +90,9 @@ impl JobObserver for TauriJobObserver {
     }
 
     async fn update_completed(&self) {
-        // Freshness verdicts and stale-projection issues are cached.
-        self.clear_health_cache();
+        // Await cache invalidation before emitting completion so listeners
+        // refetching health status do not read the previous cache entry.
+        self.context.health_service().clear_cache().await;
         self.emit(PORTFOLIO_UPDATE_COMPLETE, &());
         match self
             .context

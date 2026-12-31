@@ -205,7 +205,6 @@ impl JobObserver for ServerJobObserver {
     }
 
     fn market_sync_completed(&self, result: &SyncResult) {
-        self.clear_health_cache();
         let skipped_reasons: Vec<(String, String)> = result
             .skipped_reasons
             .iter()
@@ -245,8 +244,9 @@ impl JobObserver for ServerJobObserver {
     }
 
     async fn update_completed(&self) {
-        // Freshness verdicts and stale-projection issues are cached.
-        self.clear_health_cache();
+        // Await cache invalidation before publishing completion so readers
+        // reacting to the event do not observe stale health verdicts.
+        self.health_service.clear_cache().await;
         self.event_bus
             .publish(ServerEvent::new(PORTFOLIO_UPDATE_COMPLETE));
         match self.goal_service.refresh_all_goal_summaries().await {
