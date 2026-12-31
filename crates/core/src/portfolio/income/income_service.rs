@@ -156,7 +156,6 @@ impl IncomeServiceTrait for IncomeService {
         // Year to Date growth compares the same part of both years: income
         // through today against last year's through the same month and day.
         let today_in_year = (current_month, current_date.day());
-        let mut ytd_income_to_date = Decimal::ZERO;
         let mut last_year_income_to_date = Decimal::ZERO;
 
         for activity in activities {
@@ -164,6 +163,11 @@ impl IncomeServiceTrait for IncomeService {
             // received in the user's timezone, the date the activity list
             // shows, not its UTC date.
             let date = activity_date_in_tz(activity.activity_date, timezone);
+            // Income entered ahead of its date counts from that day on, as it
+            // does in holdings.
+            if date > current_date {
+                continue;
+            }
             let month = date.format("%Y-%m").to_string();
 
             // Income converts at the rate on the day it was received, as the
@@ -205,18 +209,13 @@ impl IncomeServiceTrait for IncomeService {
             };
             add(&mut total_summary);
 
-            let income_to_date = if (date.month(), date.day()) <= today_in_year {
-                converted_amount.unwrap_or_default()
-            } else {
-                Decimal::ZERO
-            };
-
             if date.year() == current_year {
                 add(&mut ytd_summary);
-                ytd_income_to_date += income_to_date;
             } else if date.year() == last_year {
                 add(&mut last_year_summary);
-                last_year_income_to_date += income_to_date;
+                if (date.month(), date.day()) <= today_in_year {
+                    last_year_income_to_date += converted_amount.unwrap_or_default();
+                }
             } else if date.year() == two_years_ago {
                 add(&mut two_years_ago_summary);
             }
@@ -229,7 +228,7 @@ impl IncomeServiceTrait for IncomeService {
 
         // Calculate Year-over-Year Growth using the static helper method
         let ytd_yoy_growth =
-            IncomeService::calculate_yoy_growth(ytd_income_to_date, last_year_income_to_date);
+            IncomeService::calculate_yoy_growth(ytd_summary.total_income, last_year_income_to_date);
         let last_year_yoy_growth = IncomeService::calculate_yoy_growth(
             last_year_summary.total_income,
             two_years_ago_summary.total_income,
