@@ -121,6 +121,23 @@ export function autoMatchAccountMappings(
 }
 
 /**
+ * Where a CSV's accounts go when nothing else says: as matched above, and a
+ * file that names a single unknown account goes to the account the import is
+ * for. A file of several accounts leaves the unknown ones to the user.
+ */
+export function assignCsvAccounts(
+  csvAccountValues: readonly string[],
+  accounts: readonly Account[],
+  accountMappings: Record<string, string>,
+  selectedAccountId: string,
+): Record<string, string> {
+  const matched = autoMatchAccountMappings(csvAccountValues, accounts, accountMappings);
+  const [onlyValue] = csvAccountValues;
+  if (csvAccountValues.length !== 1 || !selectedAccountId || matched[onlyValue]) return matched;
+  return { ...matched, [onlyValue]: selectedAccountId };
+}
+
+/**
  * The account mappings a template keeps. "" maps the rows that name no account
  * to the account of the import the template was saved in: it belongs to that
  * import, so an import into another account must not inherit it.

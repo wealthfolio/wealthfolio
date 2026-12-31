@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { AccountType } from "@/lib/constants";
 import type { Account } from "@/lib/types";
-import { autoMatchAccountMappings, collectCsvAccountValues } from "./account-matching";
+import {
+  assignCsvAccounts,
+  autoMatchAccountMappings,
+  collectCsvAccountValues,
+} from "./account-matching";
 
 function makeAccount(overrides: Partial<Account> & Pick<Account, "id" | "name">): Account {
   return {
@@ -130,5 +134,28 @@ describe("autoMatchAccountMappings", () => {
 
     expect(autoMatchAccountMappings(["Unknown"], accounts, existing)).toBe(existing);
     expect(autoMatchAccountMappings([], accounts, existing)).toBe(existing);
+  });
+});
+
+describe("assignCsvAccounts", () => {
+  it("sends the file's only account to the account the import is for", () => {
+    expect(assignCsvAccounts(["WK0000009CAD"], accounts, {}, "acc-2")).toEqual({
+      WK0000009CAD: "acc-2",
+    });
+  });
+
+  it("keeps an earlier choice or a matching account over the account the import is for", () => {
+    expect(assignCsvAccounts(["WK1"], accounts, { WK1: "acc-1" }, "acc-2")).toEqual({
+      WK1: "acc-1",
+    });
+    expect(assignCsvAccounts(["Z12345"], accounts, {}, "acc-2")).toEqual({ Z12345: "acc-1" });
+  });
+
+  it("leaves accounts to assign when the file names several, or no account was chosen", () => {
+    expect(assignCsvAccounts(["WK1", "WK2"], accounts, {}, "acc-2")).toEqual({});
+    expect(assignCsvAccounts(["WK1", "Retirement"], accounts, {}, "acc-1")).toEqual({
+      Retirement: "acc-2",
+    });
+    expect(assignCsvAccounts(["WK1"], accounts, {}, "")).toEqual({});
   });
 });
