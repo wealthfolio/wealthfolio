@@ -124,6 +124,18 @@ impl BrokerApiClient for BrokerClientTransport {
             Self::Signed(c) => c.get_account_holdings(account_id, tracking_mode).await,
         }
     }
+
+    async fn disable_account_sync(&self, account_id: &str, authorization_id: &str) -> Result<()> {
+        match self {
+            Self::Legacy(_) => Err(Error::Validation(
+                wealthfolio_core::errors::ValidationError::InvalidInput(
+                    "Skipping broker accounts requires device-authorized brokerage management"
+                        .to_string(),
+                ),
+            )),
+            Self::Signed(c) => c.disable_account_sync(account_id, authorization_id).await,
+        }
+    }
 }
 
 /// Reconcile any interrupted staged recoverable trust reset against Cloud's status,

@@ -4,6 +4,8 @@ mod models;
 pub mod orchestrator;
 pub mod progress;
 pub mod readiness;
+pub mod reconcile;
+pub mod relink;
 mod service;
 pub mod sync_readiness;
 mod traits;
@@ -22,6 +24,18 @@ pub use readiness::{
     DestructiveResetConfirmation, DeviceTrustResetResponse, EmergencyDisconnectResponse,
     LocalDeviceTrustSnapshot, RemoveBrokerConnectionResponse, UpdateAccountPreferencesResponse,
     UpgradeVaultResponse,
+};
+pub use reconcile::{
+    attach_relink_candidate_metadata, compute_coverage_gap_warning, reconcile_activities,
+    ReconcileDecision, ReconcileIncomingActivity, ReconciliationCounts, ReconciliationPlan,
+};
+pub use relink::{
+    account_numbers_match, build_pending_broker_relink, find_relink_candidates,
+    recommended_candidate_id, BrokerAccountReconcileSummary, BrokerRelinkAction,
+    BrokerRelinkCandidate, BrokerRelinkMatchConfidence, BrokerRelinkMatchReason,
+    BrokerRelinkPreview, PendingBrokerRelink, PreviewBrokerRelinkRequest,
+    ReconcileAmbiguousPreview, ResolveAmbiguousRelinkActivityRequest, ResolveBrokerRelinkRequest,
+    ResolveBrokerRelinkResponse,
 };
 pub use service::BrokerSyncService;
 pub use sync_readiness::{

@@ -1,6 +1,7 @@
 //! Models representing broker data from the cloud API.
 //! These models mirror Wealthfolio Connect API response structures.
 
+use super::relink::PendingBrokerRelink;
 use serde::{Deserialize, Serialize};
 pub(super) use wealthfolio_core::accounts::BROKERAGE_AUTHORIZATION_META_KEY;
 use wealthfolio_core::accounts::{INSTITUTION_ACCOUNT_ID_META_KEY, PENDING_REVIEW_META_KEY};
@@ -213,6 +214,10 @@ pub struct SyncAccountsResponse {
     /// Detailed info about newly created accounts (for tracking mode configuration)
     #[serde(default)]
     pub new_accounts_info: Vec<NewAccountInfo>,
+    /// Newly discovered broker accounts held out of `accounts` because one or more
+    /// existing local accounts may match them and require user relink confirmation.
+    #[serde(default)]
+    pub pending_relinks: Vec<PendingBrokerRelink>,
 }
 
 /// Response from syncing connections/platforms
@@ -895,6 +900,7 @@ mod tests {
                     currency: "USD".to_string(),
                     institution_name: Some("Citi".to_string()),
                 }],
+                pending_relinks: Vec::new(),
             }),
             ..Default::default()
         };

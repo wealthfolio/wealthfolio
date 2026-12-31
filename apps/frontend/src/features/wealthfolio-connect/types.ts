@@ -16,6 +16,118 @@ export interface SyncAccountsResponse {
   created: number;
   updated: number;
   skipped: number;
+  pendingRelinks?: PendingBrokerRelink[];
+}
+
+export type BrokerRelinkMatchConfidence = "low" | "medium" | "high";
+
+export type BrokerRelinkMatchReason =
+  | "institution_account_id"
+  | "institution_and_number"
+  | "disconnected_institution_and_type";
+
+export interface BrokerRelinkCandidate {
+  localAccountId: string;
+  localAccountName: string;
+  accountType: string;
+  currency: string;
+  trackingMode: "TRANSACTIONS" | "HOLDINGS" | "NOT_SET";
+  platformId: string | null;
+  accountNumber: string | null;
+  isArchived: boolean;
+  isCurrentlyConnected: boolean;
+  previousProviderAccountId: string | null;
+  confidence: BrokerRelinkMatchConfidence;
+  reason: BrokerRelinkMatchReason;
+}
+
+export interface PendingBrokerRelink {
+  providerAccountId: string;
+  institutionAccountId: string | null;
+  brokerageAuthorization: string | null;
+  name: string;
+  accountType: string;
+  rawType: string | null;
+  currency: string;
+  institutionName: string | null;
+  platformId: string | null;
+  accountNumber: string | null;
+  isPaper: boolean;
+  candidates: BrokerRelinkCandidate[];
+  recommendedAccountId: string | null;
+}
+
+export type BrokerRelinkAction = "link_existing" | "create_new" | "skip";
+
+export interface PreviewBrokerRelinkRequest {
+  providerAccountId: string;
+  targetAccountId: string;
+  startDate?: string;
+}
+
+export interface ReconcileAmbiguousPreview {
+  incomingSourceRecordId: string;
+  candidateActivityId: string;
+  activityType: string;
+  activityDate: string;
+  currency: string;
+  amount: string | null;
+  quantity: string | null;
+  reason: string;
+}
+
+export interface BrokerRelinkPreview {
+  providerAccountId: string;
+  targetAccountId: string;
+  targetAccountName: string;
+  trackingMode: "TRANSACTIONS" | "HOLDINGS" | "NOT_SET";
+  providerReady: boolean;
+  readinessMessage: string | null;
+  isArchivedTarget: boolean;
+  replacesActiveConnection: boolean;
+  fetchedActivitiesCount: number;
+  matchedExistingCount: number;
+  newActivitiesCount: number;
+  ambiguousDuplicatesCount: number;
+  preservedUserEditsCount: number;
+  retainedOlderHistoryCount: number;
+  coverageGapWarning: string | null;
+  ambiguousSamples: ReconcileAmbiguousPreview[];
+}
+
+export interface ResolveBrokerRelinkRequest {
+  providerAccountId: string;
+  action: BrokerRelinkAction;
+  targetAccountId?: string;
+  reactivateIfArchived?: boolean;
+  replaceExistingBinding?: boolean;
+  startDate?: string;
+  syncAfterResolve?: boolean;
+}
+
+export interface BrokerAccountReconcileSummary {
+  providerReady: boolean;
+  fetched: number;
+  matchedExisting: number;
+  newInserted: number;
+  ambiguousStaged: number;
+  preservedUserEdits: number;
+  holdingsUpdated: boolean;
+  warning: string | null;
+}
+
+export interface ResolveBrokerRelinkResponse {
+  action: BrokerRelinkAction;
+  providerAccountId: string;
+  localAccountId: string | null;
+  reconciliation: BrokerAccountReconcileSummary | null;
+}
+
+export type AmbiguousRelinkActivityResolution = "keep_both" | "discard_duplicate";
+
+export interface ResolveAmbiguousRelinkActivityRequest {
+  activityId: string;
+  resolution: AmbiguousRelinkActivityResolution;
 }
 
 export interface SyncActivitiesResponse {
@@ -87,6 +199,7 @@ export interface BrokerAccountBalance {
 
 export interface BrokerAccount {
   id?: string;
+  institution_account_id?: string;
   name?: string;
   number?: string;
   institution_name?: string;

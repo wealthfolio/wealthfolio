@@ -11,11 +11,12 @@ use crate::events::{BROKER_SYNC_COMPLETE, BROKER_SYNC_ERROR, BROKER_SYNC_START};
 use wealthfolio_connect::{
     acquire_broker_sync_guard, broker::BrokerApiClient, fetch_subscription_plans_public,
     BrokerAccount, BrokerClientTransport, BrokerConnection, BrokerReadinessResponse,
-    BrokerSyncRunGuard, CreateBrokerPortalRequest, CreateBrokerPortalResponse,
-    EmergencyDisconnectResponse, PlansResponse, ProfileBindingSnapshot,
-    RemoveBrokerConnectionResponse, SyncConfig, SyncOrchestrator, SyncProgressPayload,
-    SyncProgressReporter, SyncResult, UpdateAccountPreferencesResponse, UpgradeVaultResponse,
-    UserInfo,
+    BrokerRelinkAction, BrokerRelinkPreview, BrokerSyncRunGuard, CreateBrokerPortalRequest,
+    CreateBrokerPortalResponse, EmergencyDisconnectResponse, PendingBrokerRelink, PlansResponse,
+    PreviewBrokerRelinkRequest, ProfileBindingSnapshot, RemoveBrokerConnectionResponse,
+    ResolveAmbiguousRelinkActivityRequest, ResolveBrokerRelinkRequest, ResolveBrokerRelinkResponse,
+    SyncConfig, SyncOrchestrator, SyncProgressPayload, SyncProgressReporter, SyncResult,
+    UpdateAccountPreferencesResponse, UpgradeVaultResponse, UserInfo,
 };
 
 pub(crate) fn try_acquire_broker_sync_guard(
@@ -352,6 +353,107 @@ pub async fn list_broker_accounts(state: ConnectAccess) -> Result<Vec<BrokerAcco
         .map_err(connect_control_message)?;
 
     Ok(accounts)
+}
+
+/// List pending broker accounts that match one or more existing local accounts
+/// and require a user relink decision before importing.
+#[tauri::command]
+pub async fn list_broker_relink_candidates(
+    state: ConnectAccess,
+) -> Result<Vec<PendingBrokerRelink>, String> {
+    let context = state.context()?;
+    let (transport, snapshot) = resolve_broker_transport_for_context(context.as_ref(), true)
+        .await
+        .map_err(connect_control_message)?;
+    let accounts = transport.list_accounts(None).await.map_err(connect_error)?;
+    context
+        .connect_service()
+        .assert_profile_binding_unchanged(snapshot.as_ref())
+        .map_err(connect_control_message)?;
+
+    context
+        .sync_service()
+        .list_relink_candidates(&accounts)
+        .map_err(|e| e.to_string())
+}
+
+/// Strictly read-only preview of reconciling a broker account into an existing local account.
+#[tauri::command]
+pub async fn preview_broker_relink(
+    request: PreviewBrokerRelinkRequest,
+    state: ConnectAccess,
+) -> Result<BrokerRelinkPreview, String> {
+    let context = state.context()?;
+    let (transport, snapshot) = resolve_broker_transport_for_context(context.as_ref(), true)
+        .await
+        .map_err(connect_control_message)?;
+    let accounts = transport.list_accounts(None).await.map_err(connect_error)?;
+    context
+        .connect_service()
+        .assert_profile_binding_unchanged(snapshot.as_ref())
+        .map_err(connect_control_message)?;
+
+    let reporter = Arc::new(wealthfolio_connect::NoOpProgressReporter);
+    let orchestrator =
+        SyncOrchestrator::new(context.sync_service(), reporter, SyncConfig::default());
+    let preview = orchestrator
+        .preview_relink(&transport, &accounts, &request)
+        .await
+        .map_err(connect_error)?;
+    context
+        .connect_service()
+        .assert_profile_binding_unchanged(snapshot.as_ref())
+        .map_err(connect_control_message)?;
+    Ok(preview)
+}
+
+/// Resolve a pending broker account by linking to an existing permanent account,
+/// creating a separate account, or skipping sync.
+#[tauri::command]
+pub async fn resolve_broker_relink(
+    app: AppHandle,
+    request: ResolveBrokerRelinkRequest,
+    state: ConnectAccess,
+) -> Result<ResolveBrokerRelinkResponse, String> {
+    let context = state.context()?;
+    let _broker_guard = try_acquire_broker_sync_guard(context.as_ref()).ok_or_else(|| {
+        "Broker sync is running. Wait for it to finish and try again.".to_string()
+    })?;
+    let (transport, snapshot) = resolve_broker_transport_for_context(context.as_ref(), true)
+        .await
+        .map_err(connect_control_message)?;
+    let connections = if matches!(request.action, BrokerRelinkAction::Skip) {
+        Vec::new()
+    } else {
+        transport.list_connections().await.map_err(connect_error)?
+    };
+    let accounts = transport.list_accounts(None).await.map_err(connect_error)?;
+    context
+        .connect_service()
+        .assert_profile_binding_unchanged(snapshot.as_ref())
+        .map_err(connect_control_message)?;
+
+    let reporter = Arc::new(TauriProgressReporter::new(app, context.clone()));
+    let orchestrator =
+        SyncOrchestrator::new(context.sync_service(), reporter, SyncConfig::default());
+    orchestrator
+        .resolve_relink(&transport, connections, &accounts, &request)
+        .await
+        .map_err(connect_error)
+}
+
+/// Resolve a staged ambiguous broker-relink `DRAFT` activity (`keep_both` or `discard_duplicate`).
+#[tauri::command]
+pub async fn resolve_ambiguous_relink_activity(
+    request: ResolveAmbiguousRelinkActivityRequest,
+    state: ConnectAccess,
+) -> Result<wealthfolio_core::activities::Activity, String> {
+    let context = state.context()?;
+    context
+        .activity_service()
+        .resolve_ambiguous_relink_activity(&request.activity_id, request.resolution)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

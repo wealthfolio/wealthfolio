@@ -2381,6 +2381,28 @@ pub struct BulkUpsertResult {
     pub updated_split_asset_ids: Vec<String>,
 }
 
+/// Local source-identity reassociation applied when a reconnected broker returns
+/// a new provider record ID for an already-persisted local activity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrokerActivitySourceReassociation {
+    pub activity_id: String,
+    pub account_id: String,
+    pub source_system: String,
+    pub source_record_id: String,
+    pub idempotency_key: Option<String>,
+}
+
+/// User resolution for an ambiguous broker-relink duplicate staged as `DRAFT`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AmbiguousRelinkActivityResolution {
+    /// Promote the staged draft to a posted activity alongside the existing record.
+    KeepBoth,
+    /// Keep the existing local record, reassociate the broker's source identity onto it,
+    /// and delete the staged draft so future syncs do not resurrect it.
+    DiscardDuplicate,
+}
+
 /// Activity ready for persistence
 #[derive(Debug, Clone)]
 pub struct PreparedActivity {

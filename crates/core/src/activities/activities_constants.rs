@@ -6,6 +6,10 @@
 /// Existing broker metadata containing the incoming symbol and its raw type code.
 pub const BROKER_SYMBOL_METADATA_KEY: &str = "symbol";
 pub const BROKER_SYMBOL_TYPE_CODE_KEY: &str = "symbol_type_code";
+/// Metadata key pointing an ambiguous relink draft to the existing local activity it may duplicate.
+pub const RELINK_CANDIDATE_ACTIVITY_ID_META_KEY: &str = "relink_candidate_activity_id";
+/// Metadata key recording why an ambiguous relink draft was staged for user review.
+pub const RELINK_MATCH_REASON_META_KEY: &str = "relink_match_reason";
 
 /// Purchase of a security or other asset. Decreases cash and increases quantity.
 pub const ACTIVITY_TYPE_BUY: &str = "BUY";

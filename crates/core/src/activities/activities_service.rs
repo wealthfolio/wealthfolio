@@ -633,6 +633,36 @@ impl ActivityService {
         (amount.abs(), has_charges)
     }
 
+    /// Pure read-only mirror of the final-cash canonicalization performed during
+    /// `prepare_activities_for_sync`, so relink previews agree with live reconciliation
+    /// without mutating storage.
+    pub fn normalize_new_activity_final_amount_readonly(
+        activity: &mut NewActivity,
+        resolved_asset: Option<&crate::assets::Asset>,
+    ) {
+        let unit_multiplier = resolved_asset
+            .map(crate::assets::Asset::contract_multiplier)
+            .unwrap_or(Decimal::ONE);
+        let is_crypto = resolved_asset
+            .map(|asset| asset.instrument_type == Some(crate::assets::InstrumentType::Crypto))
+            .unwrap_or_else(|| {
+                activity
+                    .asset
+                    .as_ref()
+                    .and_then(|input| input.instrument_type.as_deref().or(input.kind.as_deref()))
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("CRYPTO"))
+            });
+        let cash_scale = Self::derived_cash_scale(&activity.currency, is_crypto);
+        let asset_id = resolved_asset.map(|asset| asset.id.as_str());
+        Self::ensure_new_activity_final_amount(
+            activity,
+            asset_id,
+            unit_multiplier,
+            cash_scale,
+            false,
+        );
+    }
+
     /// Canonical writer boundary. Ordinary cash requires an explicit amount;
     /// only trades, standalone charges, and recognized composites can fill a
     /// missing value. `honor_explicit_review_clear` is true for manual saves,
@@ -9947,6 +9977,32 @@ impl ActivityServiceTrait for ActivityService {
         }
 
         Ok(result)
+    }
+
+    async fn resolve_ambiguous_relink_activity(
+        &self,
+        activity_id: &str,
+        resolution: AmbiguousRelinkActivityResolution,
+    ) -> Result<Activity> {
+        let activity = self
+            .activity_repository
+            .resolve_ambiguous_relink_activity(activity_id, resolution)
+            .await?;
+
+        if resolution == AmbiguousRelinkActivityResolution::KeepBoth {
+            let asset_ids = activity.asset_id.clone().into_iter().collect::<Vec<_>>();
+            self.emit_activities_changed(
+                vec![activity.account_id.clone()],
+                asset_ids.clone(),
+                vec![activity.currency.clone()],
+                Some(activity.activity_date),
+            );
+            if activity.effective_type() == ACTIVITY_TYPE_SPLIT && !asset_ids.is_empty() {
+                self.emit_asset_split_change(asset_ids, Some(activity.activity_date));
+            }
+        }
+
+        Ok(activity)
     }
 
     async fn prepare_activities_for_save(

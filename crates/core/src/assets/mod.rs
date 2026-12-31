@@ -51,3 +51,4 @@ pub(crate) use bond_identity::resolve_bond_aliases;
 pub use classification_service::{
     AssetClassificationService, AssetClassifications, CategoryWithWeight,
 };
+pub use wealthfolio_market_data::canonicalize_exchange_mic;

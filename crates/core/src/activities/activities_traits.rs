@@ -423,6 +423,31 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         activities: Vec<super::ActivityUpsert>,
     ) -> Result<super::BulkUpsertResult>;
 
+    /// Locally reassociates `(source_system, source_record_id, idempotency_key)` onto
+    /// existing permanent activities after a broker reconnection without emitting sync
+    /// outbox events or overwriting user edits.
+    async fn reassociate_broker_activity_sources(
+        &self,
+        reassociations: Vec<BrokerActivitySourceReassociation>,
+    ) -> Result<usize> {
+        let _ = reassociations;
+        Err(crate::Error::Unexpected(
+            "Activity repository does not support broker source reassociation".to_string(),
+        ))
+    }
+
+    /// Resolves a staged ambiguous broker-relink `DRAFT` activity (`KeepBoth` or `DiscardDuplicate`).
+    async fn resolve_ambiguous_relink_activity(
+        &self,
+        activity_id: &str,
+        resolution: AmbiguousRelinkActivityResolution,
+    ) -> Result<Activity> {
+        let _ = (activity_id, resolution);
+        Err(crate::Error::Unexpected(
+            "Activity repository does not support ambiguous relink activity resolution".to_string(),
+        ))
+    }
+
     /// Reassigns all activities from one asset to another.
     /// Used when merging UNKNOWN assets into resolved ones.
     /// Returns the number of activities updated.
@@ -684,6 +709,19 @@ pub trait ActivityServiceTrait: Send + Sync {
         &self,
         activities: Vec<super::ActivityUpsert>,
     ) -> Result<super::BulkUpsertResult>;
+
+    /// Resolves a staged ambiguous broker-relink `DRAFT` activity (`KeepBoth` or `DiscardDuplicate`)
+    /// and emits portfolio recalculation events when a draft is promoted to `POSTED`.
+    async fn resolve_ambiguous_relink_activity(
+        &self,
+        activity_id: &str,
+        resolution: AmbiguousRelinkActivityResolution,
+    ) -> Result<Activity> {
+        let _ = (activity_id, resolution);
+        Err(crate::Error::Unexpected(
+            "Activity service does not support ambiguous relink activity resolution".to_string(),
+        ))
+    }
 
     /// Prepares activities for normal save/create flows.
     /// Uses only payload metadata (no live symbol/provider resolution).
