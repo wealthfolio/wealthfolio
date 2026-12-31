@@ -198,14 +198,14 @@ function refreshBrokersOnReturn(queryClient: QueryClient, baseline: PortalReturn
         );
 
       if (hasNewConnection || repairedReconnected) {
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+        await syncBrokerData();
         for (const conn of latestConnections) {
           baseline.knownIds.add(conn.id);
         }
         if (repairedReconnected) {
           baseline.reconnectingDisabledId = null;
         }
-        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
-        void syncBrokerData().catch(() => undefined);
       }
     } catch {
       // Transient fetch failures are handled by the query UI; retry on next return.

@@ -404,7 +404,7 @@
     "registeredFallbackDescription": "Can't access any of your trusted devices? Resetting trust disconnects your brokerage connections and clears cloud sync data while keeping local portfolios intact.",
     "destructiveButton": "Reset trust & disconnect brokerages",
     "destructiveConfirmTitle": "Reset trust and disconnect all brokerages?",
-    "destructiveConfirmDescription": "Because no trusted device is available, your brokerage connections will be disconnected and cloud sync history and snapshots will be cleared. Your local portfolios stay intact. You can reconnect brokerages once disconnection finishes and start Device Sync again from a device with your complete portfolio.",
+    "destructiveConfirmDescription": "Resetting trust will disconnect your brokerage connections and clear cloud sync history and snapshots. Your local portfolios stay intact. You can reconnect brokerages once disconnection finishes and start Device Sync again from a device with your complete portfolio.",
     "destructiveSuccessTitle": "Device trust reset",
     "destructiveSuccessDescription": "Device trust was reset and brokerage disconnection has started.",
     "destructiveFailedTitle": "Failed to reset device trust",

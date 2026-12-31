@@ -411,7 +411,7 @@
     "registeredFallbackDescription": "Não consegue acessar nenhum dos seus dispositivos confiáveis? Redefinir a confiança desconecta suas corretoras e apaga os dados de sincronização na nuvem mantendo seus portfólios locais intactos.",
     "destructiveButton": "Redefinir confiança e desconectar corretoras",
     "destructiveConfirmTitle": "Redefinir confiança e desconectar todas as corretoras?",
-    "destructiveConfirmDescription": "Como não há nenhum dispositivo confiável disponível, suas conexões de corretora serão desconectadas e o histórico e os snapshots da sincronização na nuvem serão apagados. Seus portfólios locais permanecem intactos. Você poderá reconectar as corretoras após a conclusão e reiniciar a sincronização a partir de um dispositivo com seu portfólio completo.",
+    "destructiveConfirmDescription": "Redefinir a confiança desconectará suas conexões de corretora e apagará o histórico e os snapshots da sincronização na nuvem. Seus portfólios locais permanecem intactos. Você poderá reconectar as corretoras após a conclusão e reiniciar a sincronização a partir de um dispositivo com seu portfólio completo.",
     "destructiveSuccessTitle": "Confiança do dispositivo redefinida",
     "destructiveSuccessDescription": "A confiança do dispositivo foi redefinida e a desconexão das corretoras foi iniciada.",
     "destructiveFailedTitle": "Falha ao redefinir confiança do dispositivo",

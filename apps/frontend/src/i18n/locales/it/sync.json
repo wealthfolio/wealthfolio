@@ -411,7 +411,7 @@
     "registeredFallbackDescription": "Non riesci ad accedere a nessuno dei tuoi dispositivi autorizzati? Il ripristino disconnette i broker ed elimina i dati di sincronizzazione cloud mantenendo intatti i portafogli locali.",
     "destructiveButton": "Ripristina affidabilità e disconnetti i broker",
     "destructiveConfirmTitle": "Ripristinare l'affidabilità e disconnettere tutti i broker?",
-    "destructiveConfirmDescription": "Poiché non ci sono dispositivi autorizzati disponibili, le connessioni broker saranno disconnesse e la cronologia e gli snapshot di sincronizzazione cloud verranno eliminati. I tuoi portafogli locali restano intatti. Potrai riconnettere i broker al termine e riavviare la sincronizzazione da un dispositivo con il tuo portafoglio completo.",
+    "destructiveConfirmDescription": "Il ripristino della fiducia disconnetterà le connessioni broker ed eliminerà la cronologia e gli snapshot di sincronizzazione cloud. I tuoi portafogli locali restano intatti. Potrai riconnettere i broker al termine e riavviare la sincronizzazione da un dispositivo con il tuo portafoglio completo.",
     "destructiveSuccessTitle": "Affidabilità del dispositivo ripristinata",
     "destructiveSuccessDescription": "Affidabilità del dispositivo ripristinata e disconnessione broker avviata.",
     "destructiveFailedTitle": "Impossibile ripristinare l'affidabilità del dispositivo",

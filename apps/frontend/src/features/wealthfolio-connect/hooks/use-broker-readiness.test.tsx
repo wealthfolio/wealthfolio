@@ -278,8 +278,14 @@ describe("useBrokerReadiness", () => {
       .mockResolvedValueOnce([
         { id: "auth-existing", disabled: false },
         { id: "auth-new", disabled: false },
+      ])
+      .mockResolvedValueOnce([
+        { id: "auth-existing", disabled: false },
+        { id: "auth-new", disabled: false },
       ]);
-    serviceMocks.syncBrokerData.mockResolvedValueOnce(undefined);
+    serviceMocks.syncBrokerData
+      .mockRejectedValueOnce(new Error("409 Sync already running"))
+      .mockResolvedValueOnce(undefined);
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData([QueryKeys.BROKER_CONNECTIONS], [{ id: "auth-existing", disabled: false }]);
@@ -302,7 +308,7 @@ describe("useBrokerReadiness", () => {
     });
     expect(serviceMocks.syncBrokerData).not.toHaveBeenCalled();
 
-    // Return after linking a new connection -> triggers auto-import once.
+    // Return after linking a new connection, but backend rejects (e.g. 409) -> baseline stays unprocessed.
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
       await Promise.resolve();
@@ -310,13 +316,21 @@ describe("useBrokerReadiness", () => {
     });
     expect(serviceMocks.syncBrokerData).toHaveBeenCalledTimes(1);
 
-    // Subsequent focus with the same connection does not trigger a duplicate import.
+    // Next focus retries and succeeds.
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(serviceMocks.syncBrokerData).toHaveBeenCalledTimes(1);
+    expect(serviceMocks.syncBrokerData).toHaveBeenCalledTimes(2);
+
+    // Subsequent focus after acceptance does not trigger a duplicate import.
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(serviceMocks.syncBrokerData).toHaveBeenCalledTimes(2);
   });
 
   it("shows Web portal fallback toast only when the app tab keeps focus (popup blocked)", async () => {
