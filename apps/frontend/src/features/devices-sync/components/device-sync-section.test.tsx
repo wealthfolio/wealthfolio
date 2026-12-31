@@ -1417,6 +1417,66 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
     expect(within(resetSection).queryByText(/No trusted device is available/i)).toBeNull();
   });
 
+  it("shows Connect this device in FRESH state when broker readiness reports existing trusted peers", async () => {
+    const enableSync = {
+      mutateAsync: vi.fn().mockResolvedValue({ needsPairing: true }),
+      isPending: false,
+      error: null,
+    };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ enableSync }));
+    hookMocks.useSyncStatus.mockReturnValue({
+      isLoading: false,
+      error: null,
+      syncState: "FRESH",
+      trustedDevices: [],
+      device: null,
+      engineStatus: null,
+      refetch: vi.fn(),
+    });
+    adapterMocks.getBrokerReadiness.mockResolvedValue({
+      uiState: brokerUi({
+        connectAction: "set_up_trust",
+        canManageConnections: false,
+        message: "set_up_trust",
+        messageRequired: true,
+        launchPrompt: "none",
+      }),
+      status: {
+        connect_in: "app",
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: true,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: {
+          trusted: false,
+          signing_key_bound: false,
+          signing_key_id: null,
+          trusted_key_version: null,
+        },
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderWithQueryClient(<DeviceSyncSection />);
+
+    const connectButton = await screen.findByRole("button", { name: /Connect this device/i });
+    expect(screen.queryByRole("button", { name: /Trust this device/i })).toBeNull();
+    fireEvent.click(connectButton);
+    await waitFor(() =>
+      expect(enableSync.mutateAsync).toHaveBeenCalledWith({ portfolioSyncEnabled: false }),
+    );
+  });
+
   it("turns portfolio sync back off when cancelling a first-setup restore", async () => {
     const setPortfolioSyncEnabled = {
       mutateAsync: vi.fn().mockResolvedValue(undefined),

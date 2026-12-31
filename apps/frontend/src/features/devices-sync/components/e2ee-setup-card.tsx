@@ -15,13 +15,18 @@ import { logSyncError, userFacingSyncErrorMessage } from "../utils/error-message
 
 interface E2EESetupCardProps {
   onPairingNeeded?: () => void;
+  /** Fallback peer count from broker status when Rust FRESH state returns an empty device list. */
+  knownTrustedDeviceCount?: number;
 }
 
-export function E2EESetupCard({ onPairingNeeded }: E2EESetupCardProps) {
+export function E2EESetupCard({
+  onPairingNeeded,
+  knownTrustedDeviceCount = 0,
+}: E2EESetupCardProps) {
   const { t } = useTranslation();
   const { syncState, trustedDevices } = useSyncStatus();
   const { enableSync } = useSyncActions();
-  const hasTrustedDevices = trustedDevices.length > 0;
+  const hasTrustedDevices = trustedDevices.length > 0 || knownTrustedDeviceCount > 0;
   const trustedDevicePreview = trustedDevices.slice(0, 3);
 
   const handleEnable = async () => {
@@ -64,7 +69,7 @@ export function E2EESetupCard({ onPairingNeeded }: E2EESetupCardProps) {
               : t("sync:setup.trustThisDeviceDescription")}
           </p>
 
-          {hasTrustedDevices && (
+          {trustedDevicePreview.length > 0 && (
             <div className="bg-muted/40 mt-3 w-full max-w-xs rounded-lg border px-3 py-2 text-start">
               <p className="text-xs font-medium">{t("sync:section.otherConnectedDevices")}</p>
               <ul className="text-muted-foreground mt-1 space-y-0.5 text-xs">
