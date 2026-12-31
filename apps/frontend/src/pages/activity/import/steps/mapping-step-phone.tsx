@@ -94,9 +94,9 @@ export function MappingStepPhone({ model }: MappingStepPhoneProps) {
     localMapping,
     blockers,
     unusedHeaders,
+    requiredFields,
   } = model;
 
-  const requiredFields = importProfile.requiredMappingFields;
   const optionalFields = importProfile.visibleMappingFields.filter(
     (field) => !requiredFields.includes(field),
   );
@@ -606,8 +606,8 @@ interface ColumnOptionsProps {
 /** The file's columns for one field, each with sample values and the fields that use it. */
 function ColumnOptions({ model, field, onChosen, inScreen = false }: ColumnOptionsProps) {
   const { t, i18n } = useTranslation();
-  const { headers, data, localMapping, headerFields, importProfile, handleColumnMapping } = model;
-  const required = importProfile.requiredMappingFields.includes(field);
+  const { headers, data, localMapping, headerFields, requiredFields, handleColumnMapping } = model;
+  const required = requiredFields.includes(field);
   const current = readColumn(localMapping.fieldMappings[field], headers);
   const currentMapped = current !== undefined;
   const itemClassName = cn("flex items-center gap-3", !inScreen && "min-h-12 text-base");

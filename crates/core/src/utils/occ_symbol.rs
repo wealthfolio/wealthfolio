@@ -320,7 +320,7 @@ pub fn normalize_option_symbol(symbol: &str) -> Option<String> {
 
     // Convert strike: plain integer dollars → multiply by 1000, pad to 8 digits
     let strike_val: u64 = strike_str.parse().ok()?;
-    let strike_scaled = strike_val * 1000;
+    let strike_scaled = strike_val.checked_mul(1000)?;
     let strike_padded = format!("{:08}", strike_scaled);
 
     if strike_padded.len() > 8 {
@@ -633,6 +633,14 @@ mod tests {
     #[test]
     fn test_looks_like_non_ascii_symbol() {
         assert!(!looks_like_occ_symbol("CAFÉ PÂTÉ CRÈME"));
+    }
+
+    #[test]
+    fn test_normalize_oversized_strike() {
+        assert_eq!(
+            normalize_option_symbol("AAPL260116C18446744073709552"),
+            None
+        );
     }
 
     #[test]
