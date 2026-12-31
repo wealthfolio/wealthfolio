@@ -252,7 +252,6 @@
     "once_at_age": "Einmalig mit {{age}}",
     "last_paid_age": "Letzte Zahlung mit {{age}}",
     "before_retirement": "Vor dem Ruhestand, nicht berücksichtigt",
-    "from_retirement_age": "Ab {{age}} Jahren. Wird erst ab Beginn des Ruhestands berücksichtigt.",
     "count_while_saving": "Vor dem Ruhestand berücksichtigen",
     "count_while_saving_on_spending": "Wird mit {{age}} Jahren aus Ihrem Ersparten bezahlt, ob im Ruhestand oder nicht, einschließlich Steuern auf die Entnahme. Bleibt bei diesem Alter, auch wenn sich der Ruhestand verschiebt. Schalten Sie dies aus, wenn Ihr monatlicher Beitrag oder ein anderes Ziel den Betrag bereits abdeckt.",
     "count_while_saving_on_income": "Wird mit {{age}} Jahren Ihrem Ersparten hinzugefügt, ob im Ruhestand oder nicht. Bleibt bei diesem Alter, auch wenn sich der Ruhestand verschiebt. Schalten Sie dies aus, wenn Ihr monatlicher Beitrag den Betrag bereits enthält.",
@@ -814,7 +813,7 @@
   "risk_lab": {
     "errors": {
       "unknown": "Ein unbekannter Fehler ist aufgetreten.",
-      "projection_changed": "Dieser Plan hat sich seit dem Laden der Seite geändert. Lade die Seite neu und führe die Pfade erneut aus."
+      "projection_changed": "Dieser Plan hat sich seit dem Laden der Seite geändert. Laden Sie die Seite neu und führen Sie die Pfade erneut aus."
     },
     "actions": {
       "refresh": "Aktualisieren",
@@ -832,6 +831,7 @@
       "years_late_other": "{{count}} Jahre zu spät",
       "projected_run_short": "voraussichtlich zu knapp",
       "short_at_retirement": "im Ruhestand unzureichend",
+      "bill_unpaid": "mit {{age}} für eine einmalige Ausgabe unzureichend",
       "ahead_of_target": "dem Ziel voraus"
     },
     "hero": {

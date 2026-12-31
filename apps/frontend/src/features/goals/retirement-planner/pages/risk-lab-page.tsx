@@ -364,14 +364,23 @@ function PlanResilienceHero({
   const desiredAge = overview?.desiredFireAge ?? plan.personal.targetRetirementAge;
   const fiAge = overview?.fiAge ?? null;
   const isFunded = overview?.fundedAtGoalAge ?? false;
-  const status = isTraditional
-    ? retirementStatusCopy(t, overview?.successStatus)
-    : baselineStatusCopy(t, isFunded, fiAge, desiredAge);
+  const hasGap = (overview?.shortfallAtGoalAge ?? 0) > 0;
+  // A one-time bill left unpaid before retirement is the status when nothing in
+  // retirement itself is wrong.
+  const billUnpaidAge = overview?.savingShortfallAge ?? null;
+  const retirementProblem = isTraditional
+    ? hasGap || overview?.failureAge != null || overview?.spendingShortfallAge != null
+    : !isFunded && (!fiAge || fiAge > desiredAge);
+  const billIsTheStatus = billUnpaidAge != null && !retirementProblem;
+  const status = billIsTheStatus
+    ? t("goals:risk_lab.status.bill_unpaid", { age: billUnpaidAge })
+    : isTraditional
+      ? retirementStatusCopy(t, overview?.successStatus)
+      : baselineStatusCopy(t, isFunded, fiAge, desiredAge);
   const topRisk = topStress(stresses);
   const risk = stressLoading
     ? t("goals:risk_lab.stress.loading_short")
     : deterministicRiskContent(t, topRisk, currency, plannerMode);
-  const hasGap = (overview?.shortfallAtGoalAge ?? 0) > 0;
   const surplus = overview?.surplusAtGoalAge ?? 0;
   const gapLabel =
     !overview || !hasGap
@@ -392,9 +401,11 @@ function PlanResilienceHero({
       ? t("goals:risk_lab.results.on_target")
       : t("goals:risk_lab.status.years_late", { count: fiAge - desiredAge })
     : t("goals:risk_lab.results.not_reached");
-  const isBaselineHealthy = isTraditional
-    ? overview?.successStatus === "on_track" || overview?.successStatus === "overfunded"
-    : isFunded;
+  const isBaselineHealthy =
+    !billIsTheStatus &&
+    (isTraditional
+      ? overview?.successStatus === "on_track" || overview?.successStatus === "overfunded"
+      : isFunded);
 
   return (
     <Card className="overflow-hidden shadow-sm">
@@ -712,7 +723,11 @@ function StressTestsSection({
                       value={
                         isTraditional
                           ? retirementOutcomeLabel(t, stress.stressed)
-                          : fiAgeDeltaLabel(t, stress)
+                          : stress.stressed.savingShortfallAge != null
+                            ? t("goals:risk_lab.results.bill_unpaid_at", {
+                                age: stress.stressed.savingShortfallAge,
+                              })
+                            : fiAgeDeltaLabel(t, stress)
                       }
                       from={
                         isTraditional
@@ -727,7 +742,8 @@ function StressTestsSection({
                               Boolean(stress.stressed.failureAge) ||
                               Boolean(stress.stressed.spendingShortfallAge) ||
                               Boolean(stress.stressed.savingShortfallAge)
-                            : stress.delta.fiAgeYears && stress.delta.fiAgeYears > 0
+                            : (stress.delta.fiAgeYears && stress.delta.fiAgeYears > 0) ||
+                              stress.stressed.savingShortfallAge != null
                         )
                           ? "text-destructive"
                           : undefined
@@ -1283,7 +1299,7 @@ function sensitivityCellStyle({
     };
   }
 
-  if (cell.shortfallAtGoalAge > 1 || runsShort(cell)) {
+  if (cell.shortfallAtGoalAge > 1 || runsShort(cell) || cell.savingShortfallAge != null) {
     return {
       backgroundColor: tint("destructive", 0.55),
       color: "var(--foreground)",
@@ -1328,6 +1344,9 @@ function decisionCellLabel(
   }
   if (runsShort(cell)) {
     return t("goals:risk_lab.results.runs_short");
+  }
+  if (cell.savingShortfallAge != null) {
+    return t("goals:risk_lab.results.bill_unpaid_at", { age: cell.savingShortfallAge });
   }
   return formatting.formatCompactAmount(cell.portfolioAtHorizon, currency);
 }

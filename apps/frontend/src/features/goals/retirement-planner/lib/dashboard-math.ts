@@ -220,6 +220,21 @@ interface CoverageChartSource {
 }
 
 /**
+ * The first age on the coverage chart: the goal age, or the first working year that
+ * settled a confirmed one-time bill when that comes sooner. A receipt alone is not
+ * spending to cover.
+ */
+export function coverageChartStartAge(
+  trajectory: Pick<CoverageChartSource, "age" | "phase" | "plannedExpenses">[],
+  goalAge: number,
+) {
+  const firstBillAge = trajectory.find(
+    (point) => point.phase !== "fire" && (point.plannedExpenses ?? 0) > 0,
+  )?.age;
+  return Math.min(goalAge, firstBillAge ?? goalAge);
+}
+
+/**
  * One year of the coverage chart, in that year's money.
  *
  * A retirement year is the engine's own. A year still waiting to be funded, at or after

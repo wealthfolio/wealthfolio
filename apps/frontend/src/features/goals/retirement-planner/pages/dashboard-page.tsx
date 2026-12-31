@@ -39,6 +39,7 @@ import {
   deriveRetirementReadiness,
   incomeAgeRangeLabel,
   incomeEndAge,
+  coverageChartStartAge,
   coverageChartYear,
   incomeStreamMonthlyAmount,
   isIncomeActiveAtAge,
@@ -442,14 +443,9 @@ export default function DashboardPage({
 
   const coverageProjectionData: CoverageProjectionPoint[] = useMemo(() => {
     if (!retirementOverview?.trajectory?.length) return [];
-    // From the goal age, or from the first working year that settled a confirmed
-    // one-time amount when that comes sooner.
-    const firstSettledAge = retirementOverview.trajectory.find(
-      (pt) => pt.phase !== "fire" && pt.plannedExpenses != null,
-    )?.age;
-    const coverageStartAge = Math.min(
+    const coverageStartAge = coverageChartStartAge(
+      retirementOverview.trajectory,
       plan.personal.targetRetirementAge,
-      firstSettledAge ?? plan.personal.targetRetirementAge,
     );
     // A plan that never gets to retire keeps paying into its funds until they start.
     const workStopsAge = retirementOverview.retirementStartAge ?? plan.personal.planningHorizonAge;
@@ -679,7 +675,7 @@ export default function DashboardPage({
                           <span className="bg-warning h-1.5 w-1.5 rounded-full" />
                           {isTraditionalMode
                             ? traditionalBadge
-                            : yearsFromDesired != null
+                            : yearsFromDesired != null && yearsFromDesired > 0
                               ? t("goals:dashboard.badge.years_late", { count: yearsFromDesired })
                               : t("goals:dashboard.badge.at_risk")}
                         </Badge>

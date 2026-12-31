@@ -252,7 +252,6 @@
     "once_at_age": "{{age}}歳に1回",
     "last_paid_age": "最後の支払いは{{age}}歳",
     "before_retirement": "退職前のため対象外",
-    "from_retirement_age": "{{age}}歳以降。退職開始後のみ計算に含まれます。",
     "count_while_saving": "退職前も計算に含める",
     "count_while_saving_on_spending": "退職の有無にかかわらず、{{age}}歳の時点で貯蓄から支払われ、引き出しにかかる税金も含まれます。退職時期が変わってもこの年齢のままです。毎月の積立額や別の目標ですでに見込んでいる場合はオフにしてください。",
     "count_while_saving_on_income": "退職の有無にかかわらず、{{age}}歳の時点で貯蓄に加算されます。退職時期が変わってもこの年齢のままです。毎月の積立額にすでに含まれている場合はオフにしてください。",
@@ -832,6 +831,7 @@
       "years_late_other": "{{count}}年遅れ",
       "projected_run_short": "資金不足の見込み",
       "short_at_retirement": "退職時に不足",
+      "bill_unpaid": "{{age}}歳の1回のみの支出に不足",
       "ahead_of_target": "目標を上回るペース"
     },
     "hero": {

@@ -252,7 +252,6 @@
     "once_at_age": "{{age}} 歲時一次",
     "last_paid_age": "最後一次支付在 {{age}} 歲",
     "before_retirement": "退休前，不計入",
-    "from_retirement_age": "{{age}} 歲及以後。僅在退休開始後計入。",
     "count_while_saving": "退休前也計入",
     "count_while_saving_on_spending": "無論是否已退休，都會在 {{age}} 歲時從儲蓄中支付，並計入提領稅。退休時間變動時仍維持在該年齡。如果每月投入或其他目標已涵蓋這筆金額，請關閉。",
     "count_while_saving_on_income": "無論是否已退休，都會在 {{age}} 歲時加入儲蓄。退休時間變動時仍維持在該年齡。如果每月投入已包含這筆金額，請關閉。",
@@ -832,6 +831,7 @@
       "years_late_other": "晚 {{count}} 年",
       "projected_run_short": "預計資金不足",
       "short_at_retirement": "退休時資金不足",
+      "bill_unpaid": "在 {{age}} 歲時不足以支付一次性支出",
       "ahead_of_target": "領先於目標"
     },
     "hero": {

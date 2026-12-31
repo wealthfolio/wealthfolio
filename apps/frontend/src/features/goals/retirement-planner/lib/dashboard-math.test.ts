@@ -5,6 +5,7 @@ import {
   netAnnualReturn,
   payoutPhaseReturn,
   planAccumulationReturn,
+  coverageChartStartAge,
   coverageChartYear,
   coverageIncomeNominalAtPoint,
   coverageTimingLabel,
@@ -267,6 +268,29 @@ describe("retirement dashboard math", () => {
       annualGrossWithdrawalNominal: 0,
       annualEstimatedTaxesNominal: 0,
     });
+  });
+
+  it("starts the chart at the first bill paid while saving, not at a receipt", () => {
+    const saving = { phase: "accumulation" };
+    const retired = { age: 65, phase: "fire", plannedExpenses: 12_000 };
+    // Nothing settled while saving: the goal age.
+    expect(coverageChartStartAge([{ ...saving, age: 60 }, retired], 65)).toBe(65);
+    // A receipt with no bill settles a year with nothing planned.
+    const receipt = { ...saving, age: 61, plannedExpenses: 0 };
+    expect(coverageChartStartAge([receipt, retired], 65)).toBe(65);
+    // A bill does, and the chart starts there.
+    const bill = { ...saving, age: 62, plannedExpenses: 5_000 };
+    expect(coverageChartStartAge([receipt, bill, retired], 65)).toBe(62);
+    // A plan retiring later than its goal still starts at the goal age.
+    expect(
+      coverageChartStartAge(
+        [
+          { ...saving, age: 66 },
+          { ...retired, age: 67 },
+        ],
+        65,
+      ),
+    ).toBe(65);
   });
 
   it("charts each kind of year from what it really settled", () => {

@@ -477,7 +477,7 @@ describe("SidebarConfigurator income and spending timing", () => {
 
   const retireAge = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
   const horizonAge = DEFAULT_RETIREMENT_PLAN.personal.planningHorizonAge;
-  const fromRetirement = `Age ${retireAge} or later. Counted only once retirement starts.`;
+  const currentAge = DEFAULT_RETIREMENT_PLAN.personal.currentAge;
 
   const countSwitch = () => screen.getByRole("switch", { name: "Count it before retirement" });
 
@@ -490,7 +490,6 @@ describe("SidebarConfigurator income and spending timing", () => {
     // The rule is on the screen before anything is saved.
     fireEvent.click(screen.getByRole("button", { name: "One time" }));
     expect(countSwitch()).toBeChecked();
-    expect(screen.queryByText(fromRetirement)).toBeNull();
     typeInto(screen.getByLabelText(/^At age/), String(retireAge - 10));
     expect(
       screen.getByText(
@@ -543,19 +542,72 @@ describe("SidebarConfigurator income and spending timing", () => {
     fireEvent.click(screen.getByText("Roof").closest("button")!);
   };
 
-  it("keeps a one-time amount saved without the marker at or after retirement", () => {
+  it("moves a one-time amount saved without the marker without counting it", () => {
     const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
     renderConfigurator(legacyBill(retireAge + 2), onSavePlan);
     editRoof();
 
+    // Moving it before retirement is not a decision to count it there.
     expect(countSwitch()).not.toBeChecked();
-    expect(screen.getByText(fromRetirement)).toBeVisible();
     typeInto(screen.getByLabelText(/^At age/), String(retireAge - 3));
+    expect(
+      screen.getByText(`Counted only if you have retired by age ${retireAge - 3}.`),
+    ).toBeVisible();
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
 
     const saved = onSavePlan.mock.calls[0][0].expenses.items[0];
-    expect(saved).toMatchObject({ startAge: retireAge, endAge: retireAge + 1 });
+    expect(saved).toMatchObject({ startAge: retireAge - 3, endAge: retireAge - 2 });
     expect(saved.appliesWhileSaving).toBeUndefined();
+  });
+
+  it("keeps the age of a new bill that is switched off and then moved", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderConfigurator(structuredClone(DEFAULT_RETIREMENT_PLAN), onSavePlan);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByText("Healthcare").closest("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    typeInto(screen.getByLabelText(/^At age/), String(retireAge - 10));
+
+    // Switched off because something else covers it, then moved by two years: it
+    // stays out of the plan, and is not pushed into retirement.
+    fireEvent.click(countSwitch());
+    typeInto(screen.getByLabelText(/^At age/), String(retireAge - 8));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
+    const saved = onSavePlan.mock.calls[0][0].expenses.items[1];
+    expect(saved).toMatchObject({ startAge: retireAge - 8, endAge: retireAge - 7 });
+    expect(saved.appliesWhileSaving).toBeUndefined();
+  });
+
+  it("moves an age already past to this year when an amount becomes one time", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    const plan = structuredClone(DEFAULT_RETIREMENT_PLAN);
+    plan.expenses.items[1].startAge = currentAge - 5;
+    renderConfigurator(plan, onSavePlan);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retirement Spending" }));
+    fireEvent.click(screen.getByText("Healthcare").closest("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    expect(onSavePlan.mock.calls[0][0].expenses.items[1]).toMatchObject({
+      startAge: currentAge,
+      endAge: currentAge + 1,
+      appliesWhileSaving: true,
+    });
+  });
+
+  it("does the same for income that started in the past", () => {
+    const onSavePlan = vi.fn<(plan: RetirementPlan) => void>();
+    renderFund(
+      { streamType: "db", monthlyAmount: 1_000, currentValue: undefined, startAge: currentAge - 5 },
+      onSavePlan,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "One time" }));
+    saveIncomeSection();
+    expect(onSavePlan.mock.calls[0][0].incomeStreams[0]).toMatchObject({
+      startAge: currentAge,
+      endAge: currentAge + 1,
+      appliesWhileSaving: true,
+    });
   });
 
   it("does the same for income saved without the marker", () => {
@@ -572,12 +624,19 @@ describe("SidebarConfigurator income and spending timing", () => {
     );
 
     expect(countSwitch()).not.toBeChecked();
-    expect(screen.getByText(fromRetirement)).toBeVisible();
     typeInto(amountInput("At age"), String(retireAge - 3));
+    expect(
+      screen.getByText(`Counted only if you have retired by age ${retireAge - 3}.`),
+    ).toBeVisible();
+
+    // Switched on and cancelled, nothing is written and it opens off again.
+    fireEvent.click(countSwitch());
+    expect(countSwitch()).toBeChecked();
+    fireEvent.click(countSwitch());
     saveIncomeSection();
 
     const saved = onSavePlan.mock.calls[0][0].incomeStreams[0];
-    expect(saved).toMatchObject({ startAge: retireAge, endAge: retireAge + 1 });
+    expect(saved).toMatchObject({ startAge: retireAge - 3, endAge: retireAge - 2 });
     expect(saved.appliesWhileSaving).toBeUndefined();
   });
 
