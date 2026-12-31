@@ -1005,7 +1005,7 @@ fn gather_invalid_snapshot_date_issues(
 
     for account in accounts {
         let snapshots = snapshot_service
-            .get_snapshot_metadata(&account.id, None, None)
+            .get_snapshot_dates(&account.id)
             .unwrap_or_else(|error| {
                 warn!(
                     "Failed to inspect snapshot dates for account {}: {}",

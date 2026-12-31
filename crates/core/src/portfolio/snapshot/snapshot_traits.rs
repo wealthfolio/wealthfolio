@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use chrono::NaiveDate;
 use std::collections::HashMap;
 
-use super::{AccountStateSnapshot, Position, SnapshotMetadata};
+use super::{AccountStateSnapshot, Position, SnapshotDateRecord, SnapshotMetadata};
 use crate::errors::{DatabaseError, Error, Result};
 
 /// Repository trait for managing account state snapshots.
@@ -60,6 +60,17 @@ pub trait SnapshotRepositoryTrait: Send + Sync {
     ) -> Result<Vec<SnapshotMetadata>> {
         self.get_snapshots_by_account(account_id, start_date, end_date)
             .map(|snapshots| snapshots.iter().map(SnapshotMetadata::from).collect())
+    }
+
+    /// Every stored snapshot's raw date and source, oldest first. The default
+    /// goes through the metadata; storage should override it, because counting
+    /// each snapshot's positions means parsing all of them.
+    fn get_snapshot_dates_by_account(&self, account_id: &str) -> Result<Vec<SnapshotDateRecord>> {
+        Ok(self
+            .get_snapshot_metadata_by_account(account_id, None, None)?
+            .into_iter()
+            .map(SnapshotDateRecord::from)
+            .collect())
     }
 
     /// Get the latest snapshot before or on the given date.

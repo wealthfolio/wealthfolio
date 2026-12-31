@@ -41,6 +41,26 @@ pub struct SnapshotMetadata {
     pub cash_total_account_currency: String,
 }
 
+/// A stored snapshot's identity, date and source, without its holdings.
+///
+/// The date and source stay raw for the same reason as in [`SnapshotMetadata`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotDateRecord {
+    pub id: String,
+    pub snapshot_date: String,
+    pub source: String,
+}
+
+impl From<SnapshotMetadata> for SnapshotDateRecord {
+    fn from(metadata: SnapshotMetadata) -> Self {
+        Self {
+            id: metadata.id,
+            snapshot_date: metadata.snapshot_date,
+            source: metadata.source,
+        }
+    }
+}
+
 impl From<&AccountStateSnapshot> for SnapshotMetadata {
     fn from(snapshot: &AccountStateSnapshot) -> Self {
         Self {
