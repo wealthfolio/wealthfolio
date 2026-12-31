@@ -571,6 +571,9 @@ mod tests {
         let mut timeline = Timeline::from_today(&p, 40_000.0);
         timeline.step(STEADY, None);
         assert_eq!(timeline.retired_at(), None);
+        // Saving keeps the mix, so move the money to see it split again.
+        timeline.buckets.taxable = 40_000.0;
+        timeline.buckets.tax_deferred = 0.0;
 
         timeline.retire();
         assert_eq!(timeline.retired_at(), Some(65));
