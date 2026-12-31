@@ -7,8 +7,10 @@
 //! The last test is of another kind: it checks that the calculations give each other
 //! the same answers, whatever those are.
 
+use super::timeline::{Timeline, YearDraw};
 use super::*;
 use crate::planning::retirement::withdrawal::compute_gross_withdrawal;
+use std::collections::HashMap;
 
 const AS_OF: chrono::NaiveDate = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
 const BOTH_MODES: [RetirementTimingMode; 2] = [
@@ -662,6 +664,193 @@ fn c2_a_plan_waiting_to_be_funded_starts_when_its_own_mix_pays() {
         starts.push(projection.retirement_start_age);
     }
     assert_eq!(starts, vec![Some(65), Some(66)]);
+}
+
+/// One simulated path with its years written out: each year's return and inflation.
+fn path(
+    plan: &RetirementPlan,
+    portfolio: f64,
+    mode: RetirementTimingMode,
+    years: &[(f64, f64)],
+) -> SimulatedPath {
+    let mut years = years.iter().copied();
+    simulate_path(plan, portfolio, mode, &payouts_by_age(plan), |_, _| {
+        years.next().expect("a draw for every year")
+    })
+}
+
+/// A bill that follows prices in general, unlike the fixed ones above.
+fn indexed_spending(yearly: f64) -> ExpenseBucket {
+    ExpenseBucket {
+        inflation_rate: None,
+        ..spending(yearly / 12.0, None, None)
+    }
+}
+
+/// A path decides on the prices it has seen. One 10,000 bill in today's money at 65
+/// and 11,000 to pay it. Where prices have not moved, it is paid. Where they rose by
+/// a fifth in the year before, it is 12,000: a plan waiting to be funded does not
+/// start, and one starting on time leaves 1,000 unpaid.
+#[test]
+fn a_path_decides_on_the_prices_it_has_seen() {
+    let mut plan = flat_plan(64, 65, 65);
+    plan.expenses.items = vec![indexed_spending(10_000.0)];
+    let unmoved = [(0.0, 0.0), (0.0, 0.0)];
+    let risen = [(0.0, 0.2), (0.0, 0.0)];
+
+    for mode in BOTH_MODES {
+        let paid = path(&plan, 11_000.0, mode, &unmoved);
+        assert_eq!(paid.first_funded_age, Some(65), "{mode:?}");
+        assert_eq!(paid.retired_at, Some(65), "{mode:?}");
+        assert_eq!(paid.first_unpaid_age, None, "{mode:?}");
+        assert_money(paid.close, 1_000.0, "left over");
+    }
+
+    let waiting = path(&plan, 11_000.0, RetirementTimingMode::Fire, &risen);
+    assert_eq!(waiting.first_funded_age, None);
+    assert_eq!(waiting.retired_at, None);
+    assert_eq!(waiting.first_unpaid_age, None);
+    assert_money(waiting.close, 11_000.0, "never drawn");
+
+    let on_time = path(&plan, 11_000.0, RetirementTimingMode::Traditional, &risen);
+    assert_eq!(on_time.first_funded_age, None);
+    assert_eq!(on_time.retired_at, Some(65));
+    assert_eq!(on_time.first_unpaid_age, Some(65));
+    assert_eq!(on_time.close, 0.0);
+
+    // The same two histories at the opening itself, and the 1,000.
+    let payouts = HashMap::new();
+    let mut opening = Timeline::from_today(&plan, 11_000.0);
+    opening.step(
+        YearDraw {
+            annual_return: 0.0,
+            cumulative_inflation: Some(1.0),
+        },
+        Some(&payouts),
+    );
+    assert!(opening_funds_retirement(
+        &plan,
+        &opening,
+        &payouts,
+        Some(1.0)
+    ));
+    assert!(!opening_funds_retirement(
+        &plan,
+        &opening,
+        &payouts,
+        Some(1.2)
+    ));
+    opening.retire();
+    let forced = opening.step(
+        YearDraw {
+            annual_return: 0.0,
+            cumulative_inflation: Some(1.2),
+        },
+        Some(&payouts),
+    );
+    assert_money(forced.unpaid, 1_000.0, "unpaid");
+
+    // A bill fixed in money is 10,000 on both histories.
+    plan.expenses.items = vec![spending(10_000.0 / 12.0, None, None)];
+    for mode in BOTH_MODES {
+        for history in [&unmoved, &risen] {
+            let fixed = path(&plan, 11_000.0, mode, history);
+            assert_eq!(fixed.first_funded_age, Some(65), "{mode:?}");
+            assert_eq!(fixed.retired_at, Some(65), "{mode:?}");
+            assert_eq!(fixed.first_unpaid_age, None, "{mode:?}");
+        }
+    }
+}
+
+/// From an opening on, prices are expected to follow the plan's inflation. Bills of
+/// 10,000 in today's money at 65 and 66, the plan expecting 10% a year, and prices a
+/// fifth higher at 65: 12,000 and then 13,200, which is 25,200.
+#[test]
+fn prices_carry_on_from_where_a_path_has_taken_them() {
+    let mut plan = flat_plan(64, 65, 66);
+    plan.investment.inflation_rate = 0.1;
+    plan.expenses.items = vec![indexed_spending(10_000.0)];
+    let payouts = HashMap::new();
+    let at_65 = |held: f64| {
+        let mut opening = Timeline::from_today(&plan, held);
+        opening.step(
+            YearDraw {
+                annual_return: 0.0,
+                cumulative_inflation: Some(1.0),
+            },
+            Some(&payouts),
+        );
+        opening
+    };
+
+    assert!(opening_funds_retirement(
+        &plan,
+        &at_65(25_200.01),
+        &payouts,
+        Some(1.2)
+    ));
+    assert!(!opening_funds_retirement(
+        &plan,
+        &at_65(25_199.99),
+        &payouts,
+        Some(1.2)
+    ));
+    // On the plan's own prices a year from today: 11,000 and then 12,100.
+    assert!(opening_funds_retirement(
+        &plan,
+        &at_65(23_100.01),
+        &payouts,
+        None
+    ));
+    assert!(!opening_funds_retirement(
+        &plan,
+        &at_65(23_099.99),
+        &payouts,
+        None
+    ));
+}
+
+/// Two paths with the same years up to an opening decide the same there, whatever
+/// comes after: one goes on to a boom and the other to a crash with rising prices.
+#[test]
+fn what_comes_after_an_opening_does_not_change_its_decision() {
+    let mut plan = flat_plan(60, 62, 66);
+    plan.investment.inflation_rate = 0.02;
+    plan.expenses.items = vec![indexed_spending(12_000.0)];
+    let shared = [(0.05, 0.03), (-0.10, 0.06)];
+    let boom = [
+        shared[0],
+        shared[1],
+        (0.3, 0.0),
+        (0.3, 0.0),
+        (0.3, 0.0),
+        (0.3, 0.0),
+        (0.3, 0.0),
+    ];
+    let crash = [
+        shared[0],
+        shared[1],
+        (-0.4, 0.15),
+        (-0.4, 0.15),
+        (0.0, 0.15),
+        (0.0, 0.15),
+        (0.0, 0.15),
+    ];
+
+    for mode in BOTH_MODES {
+        let up = path(&plan, 75_000.0, mode, &boom);
+        let down = path(&plan, 75_000.0, mode, &crash);
+        // The same balances at 60, 61 and 62, and the same decisions on them: funded
+        // from 61, retired at 62.
+        assert_eq!(up.openings[..3], down.openings[..3], "{mode:?}");
+        assert_eq!(up.first_funded_age, Some(61), "{mode:?}");
+        assert_eq!(down.first_funded_age, Some(61), "{mode:?}");
+        assert_eq!(up.retired_at, Some(62), "{mode:?}");
+        assert_eq!(down.retired_at, Some(62), "{mode:?}");
+        // What followed is the path's own.
+        assert_eq!(up.first_unpaid_age, None, "{mode:?}");
+        assert!(down.first_unpaid_age.is_some(), "{mode:?}");
+    }
 }
 
 /// With nothing random in a plan, every simulated path is the projection: the same

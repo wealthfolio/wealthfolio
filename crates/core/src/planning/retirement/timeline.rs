@@ -163,21 +163,6 @@ impl<'a> Timeline<'a> {
         self.retired_at = Some(self.age);
     }
 
-    /// This opening with other funds in place of its own.
-    pub(crate) fn with_funds(&self, funds: DrawdownLedger) -> Self {
-        Self {
-            plan: self.plan,
-            age: self.age,
-            years_from_now: self.years_from_now,
-            retired_at: self.retired_at,
-            buckets: self.buckets,
-            funds,
-            accumulation_return: self.accumulation_return,
-            post_payout_return: self.post_payout_return,
-            contribution_growth: self.contribution_growth,
-        }
-    }
-
     /// This opening holding `total` instead, in the same proportions, to ask what it
     /// would need. With nothing in it there are no proportions to keep, so the plan's
     /// mix stands in.
@@ -654,7 +639,7 @@ mod tests {
     }
 
     fn pays(p: &RetirementPlan, opening: &Timeline) -> bool {
-        opening_funds_retirement(p, opening, &payouts_at(p, opening.age()))
+        opening_funds_retirement(p, opening, &payouts_at(p, opening.age()), None)
     }
 
     #[test]

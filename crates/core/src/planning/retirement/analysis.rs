@@ -50,135 +50,147 @@ pub(super) fn simulate_paths(
     mode: RetirementTimingMode,
     base_seed: u64,
 ) -> Vec<SimulatedPath> {
+    let inflation_rate = plan.investment.inflation_rate;
+    let per_age_payouts = payouts_by_age(plan);
+    (0..n_sims)
+        .into_par_iter()
+        .map(|sim_idx| {
+            let sim_seed = splitmix64(base_seed ^ sim_idx as u64);
+            let mut rng = StdRng::seed_from_u64(sim_seed);
+            simulate_path(
+                plan,
+                current_portfolio,
+                mode,
+                &per_age_payouts,
+                |mean, std_dev| {
+                    sample_return_and_inflation(&mut rng, mean, std_dev, inflation_rate)
+                },
+            )
+        })
+        .collect()
+}
+
+/// What each fund pays for a retirement starting at each age from today's to the
+/// plan's last. The same for every path.
+pub(super) fn payouts_by_age(plan: &RetirementPlan) -> Vec<HashMap<String, f64>> {
+    let current_age = plan.personal.current_age;
+    let horizon_years =
+        (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
+    (0..=horizon_years)
+        .map(|years| {
+            resolve_plan_dc_payouts(
+                &plan.income_streams,
+                current_age,
+                current_age + years,
+                plan_accumulation_return(plan),
+            )
+        })
+        .collect()
+}
+
+/// One path from today to the plan's last age. `draw` gives each year's return and
+/// inflation, from that year's mean return and its spread, after the year's decision
+/// has been made.
+pub(super) fn simulate_path(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    per_age_payouts: &[HashMap<String, f64>],
+    mut draw: impl FnMut(f64, f64) -> (f64, f64),
+) -> SimulatedPath {
     let current_age = plan.personal.current_age;
     let target_fire_age = plan.personal.target_retirement_age;
     let planning_horizon_age = plan.personal.planning_horizon_age;
     let horizon_years = (planning_horizon_age as i32 - current_age as i32).max(1) as u32;
-    let inflation_rate = plan.investment.inflation_rate;
     let accumulation_mean = plan_accumulation_return(plan);
     let retirement_mean = plan_retirement_return(plan);
     let std_dev = plan.investment.annual_volatility;
     let annual_fee_rate = plan.investment.annual_investment_fee_rate;
     let glide_path = plan.investment.glide_path.as_ref();
 
-    // Precompute the DC payouts for all possible retirement ages. These are
-    // deterministic and shared across all simulations.
-    let age_range = horizon_years as usize + 1;
-    let per_age_payouts: Vec<HashMap<String, f64>> = (0..age_range)
-        .map(|i| {
-            resolve_plan_dc_payouts(
-                &plan.income_streams,
-                current_age,
-                current_age + i as u32,
-                plan_accumulation_return(plan),
-            )
-        })
-        .collect();
-    // The funds as the plan expects them on reaching each age, which is what a path
-    // decides on. Its own funds differ once their payments have followed sampled
-    // inflation.
-    let per_age_funds: Vec<DrawdownLedger> = (0..age_range)
-        .map(|i| {
-            drawdown_ledger_entering_retirement(
-                &plan.income_streams,
-                &per_age_payouts[i],
-                current_age,
-                current_age + i as u32,
-                plan_accumulation_return(plan),
-                inflation_rate,
-                plan_retirement_return(plan),
-            )
-        })
-        .collect();
+    let mut timeline = Timeline::from_today(plan, current_portfolio);
+    let mut first_funded_age: Option<u32> = None;
+    let mut first_unpaid_age: Option<u32> = None;
+    let mut openings = Vec::with_capacity(horizon_years as usize + 1);
+    let mut cumulative_inflation = 1.0_f64;
+    let mut payouts_at_retirement: Option<&HashMap<String, f64>> = None;
 
-    (0..n_sims)
-        .into_par_iter()
-        .map(|sim_idx| {
-            let sim_seed = splitmix64(base_seed ^ sim_idx as u64);
-            let mut rng = StdRng::seed_from_u64(sim_seed);
-            let mut timeline = Timeline::from_today(plan, current_portfolio);
-            let mut first_funded_age: Option<u32> = None;
-            let mut first_unpaid_age: Option<u32> = None;
-            let mut openings = Vec::with_capacity(horizon_years as usize + 1);
-            let mut cumulative_inflation = 1.0_f64;
-            let mut payouts_at_retirement: Option<&HashMap<String, f64>> = None;
+    for i in 0..=horizon_years {
+        let age = timeline.age();
+        openings.push(timeline.total().max(0.0));
 
-            for i in 0..=horizon_years {
-                let age = timeline.age();
-                openings.push(timeline.total().max(0.0));
-
-                if timeline.retired_at().is_none() {
-                    // Would retiring now pay every year, on the plan's own returns and
-                    // inflation? Asked only where the answer is used: until the path
-                    // is first funded, and where a plan waits to be funded.
-                    let waits_to_be_funded =
-                        matches!(mode, RetirementTimingMode::Fire) && age >= target_fire_age;
-                    let funded = (first_funded_age.is_none() || waits_to_be_funded)
-                        && opening_funds_retirement(
-                            plan,
-                            &timeline.with_funds(per_age_funds[i as usize].clone()),
-                            &per_age_payouts[i as usize],
-                        );
-                    if first_funded_age.is_none() && funded {
-                        first_funded_age = Some(age);
-                    }
-                    if retirement_start_decision(mode, age, target_fire_age, funded).is_some() {
-                        timeline.retire();
-                        payouts_at_retirement = Some(&per_age_payouts[i as usize]);
-                    }
-                }
-
-                // A fund can start paying before this path reaches retirement, so the
-                // depletion it carries starts at the fund's own start age. Until the
-                // retirement decision picks a set of payouts, this year's set is the
-                // right one: contributions stop at the earlier of the start age and
-                // retirement either way.
-                let payouts = payouts_at_retirement.unwrap_or(&per_age_payouts[i as usize]);
-                timeline.open_due_funds();
-
-                // Glide-path-blended return distribution for this year
-                let (eff_mean, eff_std) = blended_return_params_mc(
-                    accumulation_mean,
-                    retirement_mean,
-                    std_dev,
-                    annual_fee_rate,
-                    current_age,
-                    timeline.retired_at().unwrap_or(target_fire_age),
-                    planning_horizon_age,
-                    glide_path,
-                    i,
-                    timeline.retired_at().is_some(),
+        if timeline.retired_at().is_none() {
+            // Would retiring now pay every year? Judged on what this path holds and
+            // has seen: its balances, its funds as their payments have left them, and
+            // prices as they stand, carried on at the plan's inflation and returns.
+            // The year about to be drawn plays no part. Asked only where the answer
+            // is used: until the path is first funded, and where a plan waits to be.
+            let waits_to_be_funded =
+                matches!(mode, RetirementTimingMode::Fire) && age >= target_fire_age;
+            let funded = (first_funded_age.is_none() || waits_to_be_funded)
+                && opening_funds_retirement(
+                    plan,
+                    &timeline,
+                    &per_age_payouts[i as usize],
+                    Some(cumulative_inflation),
                 );
-                let (annual_return, annual_inflation) =
-                    sample_return_and_inflation(&mut rng, eff_mean, eff_std, inflation_rate);
-
-                // Nothing spends a fund's income in a saving year, but a fund paying
-                // since 65 still has to be smaller, and its payout indexed, when
-                // retirement begins at 70.
-                let row = timeline.step(
-                    YearDraw {
-                        annual_return,
-                        cumulative_inflation: Some(cumulative_inflation),
-                    },
-                    Some(payouts),
-                );
-                // The same test as the main projection, so both call the same plan short.
-                if is_material_shortfall(row.unpaid) {
-                    first_unpaid_age.get_or_insert(age);
-                }
-
-                cumulative_inflation *= 1.0 + annual_inflation;
+            if first_funded_age.is_none() && funded {
+                first_funded_age = Some(age);
             }
-
-            SimulatedPath {
-                openings,
-                close: timeline.total().max(0.0),
-                first_funded_age,
-                retired_at: timeline.retired_at(),
-                first_unpaid_age,
+            if retirement_start_decision(mode, age, target_fire_age, funded).is_some() {
+                timeline.retire();
+                payouts_at_retirement = Some(&per_age_payouts[i as usize]);
             }
-        })
-        .collect()
+        }
+
+        // A fund can start paying before this path reaches retirement, so the
+        // depletion it carries starts at the fund's own start age. Until the
+        // retirement decision picks a set of payouts, this year's set is the
+        // right one: contributions stop at the earlier of the start age and
+        // retirement either way.
+        let payouts = payouts_at_retirement.unwrap_or(&per_age_payouts[i as usize]);
+        timeline.open_due_funds();
+
+        // Glide-path-blended return distribution for this year
+        let (eff_mean, eff_std) = blended_return_params_mc(
+            accumulation_mean,
+            retirement_mean,
+            std_dev,
+            annual_fee_rate,
+            current_age,
+            timeline.retired_at().unwrap_or(target_fire_age),
+            planning_horizon_age,
+            glide_path,
+            i,
+            timeline.retired_at().is_some(),
+        );
+        let (annual_return, annual_inflation) = draw(eff_mean, eff_std);
+
+        // Nothing spends a fund's income in a saving year, but a fund paying
+        // since 65 still has to be smaller, and its payout indexed, when
+        // retirement begins at 70.
+        let row = timeline.step(
+            YearDraw {
+                annual_return,
+                cumulative_inflation: Some(cumulative_inflation),
+            },
+            Some(payouts),
+        );
+        // The same test as the main projection, so both call the same plan short.
+        if is_material_shortfall(row.unpaid) {
+            first_unpaid_age.get_or_insert(age);
+        }
+
+        cumulative_inflation *= 1.0 + annual_inflation;
+    }
+
+    SimulatedPath {
+        openings,
+        close: timeline.total().max(0.0),
+        first_funded_age,
+        retired_at: timeline.retired_at(),
+        first_unpaid_age,
+    }
 }
 
 pub fn run_monte_carlo_with_mode_and_seed(
