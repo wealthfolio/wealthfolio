@@ -102,7 +102,9 @@ pub const APP_SYNC_TABLES: &[&str] = &[
 /// at the app's own version: an older one would drop what it lacks.
 /// Version 9 keeps an account's Spending choice in its `meta` instead of the
 /// `spending.account_ids` setting, which older data would leave unread.
-pub const SNAPSHOT_SCHEMA_VERSION: i32 = 9;
+/// Version 10 includes user categories of the seeded asset taxonomies; older
+/// restore filters would drop them and fail on assignments to them.
+pub const SNAPSHOT_SCHEMA_VERSION: i32 = 10;
 
 /// Longest entity id the sync relay accepts.
 pub const MAX_SYNC_ENTITY_ID_LEN: usize = 256;

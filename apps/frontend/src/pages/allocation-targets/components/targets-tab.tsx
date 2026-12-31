@@ -126,6 +126,16 @@ function categoriesForTaxonomy(
   );
 }
 
+// Taxonomies whose allocation rolls up to the top level take weights there only
+// (target_service's `requires_top_level_target_weights`); a flat one takes a
+// weight on any category, nested or not.
+const ROLLED_UP_TAXONOMIES = new Set([
+  "asset_classes",
+  "industries_gics",
+  "regions",
+  "instrument_type",
+]);
+
 function topLevelCategories(categories: CategoryAllocation[]): CategoryAllocation[] {
   return categories.filter(
     (c) =>
@@ -610,8 +620,11 @@ function TargetEditor({
 
   const { data: taxonomy, isLoading: taxonomyLoading } = useTaxonomy(taxonomyId);
   const targetCategories = React.useMemo(
-    () => taxonomy?.categories.filter((category) => !category.parentId) ?? [],
-    [taxonomy],
+    () =>
+      taxonomy?.categories.filter(
+        (category) => !category.parentId || !ROLLED_UP_TAXONOMIES.has(taxonomyId),
+      ) ?? [],
+    [taxonomy, taxonomyId],
   );
   const categories = React.useMemo(
     () => topLevelCategories(categoriesForTaxonomy(allocations, taxonomyId)),

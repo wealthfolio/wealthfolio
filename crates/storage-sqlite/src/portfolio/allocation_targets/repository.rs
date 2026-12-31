@@ -14,10 +14,45 @@ use wealthfolio_core::portfolio::allocation_targets::{
     AllocationTarget, AllocationTargetRepositoryTrait, AllocationTargetWeight,
     SaveAllocationTargetResult,
 };
+use wealthfolio_core::taxonomies::TOP_LEVEL_TARGET_TAXONOMY_IDS;
 
 pub struct AllocationTargetRepository {
     pool: Arc<Pool<ConnectionManager<SqliteConnection>>>,
     writer: WriteHandle,
+}
+
+/// Where targets weight top-level categories only, the service checks placement
+/// before the write; a category move committed in between could otherwise leave
+/// a share on a nested category, so the write transaction checks again.
+fn ensure_shares_are_top_level(
+    conn: &mut SqliteConnection,
+    weights: &[AllocationTargetWeightDB],
+) -> Result<()> {
+    use crate::schema::taxonomy_categories;
+    for weight in weights {
+        if weight.target_bps <= 0
+            || !TOP_LEVEL_TARGET_TAXONOMY_IDS.contains(&weight.taxonomy_id.as_str())
+        {
+            continue;
+        }
+        let parent: Option<Option<String>> = taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq(&weight.taxonomy_id))
+            .filter(taxonomy_categories::id.eq(&weight.category_id))
+            .select(taxonomy_categories::parent_id)
+            .first(conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        if matches!(parent, Some(Some(_))) {
+            return Err(
+                wealthfolio_core::errors::ValidationError::InvalidInput(format!(
+                    "category_id '{}' is not a top-level category in taxonomy '{}'",
+                    weight.category_id, weight.taxonomy_id
+                ))
+                .into(),
+            );
+        }
+    }
+    Ok(())
 }
 
 impl AllocationTargetRepository {
@@ -171,6 +206,7 @@ impl AllocationTargetRepositoryTrait for AllocationTargetRepository {
 
         self.writer
             .exec_tx(move |tx| {
+                ensure_shares_are_top_level(tx.conn(), &db_weights)?;
                 let existing_ids = allocation_target_weights::table
                     .filter(allocation_target_weights::target_id.eq(&target_id_owned))
                     .select(allocation_target_weights::id)
@@ -231,6 +267,7 @@ impl AllocationTargetRepositoryTrait for AllocationTargetRepository {
             .exec_tx({
                 let target_id = target_id.clone();
                 move |tx| {
+                    ensure_shares_are_top_level(tx.conn(), &db_weights)?;
                     let existing_weight_ids = allocation_target_weights::table
                         .filter(allocation_target_weights::target_id.eq(&target_id))
                         .select(allocation_target_weights::id)
@@ -578,6 +615,39 @@ mod tests {
         assert!(err
             .to_string()
             .contains("allocation_target_weights.taxonomy_id must match"));
+    }
+
+    #[tokio::test]
+    async fn a_share_on_a_nested_category_is_refused_inside_the_write() {
+        let (repo, _dir) = setup_repo();
+        repo.create_target(target("regions")).await.unwrap();
+
+        // R1010 sits beneath R10, as if moved there after the service checked.
+        let nested = weight("regions", "R1010");
+        assert!(repo
+            .save_weights("target-1", vec![nested.clone()])
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("not a top-level category"));
+        assert!(repo
+            .save_target_with_weights(target("regions"), vec![nested.clone()])
+            .await
+            .is_err());
+
+        // A top-level category, or 0% on a nested one, is written.
+        repo.save_weights(
+            "target-1",
+            vec![
+                weight("regions", "R10"),
+                AllocationTargetWeight {
+                    target_bps: 0,
+                    ..nested
+                },
+            ],
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

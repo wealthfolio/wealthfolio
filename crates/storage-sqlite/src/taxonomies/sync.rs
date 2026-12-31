@@ -4,6 +4,7 @@ use diesel::prelude::*;
 use diesel::SqliteConnection;
 use serde::{Deserialize, Serialize};
 use wealthfolio_core::sync::{SyncEntity, SyncOperation};
+use wealthfolio_core::taxonomies::{is_user_category_id, EXTENSIBLE_SYSTEM_TAXONOMY_IDS};
 
 use super::model::{CategoryDB, TaxonomyDB};
 use crate::db::write_actor::WriteProjection;
@@ -21,6 +22,20 @@ fn is_syncable_system_taxonomy_id(taxonomy_id: &str) -> bool {
     matches!(
         taxonomy_id,
         CUSTOM_GROUPS_ID | SPENDING_CATEGORIES_ID | INCOME_SOURCES_ID | SAVINGS_CATEGORIES_ID
+    ) || EXTENSIBLE_SYSTEM_TAXONOMY_IDS.contains(&taxonomy_id)
+}
+
+/// SQL that is true when `column` holds a user-created category id, matching
+/// [`is_user_category_id`]: a hyphenated UUID, 36 characters.
+pub(crate) fn user_category_id_sql(column: &str) -> String {
+    let hex = |n: usize| "[0-9a-fA-F]".repeat(n);
+    format!(
+        "{column} GLOB '{}-{}-{}-{}-{}'",
+        hex(8),
+        hex(4),
+        hex(4),
+        hex(4),
+        hex(12)
     )
 }
 
@@ -149,10 +164,14 @@ pub fn build_custom_taxonomy_payload(
         return Ok(None);
     }
 
-    let categories = taxonomy_categories::table
+    let mut categories = taxonomy_categories::table
         .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
         .order(taxonomy_categories::sort_order.asc())
         .load::<CategoryDB>(conn)?;
+    // Every install ships the seeded rows, so only the user's own travel.
+    if EXTENSIBLE_SYSTEM_TAXONOMY_IDS.contains(&taxonomy_id) {
+        categories.retain(|category| is_user_category_id(&category.id));
+    }
 
     Ok(Some(CustomTaxonomyPayload {
         taxonomy,

@@ -1,6 +1,6 @@
 import type { NumberFormatting } from "@wealthfolio/ui";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { cn } from "@/lib/utils";
@@ -130,7 +130,7 @@ function driftTone(
 
 export function TargetWeightEditor({
   categories,
-  weights,
+  weights: givenWeights,
   currentAllocation = {},
   colorByCategory,
   categoryLabel,
@@ -142,6 +142,17 @@ export function TargetWeightEditor({
   const { t } = useTranslation();
   const numbers = useNumberFormatting();
   const resolvedCategoryLabel = categoryLabel ?? t("allocation:editor.assetClass");
+  // A category added after the target was saved has no weight yet; a zero one
+  // lets it be edited like the rest.
+  const weights = useMemo(() => {
+    const weighted = new Set(givenWeights.map((weight) => weight.categoryId));
+    const missing = categories.filter((category) => !weighted.has(category.id));
+    if (missing.length === 0) return givenWeights;
+    return [
+      ...givenWeights,
+      ...missing.map((category) => ({ categoryId: category.id, targetBps: 0, isLocked: false })),
+    ];
+  }, [givenWeights, categories]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [liveBps, setLiveBps] = useState<number | null>(null);
   const editingWeight = weights.find((weight) => weight.categoryId === editingId);

@@ -584,6 +584,13 @@ mod tests {
         async fn import_taxonomy_json(&self, _: &str) -> wealthfolio_core::Result<Taxonomy> {
             unreachable!("read-only tool")
         }
+        async fn merge_taxonomy_json(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> wealthfolio_core::Result<Taxonomy> {
+            unreachable!("read-only tool")
+        }
         fn export_taxonomy_json(&self, _: &str) -> wealthfolio_core::Result<String> {
             unreachable!("not read by this tool")
         }
