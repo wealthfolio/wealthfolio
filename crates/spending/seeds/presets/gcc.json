@@ -1,0 +1,787 @@
+{
+  "presetId": "gcc",
+  "presetVersion": "2026-12.1",
+  "name": "GCC (Gulf)",
+  "description": "87 rules for common transactions in Saudi Arabia, UAE, Qatar, Kuwait, Bahrain and Oman (SA, AE, QA, KW, BH, OM), using English and Arabic tokens.",
+  "rules": [
+    {
+      "key": "gcc.sa.utilities.electricity",
+      "name": "Saudi electricity",
+      "pattern": "(?i)\\bsaudi electricity c|\\bsaudi energy\\b|الشركة السعودية للكهرباء|الشركة السعودية للطاقة",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.utilities.water",
+      "name": "Saudi water",
+      "pattern": "(?i)\\bnational water company\\b|شركة المياه الوطنية",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.telecom.stc",
+      "name": "Saudi Telecom bills",
+      "pattern": "(?i)\\bsaudi telecom (?:compa|bill)|\\bmy ?stc\\b|\\bstc ?(?:mobile|telecom|bill|prepaid|recharges?|channels)\\b|\\bstcprepaidsrvc\\b|فاتورة الاتصالات السعودية",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 89,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.transit.riyadh_metro",
+      "name": "Riyadh Metro",
+      "pattern": "(?i)\\briyadh metro\\b|قطار الرياض",
+      "matchType": "regex",
+      "categoryKey": "transport_public",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.groceries.panda",
+      "name": "Saudi Panda supermarkets",
+      "pattern": "(?i)\\bpanda(?:\\s*$|\\s+\\d+\\b|\\s+(?:supermarket|hypermarket|retail)\\b)|\\bhyper ?panda\\b|هايبر بنده",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.ae.utilities.dewa",
+      "name": "Dubai electricity and water",
+      "pattern": "(?i)\\bdubai electricity (and|&) water authority\\b|\\bdewa\\b|هيئة كهرباء ومياه دبي",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.ae.telecom.etisalat",
+      "name": "UAE Etisalat bills",
+      "pattern": "(?i)\\betisalat\\b|اتصالات (الإمارات|الامارات) فاتورة",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 89,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.ae.transit.dubai_metro",
+      "name": "Dubai Metro",
+      "pattern": "(?i)\\bdubai metro\\b|مترو دبي",
+      "matchType": "regex",
+      "categoryKey": "transport_public",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.ae.groceries.union_coop",
+      "name": "Union Coop",
+      "pattern": "(?i)\\bunion coop\\b|جمعية الاتحاد التعاونية",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.qa.utilities.kahramaa",
+      "name": "Qatar Kahramaa",
+      "pattern": "(?i)\\bkahramaa\\b|كهرماء",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.qa.telecom.ooredoo",
+      "name": "Qatar Ooredoo bills",
+      "pattern": "(?i)\\booredoo qatar (bill|mobile|recharge)\\b|فاتورة (أوريدو|اوريدو) قطر",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 89,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.qa.transit.doha_metro",
+      "name": "Doha Metro",
+      "pattern": "(?i)\\bdoha metro\\b|مترو الدوحة",
+      "matchType": "regex",
+      "categoryKey": "transport_public",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.qa.groceries.al_meera",
+      "name": "Al Meera supermarkets",
+      "pattern": "(?i)\\bal meera\\b|ميرة للمواد الاستهلاكية",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.kw.utilities.electricity_water",
+      "name": "Kuwait electricity and water",
+      "pattern": "(?i)\\bkuwait ministry of electricity (and|&) water\\b|وزارة الكهرباء والماء الكويت",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.kw.telecom.zain",
+      "name": "Zain Kuwait bills",
+      "pattern": "(?i)\\bzain kuwait (bill|mobile|recharge)\\b|فاتورة زين الكويت",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 89,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.kw.transit.kptc",
+      "name": "Kuwait Public Transport Company",
+      "pattern": "(?i)\\bkuwait public transport company\\b|شركة النقل العام الكويتية",
+      "matchType": "regex",
+      "categoryKey": "transport_public",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.kw.groceries.sultan_center",
+      "name": "Sultan Center",
+      "pattern": "(?i)\\bthe sultan center\\b|\\bsultan center supermarket\\b|مركز سلطان للتسوق",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.bh.utilities.electricity_water",
+      "name": "Bahrain electricity and water",
+      "pattern": "(?i)\\bbahrain electricity (and|&) water authority\\b|هيئة الكهرباء والماء البحرين",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.bh.telecom.batelco",
+      "name": "Batelco Bahrain bills",
+      "pattern": "(?i)\\bbatelco\\b|فاتورة بتلكو",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 89,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.bh.transit.bahrain_bus",
+      "name": "Bahrain public buses",
+      "pattern": "(?i)\\bbahrain public transport company\\b|\\bbahrain bus (ticket|card|fare)\\b",
+      "matchType": "regex",
+      "categoryKey": "transport_public",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.bh.groceries.alosra",
+      "name": "Alosra supermarkets",
+      "pattern": "(?i)\\bal ?osra supermarket\\b",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.om.utilities.nama",
+      "name": "Oman Nama electricity",
+      "pattern": "(?i)\\bnama (electricity|supply|power and water)\\b|نماء للكهرباء",
+      "matchType": "regex",
+      "categoryKey": "housing_utilities",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.om.telecom.omantel",
+      "name": "Omantel bills",
+      "pattern": "(?i)\\bomantel\\b|فاتورة عمانتل",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 89,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.om.transit.mwasalat",
+      "name": "Oman Mwasalat buses",
+      "pattern": "(?i)\\bmwasalat (oman|bus|ticket)\\b|مواصلات عمان",
+      "matchType": "regex",
+      "categoryKey": "transport_public",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.om.groceries.al_fayha",
+      "name": "Al Fayha supermarkets",
+      "pattern": "(?i)\\bal fayha (supermarket|hypermarket|markets)\\b|أسواق الفيحاء",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.airline.saudia",
+      "name": "Saudi Arabian Airlines",
+      "pattern": "(?i)^\\s*saudia(?:\\s*$|\\s+\\d)|\\bsaudia airlines?\\b|\\bsaudi arabian airlines?\\b|\\bsaudi airlines?\\b|الخطوط السعودية",
+      "matchType": "regex",
+      "categoryKey": "travel",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.ae.airline.uae",
+      "name": "UAE airlines",
+      "pattern": "(?i)\\bemirates airline\\b|\\betihad airways\\b|\\bflydubai\\b|طيران (الإمارات|الامارات)|الاتحاد للطيران",
+      "matchType": "regex",
+      "categoryKey": "travel",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.qa.airline.qatar_airways",
+      "name": "Qatar Airways",
+      "pattern": "(?i)\\bqatar airways\\b|الخطوط الجوية القطرية",
+      "matchType": "regex",
+      "categoryKey": "travel",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.kw.airline.kuwait_airways",
+      "name": "Kuwait Airways",
+      "pattern": "(?i)\\bkuwait airways\\b|الخطوط الجوية الكويتية",
+      "matchType": "regex",
+      "categoryKey": "travel",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.bh.airline.gulf_air",
+      "name": "Gulf Air",
+      "pattern": "(?i)\\bgulf ?air(?:\\s*$|\\s+[^a-z\\s]|\\s+(?:ticket|bahrain|online|airways|flight)\\b)|\\bطيران الخليج\\b",
+      "matchType": "regex",
+      "categoryKey": "travel",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.om.airline.oman_air",
+      "name": "Oman Air",
+      "pattern": "(?i)\\boman ?air(?:\\s*$|\\s+[^a-z\\s]|\\s+(?:ticket|oman|online|airways|flight)\\b)|\\bالطيران العماني\\b",
+      "matchType": "regex",
+      "categoryKey": "travel",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.groceries.lulu",
+      "name": "Lulu hypermarkets",
+      "pattern": "(?i)\\blulu (?:saudi )?(hypermarket|hyper ?mkt|supermarket)\\b|لولو هايبر ماركت",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.groceries.carrefour",
+      "name": "Carrefour groceries",
+      "pattern": "(?i)\\bcarrefour\\b|كارفور هايبر ماركت",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.delivery.talabat",
+      "name": "Talabat delivery",
+      "pattern": "(?i)\\btalabat\\b|\\bتطبيق طلبات\\b",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.delivery.deliveroo",
+      "name": "Deliveroo delivery",
+      "pattern": "(?i)\\bdeliveroo\\b|ديليفرو",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.delivery.noonfood",
+      "name": "Noon Food delivery",
+      "pattern": "(?i)\\bnoon ?food\\b|نون فود",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.shopping.noon",
+      "name": "Noon online shopping",
+      "pattern": "(?i)\\bnoon\\.com\\b|\\bnoon e-?commerce\\b|\\bnoon minutes\\b",
+      "matchType": "regex",
+      "categoryKey": "shopping_online",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.health.nahdi",
+      "name": "Nahdi pharmacy",
+      "pattern": "(?i)\\b(?:al ?)?nahdi\\b|\\bnahdionline\\b|صيدلي(ة|ات) النهدي",
+      "matchType": "regex",
+      "categoryKey": "health_pharmacy",
+      "priority": 85,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.health.aster",
+      "name": "Aster pharmacy",
+      "pattern": "(?i)\\baster pharmacy\\b|صيدلية أستر",
+      "matchType": "regex",
+      "categoryKey": "health_pharmacy",
+      "priority": 85,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.rides.careem",
+      "name": "Careem rides",
+      "pattern": "(?i)\\bcareem\\b|كريم رحلة",
+      "matchType": "regex",
+      "categoryKey": "transport_rideshare",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.restaurants.albaik",
+      "name": "Albaik restaurants",
+      "pattern": "(?i)\\bal ?baik\\b|\\bالبيك\\b",
+      "matchType": "regex",
+      "categoryKey": "food_restaurants",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.fees.atm",
+      "name": "ATM fees",
+      "pattern": "(?i)\\batm (withdrawal )?(fees?|charges?)\\b|رسوم (سحب الصراف|السحب من الصراف)",
+      "matchType": "regex",
+      "categoryKey": "fees_atm",
+      "priority": 92
+    },
+    {
+      "key": "gcc.shared.fees.bank",
+      "name": "Bank account fees",
+      "pattern": "(?i)\\b(bank|account) (service |maintenance )?(fees?|charges?)\\b|رسوم خدمة الحساب|\\b(?:annual fees?|card (?:issuance|renewal) fees?|(?:instant payment|transfer) fees?|vat on service charges)\\b",
+      "matchType": "regex",
+      "categoryKey": "fees_bank",
+      "priority": 78
+    },
+    {
+      "key": "gcc.shared.income.salary",
+      "name": "Salary",
+      "pattern": "(?i)\\b(salary|payroll)\\b|\\bراتب\\b|تحويل الراتب|إيداع راتب|ايداع راتب",
+      "matchType": "regex",
+      "categoryKey": "income_salary",
+      "priority": 80,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "gcc.shared.income.refund",
+      "name": "Purchase refund",
+      "pattern": "(?i)^\\s*refund\\s*$|\\bpurchase (refund|reversal)\\b|استرداد المشتريات",
+      "matchType": "regex",
+      "categoryKey": "income_refunds",
+      "priority": 81,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "gcc.shared.income.dividends",
+      "name": "Dividend credit",
+      "pattern": "(?i)\\bdividend (credit|payment)\\b|توزيعات أرباح الأسهم",
+      "matchType": "regex",
+      "categoryKey": "income_dividends",
+      "priority": 79,
+      "activityType": "DEPOSIT"
+    },
+    {
+      "key": "gcc.shared.income.interest",
+      "name": "Interest or deposit profit",
+      "pattern": "(?i)\\b(interest credit|deposit profit distribution)\\b|توزيع أرباح الودائع",
+      "matchType": "regex",
+      "categoryKey": "income_interest",
+      "priority": 78,
+      "activityType": "INTEREST"
+    },
+    {
+      "key": "gcc.sa.gov_fees",
+      "name": "Saudi government service fees",
+      "pattern": "(?i)\\babsher (government |service )?fees?\\b|رسوم خدمة أبشر",
+      "matchType": "regex",
+      "categoryKey": "fees",
+      "priority": 91
+    },
+    {
+      "key": "gcc.ae.gov_fees",
+      "name": "UAE government service fees",
+      "pattern": "(?i)\\bdubai now (government |service )?fees?\\b|رسوم خدمة دبي الآن",
+      "matchType": "regex",
+      "categoryKey": "fees",
+      "priority": 91
+    },
+    {
+      "key": "gcc.sa.telecom.mobily",
+      "name": "Mobily telecom",
+      "pattern": "(?i)\\bmobily\\b|\\bموبايلي\\b",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 89,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.ae.telecom.du",
+      "name": "du telecom",
+      "pattern": "(?i)\\bdu (telecom|mobile|home|bill|pay)\\b|\\bemirates integrated telecom\\b",
+      "matchType": "regex",
+      "categoryKey": "bills_phone",
+      "priority": 89,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.delivery.hungerstation",
+      "name": "HungerStation delivery",
+      "pattern": "(?i)\\bhunger ?station\\b|\\bهنقرستيشن\\b",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.delivery.jahez",
+      "name": "Jahez delivery",
+      "pattern": "(?i)\\bjahez\\b|تطبيق جاهز",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.transport.fuel",
+      "name": "GCC fuel providers",
+      "pattern": "(?i)\\b(adnoc|enoc|eppco|aldrees|sasco|aramco|woqod|knpc|bapco|oman oil|al ?maha (?:petroleum|fuel|station|oil))\\b",
+      "matchType": "regex",
+      "categoryKey": "transport_gas",
+      "priority": 83,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.delivery.keeta",
+      "name": "Keeta",
+      "pattern": "(?i)\\bkeeta\\b",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.delivery.chefz",
+      "name": "The Chefz",
+      "pattern": "(?i)\\bthe ?chefz\\b",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.delivery.mrsool",
+      "name": "Mrsool",
+      "pattern": "(?i)\\bmrsool\\b",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.delivery.toyou",
+      "name": "ToYou",
+      "pattern": "(?i)\\btoyou\\b",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.delivery.careem_food",
+      "name": "Careem food delivery",
+      "pattern": "(?i)\\bcareem[\\s*_-]+(?:food|deliveries)\\b",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.delivery.uber_eats",
+      "name": "Uber Eats",
+      "pattern": "(?i)\\buber[\\s*_-]+eats\\b",
+      "matchType": "regex",
+      "categoryKey": "food_delivery",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.rides.uber",
+      "name": "Uber rides",
+      "pattern": "(?i)\\buber ?\\*? ?trip\\b|\\buber saudi\\b|\\bubr\\b.*\\buber\\b",
+      "matchType": "regex",
+      "categoryKey": "transport_rideshare",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.rides.bolt",
+      "name": "Bolt rides",
+      "pattern": "(?i)\\bbolt\\.eu\\b",
+      "matchType": "regex",
+      "categoryKey": "transport_rideshare",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.rides.jeeny",
+      "name": "Jeeny rides",
+      "pattern": "(?i)\\bjeeny\\b",
+      "matchType": "regex",
+      "categoryKey": "transport_rideshare",
+      "priority": 88,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.groceries.amazon_now",
+      "name": "Amazon Now",
+      "pattern": "(?i)\\bamazon now\\b",
+      "matchType": "regex",
+      "categoryKey": "groceries",
+      "priority": 91,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.shopping.amazon",
+      "name": "Amazon marketplace",
+      "pattern": "(?i)\\bamazon\\s*\\.?\\s*(?:sa|ae)\\b",
+      "matchType": "regex",
+      "categoryKey": "shopping_online",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.shopping.iherb",
+      "name": "iHerb",
+      "pattern": "(?i)\\biherb\\b",
+      "matchType": "regex",
+      "categoryKey": "shopping_online",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.shopping.aliexpress",
+      "name": "AliExpress",
+      "pattern": "(?i)\\baliexpress\\b",
+      "matchType": "regex",
+      "categoryKey": "shopping_online",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.airline.flynas",
+      "name": "flynas",
+      "pattern": "(?i)\\bflynas\\b",
+      "matchType": "regex",
+      "categoryKey": "travel",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.airline.flyadeal",
+      "name": "flyadeal",
+      "pattern": "(?i)\\bflyadeal\\b",
+      "matchType": "regex",
+      "categoryKey": "travel",
+      "priority": 90,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.entertainment.amc",
+      "name": "AMC Cinemas",
+      "pattern": "(?i)\\bamc (?:cinemas?|theatres?)\\b",
+      "matchType": "regex",
+      "categoryKey": "entertainment_movies",
+      "priority": 85,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.entertainment.webook",
+      "name": "Webook",
+      "pattern": "(?i)\\bwebook\\b|\\bhala yalla\\b",
+      "matchType": "regex",
+      "categoryKey": "entertainment_movies",
+      "priority": 85,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.entertainment.mdlbeast",
+      "name": "MDLBEAST",
+      "pattern": "(?i)\\bmdl ?beast\\b",
+      "matchType": "regex",
+      "categoryKey": "entertainment_movies",
+      "priority": 85,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.entertainment.vox",
+      "name": "VOX Cinemas",
+      "pattern": "(?i)\\bvox ?cinemas?\\b",
+      "matchType": "regex",
+      "categoryKey": "entertainment_movies",
+      "priority": 85,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.coffee.starbucks",
+      "name": "Starbucks",
+      "pattern": "(?i)\\bstarbucks\\b",
+      "matchType": "regex",
+      "categoryKey": "food_coffee",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.coffee.dunkin",
+      "name": "Dunkin",
+      "pattern": "(?i)\\bdunkin\\b",
+      "matchType": "regex",
+      "categoryKey": "food_coffee",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.coffee.urth",
+      "name": "Urth Caffe",
+      "pattern": "(?i)\\burth caffe\\b",
+      "matchType": "regex",
+      "categoryKey": "food_coffee",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.restaurants.burger_king",
+      "name": "Burger King",
+      "pattern": "(?i)\\bburger ?king(?:\\b|[0-9])",
+      "matchType": "regex",
+      "categoryKey": "food_restaurants",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.restaurants.mcdonalds",
+      "name": "McDonalds",
+      "pattern": "(?i)\\bmc ?donald['’ ]?s\\b",
+      "matchType": "regex",
+      "categoryKey": "food_restaurants",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.restaurants.dominos",
+      "name": "Dominos",
+      "pattern": "(?i)\\bdomino['’ ]?s\\b",
+      "matchType": "regex",
+      "categoryKey": "food_restaurants",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.restaurants.pizza_hut",
+      "name": "Pizza Hut",
+      "pattern": "(?i)\\bpizza hut\\b",
+      "matchType": "regex",
+      "categoryKey": "food_restaurants",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.restaurants.arbys",
+      "name": "Arbys",
+      "pattern": "(?i)\\barby['’ ]?s\\b",
+      "matchType": "regex",
+      "categoryKey": "food_restaurants",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.restaurants.cheesecake_factory",
+      "name": "The Cheesecake Factory",
+      "pattern": "(?i)\\bcheese ?cake factory\\b",
+      "matchType": "regex",
+      "categoryKey": "food_restaurants",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.restaurants.buffalo_wild_wings",
+      "name": "Buffalo Wild Wings",
+      "pattern": "(?i)\\bbuffalo wild wings\\b",
+      "matchType": "regex",
+      "categoryKey": "food_restaurants",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.sa.personal.washlee",
+      "name": "Washlee",
+      "pattern": "(?i)\\bwashlee\\b",
+      "matchType": "regex",
+      "categoryKey": "personal",
+      "priority": 82,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.shopping.ikea",
+      "name": "IKEA",
+      "pattern": "(?i)\\bikea\\b",
+      "matchType": "regex",
+      "categoryKey": "shopping_home",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.shopping.bath_body_works",
+      "name": "Bath and Body Works",
+      "pattern": "(?i)\\bbath (?:and|&) body works\\b",
+      "matchType": "regex",
+      "categoryKey": "shopping",
+      "priority": 84,
+      "activityType": "WITHDRAWAL"
+    },
+    {
+      "key": "gcc.shared.subscriptions.amazon_prime",
+      "name": "Amazon Prime",
+      "pattern": "(?i)\\bamazon ?prime\\b",
+      "matchType": "regex",
+      "categoryKey": "bills_subscriptions",
+      "priority": 89,
+      "activityType": "WITHDRAWAL"
+    }
+  ]
+}
