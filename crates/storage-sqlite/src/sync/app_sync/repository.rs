@@ -44,9 +44,15 @@ use wealthfolio_core::settings::{
     ACCOUNT_GROUP_ORDER_KEY, ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
 };
 
-/// Local-only device setting recording that a recoverable trust reset preserved
-/// enabled portfolio sync and expects a recovery restore (so canceling preserves consent).
+/// Local-only device setting recording whether an awaiting restore is recovery
+/// (`"true"` after recoverable trust reset with sync enabled) or first-time setup
+/// (`"false"` after re-pairing), overriding legacy history heuristics cleanly.
 const DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY: &str = "device_sync.pending_recovery";
+
+/// Local-only device setting preserving evidence that this profile had local
+/// sync edits or deletions before a local sync session reset wiped `sync_outbox`
+/// and `sync_entity_metadata`, so subsequent restores still request consent.
+const DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY: &str = "device_sync.has_local_edits";
 
 fn enum_to_db<T: serde::Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?.trim_matches('"').to_string())
@@ -191,6 +197,7 @@ enum SyncRowFilter {
     BudgetTargetsWithExistingDependencies,
     BudgetRolloverSettingsWithExistingDependencies,
     UnresolvedOutboxRows,
+    UserSyncEntityMetadata,
     ValidPortfolioAccounts,
     RowsWithExistingActivity,
 }
@@ -224,8 +231,10 @@ impl SyncRowFilter {
             Self::UserModifiedSyncableSettings => {
                 static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
                     format!(
-                        "({}) AND NOT (setting_key = 'spending.enabled' AND LOWER(TRIM(setting_value)) = 'true')",
-                        SyncRowFilter::SyncableSettings.sql()
+                        "(({}) AND NOT (setting_key = 'spending.enabled' AND LOWER(TRIM(setting_value)) = 'true')) \
+                         OR (setting_key = '{}' AND LOWER(TRIM(setting_value)) = 'true')",
+                        SyncRowFilter::SyncableSettings.sql(),
+                        DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY,
                     )
                 });
                 FILTER.as_str()
@@ -286,8 +295,16 @@ impl SyncRowFilter {
                     AND group_id IN (SELECT id FROM budget_groups))"
             }
             Self::UnresolvedOutboxRows => {
-                "(status = 'pending' AND sent = 0) \
-                 OR (status = 'dead' AND (last_error_code IS NULL OR last_error_code != 'dismissed'))"
+                "((status = 'pending' AND sent = 0) \
+                  OR (status = 'dead' AND (last_error_code IS NULL OR last_error_code != 'dismissed'))) \
+                 AND NOT (entity = 'asset' AND entity_id IN ( \
+                     SELECT id FROM assets WHERE kind = 'FX' AND UPPER(TRIM(quote_mode)) != 'MANUAL' \
+                 ))"
+            }
+            Self::UserSyncEntityMetadata => {
+                "NOT (entity = 'asset' AND entity_id IN ( \
+                     SELECT id FROM assets WHERE kind = 'FX' AND UPPER(TRIM(quote_mode)) != 'MANUAL' \
+                 ))"
             }
             Self::ValidPortfolioAccounts => {
                 "account_id IN (SELECT id FROM accounts) AND portfolio_id IN (SELECT id FROM portfolios)"
@@ -337,7 +354,6 @@ const OVERWRITE_RISK_UNFILTERED_TABLES: &[&str] = &[
     "entity_images",
     "import_account_templates",
     "sync_pending_broker_patches",
-    "sync_entity_metadata",
 ];
 
 const PORTFOLIO_DATA_UNFILTERED_TABLES: &[&str] = &["accounts", "goals"];
@@ -409,6 +425,10 @@ const OVERWRITE_RISK_FILTERED_TABLES: &[SyncTableFilterSpec] = &[
     SyncTableFilterSpec {
         table: "sync_outbox",
         filter: SyncRowFilter::UnresolvedOutboxRows,
+    },
+    SyncTableFilterSpec {
+        table: "sync_entity_metadata",
+        filter: SyncRowFilter::UserSyncEntityMetadata,
     },
 ];
 
@@ -3655,10 +3675,21 @@ impl AppSyncRepository {
     }
 
     /// Returns `true` when this device is recovering an established sync stream
-    /// (prior bootstrap, stale cursor, or legacy implicit sync state without an
-    /// explicit opt-in setting) rather than performing first-time setup.
+    /// (prior bootstrap, stale cursor, recoverable trust reset, or legacy sync
+    /// history) rather than performing first-time setup.
     pub fn is_recovery_restore(&self, device_id: &str) -> Result<bool> {
         let mut conn = get_connection(&self.pool)?;
+        if let Some(explicit_recovery) =
+            read_device_setting(&mut conn, DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY)?
+        {
+            if explicit_recovery.eq_ignore_ascii_case("true") {
+                return Ok(true);
+            }
+            if explicit_recovery.eq_ignore_ascii_case("false") {
+                return Ok(false);
+            }
+        }
+
         let has_device_bootstrap = sync_device_config::table
             .find(device_id)
             .first::<SyncDeviceConfigDB>(&mut conn)
@@ -3666,12 +3697,6 @@ impl AppSyncRepository {
             .map_err(StorageError::from)?
             .is_some_and(|row| row.last_bootstrap_at.is_some());
         if has_device_bootstrap {
-            return Ok(true);
-        }
-
-        if read_device_setting(&mut conn, DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY)?
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
-        {
             return Ok(true);
         }
 
@@ -3688,38 +3713,34 @@ impl AppSyncRepository {
             return Ok(true);
         }
 
-        // Legacy profiles upgraded from builds without an explicit portfolio-sync
-        // setting may lack `last_bootstrap_at` on the current device row while
-        // already having established sync history.
-        let explicit_setting =
-            read_device_setting(&mut conn, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY)?;
-        if explicit_setting.is_none() {
-            let has_any_bootstrap: i64 = sync_device_config::table
-                .filter(sync_device_config::last_bootstrap_at.is_not_null())
-                .count()
-                .get_result(&mut conn)
-                .map_err(StorageError::from)?;
-            if has_any_bootstrap > 0 {
-                return Ok(true);
-            }
-            let has_cursor_progress = sync_cursor::table
-                .find(1)
-                .first::<SyncCursorDB>(&mut conn)
-                .optional()
-                .map_err(StorageError::from)?
-                .is_some_and(|row| row.cursor > 0);
-            if has_cursor_progress {
-                return Ok(true);
-            }
-            if engine_state
-                .as_ref()
-                .is_some_and(|row| row.last_push_at.is_some() || row.last_pull_at.is_some())
-            {
-                return Ok(true);
-            }
-            if read_device_setting(&mut conn, DEVICE_SYNC_PAUSED_SETTING_KEY)?.is_some() {
-                return Ok(true);
-            }
+        // Established or legacy profiles may lack `last_bootstrap_at` on the
+        // current device row while already holding sync cursor/engine history
+        // (even after explicit `portfolio_sync_enabled` is materialized).
+        let has_any_bootstrap: i64 = sync_device_config::table
+            .filter(sync_device_config::last_bootstrap_at.is_not_null())
+            .count()
+            .get_result(&mut conn)
+            .map_err(StorageError::from)?;
+        if has_any_bootstrap > 0 {
+            return Ok(true);
+        }
+        let has_cursor_progress = sync_cursor::table
+            .find(1)
+            .first::<SyncCursorDB>(&mut conn)
+            .optional()
+            .map_err(StorageError::from)?
+            .is_some_and(|row| row.cursor > 0);
+        if has_cursor_progress {
+            return Ok(true);
+        }
+        if engine_state
+            .as_ref()
+            .is_some_and(|row| row.last_push_at.is_some() || row.last_pull_at.is_some())
+        {
+            return Ok(true);
+        }
+        if read_device_setting(&mut conn, DEVICE_SYNC_PAUSED_SETTING_KEY)?.is_some() {
+            return Ok(true);
         }
 
         Ok(false)
@@ -3877,14 +3898,17 @@ impl AppSyncRepository {
         }
 
         // Hash pending/unresolved outgoing state and deferred/LWW metadata that
-        // replacement discards, ignoring already-sent/dismissed outbox rows so
-        // background outbox pruning does not invalidate consent.
+        // replacement discards, ignoring already-sent/dismissed outbox rows and
+        // automatic FX asset entries so background work does not invalidate consent.
         hash_table(
             "sync_outbox",
             Some(SyncRowFilter::UnresolvedOutboxRows.sql()),
         )?;
         hash_table("sync_pending_broker_patches", None)?;
-        hash_table("sync_entity_metadata", None)?;
+        hash_table(
+            "sync_entity_metadata",
+            Some(SyncRowFilter::UserSyncEntityMetadata.sql()),
+        )?;
 
         Ok(hex::encode(hasher.finalize()))
     }
@@ -3969,14 +3993,9 @@ impl AppSyncRepository {
         self.writer
             .exec(move |conn| {
                 upsert_device_setting(conn, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY, "false")?;
-                diesel::delete(
-                    crate::schema::app_settings::table.filter(
-                        crate::schema::app_settings::setting_key
-                            .eq(DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY),
-                    ),
-                )
-                .execute(conn)
-                .map_err(StorageError::from)?;
+                // Mark that re-pairing returns this device to first-time setup rather
+                // than recovery of an established cursor/stream.
+                upsert_device_setting(conn, DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY, "false")?;
                 diesel::update(sync_device_config::table)
                     .set((
                         sync_device_config::last_bootstrap_at.eq(None::<String>),
@@ -4101,6 +4120,27 @@ impl AppSyncRepository {
             diesel::sql_query("INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_enabled','false') ON CONFLICT(setting_key) DO UPDATE SET setting_value='false'")
                 .execute(conn)
                 .map_err(StorageError::from)?;
+        }
+
+        // Preserve evidence of prior local edits/deletions (e.g. deleted seeded
+        // defaults on an otherwise empty profile) before clearing sync control
+        // tables, so a subsequent restore still prompts for consent.
+        let prior_user_sync_state = Self::summarize_local_tables_tx(
+            conn,
+            &["sync_pending_broker_patches"],
+            &[
+                SyncTableFilterSpec {
+                    table: "sync_outbox",
+                    filter: SyncRowFilter::UnresolvedOutboxRows,
+                },
+                SyncTableFilterSpec {
+                    table: "sync_entity_metadata",
+                    filter: SyncRowFilter::UserSyncEntityMetadata,
+                },
+            ],
+        )?;
+        if prior_user_sync_state.total_rows > 0 {
+            upsert_device_setting(conn, DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY, "true")?;
         }
 
         diesel::delete(sync_outbox::table)
@@ -5425,9 +5465,9 @@ impl AppSyncRepository {
 
                             // Reset local control-plane state. The contribution-limit clocks
                             // carried by schema-5 snapshots are restored with their rows below.
-                    diesel::delete(sync_outbox::table)
-                        .execute(conn)
-                        .map_err(StorageError::from)?;
+                            diesel::delete(sync_outbox::table)
+                                .execute(conn)
+                                .map_err(StorageError::from)?;
                     diesel::delete(sync_entity_metadata::table)
                         .execute(conn)
                         .map_err(StorageError::from)?;
@@ -5654,12 +5694,12 @@ impl AppSyncRepository {
                         .execute(conn)
                         .map_err(StorageError::from)?;
 
-                    diesel::delete(
-                        crate::schema::app_settings::table.filter(
-                            crate::schema::app_settings::setting_key
-                                .eq(DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY),
-                        ),
-                    )
+                    diesel::delete(crate::schema::app_settings::table.filter(
+                        crate::schema::app_settings::setting_key.eq_any([
+                            DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY,
+                            DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY,
+                        ]),
+                    ))
                     .execute(conn)
                     .map_err(StorageError::from)?;
 
@@ -9589,7 +9629,8 @@ mod tests {
             .is_recovery_restore("dev-1")
             .expect("recoverable trust reset with enabled sync is recovery"));
 
-        // Legacy profile (no explicit portfolio_sync_enabled, cursor > 0, no last_bootstrap_at) -> recovery.
+        // Legacy profile (no explicit portfolio_sync_enabled, cursor > 0, no last_bootstrap_at) -> recovery,
+        // and remains recovery even after explicit portfolio_sync_enabled = true is materialized.
         let (legacy_pool, legacy_writer, _legacy_dir) = setup_db();
         let legacy_repo = AppSyncRepository::new(legacy_pool.clone(), legacy_writer);
         {
@@ -9601,6 +9642,79 @@ mod tests {
         assert!(legacy_repo
             .is_recovery_restore("legacy-dev")
             .expect("legacy cursor > 0 is recovery"));
+        legacy_repo
+            .set_portfolio_sync_enabled(true)
+            .await
+            .expect("materialize explicit sync consent on legacy profile");
+        assert!(legacy_repo
+            .is_recovery_restore("legacy-dev")
+            .expect("legacy profile stays recovery after explicit consent is set"));
+    }
+
+    #[tokio::test]
+    async fn deleted_seeded_category_still_requires_consent_after_sync_session_resets() {
+        use crate::taxonomies::TaxonomyRepository;
+        use wealthfolio_core::taxonomies::TaxonomyRepositoryTrait;
+
+        for recoverable in [false, true] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+            let taxonomies = TaxonomyRepository::new(pool.clone(), writer);
+
+            // Delete a built-in income category on an otherwise empty 0-account profile.
+            taxonomies
+                .delete_category("income_sources", "cat_income_gifts")
+                .await
+                .expect("delete built-in income category");
+            assert!(
+                repo.get_local_sync_overwrite_risk_summary()
+                    .expect("risk before reset")
+                    .total_rows
+                    > 0
+            );
+
+            if recoverable {
+                repo.reset_local_sync_session_for_trusted_epoch("dev-reset".to_string(), 2)
+                    .await
+                    .expect("recoverable trust reset");
+            } else {
+                repo.reset_local_sync_session()
+                    .await
+                    .expect("ordinary sync session reset");
+            }
+
+            assert!(
+                repo.get_local_sync_overwrite_risk_summary()
+                    .expect("risk after reset")
+                    .total_rows
+                    > 0,
+                "deleted built-in category must still require consent after reset (recoverable={recoverable})"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn automatic_fx_asset_creation_via_fx_repository_does_not_trigger_consent_or_change_revision(
+    ) {
+        use crate::fx::FxRepository;
+
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer.clone());
+        let fx_repo = FxRepository::new(pool, writer);
+
+        let before = repo.get_local_restore_guard().expect("fresh restore guard");
+        assert_eq!(before.local_rows, 0);
+
+        fx_repo
+            .create_fx_asset("USD", "CAD", "YAHOO")
+            .await
+            .expect("auto-create FX asset via production writer");
+
+        let after = repo
+            .get_local_restore_guard()
+            .expect("restore guard after auto FX asset");
+        assert_eq!(after.local_rows, 0);
+        assert_eq!(after.revision, before.revision);
     }
 
     #[tokio::test]
