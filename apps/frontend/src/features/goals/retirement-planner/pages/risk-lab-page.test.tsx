@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { FormattingProvider } from "@wealthfolio/ui";
 import { TooltipProvider } from "@wealthfolio/ui/components/ui/tooltip";
 import { beforeEach, expect, it, vi } from "vitest";
+import { BackendError } from "@/lib/backend-error";
 import type { RetirementOverview } from "@/lib/types";
 import { DEFAULT_RETIREMENT_PLAN } from "../lib/plan-adapter";
 import type { DecisionSensitivityCell, MonteCarloResult } from "../types";
@@ -38,7 +39,11 @@ const overview = (taxable: number, taxDeferred: number) =>
     taxBucketBalances: { taxable, taxDeferred, taxFree: 0 },
   }) as unknown as RetirementOverview;
 
-const page = (client: QueryClient, retirementOverview: RetirementOverview) => (
+const page = (
+  client: QueryClient,
+  retirementOverview: RetirementOverview,
+  plannerMode: "fire" | "traditional" = "traditional",
+) => (
   <QueryClientProvider client={client}>
     <FormattingProvider locale="en-US">
       <TooltipProvider>
@@ -47,7 +52,7 @@ const page = (client: QueryClient, retirementOverview: RetirementOverview) => (
           totalValue={100_000}
           isLoading={false}
           retirementOverview={retirementOverview}
-          plannerMode="traditional"
+          plannerMode={plannerMode}
           goalId="goal"
         />
       </TooltipProvider>
@@ -124,4 +129,51 @@ it("marks the lower outcome as bad only when paths run short, not when they end 
   );
   const short = await screen.findByText("Lower outcome", {}, { timeout: 3_000 });
   expect(short.nextElementSibling).toHaveClass("text-destructive");
+});
+
+const crashPath = {
+  label: "Base case",
+  returns: [0.05],
+  portfolioPath: [100_000],
+  finalValue: 100_000,
+  survived: true,
+  failureAge: null,
+  spendingShortfallAge: null,
+};
+
+it("drops crash paths worked out for another mode or another balance today", async () => {
+  adapters.runRetirementSorr.mockResolvedValue([crashPath]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(page(client, overview(100_000, 0)));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Run paths" }))[0]);
+  await screen.findByRole("button", { name: "Refresh" });
+
+  // The saved goal's paths start from its own projection: the same balance at
+  // retirement reached another way is another run.
+  rerender(page(client, overview(100_000, 0), "fire"));
+  await screen.findAllByRole("button", { name: "Run paths" });
+  rerender(page(client, overview(100_000, 0)));
+  await screen.findByRole("button", { name: "Refresh" });
+  rerender(page(client, { ...overview(100_000, 0), portfolioNow: 90_000 }));
+  await screen.findAllByRole("button", { name: "Run paths" });
+  expect(adapters.runRetirementSorr).toHaveBeenCalledTimes(1);
+});
+
+it("says to reload when the crash paths are refused as out of date, and does not ask again", async () => {
+  adapters.runRetirementSorr.mockRejectedValue(new BackendError("RETIREMENT_PROJECTION_CHANGED"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(page(client, overview(100_000, 0)));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Run paths" }))[0]);
+  expect(
+    await screen.findByText(
+      "This plan has changed since the page loaded. Reload the page, then run the paths again.",
+    ),
+  ).toBeInTheDocument();
+  expect(adapters.runRetirementSorr).toHaveBeenCalledTimes(1);
+  expect(adapters.runRetirementSorr).toHaveBeenCalledWith(
+    DEFAULT_RETIREMENT_PLAN,
+    100_000,
+    65,
+    "goal",
+  );
 });

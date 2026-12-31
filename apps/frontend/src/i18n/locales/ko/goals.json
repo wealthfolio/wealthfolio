@@ -803,7 +803,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "알 수 없는 오류가 발생했습니다."
+      "unknown": "알 수 없는 오류가 발생했습니다.",
+      "projection_changed": "페이지를 불러온 뒤 이 계획이 변경되었습니다. 페이지를 새로 고친 다음 경로를 다시 실행하세요."
     },
     "actions": {
       "refresh": "새로고침",

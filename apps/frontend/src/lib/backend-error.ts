@@ -41,6 +41,7 @@ const ERROR_KEYS: Record<string, string> = {
   QUOTE_CURRENCY_REQUIRED: "common:backendErrors.quoteCurrencyRequired",
   DUPLICATE_ACTIVITY: "common:backendErrors.duplicateActivity",
   ALTERNATIVE_ASSET_NOT_IN_ACCOUNT: "common:backendErrors.alternativeAssetNotInAccount",
+  RETIREMENT_PROJECTION_CHANGED: "goals:risk_lab.errors.projection_changed",
   SPREADSHEET_PASSWORD_PROTECTED: "common:backendErrors.spreadsheetPasswordProtected",
   SPREADSHEET_UNREADABLE: "common:backendErrors.spreadsheetUnreadable",
   SPREADSHEET_EMPTY: "common:backendErrors.spreadsheetEmpty",
