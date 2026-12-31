@@ -39,6 +39,9 @@ pub(super) struct SimulatedPath {
     pub retired_at: Option<u32>,
     /// The first retirement year whose spending was not paid in full.
     pub first_unpaid_age: Option<u32>,
+    /// The first saving year whose confirmed one-time bills were not paid in full. A
+    /// later year going well does not undo it.
+    pub first_unpaid_saving_age: Option<u32>,
 }
 
 /// Every path of a simulation, in order. Path `k` is seeded from `base_seed ^ k`, so
@@ -111,6 +114,7 @@ pub(super) fn simulate_path(
     let mut timeline = Timeline::from_today(plan, current_portfolio);
     let mut first_funded_age: Option<u32> = None;
     let mut first_unpaid_age: Option<u32> = None;
+    let mut first_unpaid_saving_age: Option<u32> = None;
     let mut openings = Vec::with_capacity(horizon_years as usize + 1);
     let mut cumulative_inflation = 1.0_f64;
     let mut payouts_at_retirement: Option<&HashMap<String, f64>> = None;
@@ -178,7 +182,11 @@ pub(super) fn simulate_path(
         );
         // The same test as the main projection, so both call the same plan short.
         if is_material_shortfall(row.unpaid) {
-            first_unpaid_age.get_or_insert(age);
+            if timeline.retired_at().is_some() {
+                first_unpaid_age.get_or_insert(age);
+            } else {
+                first_unpaid_saving_age.get_or_insert(age);
+            }
         }
 
         cumulative_inflation *= 1.0 + annual_inflation;
@@ -190,6 +198,7 @@ pub(super) fn simulate_path(
         first_funded_age,
         retired_at: timeline.retired_at(),
         first_unpaid_age,
+        first_unpaid_saving_age,
     }
 }
 
@@ -209,11 +218,16 @@ pub fn run_monte_carlo_with_mode_and_seed(
     let paths = simulate_paths(plan, current_portfolio, n_sims, mode, base_seed);
 
     let year_count = horizon_years as usize + 1;
-    // Success: the path got to retire and every year's spending was paid. Money
-    // running out with the last bill still pays it, as in the main projection.
+    // Success: the path got to retire and every bill was paid, the confirmed one-time
+    // ones before retirement included. Money running out with the last bill still pays
+    // it, as in the main projection.
     let survived_count = paths
         .iter()
-        .filter(|path| path.retired_at.is_some() && path.first_unpaid_age.is_none())
+        .filter(|path| {
+            path.retired_at.is_some()
+                && path.first_unpaid_age.is_none()
+                && path.first_unpaid_saving_age.is_none()
+        })
         .count();
     // Only collect ages where FI target was genuinely reached. A FIRE path that never
     // got to retire did not reach it.

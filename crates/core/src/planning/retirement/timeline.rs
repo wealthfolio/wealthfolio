@@ -12,7 +12,8 @@ use super::engine::{
     annual_expenses_at_year, annual_expenses_at_year_stochastic, drawdown_income_at_age,
     drawdown_ledger_entering_retirement, end_of_year_value_of_monthly_contributions,
     one_time_income_at_age, open_due_drawdown_funds, plan_accumulation_return,
-    plan_income_at_age_with_drawdown, plan_retirement_return, DrawdownLedger,
+    plan_income_at_age_with_drawdown, plan_retirement_return, saving_year_bills,
+    saving_year_receipts, DrawdownLedger,
 };
 use super::model::{RetirementPlan, TaxBucketBalances};
 use super::withdrawal::{
@@ -33,11 +34,14 @@ pub(crate) struct YearDraw {
 pub(crate) struct YearRow {
     /// Paid in during a saving year, before any return on it.
     pub deposits: f64,
-    /// A retirement year's planned spending.
+    /// A retirement year's planned spending. In a saving year, the confirmed one-time
+    /// bills dated that year.
     pub planned_spending: f64,
     /// A retirement year's income. In a saving year, what the funds already paying
     /// paid out, which nothing spends.
     pub income: f64,
+    /// A saving year's confirmed one-time receipts, which pay that year's bills first.
+    pub receipts: f64,
     /// One-time income the year's spending left, kept in the portfolio.
     pub one_time_income_kept: f64,
     /// Spending the portfolio paid, after tax.
@@ -246,17 +250,58 @@ impl<'a> Timeline<'a> {
             end_of_year_value_of_monthly_contributions(monthly_contribution, draw.annual_return);
         let grown_buckets = apply_growth(self.buckets, draw.annual_return);
         self.buckets = add_contribution(grown_buckets, contribution_end_value, &plan.tax);
-        YearRow {
+
+        // A confirmed one-time amount is paid at its own age, here as in retirement.
+        // The year's receipts pay its bills first. What is left of the receipts is
+        // kept as taxable money, after the year's growth. What is left of the bills
+        // is withdrawn in the usual order, with its tax.
+        let inflation = plan.investment.inflation_rate;
+        let bills = saving_year_bills(
+            &plan.expenses,
+            self.age,
+            self.years_from_now,
+            inflation,
+            draw.cumulative_inflation,
+        );
+        let receipts = saving_year_receipts(
+            &plan.income_streams,
+            self.age,
+            self.years_from_now,
+            inflation,
+            draw.cumulative_inflation,
+        );
+        let mut row = YearRow {
             deposits: monthly_contribution * 12.0,
             planned_spending: 0.0,
             income,
+            receipts: 0.0,
             one_time_income_kept: 0.0,
             paid_from_portfolio: 0.0,
             gross_withdrawal: 0.0,
             taxes: 0.0,
             unpaid: 0.0,
             close: self.buckets.total(),
+        };
+        if bills > 0.0 || receipts > 0.0 {
+            let outcome = apply_planned_spending_withdrawal(
+                &self.buckets,
+                bills,
+                receipts,
+                receipts,
+                &plan.tax,
+                self.age,
+            );
+            self.buckets = outcome.remaining_buckets;
+            row.planned_spending = bills;
+            row.receipts = receipts;
+            row.one_time_income_kept = outcome.one_time_income_kept;
+            row.paid_from_portfolio = outcome.spending_funded;
+            row.gross_withdrawal = outcome.gross_withdrawal;
+            row.taxes = outcome.tax_amount;
+            row.unpaid = unpaid_spending(bills, receipts, outcome.spending_funded);
+            row.close = self.buckets.total();
         }
+        row
     }
 
     #[inline(always)]
@@ -307,6 +352,7 @@ impl<'a> Timeline<'a> {
             deposits: 0.0,
             planned_spending,
             income,
+            receipts: 0.0,
             one_time_income_kept: outcome.one_time_income_kept,
             paid_from_portfolio: outcome.spending_funded,
             gross_withdrawal: outcome.gross_withdrawal,

@@ -316,6 +316,11 @@ impl ExpenseBucket {
     pub fn is_single_year(&self) -> bool {
         matches!((self.start_age, self.end_age), (Some(start), Some(end)) if end == start + 1)
     }
+
+    /// A one-time bill the user has confirmed is paid at its own age, retired or not.
+    pub fn settles_while_saving(&self) -> bool {
+        self.applies_while_saving == Some(true) && self.is_single_year()
+    }
 }
 
 impl ExpenseBudget {
@@ -373,6 +378,11 @@ impl RetirementIncomeStream {
     pub fn is_single_year(&self) -> bool {
         self.stream_type != StreamKind::DefinedContribution
             && self.end_age == Some(self.start_age + 1)
+    }
+
+    /// A one-time receipt the user has confirmed is paid at its own age, retired or not.
+    pub fn settles_while_saving(&self) -> bool {
+        self.applies_while_saving == Some(true) && self.is_single_year()
     }
 
     /// A fund that keeps its balance through the payout phase, and can therefore

@@ -854,6 +854,436 @@ fn what_comes_after_an_opening_does_not_change_its_decision() {
     }
 }
 
+/// A one-time bill of `amount` at `age`, confirmed as paid at that age even while saving.
+fn confirmed_bill(amount: f64, age: u32) -> ExpenseBucket {
+    ExpenseBucket {
+        applies_while_saving: Some(true),
+        ..spending(amount / 12.0, Some(age), Some(age + 1))
+    }
+}
+
+/// A one-time receipt of `amount` at `age`, confirmed in the same way.
+fn confirmed_receipt(id: &str, amount: f64, age: u32) -> RetirementIncomeStream {
+    RetirementIncomeStream {
+        applies_while_saving: Some(true),
+        ..income(id, age, Some(age + 1), amount / 12.0)
+    }
+}
+
+/// The projection's opening at its retirement age, by tax bucket.
+fn retirement_opening(
+    plan: &RetirementPlan,
+    portfolio: f64,
+    mode: RetirementTimingMode,
+) -> Option<f64> {
+    project_to_retirement_opening(
+        plan,
+        portfolio,
+        mode,
+        &mut RequiredCapitalCache::new(),
+        AS_OF,
+    )
+    .1
+    .map(|opening| opening.total())
+}
+
+/// D1. 10,000 taxable and 10,000 deferred, deferred money taxed at 40%. A confirmed
+/// 10,000 bill at 64 takes the taxable money. At 65 only the deferred 10,000 is left,
+/// which pays 6,000 of an 8,000 bill. Nothing puts the taxable money back.
+#[test]
+fn d1_a_bill_paid_while_saving_leaves_the_buckets_it_left() {
+    let mut plan = flat_plan(64, 65, 65);
+    plan.tax = tax(
+        0.0,
+        0.4,
+        TaxBucketBalances {
+            taxable: 1.0,
+            tax_deferred: 1.0,
+            tax_free: 0.0,
+        },
+    );
+    plan.expenses.items = vec![
+        confirmed_bill(10_000.0, 64),
+        spending(8_000.0 / 12.0, None, None),
+    ];
+
+    let on_time =
+        project_retirement_with_mode(&plan, 20_000.0, RetirementTimingMode::Traditional, AS_OF);
+    let saving = year(&on_time, 64);
+    assert_eq!(saving.phase, "accumulation");
+    assert_eq!(saving.planned_expenses, Some(10_000.0));
+    assert_eq!(saving.funded_expenses, Some(10_000.0));
+    assert_eq!(saving.gross_withdrawal, Some(10_000.0));
+    assert_eq!(saving.annual_taxes, Some(0.0));
+    assert_eq!(saving.annual_shortfall, Some(0.0));
+    assert_eq!(saving.portfolio_end_value, 10_000.0);
+    let retired = year(&on_time, 65);
+    assert_eq!(retired.portfolio_value, 10_000.0);
+    assert_money(retired.funded_expenses.unwrap(), 6_000.0, "paid at 65");
+    assert_money(retired.annual_shortfall.unwrap(), 2_000.0, "unpaid at 65");
+    assert_money(retired.gross_withdrawal.unwrap(), 10_000.0, "drawn at 65");
+    assert_money(retired.annual_taxes.unwrap(), 4_000.0, "tax at 65");
+
+    // All of it deferred: what it needs is 8,000 / 0.6, in the mix it now has.
+    let mut targets = RequiredCapitalCache::new();
+    let (_, opening) = project_to_retirement_opening(
+        &plan,
+        20_000.0,
+        RetirementTimingMode::Traditional,
+        &mut targets,
+        AS_OF,
+    );
+    let opening = opening.unwrap();
+    assert_eq!(opening.total(), 10_000.0);
+    assert_money(targets[&65].unwrap(), 13_333.33, "needed at 65");
+    // The crash path with no crash is the projection's year.
+    let steady = &crash_scenarios(&plan, &opening)[0];
+    assert_eq!(steady.spending_shortfall_age, Some(65));
+    assert_eq!(steady.final_value, retired.portfolio_end_value);
+
+    // Waiting to be funded, it never starts, and the bill at 64 is still paid once.
+    let waiting = project_retirement_with_mode(&plan, 20_000.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(waiting.retirement_start_age, None);
+    assert_eq!(year(&waiting, 64).funded_expenses, Some(10_000.0));
+    assert_eq!(year(&waiting, 65).portfolio_value, 10_000.0);
+    assert_eq!(year(&waiting, 65).planned_expenses, None);
+
+    // A simulated path does the same.
+    for mode in BOTH_MODES {
+        let path = path(&plan, 20_000.0, mode, &[(0.0, 0.0), (0.0, 0.0)]);
+        assert_eq!(path.openings, vec![20_000.0, 10_000.0], "{mode:?}");
+        assert_eq!(path.first_unpaid_saving_age, None, "{mode:?}");
+        assert_eq!(path.first_funded_age, None, "{mode:?}");
+    }
+
+    // Without the confirmation the same bill is not charged while saving, as before.
+    plan.expenses.items[0].applies_while_saving = None;
+    let legacy =
+        project_retirement_with_mode(&plan, 20_000.0, RetirementTimingMode::Traditional, AS_OF);
+    assert_eq!(year(&legacy, 64).planned_expenses, None);
+    assert_eq!(year(&legacy, 64).portfolio_end_value, 20_000.0);
+    assert_eq!(year(&legacy, 65).annual_shortfall, Some(0.0));
+}
+
+/// D2. A receipt pays a bill of the same year before any saving is touched. 6,000 in
+/// and 2,000 out with nothing saved: 4,000 is kept, as taxable money. The other way
+/// round with 5,000 taxed at 20%: the 4,000 still owed costs 5,000, 1,000 of it tax.
+#[test]
+fn d2_a_receipt_pays_the_years_bill_first() {
+    let mut plan = flat_plan(64, 65, 65);
+    plan.expenses.items = vec![confirmed_bill(2_000.0, 64)];
+    plan.income_streams = vec![confirmed_receipt("sale", 6_000.0, 64)];
+    plan.tax = tax(
+        0.2,
+        0.0,
+        TaxBucketBalances {
+            taxable: 0.0,
+            tax_deferred: 0.0,
+            tax_free: 1.0,
+        },
+    );
+    let projection =
+        project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Traditional, AS_OF);
+    let row = year(&projection, 64);
+    assert_eq!(row.planned_expenses, Some(2_000.0));
+    assert_eq!(row.funded_expenses, Some(2_000.0));
+    assert_eq!(row.annual_income, 6_000.0);
+    assert_eq!(row.annual_contribution, 4_000.0);
+    assert_eq!(row.gross_withdrawal, Some(0.0));
+    assert_eq!(row.annual_shortfall, Some(0.0));
+    assert_eq!(row.portfolio_end_value, 4_000.0);
+    // Kept as taxable money, whatever the plan's mix: drawing it at 65 is taxed at 20%.
+    plan.expenses
+        .items
+        .push(spending(3_200.0 / 12.0, None, None));
+    let spent = project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Traditional, AS_OF);
+    assert_money(
+        year(&spent, 65).gross_withdrawal.unwrap(),
+        4_000.0,
+        "drawn at 65",
+    );
+    assert_money(year(&spent, 65).annual_taxes.unwrap(), 800.0, "tax at 65");
+    assert_money(
+        year(&spent, 65).annual_shortfall.unwrap(),
+        0.0,
+        "unpaid at 65",
+    );
+
+    // A one-year job saved before there was anything to confirm is still read as
+    // income already counted in the saving: it adds nothing before retirement.
+    plan.income_streams[0].applies_while_saving = None;
+    let legacy = project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Traditional, AS_OF);
+    assert_eq!(year(&legacy, 64).annual_income, 0.0);
+    assert_eq!(year(&legacy, 64).annual_contribution, 0.0);
+    assert_money(
+        year(&legacy, 64).annual_shortfall.unwrap(),
+        2_000.0,
+        "bill unpaid",
+    );
+    assert_eq!(year(&legacy, 64).portfolio_end_value, 0.0);
+
+    let mut plan = flat_plan(64, 65, 65);
+    plan.expenses.items = vec![confirmed_bill(6_000.0, 64)];
+    plan.income_streams = vec![confirmed_receipt("sale", 2_000.0, 64)];
+    plan.tax = tax(
+        0.2,
+        0.0,
+        TaxBucketBalances {
+            taxable: 1.0,
+            tax_deferred: 0.0,
+            tax_free: 0.0,
+        },
+    );
+    let projection =
+        project_retirement_with_mode(&plan, 5_000.0, RetirementTimingMode::Traditional, AS_OF);
+    let row = year(&projection, 64);
+    assert_eq!(row.planned_expenses, Some(6_000.0));
+    assert_money(row.funded_expenses.unwrap(), 6_000.0, "paid");
+    assert_money(row.net_withdrawal_from_portfolio, 4_000.0, "net draw");
+    assert_money(row.gross_withdrawal.unwrap(), 5_000.0, "gross draw");
+    assert_money(row.annual_taxes.unwrap(), 1_000.0, "tax");
+    assert_money(row.annual_shortfall.unwrap(), 0.0, "unpaid");
+    assert_money(row.portfolio_end_value, 0.0, "close");
+    assert_eq!(row.annual_contribution, 0.0);
+}
+
+/// D3. A 1,000 bill with a cent less, exactly enough, and a cent more. The cent short
+/// stays the first miss even when a receipt the next year more than makes up for it.
+#[test]
+fn d3_a_saving_year_bill_is_paid_to_the_cent() {
+    let mut plan = flat_plan(63, 65, 65);
+    plan.expenses.items = vec![confirmed_bill(1_000.0, 63)];
+    plan.income_streams = vec![confirmed_receipt("later", 5_000.0, 64)];
+    let two_flat_years = [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)];
+
+    for (held, unpaid, left) in [
+        (999.99, 0.01, 0.0),
+        (1_000.0, 0.0, 0.0),
+        (1_000.01, 0.0, 0.01),
+    ] {
+        let projection =
+            project_retirement_with_mode(&plan, held, RetirementTimingMode::Traditional, AS_OF);
+        let row = year(&projection, 63);
+        assert_money(row.annual_shortfall.unwrap(), unpaid, "unpaid");
+        assert_money(row.portfolio_end_value, left, "left");
+        // The receipt arrives the year after and stays.
+        assert_money(
+            year(&projection, 64).portfolio_end_value,
+            left + 5_000.0,
+            "after",
+        );
+
+        for mode in BOTH_MODES {
+            let path = path(&plan, held, mode, &two_flat_years);
+            let missed = (unpaid > 0.0).then_some(63);
+            assert_eq!(path.first_unpaid_saving_age, missed, "{held} {mode:?}");
+            // No retirement year went unpaid: the two are counted apart.
+            assert_eq!(path.first_unpaid_age, None, "{held} {mode:?}");
+        }
+        // A path that missed a bill is not a success, however it ends.
+        let simulated = simulate(&plan, held, RetirementTimingMode::Traditional);
+        assert_eq!(
+            simulated.success_rate,
+            if unpaid > 0.0 { 0.0 } else { 1.0 },
+            "{held}"
+        );
+    }
+}
+
+/// B4. A confirmed 5,000 bill at 66 is paid once, at 66, whether retirement is at 65
+/// or at 67, and when a plan waiting to be funded never starts. Dated at the
+/// retirement age itself it is the retirement year that pays it, once.
+#[test]
+fn b4_a_confirmed_bill_is_paid_once_at_its_own_age() {
+    let paid_at = |projection: &FireProjection| -> Vec<(u32, f64)> {
+        projection
+            .year_by_year
+            .iter()
+            .filter_map(|row| {
+                Some((row.age, row.planned_expenses?)).filter(|(_, bill)| *bill > 0.0)
+            })
+            .collect()
+    };
+    for retire_at in [65, 66, 67] {
+        let mut plan = flat_plan(64, retire_at, 68);
+        plan.expenses.items = vec![confirmed_bill(5_000.0, 66)];
+        for mode in BOTH_MODES {
+            let projection = project_retirement_with_mode(&plan, 8_000.0, mode, AS_OF);
+            assert_eq!(
+                paid_at(&projection),
+                vec![(66, 5_000.0)],
+                "{retire_at} {mode:?}"
+            );
+            assert_eq!(year(&projection, 66).portfolio_end_value, 3_000.0);
+            assert_eq!(year(&projection, 68).portfolio_end_value, 3_000.0);
+            assert_eq!(unpaid(&projection, 66), 0.0);
+        }
+
+        // The same bill left unconfirmed counts only once retired, as it always did.
+        plan.expenses.items[0].applies_while_saving = None;
+        let legacy =
+            project_retirement_with_mode(&plan, 8_000.0, RetirementTimingMode::Traditional, AS_OF);
+        let expected = if retire_at <= 66 {
+            vec![(66, 5_000.0)]
+        } else {
+            vec![]
+        };
+        assert_eq!(paid_at(&legacy), expected, "{retire_at} unconfirmed");
+    }
+
+    // Waiting to be funded on too little for the 12,000 a year: never starts, and the
+    // bill is still paid at 66.
+    let mut plan = flat_plan(64, 65, 68);
+    plan.expenses.items.push(confirmed_bill(5_000.0, 66));
+    let waiting = project_retirement_with_mode(&plan, 8_000.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(waiting.retirement_start_age, None);
+    assert_eq!(paid_at(&waiting), vec![(66, 5_000.0)]);
+    assert_eq!(year(&waiting, 68).portfolio_end_value, 3_000.0);
+
+    // Funded late, at 67, after paying the bill out of its saving at 66. Retiring at
+    // 66 would have needed 8,000 and it held 6,000.
+    let mut plan = flat_plan(64, 65, 68);
+    plan.expenses.items = vec![
+        spending(1_000.0 / 12.0, None, None),
+        confirmed_bill(5_000.0, 66),
+    ];
+    plan.investment.monthly_contribution = 250.0;
+    let late = project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(late.retirement_start_age, Some(67));
+    let saving = year(&late, 66);
+    assert_eq!(saving.phase, "accumulation");
+    assert_money(saving.portfolio_value, 6_000.0, "opening at 66");
+    assert_eq!(saving.planned_expenses, Some(5_000.0));
+    assert_money(saving.portfolio_end_value, 4_000.0, "close at 66");
+    assert_money(
+        year(&late, 67).planned_expenses.unwrap(),
+        1_000.0,
+        "spending at 67",
+    );
+    assert_money(year(&late, 68).portfolio_end_value, 2_000.0, "close at 68");
+
+    // A receipt, a bill and retirement in the same year: one settlement.
+    let mut plan = flat_plan(64, 66, 66);
+    plan.expenses.items = vec![confirmed_bill(5_000.0, 66)];
+    plan.income_streams = vec![confirmed_receipt("sale", 2_000.0, 66)];
+    assert_eq!(
+        retirement_opening(&plan, 8_000.0, RetirementTimingMode::Traditional),
+        Some(8_000.0)
+    );
+    let same_year =
+        project_retirement_with_mode(&plan, 8_000.0, RetirementTimingMode::Traditional, AS_OF);
+    let row = year(&same_year, 66);
+    assert_eq!(row.phase, "fire");
+    assert_eq!(row.planned_expenses, Some(5_000.0));
+    assert_eq!(row.net_withdrawal_from_portfolio, 3_000.0);
+    assert_eq!(row.portfolio_end_value, 5_000.0);
+}
+
+/// D6. A plan with a bill that follows prices, a fund in drawdown and uneven years:
+/// the projection, a simulated path given the same years, the amount needed and the
+/// crash paths all walk the same balances.
+#[test]
+fn d6_every_calculation_walks_the_same_saving_years() {
+    let mut plan = flat_plan(60, 64, 70);
+    plan.investment.inflation_rate = 0.03;
+    plan.investment.pre_retirement_annual_return = 0.04;
+    plan.investment.retirement_annual_return = 0.02;
+    plan.investment.monthly_contribution = 500.0;
+    plan.tax = tax(
+        0.1,
+        0.25,
+        TaxBucketBalances {
+            taxable: 3.0,
+            tax_deferred: 2.0,
+            tax_free: 1.0,
+        },
+    );
+    plan.expenses.items = vec![
+        indexed_spending(30_000.0),
+        ExpenseBucket {
+            inflation_rate: None,
+            ..confirmed_bill(40_000.0, 62)
+        },
+    ];
+    plan.income_streams = vec![
+        confirmed_receipt("sale", 15_000.0, 61),
+        serde_json::from_value(serde_json::json!({
+            "id": "fund", "label": "fund", "streamType": "dc", "startAge": 62,
+            "adjustForInflation": true, "currentValue": 90_000.0, "monthlyContribution": 200.0,
+            "accumulationReturn": 0.03, "payoutMode": "drawdown", "payoutRate": 0.08,
+            "postPayoutReturn": 0.02
+        }))
+        .unwrap(),
+    ];
+
+    for mode in BOTH_MODES {
+        let mut targets = RequiredCapitalCache::new();
+        let (projection, opening) =
+            project_to_retirement_opening(&plan, 200_000.0, mode, &mut targets, AS_OF);
+        // The bill at 62 is the 40,000 two years of 3% on, and the receipt at 61 stays.
+        assert_money(
+            year(&projection, 62).planned_expenses.unwrap(),
+            40_000.0 * 1.03 * 1.03,
+            "bill",
+        );
+        assert_money(
+            year(&projection, 61).annual_contribution,
+            6_000.0 + 15_000.0,
+            "receipt kept",
+        );
+
+        // A simulated path given the projection's own years opens each one with the
+        // same balance.
+        let years: Vec<(f64, f64)> = projection
+            .year_by_year
+            .iter()
+            .map(|row| {
+                let retired = row.phase == "fire";
+                let rate = if retired { 0.02 } else { 0.04 };
+                (rate, 0.03)
+            })
+            .collect();
+        let path = path(&plan, 200_000.0, mode, &years);
+        assert_eq!(path.retired_at, projection.retirement_start_age, "{mode:?}");
+        for (opening, row) in path.openings.iter().zip(&projection.year_by_year) {
+            assert_money(
+                *opening,
+                row.portfolio_value,
+                &format!("{mode:?} at {}", row.age),
+            );
+        }
+        assert_eq!(path.first_unpaid_saving_age, None, "{mode:?}");
+
+        // The funded age is the first whose opening holds what that opening needs,
+        // with the bill and the receipt still ahead of it or already behind, and the
+        // path finds the same age.
+        let first_holding_enough = projection
+            .year_by_year
+            .iter()
+            .find(|row| {
+                targets.get(&row.age).is_some_and(|needed| {
+                    needed.is_some_and(|needed| row.portfolio_value >= needed)
+                })
+            })
+            .map(|row| row.age);
+        assert!(first_holding_enough.is_some(), "{mode:?}");
+        assert_eq!(projection.fire_age, first_holding_enough, "{mode:?}");
+        assert_eq!(path.first_funded_age, projection.fire_age, "{mode:?}");
+
+        // From the retirement opening, the crash path with no crash is the projection.
+        if let Some(opening) = opening {
+            let steady = &crash_scenarios(&plan, &opening)[0];
+            let last = projection.year_by_year.last().unwrap();
+            assert_eq!(steady.final_value, last.portfolio_end_value, "{mode:?}");
+            assert_eq!(
+                steady.spending_shortfall_age,
+                unfunded_ages(&projection.year_by_year).1,
+                "{mode:?}"
+            );
+        }
+    }
+}
+
 /// With nothing random in a plan, every simulated path is the projection: the same
 /// opening balances, the same retirement age and the same first unpaid year.
 ///

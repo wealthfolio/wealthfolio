@@ -159,6 +159,75 @@ pub(crate) fn plan_retirement_return(plan: &RetirementPlan) -> f64 {
 
 // ─── Expense & income helpers ────────────────────────────────────────────────
 
+/// One bucket's amount in the year `years_from_now` from today. A bucket with its own
+/// rate follows it. One without follows the plan's, or on a sampled path the inflation
+/// that path has compounded so far.
+fn bucket_annual_amount(
+    bucket: &ExpenseBucket,
+    years_from_now: u32,
+    general_inflation: f64,
+    cumulative_inflation: Option<f64>,
+) -> f64 {
+    match (bucket.inflation_rate, cumulative_inflation) {
+        (None, Some(cumulative)) => bucket.monthly_amount * 12.0 * cumulative,
+        (rate, _) => {
+            bucket.monthly_amount
+                * 12.0
+                * (1.0 + rate.unwrap_or(general_inflation)).powi(years_from_now as i32)
+        }
+    }
+}
+
+/// The confirmed one-time bills dated `age`, which are paid that year even while
+/// saving. Indexed as in any other year.
+pub(crate) fn saving_year_bills(
+    budget: &ExpenseBudget,
+    age: u32,
+    years_from_now: u32,
+    general_inflation: f64,
+    cumulative_inflation: Option<f64>,
+) -> f64 {
+    budget
+        .items
+        .iter()
+        .filter(|bucket| bucket.settles_while_saving() && bucket.start_age == Some(age))
+        .map(|bucket| {
+            bucket_annual_amount(
+                bucket,
+                years_from_now,
+                general_inflation,
+                cumulative_inflation,
+            )
+        })
+        .sum()
+}
+
+/// The confirmed one-time receipts dated `age`, which are paid that year even while
+/// saving.
+pub(crate) fn saving_year_receipts(
+    streams: &[RetirementIncomeStream],
+    age: u32,
+    years_from_now: u32,
+    inflation_rate: f64,
+    cumulative_inflation: Option<f64>,
+) -> f64 {
+    // A receipt is ordinary income: its amount is its own, never a fund's payout.
+    let no_payouts = HashMap::new();
+    streams
+        .iter()
+        .filter(|s| s.settles_while_saving() && s.pays_at(age))
+        .map(|s| {
+            scheduled_stream_annual_income(
+                s,
+                &no_payouts,
+                years_from_now,
+                inflation_rate,
+                cumulative_inflation,
+            )
+        })
+        .sum()
+}
+
 /// Compute total annual expenses from expense buckets at a given simulation year.
 /// Returns `(total_expenses, essential_expenses)`.
 pub(crate) fn annual_expenses_at_year(
@@ -181,8 +250,7 @@ pub(crate) fn annual_expenses_at_year(
                 continue;
             }
         }
-        let rate = bucket.inflation_rate.unwrap_or(general_inflation);
-        let annual = bucket.monthly_amount * 12.0 * (1.0 + rate).powi(years_from_now as i32);
+        let annual = bucket_annual_amount(bucket, years_from_now, general_inflation, None);
         total += annual;
         if is_essential {
             essential += annual;
@@ -199,7 +267,7 @@ pub(crate) fn annual_expenses_at_year_stochastic(
     budget: &ExpenseBudget,
     age: u32,
     years_from_now: u32,
-    _general_inflation: f64,
+    general_inflation: f64,
     cumulative_inflation: f64,
 ) -> (f64, f64) {
     let mut total = 0.0;
@@ -215,16 +283,12 @@ pub(crate) fn annual_expenses_at_year_stochastic(
                 continue;
             }
         }
-        let annual = match bucket.inflation_rate {
-            Some(rate) => {
-                // Custom inflation rate: deterministic
-                bucket.monthly_amount * 12.0 * (1.0 + rate).powi(years_from_now as i32)
-            }
-            None => {
-                // General inflation: use stochastic cumulative factor
-                bucket.monthly_amount * 12.0 * cumulative_inflation
-            }
-        };
+        let annual = bucket_annual_amount(
+            bucket,
+            years_from_now,
+            general_inflation,
+            Some(cumulative_inflation),
+        );
         total += annual;
         if is_essential {
             essential += annual;
@@ -1140,6 +1204,28 @@ pub(crate) fn project_to_retirement_opening<'a>(
                 // Income above the budget pays for nothing in the plan.
                 funded_expenses: Some(
                     (row.paid_from_portfolio + row.income).min(row.planned_spending),
+                ),
+                annual_shortfall: Some(row.unpaid.max(0.0)),
+            }
+        } else if row.planned_spending > 0.0 || row.receipts > 0.0 {
+            // A saving year in which a confirmed one-time amount was settled.
+            YearlySnapshot {
+                age,
+                year,
+                phase: "accumulation".to_string(),
+                portfolio_value: portfolio,
+                portfolio_end_value: row.close.max(0.0),
+                // The year's saving, and what the bills left of the receipts.
+                annual_contribution: row.deposits + row.one_time_income_kept,
+                annual_withdrawal: row.paid_from_portfolio + row.receipts,
+                annual_income: row.income + row.receipts,
+                net_withdrawal_from_portfolio: row.paid_from_portfolio,
+                pension_assets,
+                annual_taxes: Some(row.taxes),
+                gross_withdrawal: Some(row.gross_withdrawal),
+                planned_expenses: Some(row.planned_spending),
+                funded_expenses: Some(
+                    (row.paid_from_portfolio + row.receipts).min(row.planned_spending),
                 ),
                 annual_shortfall: Some(row.unpaid.max(0.0)),
             }
