@@ -1,6 +1,6 @@
 import type { IncomeReportItem, IncomeReportMonth } from "@/lib/types";
 
-/** Three years by month; anything longer is drawn by year. */
+/** Three years by month, those expected included; anything longer is drawn by year. */
 const MAX_MONTH_BARS = 36;
 /** Holdings or accounts drawn one by one; the rest share a part. */
 export const MAX_SERIES = 5;

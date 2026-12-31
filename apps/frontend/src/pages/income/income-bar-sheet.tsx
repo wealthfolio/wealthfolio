@@ -115,11 +115,14 @@ export function IncomeBarSheet({
                       className="size-8 shrink-0"
                     />
                     <div className="min-w-0 flex-1 leading-tight">
-                      <p className="truncate text-sm font-semibold">
+                      <p dir="auto" className="truncate text-sm font-semibold rtl:text-right">
                         <bdi>{holding?.isCash ? t("income:report.cash") : item.symbol}</bdi>
                       </p>
                       {!holding?.isCash && (
-                        <p className="text-muted-foreground truncate text-xs">
+                        <p
+                          dir="auto"
+                          className="text-muted-foreground truncate text-xs rtl:text-right"
+                        >
                           <bdi>{holding?.name}</bdi>
                         </p>
                       )}

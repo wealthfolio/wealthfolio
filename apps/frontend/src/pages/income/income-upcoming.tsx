@@ -1,7 +1,7 @@
 import { TickerAvatar } from "@/components/ticker-avatar";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import type { IncomeReport, IncomeUpcomingPayment } from "@/lib/types";
-import { cn, parseLocalDate } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import {
   AmountDisplay,
   Button,
@@ -46,14 +46,13 @@ function PaymentRow({
 }) {
   const { t } = useTranslation();
   const { isBalanceHidden } = useBalancePrivacy();
-  const { formatDate } = useDateFormatting();
-  const day = (date: string) =>
-    formatDate(parseLocalDate(date), { month: "short", day: "numeric" });
+  const { formatCalendarDate } = useDateFormatting();
+  const day = (date: string) => formatCalendarDate(date, { month: "short", day: "numeric" });
   return (
     <li className="flex items-center gap-2.5 py-2">
       <TickerAvatar symbol={payment.symbol} assetId={payment.assetId} className="size-8 shrink-0" />
       <div className="min-w-0 flex-1 leading-tight">
-        <p className="truncate text-sm font-semibold">
+        <p dir="auto" className="truncate text-sm font-semibold rtl:text-right">
           <bdi>{payment.isCash ? t("income:report.cash") : payment.symbol}</bdi>
         </p>
         <p className="text-muted-foreground truncate text-xs">

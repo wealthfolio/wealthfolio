@@ -278,7 +278,18 @@ pub(super) struct IncomeReportInput {
 }
 
 /// Payments of one asset in one account.
-type PaymentDates<'a> = HashMap<(&'a str, &'a str), BTreeSet<NaiveDate>>;
+type PaymentDates<'a> = HashMap<[&'a str; 4], BTreeSet<NaiveDate>>;
+
+/// What payments that follow each other share. All of an account's cash income
+/// has one asset, so its kind and currency tell interest from a bonus.
+fn payment_series(payment: &Payment) -> [&str; 4] {
+    [
+        &payment.asset_id,
+        &payment.account_id,
+        &payment.income_type,
+        &payment.currency,
+    ]
+}
 
 /// Whether the payment expected a year after `payment` already came, some days
 /// early: the days up to today had more payments than the same days a year
@@ -302,7 +313,7 @@ fn came_early(payment: &Payment, dates: &PaymentDates, today: NaiveDate) -> bool
     if from >= today {
         return false;
     }
-    let Some(dates) = dates.get(&(payment.asset_id.as_str(), payment.account_id.as_str())) else {
+    let Some(dates) = dates.get(&payment_series(payment)) else {
         return false;
     };
     let count = |from: NaiveDate, to: NaiveDate| {
@@ -389,7 +400,7 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
     let mut payment_dates = PaymentDates::new();
     for payment in &payments {
         payment_dates
-            .entry((&payment.asset_id, &payment.account_id))
+            .entry(payment_series(payment))
             .or_default()
             .insert(payment.date);
     }
@@ -400,13 +411,18 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
         .iter()
         .filter(|(_, held)| held.quantity > Decimal::ZERO)
         .filter_map(|(asset_id, _)| {
-            let recorded: BTreeSet<NaiveDate> = payments
-                .iter()
-                .filter(|payment| {
-                    payment.asset_id == *asset_id && payment.income_type == ACTIVITY_TYPE_DIVIDEND
-                })
-                .map(|payment| payment.date)
-                .collect();
+            let mut recorded: BTreeMap<&str, BTreeSet<NaiveDate>> = BTreeMap::new();
+            for payment in &payments {
+                if payment.asset_id == *asset_id
+                    && payment.income_type == ACTIVITY_TYPE_DIVIDEND
+                    && payment.date <= today
+                {
+                    recorded
+                        .entry(&payment.account_id)
+                        .or_default()
+                        .insert(payment.date);
+                }
+            }
             let dividends = per_share.get(asset_id)?;
             let expected = expected_dividends(asset_id, dividends, &recorded, &history, today)?;
             Some((asset_id.as_str(), expected))

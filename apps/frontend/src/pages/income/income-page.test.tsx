@@ -35,7 +35,8 @@ async function renderPage(report: Partial<IncomeReport> = {}, locale = "US") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <FormattingProvider locale={locale}>
+      {/* Behind any test machine: a calendar day must not move to the one before. */}
+      <FormattingProvider locale={locale} timezone="Pacific/Pago_Pago">
         <TooltipProvider>
           <IncomePage />
         </TooltipProvider>

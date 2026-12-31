@@ -1048,12 +1048,13 @@ where
 
     /// The dividends of the last year and those announced. An amount in an
     /// unnamed currency is left out when it could be in either of two units.
+    /// `false` when those announced could not be asked for, and may be later.
     async fn fetch_asset_dividends(
         &self,
         asset: &Asset,
         kept: Option<&AssetDividends>,
         now: chrono::DateTime<Utc>,
-    ) -> Result<Vec<AssetDividend>> {
+    ) -> Result<(Vec<AssetDividend>, bool)> {
         let currency_of = |currency: Option<String>| {
             currency.or_else(|| {
                 get_normalization_rule(&asset.quote_ccy)
@@ -1075,6 +1076,7 @@ where
                 })
             })
             .collect();
+        let mut is_complete = true;
         let announced = match client.fetch_upcoming_dividends(asset).await {
             Ok(announced) => announced
                 .into_iter()
@@ -1095,6 +1097,11 @@ where
             // What was announced before still holds.
             Err(error) => {
                 debug!("No upcoming dividends for {}: {error}", asset.id);
+                is_complete = matches!(
+                    &error,
+                    Error::MarketData(error)
+                        if error.is_terminal() || matches!(error, MarketDataError::NoData)
+                );
                 kept.into_iter()
                     .flat_map(|kept| &kept.dividends)
                     .filter(|dividend| {
@@ -1104,7 +1111,7 @@ where
                     .collect()
             }
         };
-        Ok(merge_dividends(paid, announced))
+        Ok((merge_dividends(paid, announced), is_complete))
     }
 
     /// Sets the domain event sink for this service.
@@ -2338,23 +2345,47 @@ where
             )
             .await
             .unwrap_or_else(|_| Err(MarketDataError::Timeout("dividends".to_string()).into()));
-            let mut is_rate_limited = false;
+            // Deleted or made another instrument while waiting for the answer.
+            let is_same = self
+                .asset_repo
+                .list_by_asset_ids(std::slice::from_ref(&asset.id))?
+                .first()
+                .is_some_and(|now| {
+                    now.instrument_symbol == asset.instrument_symbol
+                        && now.instrument_exchange_mic == asset.instrument_exchange_mic
+                        && now.quote_ccy == asset.quote_ccy
+                        && now.provider_config == asset.provider_config
+                });
+            if !is_same {
+                continue;
+            }
+            let mut is_unavailable = false;
             let dividends = match fetched {
-                Ok(dividends) => {
-                    let before = kept.map(|kept| kept.dividends).unwrap_or_default();
+                Ok((dividends, is_complete)) => {
+                    // Those too old to count are shown again too.
+                    let before = kept
+                        .filter(|kept| kept.is_current(now.date_naive()))
+                        .map(|kept| kept.dividends)
+                        .unwrap_or_default();
                     is_changed |= before != dividends;
                     AssetDividends {
                         asset_id: asset.id,
-                        refresh_at: next_refresh(&dividends, now),
+                        refresh_at: if is_complete {
+                            next_refresh(&dividends, now)
+                        } else {
+                            now + RETRY_AFTER
+                        },
                         dividends,
                         fetched_at: now,
                     }
                 }
                 Err(error) => {
                     debug!("No dividends fetched for {}: {error}", asset.id);
-                    is_rate_limited = matches!(
+                    is_unavailable = matches!(
                         error,
-                        Error::MarketData(MarketDataError::RateLimitExceeded(_))
+                        Error::MarketData(
+                            MarketDataError::RateLimitExceeded(_) | MarketDataError::Timeout(_)
+                        )
                     );
                     let kept = kept.unwrap_or(AssetDividends {
                         asset_id: asset.id,
@@ -2369,7 +2400,7 @@ where
                 }
             };
             self.quote_store.save_asset_dividends(dividends).await?;
-            if is_rate_limited {
+            if is_unavailable {
                 break;
             }
         }
@@ -2689,6 +2720,19 @@ where
             state.data_source.clear();
             state.updated_at = Utc::now();
             self.sync_state_store.upsert(&state).await?;
+        }
+        // Its dividends may be another instrument's.
+        let ids = [asset_id.to_string()];
+        for kept in self.quote_store.get_asset_dividends(&ids)? {
+            let now = Utc::now();
+            self.quote_store
+                .save_asset_dividends(AssetDividends {
+                    dividends: Vec::new(),
+                    fetched_at: now,
+                    refresh_at: now,
+                    ..kept
+                })
+                .await?;
         }
         Ok(())
     }
@@ -6095,6 +6139,7 @@ mod tests {
         calls: AtomicUsize,
         paid_fails: std::sync::atomic::AtomicBool,
         announced_fails: std::sync::atomic::AtomicBool,
+        is_rate_limited: std::sync::atomic::AtomicBool,
     }
 
     impl DividendProvider {
@@ -6169,6 +6214,13 @@ mod tests {
             Vec<wealthfolio_market_data::UpcomingDividend>,
             wealthfolio_market_data::errors::MarketDataError,
         > {
+            if self.is_rate_limited.load(Ordering::SeqCst) {
+                return Err(
+                    wealthfolio_market_data::errors::MarketDataError::RateLimited {
+                        provider: "YAHOO".into(),
+                    },
+                );
+            }
             if self.announced_fails.load(Ordering::SeqCst) {
                 return Err(Self::failure());
             }
@@ -6233,6 +6285,34 @@ mod tests {
         age(1);
         service.refresh_asset_dividends().await?;
         assert_eq!(provider.calls.load(Ordering::SeqCst), 4);
+
+        // The same dividends are news again once those kept were too old to use.
+        provider.paid_fails.store(false, Ordering::SeqCst);
+        provider.announced_fails.store(false, Ordering::SeqCst);
+        age(1);
+        service.refresh_asset_dividends().await?;
+        age(40);
+        assert!(service.refresh_asset_dividends().await?);
+
+        // Asked again a day after a failure to answer, but not when no provider
+        // has announcements of it.
+        let next = || (kept()[0].refresh_at - kept()[0].fetched_at).num_days();
+        provider.announced_fails.store(true, Ordering::SeqCst);
+        age(7);
+        service.refresh_asset_dividends().await?;
+        assert_eq!(next(), 7);
+        provider.is_rate_limited.store(true, Ordering::SeqCst);
+        age(7);
+        service.refresh_asset_dividends().await?;
+        assert_eq!(next(), 1);
+        provider.is_rate_limited.store(false, Ordering::SeqCst);
+        provider.announced_fails.store(false, Ordering::SeqCst);
+
+        // Another symbol: what was kept may be another instrument's.
+        service.reset_sync_state_for_profile_change("AAPL").await?;
+        assert!(kept()[0].dividends.is_empty());
+        assert!(service.refresh_asset_dividends().await?);
+        assert_eq!(kept()[0].dividends.len(), 2);
         Ok(())
     }
 
