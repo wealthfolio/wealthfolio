@@ -487,6 +487,14 @@ describe("retirement dashboard math", () => {
         overview: { requiredCapitalReachable: true, savingShortfallAge: 61 },
       }),
     ).toMatchObject({ tone: "watch", problem: "bill-unpaid" });
+    // A plan already off track for its timing stays so, and still names the bill.
+    expect(
+      deriveRetirementReadiness({
+        ...input,
+        effectiveFiAge: 70,
+        overview: { requiredCapitalReachable: true, savingShortfallAge: 61, status: "off_track" },
+      }),
+    ).toMatchObject({ tone: "bad", problem: "bill-unpaid" });
     expect(
       deriveRetirementReadiness({
         ...input,

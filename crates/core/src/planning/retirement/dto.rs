@@ -881,30 +881,35 @@ pub fn compute_retirement_overview_with_mode(
 
     // Match readiness across detail views and persisted goal summaries.
     // Warnings take precedence over FI reached; traditional retirement isn't a FIRE milestone.
-    let status =
-        if !required_capital_reachable || net_target_today.is_none() || failure_age.is_some() {
-            "off_track"
-        } else if spending_shortfall_age.is_some()
-            || saving_shortfall_age.is_some()
-            || !projection.income_stream_exhaustion.is_empty()
-        {
-            "at_risk"
-        } else if matches!(mode, RetirementTimingMode::Traditional) {
-            if success_status == "shortfall" {
-                "at_risk"
-            } else {
-                "on_track"
-            }
-        } else if effective_fi_age.is_some() && fi_reached {
-            "achieved"
-        } else if effective_fi_age.is_some_and(|age| age <= plan.personal.target_retirement_age) {
-            "on_track"
-        } else if effective_fi_age.is_some_and(|age| age <= plan.personal.target_retirement_age + 3)
-        {
+    let status = if !required_capital_reachable
+        || net_target_today.is_none()
+        || failure_age.is_some()
+    {
+        "off_track"
+    } else if spending_shortfall_age.is_some() || !projection.income_stream_exhaustion.is_empty() {
+        "at_risk"
+    } else if matches!(mode, RetirementTimingMode::Traditional) {
+        if success_status == "shortfall" {
             "at_risk"
         } else {
-            "off_track"
-        };
+            "on_track"
+        }
+    } else if effective_fi_age.is_some() && fi_reached {
+        "achieved"
+    } else if effective_fi_age.is_some_and(|age| age <= plan.personal.target_retirement_age) {
+        "on_track"
+    } else if effective_fi_age.is_some_and(|age| age <= plan.personal.target_retirement_age + 3) {
+        "at_risk"
+    } else {
+        "off_track"
+    };
+    // A bill left unpaid while saving puts a healthy plan at risk. It does not lift one
+    // that is already off track.
+    let status = if saving_shortfall_age.is_some() && status != "off_track" {
+        "at_risk"
+    } else {
+        status
+    };
 
     let fire_age_for_budget = retirement_start_age.unwrap_or(plan.personal.target_retirement_age);
     // What a year of retirement costs and pays, without amounts that land once.

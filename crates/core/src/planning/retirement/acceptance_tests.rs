@@ -1655,6 +1655,31 @@ fn no_later_age_is_suggested_past_a_bill_it_cannot_pay() {
     }
 }
 
+/// Saving 500 a month from nothing gets to independence five years after 65, which is
+/// off track. A 60,000 bill at 61 that it cannot pay does not make that plan healthier.
+/// The same bill on a plan that is otherwise on time puts it at risk.
+#[test]
+fn an_unpaid_bill_never_improves_a_plans_health() {
+    let fire = RetirementTimingMode::Fire;
+    let mut late = flat_plan(60, 65, 75);
+    late.investment.monthly_contribution = 500.0;
+    let before = compute_retirement_overview_with_mode(&late, 0.0, fire, AS_OF);
+    assert_eq!(before.status, "off_track");
+    late.expenses.items.push(confirmed_bill(60_000.0, 61));
+    let after = compute_retirement_overview_with_mode(&late, 0.0, fire, AS_OF);
+    assert_eq!(after.saving_shortfall_age, Some(61));
+    assert_eq!(after.status, "off_track");
+
+    let mut on_time = flat_plan(60, 65, 75);
+    on_time.income_streams = vec![income("pension", 65, None, 1_000.0)];
+    let before = compute_retirement_overview_with_mode(&on_time, 0.0, fire, AS_OF);
+    assert!(matches!(before.status.as_str(), "on_track" | "achieved"));
+    on_time.expenses.items.push(confirmed_bill(60_000.0, 61));
+    let after = compute_retirement_overview_with_mode(&on_time, 0.0, fire, AS_OF);
+    assert_eq!(after.saving_shortfall_age, Some(61));
+    assert_eq!(after.status, "at_risk");
+}
+
 /// A pension pays the spending, so retirement needs nothing, and a 100 billion bill
 /// falls due this year. The extra saving is searched from a small first amount, and
 /// has to get as far as the bill: 100 billion over twelve months.
