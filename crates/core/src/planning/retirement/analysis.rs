@@ -1176,6 +1176,7 @@ fn set_total_monthly_expense(expenses: &mut ExpenseBudget, base_total: f64, targ
     // Nothing is planned at this age, so there is nothing to scale. Expenses that start
     // later keep their amounts beside the one being tried.
     expenses.items.push(ExpenseBucket {
+        applies_while_saving: None,
         id: None,
         label: None,
         monthly_amount: target_total,
@@ -1222,6 +1223,7 @@ mod tests {
     fn trying_a_spending_level_keeps_expenses_that_start_later() {
         let mut expenses = ExpenseBudget {
             items: vec![ExpenseBucket {
+                applies_while_saving: None,
                 id: Some("care".into()),
                 label: None,
                 monthly_amount: 4_000.0,
@@ -1252,6 +1254,7 @@ mod tests {
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
+                    applies_while_saving: None,
                     id: None,
                     label: None,
                     monthly_amount: 3_000.0,

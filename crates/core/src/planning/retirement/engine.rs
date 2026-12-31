@@ -1250,6 +1250,7 @@ mod tests {
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
+                    applies_while_saving: None,
                     id: None,
                     label: None,
                     monthly_amount: 3_000.0,
@@ -1414,6 +1415,7 @@ mod tests {
         // Pension starts at 60, target FIRE at 55
         p.personal.target_retirement_age = 55;
         p.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "pension".into(),
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
@@ -1443,6 +1445,7 @@ mod tests {
     fn dc_payout_varies_with_retirement_age() {
         // DC fund: 10k initial, 200/mo contribution, 4% return, starts paying at 65
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "DC Fund".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -1477,6 +1480,7 @@ mod tests {
     #[test]
     fn dc_payout_uses_default_accumulation_return_when_stream_return_missing() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -1503,6 +1507,7 @@ mod tests {
     #[test]
     fn dc_payout_without_monthly_amount_uses_estimate_rate() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -1531,6 +1536,7 @@ mod tests {
     #[test]
     fn dc_payout_uses_stream_payout_rate_override() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -1559,6 +1565,7 @@ mod tests {
     #[test]
     fn already_started_dc_fallback_uses_stream_payout_rate_override() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "Active RRIF".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -1587,6 +1594,7 @@ mod tests {
     #[test]
     fn already_started_dc_payout_respects_declared_monthly_amount() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "Active RRIF".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -1617,6 +1625,7 @@ mod tests {
         plan.personal.planning_horizon_age = 68;
         plan.investment.monthly_contribution = 0.0;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -1679,6 +1688,7 @@ mod tests {
         plan.personal.planning_horizon_age = 95;
         plan.investment.monthly_contribution = 0.0;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -1968,6 +1978,7 @@ mod tests {
         plan.personal.planning_horizon_age = 95;
         plan.investment.annual_investment_fee_rate = 0.006;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -2075,6 +2086,7 @@ mod tests {
         plan.personal.planning_horizon_age = 95;
         plan.investment.monthly_contribution = 0.0;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc-negative".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -2113,6 +2125,7 @@ mod tests {
         plan.investment.pre_retirement_annual_return = 0.10;
         plan.investment.annual_investment_fee_rate = 0.02;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -2172,6 +2185,7 @@ mod tests {
         p.investment.monthly_contribution = 0.0;
         // Pension at 60 -- should NOT help an earlier FI check
         p.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "pension".into(),
             label: "Late Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
@@ -2205,6 +2219,7 @@ mod tests {
         let mut plan = base_plan();
         // Add housing that ends at age 60
         plan.expenses.items.push(ExpenseBucket {
+            applies_while_saving: None,
             id: None,
             label: None,
             monthly_amount: 1_000.0,
@@ -2241,6 +2256,7 @@ mod tests {
         let mut plan = base_plan();
         plan.expenses.items = vec![
             ExpenseBucket {
+                applies_while_saving: None,
                 id: None,
                 label: None,
                 monthly_amount: 1_000.0,
@@ -2250,6 +2266,7 @@ mod tests {
                 essential: Some(true),
             },
             ExpenseBucket {
+                applies_while_saving: None,
                 id: None,
                 label: None,
                 monthly_amount: 500.0,
@@ -2275,6 +2292,7 @@ mod tests {
     fn healthcare_inflation_isolation() {
         let mut plan = base_plan();
         plan.expenses.items.push(ExpenseBucket {
+            applies_while_saving: None,
             id: None,
             label: None,
             monthly_amount: 500.0,
@@ -2348,6 +2366,7 @@ mod tests {
         let mut p = base_plan();
         // Housing ends at 60
         p.expenses.items.push(ExpenseBucket {
+            applies_while_saving: None,
             id: None,
             label: None,
             monthly_amount: 1_500.0,
@@ -2371,6 +2390,7 @@ mod tests {
     fn deferred_pension_reduces_spending_gap_after_start_age() {
         let mut plan = base_plan();
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "pension".into(),
             label: "State pension".into(),
             stream_type: StreamKind::DefinedBenefit,
@@ -2410,6 +2430,7 @@ mod tests {
     fn housing_bucket_ends_at_specified_age() {
         let mut plan = base_plan();
         plan.expenses.items.push(ExpenseBucket {
+            applies_while_saving: None,
             id: None,
             label: None,
             monthly_amount: 1500.0,

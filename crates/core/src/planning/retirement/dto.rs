@@ -987,6 +987,7 @@ mod tests {
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
+                    applies_while_saving: None,
                     id: None,
                     label: None,
                     monthly_amount: 3_000.0,
@@ -1113,6 +1114,7 @@ mod tests {
         plan.expenses.items[0].monthly_amount = 1_000.0;
         plan.investment.inflation_rate = 0.02;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "pension".into(),
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
@@ -1207,6 +1209,7 @@ mod tests {
         let mut plan = base_plan();
         plan.investment.monthly_contribution = 0.0;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "db".into(),
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
@@ -1625,6 +1628,7 @@ mod tests {
     #[test]
     fn budget_breakdown_shows_what_each_fund_still_pays_at_retirement() {
         let fund = |id: &str, start_age, payout_mode| RetirementIncomeStream {
+            applies_while_saving: None,
             id: id.into(),
             label: "Pension".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -1863,6 +1867,7 @@ mod tests {
         assert_eq!(depleted.status, "off_track");
         let mut funded = plan;
         funded.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "fund".into(),
             label: "Drawdown".into(),
             stream_type: StreamKind::DefinedContribution,

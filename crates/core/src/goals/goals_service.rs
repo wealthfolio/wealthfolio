@@ -385,6 +385,9 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
                 return invalid_input("Spending To age must be after From age");
             }
         }
+        if bucket.applies_while_saving == Some(true) && !bucket.is_single_year() {
+            return invalid_input("Only a one-time expense can apply before retirement");
+        }
     }
     let i = &plan.investment;
     validate_finite_range(
@@ -433,6 +436,10 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
             .is_some_and(|end_age| end_age <= stream.start_age)
         {
             return invalid_input("Income Until age must be after its start age");
+        }
+        // A fund and income that repeats are never one-time.
+        if stream.applies_while_saving == Some(true) && !stream.is_single_year() {
+            return invalid_input("Only one-time income can apply before retirement");
         }
         if let Some(value) = stream.monthly_amount {
             validate_non_negative_amount("Income amount", value)?;
@@ -1424,6 +1431,7 @@ mod tests {
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
+                    applies_while_saving: None,
                     id: None,
                     label: None,
                     monthly_amount: 3_000.0,
@@ -1456,6 +1464,7 @@ mod tests {
         plan.investment.retirement_annual_return = 0.0;
         plan.investment.annual_investment_fee_rate = 0.0;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "pension".into(),
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
@@ -1995,6 +2004,7 @@ mod tests {
 
         let mut plan = valid_retirement_plan();
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "cpp".into(),
             label: "CPP".into(),
             stream_type: StreamKind::DefinedBenefit,
@@ -2049,6 +2059,7 @@ mod tests {
     fn retirement_plan_validation_covers_drawdown_funds() {
         let drawdown_fund =
             |current_value: Option<f64>, post_payout_return: Option<f64>| RetirementIncomeStream {
+                applies_while_saving: None,
                 id: "dc".into(),
                 label: "RRSP".into(),
                 stream_type: StreamKind::DefinedContribution,
@@ -2095,6 +2106,7 @@ mod tests {
         plan.investment.annual_investment_fee_rate = RETIREMENT_MAX_ANNUAL_INVESTMENT_FEE;
         plan.investment.annual_volatility = RETIREMENT_MAX_ANNUAL_VOLATILITY;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "Defined contribution".into(),
             stream_type: StreamKind::DefinedContribution,
@@ -2113,6 +2125,150 @@ mod tests {
         });
 
         validate_retirement_plan(&plan).expect("frontend caps should validate");
+    }
+
+    /// The saving-year marker is the user's confirmation for one item. It is valid on a
+    /// one-time expense or receipt and nowhere else.
+    #[test]
+    fn retirement_plan_validation_keeps_the_saving_year_marker_to_one_time_items() {
+        let with_items = |expense: serde_json::Value, income: serde_json::Value| {
+            let mut settings = serde_json::to_value(valid_retirement_plan()).unwrap();
+            settings["expenses"]["items"] = serde_json::json!([expense]);
+            settings["incomeStreams"] = serde_json::json!([income]);
+            serde_json::from_value::<RetirementPlan>(settings)
+        };
+        let expense = |from: Option<u32>, to: Option<u32>, marker: serde_json::Value| {
+            let mut item = serde_json::json!({
+                "monthlyAmount": 100.0, "inflationRate": null, "startAge": from,
+                "endAge": to, "essential": true
+            });
+            if !marker.is_null() {
+                item["appliesWhileSaving"] = marker;
+            }
+            item
+        };
+        let income = |kind: &str, to: Option<u32>, marker: serde_json::Value| {
+            let mut item = serde_json::json!({
+                "id": "one", "label": "One", "streamType": kind, "startAge": 50,
+                "endAge": to, "adjustForInflation": false, "monthlyAmount": 100.0
+            });
+            if !marker.is_null() {
+                item["appliesWhileSaving"] = marker;
+            }
+            item
+        };
+        let yes = serde_json::json!(true);
+        let no = serde_json::json!(false);
+        let absent = serde_json::Value::Null;
+        let once = expense(Some(50), Some(51), absent.clone());
+        let receipt = income("db", Some(51), absent.clone());
+
+        // Rows saved before the marker existed read as they always did, and write
+        // back without it.
+        let old = with_items(once.clone(), receipt.clone()).unwrap();
+        assert_eq!(old.expenses.items[0].applies_while_saving, None);
+        assert_eq!(old.income_streams[0].applies_while_saving, None);
+        validate_retirement_plan(&old).unwrap();
+        let written = serde_json::to_string(&old).unwrap();
+        assert!(!written.contains("appliesWhileSaving"), "{written}");
+
+        // Confirmed, or explicitly declined, on a one-time item.
+        for marker in [&yes, &no] {
+            let plan = with_items(
+                expense(Some(50), Some(51), marker.clone()),
+                income("db", Some(51), marker.clone()),
+            )
+            .unwrap();
+            validate_retirement_plan(&plan).unwrap();
+            let again: RetirementPlan =
+                serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+            assert_eq!(again, plan);
+        }
+
+        // Never on an expense that repeats or has an open range.
+        for (from, to) in [
+            (Some(50), Some(52)),
+            (Some(50), None),
+            (None, Some(51)),
+            (None, None),
+        ] {
+            let plan = with_items(expense(from, to, yes.clone()), receipt.clone()).unwrap();
+            let refused = validate_retirement_plan(&plan).unwrap_err().to_string();
+            assert!(
+                refused.contains("Only a one-time expense"),
+                "{from:?} {to:?}: {refused}"
+            );
+            // Declined or absent is fine on any range.
+            validate_retirement_plan(
+                &with_items(expense(from, to, no.clone()), receipt.clone()).unwrap(),
+            )
+            .unwrap();
+        }
+        // Never on income that repeats, or on a fund, whatever its ages.
+        for (kind, to) in [
+            ("db", Some(52)),
+            ("db", None),
+            ("dc", Some(51)),
+            ("dc", None),
+        ] {
+            let plan = with_items(once.clone(), income(kind, to, yes.clone())).unwrap();
+            let refused = validate_retirement_plan(&plan).unwrap_err().to_string();
+            assert!(
+                refused.contains("Only one-time income"),
+                "{kind} {to:?}: {refused}"
+            );
+        }
+        // Anything but yes or no is not a plan.
+        assert!(with_items(
+            expense(Some(50), Some(51), serde_json::json!("yes")),
+            receipt
+        )
+        .is_err());
+    }
+
+    /// Saving keeps the settings as they were sent, so a marker set on one item is
+    /// stored, and an edit elsewhere neither adds one nor removes it.
+    #[tokio::test]
+    async fn save_goal_plan_keeps_the_saving_year_marker_as_sent() {
+        let goal = retirement_goal("goal-1", GOAL_LIFECYCLE_ACTIVE);
+        let repo = Arc::new(MockGoalRepository::new(vec![goal]));
+        let service = GoalService::new(repo.clone(), Arc::new(MockAccountService::default()));
+        let mut plan = valid_retirement_plan();
+        plan.personal.birth_year_month = None;
+        let mut settings = serde_json::to_value(&plan).unwrap();
+        settings["expenses"]["items"] = serde_json::json!([
+            { "id": "legacy", "monthlyAmount": 100.0, "inflationRate": null, "startAge": 50,
+              "endAge": 51, "essential": true },
+            { "id": "confirmed", "monthlyAmount": 100.0, "inflationRate": null, "startAge": 50,
+              "endAge": 51, "essential": true, "appliesWhileSaving": true },
+        ]);
+        let save = |settings: &serde_json::Value| SaveGoalPlan {
+            goal_id: "goal-1".into(),
+            plan_kind: "retirement".into(),
+            planner_mode: Some("fire".into()),
+            settings_json: serde_json::to_string(settings).unwrap(),
+            summary_json: None,
+        };
+        let stored = || {
+            let saved = repo.load_goal_plan("goal-1").unwrap().unwrap();
+            serde_json::from_str::<serde_json::Value>(&saved.settings_json).unwrap()
+        };
+
+        service.save_goal_plan(save(&settings)).await.unwrap();
+        let items = stored()["expenses"]["items"].clone();
+        assert!(items[0].get("appliesWhileSaving").is_none());
+        assert_eq!(items[1]["appliesWhileSaving"], true);
+
+        // An unrelated edit, saved again.
+        settings["investment"]["monthlyContribution"] = serde_json::json!(1_500.0);
+        service.save_goal_plan(save(&settings)).await.unwrap();
+        assert_eq!(stored()["expenses"]["items"], items);
+
+        // Making the confirmed item repeat without clearing its marker is refused, and
+        // what was stored stays.
+        settings["expenses"]["items"][1]["endAge"] = serde_json::json!(60);
+        assert!(service.save_goal_plan(save(&settings)).await.is_err());
+        assert_eq!(stored()["expenses"]["items"], items);
     }
 
     #[tokio::test]

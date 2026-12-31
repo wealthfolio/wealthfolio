@@ -46,6 +46,7 @@ import {
   expenseAgeRangeLabel,
   expenseItems,
   isOneTime,
+  withoutStaleSavingMarker,
   totalMonthlyExpenseAtAge,
 } from "../lib/expense-items";
 import {
@@ -589,9 +590,11 @@ export function SidebarConfigurator({
   const patchExpenseItem = (id: string, patch: Partial<ExpenseItem>) => (d: RetirementPlan) => ({
     ...d,
     expenses: {
-      items: expenseItems(d.expenses).map((item) =>
-        item.id === id ? { ...item, ...patch } : item,
-      ),
+      items: expenseItems(d.expenses).map((item) => {
+        if (item.id !== id) return item;
+        const next = { ...item, ...patch };
+        return withoutStaleSavingMarker(next, isOneTime(next));
+      }),
     },
   });
   const updateExpenseItem = (id: string, patch: Partial<ExpenseItem>) =>
@@ -642,7 +645,14 @@ export function SidebarConfigurator({
   const patchStream =
     (id: string, patch: Partial<RetirementIncomeStream>) => (d: RetirementPlan) => ({
       ...d,
-      incomeStreams: d.incomeStreams.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+      incomeStreams: d.incomeStreams.map((s) => {
+        if (s.id !== id) return s;
+        const next = { ...s, ...patch };
+        return withoutStaleSavingMarker(
+          next,
+          isOneTime({ startAge: next.startAge, endAge: incomeEndAge(next) }),
+        );
+      }),
     });
   const updateStream = (id: string, patch: Partial<RetirementIncomeStream>) =>
     update(patchStream(id, patch));

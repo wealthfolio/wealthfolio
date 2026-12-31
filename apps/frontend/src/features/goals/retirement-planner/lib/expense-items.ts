@@ -57,6 +57,9 @@ function normalizeItem(
     startAge: normalizeOptionalAge(raw.startAge),
     endAge: normalizeOptionalAge(raw.endAge),
     essential: raw.essential,
+    // Kept exactly as saved: a missing marker must not become a decision.
+    appliesWhileSaving:
+      typeof raw.appliesWhileSaving === "boolean" ? raw.appliesWhileSaving : undefined,
   };
 }
 
@@ -93,6 +96,19 @@ export function isExpenseActiveAtAge(item: ExpenseItem, age: number) {
  */
 export function isOneTime(item: { startAge?: number; endAge?: number }) {
   return item.startAge !== undefined && item.endAge === item.startAge + 1;
+}
+
+/**
+ * The saving-year marker is a confirmation given for a one-time amount. An item that
+ * now repeats, or income that became a fund, loses it: the core refuses it there.
+ */
+export function withoutStaleSavingMarker<T extends { appliesWhileSaving?: boolean }>(
+  item: T,
+  oneTime: boolean,
+): T {
+  if (oneTime || item.appliesWhileSaving === undefined) return item;
+  const { appliesWhileSaving: _stale, ...rest } = item;
+  return rest as T;
 }
 
 /** Over before retirement starts. The plan reads spending and income from then on. */

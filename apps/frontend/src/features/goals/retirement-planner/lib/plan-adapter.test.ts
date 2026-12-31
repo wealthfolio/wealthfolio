@@ -92,6 +92,48 @@ describe("retirement plan adapter", () => {
     });
   });
 
+  it("keeps each item's saving-year marker as saved through an unrelated edit", () => {
+    const today = new Date(2026, 5, 15);
+    const once = { monthlyAmount: 500, startAge: 50, endAge: 51 };
+    const receipt = { streamType: "db", startAge: 50, endAge: 51, adjustForInflation: false };
+    const saved = {
+      personal: { birthYearMonth: "1981-03", targetRetirementAge: 60, planningHorizonAge: 90 },
+      expenses: {
+        items: [
+          { id: "legacy", label: "Legacy", ...once },
+          { id: "confirmed", label: "Confirmed", ...once, appliesWhileSaving: true },
+          { id: "declined", label: "Declined", ...once, appliesWhileSaving: false },
+        ],
+      },
+      incomeStreams: [
+        { id: "legacy", label: "Legacy", ...receipt, monthlyAmount: 100 },
+        {
+          id: "confirmed",
+          label: "Confirmed",
+          ...receipt,
+          monthlyAmount: 100,
+          appliesWhileSaving: true,
+        },
+      ],
+    };
+    const plan = parseSettingsJson(JSON.stringify(saved), today);
+    plan.investment.monthlyContribution = 1_234;
+    const written = JSON.parse(JSON.stringify(normalizeDashboardRetirementPlan(plan, today)));
+
+    // A row saved before the marker existed is written back without one.
+    expect(written.expenses.items[0]).not.toHaveProperty("appliesWhileSaving");
+    expect(written.expenses.items[1].appliesWhileSaving).toBe(true);
+    expect(written.expenses.items[2].appliesWhileSaving).toBe(false);
+    expect(written.incomeStreams[0]).not.toHaveProperty("appliesWhileSaving");
+    expect(written.incomeStreams[1].appliesWhileSaving).toBe(true);
+    // Anything that is not yes or no is not a decision.
+    const odd = parseSettingsJson(
+      JSON.stringify({ expenses: { items: [{ id: "odd", ...once, appliesWhileSaving: "yes" }] } }),
+      today,
+    );
+    expect(odd.expenses.items[0].appliesWhileSaving).toBeUndefined();
+  });
+
   it("saving a plan strips any legacy withdrawal-rule fields", () => {
     const plan = parseSettingsJson(
       JSON.stringify({
