@@ -988,7 +988,7 @@
       },
       "spending-shock": {
         "label": "지출 증가",
-        "description": "모든 은퇴 지출 금액이 10% 높아집니다."
+        "description": "정기 은퇴 지출이 10% 높아집니다. 한 번 발생하는 지출은 입력한 금액 그대로입니다."
       },
       "retire-earlier": {
         "label": "은퇴 2년 앞당김",

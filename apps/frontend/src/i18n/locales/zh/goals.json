@@ -988,7 +988,7 @@
       },
       "spending-shock": {
         "label": "支出增加",
-        "description": "所有退休支出金额增加10%。"
+        "description": "定期退休支出增加10%。一次性支出保持输入的金额不变。"
       },
       "retire-earlier": {
         "label": "提前2年退休",

@@ -1002,7 +1002,7 @@
       },
       "spending-shock": {
         "label": "Dépenses plus élevées",
-        "description": "Tous les montants des dépenses de retraite augmentent de 10 %."
+        "description": "Les dépenses de retraite récurrentes augmentent de 10 %. Les dépenses ponctuelles restent telles que saisies."
       },
       "retire-earlier": {
         "label": "Retraite 2 ans plus tôt",

@@ -1002,7 +1002,7 @@
       },
       "spending-shock": {
         "label": "Gastos maiores",
-        "description": "Todos os valores de gastos de aposentadoria são 10% maiores."
+        "description": "Os gastos recorrentes de aposentadoria são 10% maiores. As despesas únicas permanecem como informadas."
       },
       "retire-earlier": {
         "label": "Aposentadoria 2 anos antes",
