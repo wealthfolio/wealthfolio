@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use chrono::NaiveDate;
 
-use super::{DailyAccountValuation, DailyCashBalance, NegativeBalanceInfo};
+use super::{DailyAccountValuation, DailyBaseValuation, DailyCashBalance, NegativeBalanceInfo};
 use crate::errors::Result;
 
 /// Repository trait for managing daily account valuations.
@@ -53,6 +53,36 @@ pub trait ValuationRepositoryTrait: Send + Sync {
         start_date: Option<NaiveDate>,
         end_date: Option<NaiveDate>,
     ) -> Result<Vec<DailyAccountValuation>>;
+
+    /// Base-currency totals for multiple accounts. Storage reads only those
+    /// columns in index order; the default projects whole valuations.
+    fn get_historical_base_valuations_for_accounts(
+        &self,
+        account_ids: &[String],
+        start_date: Option<NaiveDate>,
+        end_date: Option<NaiveDate>,
+    ) -> Result<Vec<DailyBaseValuation>> {
+        Ok(self
+            .get_historical_valuations_for_accounts(account_ids, start_date, end_date)?
+            .into_iter()
+            .map(|row| DailyBaseValuation {
+                valuation_date: row.valuation_date,
+                cash_balance_base: row.cash_balance_base,
+                investment_market_value_base: row.investment_market_value_base,
+                total_value_base: row.total_value_base,
+                cost_basis_base: row.cost_basis_base,
+                book_basis_base: row.book_basis_base,
+                net_contribution_base: row.net_contribution_base,
+                external_inflow_base: row.external_inflow_base,
+                external_outflow_base: row.external_outflow_base,
+                external_flow_source: row.external_flow_source,
+                performance_eligible_value_base: row.performance_eligible_value_base,
+                value_status: row.value_status,
+                basis_status: row.basis_status,
+                calculated_at: row.calculated_at,
+            })
+            .collect())
+    }
 
     /// Returns the latest calculation timestamp for a scoped history read.
     ///

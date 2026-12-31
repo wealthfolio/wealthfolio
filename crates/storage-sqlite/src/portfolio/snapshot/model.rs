@@ -56,7 +56,7 @@ pub struct AccountStateSnapshotDB {
 impl From<&AccountStateSnapshotDB> for SnapshotMetadata {
     fn from(db: &AccountStateSnapshotDB) -> Self {
         let object_len = |json: &str| {
-            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json)
+            serde_json::from_str::<HashMap<String, serde::de::IgnoredAny>>(json)
                 .map(|values| values.len())
                 .unwrap_or_default()
         };

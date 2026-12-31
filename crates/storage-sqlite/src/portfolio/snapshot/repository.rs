@@ -125,22 +125,66 @@ impl SnapshotRepository {
         start_date_opt: Option<NaiveDate>,
         end_date_opt: Option<NaiveDate>,
     ) -> Result<Vec<SnapshotMetadata>> {
-        use crate::schema::holdings_snapshots::dsl::*;
+        #[derive(QueryableByName)]
+        struct SnapshotMetadataRow {
+            #[diesel(sql_type = Text)]
+            id: String,
+            #[diesel(sql_type = Text)]
+            account_id: String,
+            #[diesel(sql_type = Text)]
+            snapshot_date: String,
+            #[diesel(sql_type = Text)]
+            source: String,
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            position_count: i64,
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            cash_currency_count: i64,
+            #[diesel(sql_type = Text)]
+            cash_total_account_currency: String,
+        }
+
         let mut conn = get_connection(&self.pool)?;
-        let mut query = holdings_snapshots
-            .into_boxed()
-            .filter(account_id.eq(input_account_id));
+        // Count object entries in SQLite so metadata reads do not copy the full
+        // positions JSON payload for every historical snapshot into memory.
+        let mut sql = String::from(
+            "SELECT id, account_id, snapshot_date, source, cash_total_account_currency, \
+             CASE WHEN json_valid(positions) AND json_type(positions) = 'object' \
+                  THEN (SELECT COUNT(DISTINCT key) FROM json_each(positions)) ELSE 0 END AS position_count, \
+             CASE WHEN json_valid(cash_balances) AND json_type(cash_balances) = 'object' \
+                  THEN (SELECT COUNT(DISTINCT key) FROM json_each(cash_balances)) ELSE 0 END AS cash_currency_count \
+             FROM holdings_snapshots WHERE account_id = ?",
+        );
+        if start_date_opt.is_some() {
+            sql.push_str(" AND snapshot_date >= ?");
+        }
+        if end_date_opt.is_some() {
+            sql.push_str(" AND snapshot_date <= ?");
+        }
+        sql.push_str(" ORDER BY snapshot_date ASC");
+
+        let mut query = sql_query(sql)
+            .into_boxed::<Sqlite>()
+            .bind::<Text, _>(input_account_id);
         if let Some(start) = start_date_opt {
-            query = query.filter(snapshot_date.ge(start.format("%Y-%m-%d").to_string()));
+            query = query.bind::<Text, _>(start.format("%Y-%m-%d").to_string());
         }
         if let Some(end) = end_date_opt {
-            query = query.filter(snapshot_date.le(end.format("%Y-%m-%d").to_string()));
+            query = query.bind::<Text, _>(end.format("%Y-%m-%d").to_string());
         }
-        let rows = query
-            .order(snapshot_date.asc())
-            .load::<AccountStateSnapshotDB>(&mut conn)
-            .map_err(StorageError::from)?;
-        Ok(rows.iter().map(SnapshotMetadata::from).collect())
+
+        let rows: Vec<SnapshotMetadataRow> = query.load(&mut conn).map_err(StorageError::from)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| SnapshotMetadata {
+                id: row.id,
+                account_id: row.account_id,
+                snapshot_date: row.snapshot_date,
+                source: row.source,
+                position_count: usize::try_from(row.position_count).unwrap_or_default(),
+                cash_currency_count: usize::try_from(row.cash_currency_count).unwrap_or_default(),
+                cash_total_account_currency: row.cash_total_account_currency,
+            })
+            .collect())
     }
 
     pub fn get_latest_snapshot_before_date(
@@ -173,46 +217,63 @@ impl SnapshotRepository {
         }
 
         let mut conn = get_connection(&self.pool)?;
-        let target_date_str = target_date.format("%Y-%m-%d").to_string(); // SQLite expects date strings
+        let target_date_str = target_date.format("%Y-%m-%d").to_string();
 
-        let placeholders: String = account_ids_vec
-            .iter()
-            .map(|_| "?")
-            .collect::<Vec<&str>>()
-            .join(", ");
+        // Seek each account's latest date via (account_id, snapshot_date) and
+        // load only the winning primary keys instead of ranking full JSON rows.
+        // Multi-chunk reads share one read transaction for a consistent WAL view.
+        let chunk_size = crate::utils::SQLITE_MAX_PARAMS_CHUNK
+            .saturating_sub(1)
+            .max(1);
+        let run_chunks = |conn: &mut diesel::SqliteConnection| -> std::result::Result<Vec<AccountStateSnapshotDB>, StorageError> {
+            let mut rows = Vec::with_capacity(account_ids_vec.len());
+            for chunk in account_ids_vec.chunks(chunk_size) {
+                let values = vec!["(?)"; chunk.len()].join(", ");
+                let sql = format!(
+                    "WITH Requested(account_id) AS (VALUES {values}), \
+                     LatestDays AS ( \
+                         SELECT r.account_id, \
+                                (SELECT MAX(h.snapshot_date) FROM holdings_snapshots h \
+                                 WHERE h.account_id = r.account_id AND h.snapshot_date <= ?) AS latest_date \
+                         FROM (SELECT DISTINCT account_id FROM Requested) r \
+                     ), \
+                     LatestIds AS ( \
+                         SELECT ( \
+                             SELECT h.id FROM holdings_snapshots h \
+                             WHERE h.account_id = l.account_id AND h.snapshot_date = l.latest_date \
+                             ORDER BY h.id DESC \
+                             LIMIT 1 \
+                         ) AS snapshot_id \
+                         FROM LatestDays l \
+                         WHERE l.latest_date IS NOT NULL \
+                     ) \
+                     SELECT \
+                         h.id, h.account_id, h.snapshot_date, h.currency, h.positions, \
+                         h.cash_balances, h.cost_basis, h.net_contribution, h.calculated_at, h.net_contribution_base, \
+                         h.cash_total_account_currency, h.cash_total_base_currency, h.source, h.base_currency \
+                     FROM LatestIds l \
+                     JOIN holdings_snapshots h ON h.id = l.snapshot_id"
+                );
 
-        // Fields: id, account_id, snapshot_date, currency, positions, cash_balances, cost_basis, net_contribution, calculated_at, net_contribution_base, cash_total_account_currency, cash_total_base_currency, source
-        let sql = format!(
-            "WITH RankedSnapshots AS ( \
-                SELECT \
-                    id, account_id, snapshot_date, currency, positions, \
-                    cash_balances, cost_basis, net_contribution, calculated_at, net_contribution_base, \
-                    cash_total_account_currency, cash_total_base_currency, source, base_currency, \
-                    ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY snapshot_date DESC) as rn \
-                FROM {} \
-                WHERE account_id IN ({}) AND snapshot_date <= ? \
-            ) \
-            SELECT \
-                id, account_id, snapshot_date, currency, positions, \
-                cash_balances, cost_basis, net_contribution, calculated_at, net_contribution_base, \
-                cash_total_account_currency, cash_total_base_currency, source, base_currency \
-            FROM RankedSnapshots \
-            WHERE rn = 1",
-            "holdings_snapshots", // Use direct table name string
-            placeholders
-        );
+                let mut query_builder = sql_query(sql).into_boxed::<Sqlite>();
+                for acc_id_str in chunk {
+                    query_builder = query_builder.bind::<Text, _>(acc_id_str);
+                }
+                query_builder = query_builder.bind::<Text, _>(&target_date_str);
 
-        let mut query_builder = sql_query(sql).into_boxed::<Sqlite>();
-
-        for acc_id_str in account_ids_vec {
-            query_builder = query_builder.bind::<Text, _>(acc_id_str);
-        }
-        // Bind the target_date_str as the last parameter
-        query_builder = query_builder.bind::<Text, _>(target_date_str); // SQLite uses TEXT for dates
-
-        let latest_snapshots_db: Vec<AccountStateSnapshotDB> = query_builder
-            .load::<AccountStateSnapshotDB>(&mut conn)
-            .map_err(StorageError::from)?;
+                rows.extend(
+                    query_builder
+                        .load::<AccountStateSnapshotDB>(conn)
+                        .map_err(StorageError::from)?,
+                );
+            }
+            Ok(rows)
+        };
+        let latest_snapshots_db = if account_ids_vec.len() > chunk_size {
+            conn.transaction(|tx| run_chunks(tx))?
+        } else {
+            run_chunks(&mut conn)?
+        };
 
         let mut results_map = HashMap::with_capacity(latest_snapshots_db.len());
         for db_item in latest_snapshots_db {
@@ -236,42 +297,57 @@ impl SnapshotRepository {
 
         let mut conn = get_connection(&self.pool)?;
 
-        let placeholders: String = account_ids_vec
-            .iter()
-            .map(|_| "?")
-            .collect::<Vec<&str>>()
-            .join(", ");
+        // Seek each account's newest date through the covering index so full
+        // snapshot JSON payloads are read only for the winning rows.
+        // Multi-chunk reads share one read transaction for a consistent WAL view.
+        let run_chunks = |conn: &mut diesel::SqliteConnection| -> std::result::Result<Vec<AccountStateSnapshotDB>, StorageError> {
+            let mut rows = Vec::with_capacity(account_ids_vec.len());
+            for chunk in chunk_for_sqlite(account_ids_vec) {
+                let values = vec!["(?)"; chunk.len()].join(", ");
+                let sql = format!(
+                    "WITH Requested(account_id) AS (VALUES {values}), \
+                     LatestDays AS ( \
+                         SELECT r.account_id, \
+                                (SELECT MAX(h.snapshot_date) FROM holdings_snapshots h \
+                                 WHERE h.account_id = r.account_id) AS latest_date \
+                         FROM (SELECT DISTINCT account_id FROM Requested) r \
+                     ), \
+                     LatestIds AS ( \
+                         SELECT ( \
+                             SELECT h.id FROM holdings_snapshots h \
+                             WHERE h.account_id = l.account_id AND h.snapshot_date = l.latest_date \
+                             ORDER BY h.id DESC \
+                             LIMIT 1 \
+                         ) AS snapshot_id \
+                         FROM LatestDays l \
+                         WHERE l.latest_date IS NOT NULL \
+                     ) \
+                     SELECT \
+                         h.id, h.account_id, h.snapshot_date, h.currency, h.positions, \
+                         h.cash_balances, h.cost_basis, h.net_contribution, h.calculated_at, h.net_contribution_base, \
+                         h.cash_total_account_currency, h.cash_total_base_currency, h.source, h.base_currency \
+                     FROM LatestIds l \
+                     JOIN holdings_snapshots h ON h.id = l.snapshot_id"
+                );
 
-        // Fields: id, account_id, snapshot_date, currency, positions, cash_balances, cost_basis, net_contribution, calculated_at, net_contribution_base, cash_total_account_currency, cash_total_base_currency, source
-        let sql = format!(
-            "WITH RankedSnapshots AS ( \
-                SELECT \
-                    id, account_id, snapshot_date, currency, positions, \
-                    cash_balances, cost_basis, net_contribution, calculated_at, net_contribution_base, \
-                    cash_total_account_currency, cash_total_base_currency, source, base_currency, \
-                    ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY snapshot_date DESC) as rn \
-                FROM {} \
-                WHERE account_id IN ({}) \
-            ) \
-            SELECT \
-                id, account_id, snapshot_date, currency, positions, \
-                cash_balances, cost_basis, net_contribution, calculated_at, net_contribution_base, \
-                cash_total_account_currency, cash_total_base_currency, source, base_currency \
-            FROM RankedSnapshots \
-            WHERE rn = 1",
-            "holdings_snapshots",
-            placeholders
-        );
+                let mut query_builder = sql_query(sql).into_boxed::<Sqlite>();
+                for acc_id_str in chunk {
+                    query_builder = query_builder.bind::<Text, _>(acc_id_str);
+                }
 
-        let mut query_builder = sql_query(sql).into_boxed::<Sqlite>();
-
-        for acc_id_str in account_ids_vec {
-            query_builder = query_builder.bind::<Text, _>(acc_id_str);
-        }
-
-        let latest_snapshots_db: Vec<AccountStateSnapshotDB> = query_builder
-            .load::<AccountStateSnapshotDB>(&mut conn)
-            .map_err(StorageError::from)?;
+                rows.extend(
+                    query_builder
+                        .load::<AccountStateSnapshotDB>(conn)
+                        .map_err(StorageError::from)?,
+                );
+            }
+            Ok(rows)
+        };
+        let latest_snapshots_db = if account_ids_vec.len() > crate::utils::SQLITE_MAX_PARAMS_CHUNK {
+            conn.transaction(|tx| run_chunks(tx))?
+        } else {
+            run_chunks(&mut conn)?
+        };
 
         let mut results_map = HashMap::with_capacity(latest_snapshots_db.len());
         for db_item in latest_snapshots_db {
@@ -1493,5 +1569,71 @@ mod tests {
             2,
             "Only manual/csv snapshots should be enqueued"
         );
+    }
+
+    #[tokio::test]
+    async fn latest_snapshot_seeks_handle_duplicates_missing_and_cutoffs() {
+        let (repo, pool, _temp_dir) = create_test_repository().await;
+        create_test_account(&pool, "acc-1");
+        create_test_account(&pool, "acc-2");
+
+        let d1 = NaiveDate::from_ymd_opt(2024, 1, 10).unwrap();
+        let d2 = NaiveDate::from_ymd_opt(2024, 2, 10).unwrap();
+        let d3 = NaiveDate::from_ymd_opt(2024, 3, 10).unwrap();
+
+        repo.save_snapshots(&[
+            create_test_snapshot("acc-1", d1, SnapshotSource::Calculated),
+            create_test_snapshot("acc-1", d3, SnapshotSource::Calculated),
+            create_test_snapshot("acc-2", d2, SnapshotSource::Calculated),
+        ])
+        .await
+        .expect("save snapshots");
+
+        let requested = vec![
+            "acc-1".to_string(),
+            "acc-1".to_string(),
+            "acc-2".to_string(),
+            "missing".to_string(),
+        ];
+        let all_latest = repo
+            .get_all_latest_snapshots(&requested)
+            .expect("get all latest");
+        assert_eq!(all_latest.len(), 2);
+        assert_eq!(all_latest["acc-1"].snapshot_date, d3);
+        assert_eq!(all_latest["acc-2"].snapshot_date, d2);
+
+        let before_d2 = repo
+            .get_latest_snapshots_before_date(&requested, d2)
+            .expect("get latest before date");
+        assert_eq!(before_d2.len(), 2);
+        assert_eq!(before_d2["acc-1"].snapshot_date, d1);
+        assert_eq!(before_d2["acc-2"].snapshot_date, d2);
+    }
+
+    #[tokio::test]
+    async fn snapshot_metadata_counts_distinct_json_keys() {
+        let (repo, pool, _temp_dir) = create_test_repository().await;
+        create_test_account(&pool, "acc-dup");
+
+        let d1 = NaiveDate::from_ymd_opt(2024, 5, 1).unwrap();
+        let snap = create_test_snapshot("acc-dup", d1, SnapshotSource::Calculated);
+        repo.save_snapshots(&[snap]).await.expect("save snapshot");
+
+        let mut conn = pool.get().expect("db conn");
+        diesel::sql_query(
+            "UPDATE holdings_snapshots \
+             SET positions = '{\"AAPL\":{},\"AAPL\":{},\"MSFT\":{}}', \
+                 cash_balances = '{\"USD\":\"1\",\"USD\":\"2\"}' \
+             WHERE account_id = 'acc-dup'",
+        )
+        .execute(&mut conn)
+        .expect("update snapshot with duplicate keys");
+
+        let metadata = repo
+            .get_snapshot_metadata_by_account("acc-dup", None, None)
+            .expect("get snapshot metadata");
+        assert_eq!(metadata.len(), 1);
+        assert_eq!(metadata[0].position_count, 2);
+        assert_eq!(metadata[0].cash_currency_count, 1);
     }
 }

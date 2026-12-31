@@ -62,19 +62,29 @@ impl FxRepository {
     pub fn get_latest_currency_rates(&self) -> Result<HashMap<String, Decimal>> {
         let mut conn = get_connection(&self.pool)?;
 
+        // Seek each FX asset's newest day through the (asset_id, day, source)
+        // index instead of grouping the entire quotes table.
         let query = "
-            WITH LatestQuotes AS (
-                SELECT q.*
-                FROM quotes q
-                INNER JOIN assets a ON q.asset_id = a.id
+            WITH LatestDays AS (
+                SELECT a.id AS asset_id,
+                       (SELECT MAX(q.day) FROM quotes q WHERE q.asset_id = a.id) AS latest_day
+                FROM assets a
                 WHERE a.kind = 'FX'
-                AND (q.asset_id, q.timestamp) IN (
-                    SELECT asset_id, MAX(timestamp)
-                    FROM quotes
-                    GROUP BY asset_id
-                )
+            ),
+            LatestIds AS (
+                SELECT (
+                    SELECT q.id FROM quotes q
+                    WHERE q.asset_id = l.asset_id AND q.day = l.latest_day
+                    ORDER BY q.timestamp DESC, q.id DESC
+                    LIMIT 1
+                ) AS quote_id
+                FROM LatestDays l
+                WHERE l.latest_day IS NOT NULL
             )
-            SELECT * FROM LatestQuotes";
+            SELECT q.id, q.asset_id, q.day, q.source, q.open, q.high, q.low, q.close, q.adjclose,
+                   q.volume, q.currency, q.notes, q.created_at, q.timestamp
+            FROM LatestIds l
+            JOIN quotes q ON q.id = l.quote_id";
 
         let quotes_db: Vec<QuoteDB> = diesel::sql_query(query)
             .load(&mut conn)
@@ -101,18 +111,27 @@ impl FxRepository {
             .map_err(StorageError::from)?;
 
         let latest_quotes = sql_query(
-            r#"SELECT
+            r#"WITH LatestDays AS (
+                SELECT a.id AS asset_id,
+                       (SELECT MAX(q.day) FROM quotes q WHERE q.asset_id = a.id) AS latest_day
+                FROM assets a
+                WHERE a.kind = 'FX'
+            ),
+            LatestIds AS (
+                SELECT (
+                    SELECT q.id FROM quotes q
+                    WHERE q.asset_id = l.asset_id AND q.day = l.latest_day
+                    ORDER BY q.timestamp DESC, q.id DESC
+                    LIMIT 1
+                ) AS quote_id
+                FROM LatestDays l
+                WHERE l.latest_day IS NOT NULL
+            )
+            SELECT
                 q.id, q.asset_id, q.day, q.source, q.open, q.high, q.low, q.close, q.adjclose, q.volume,
                 q.currency, q.notes, q.created_at, q.timestamp
-             FROM quotes q
-             WHERE q.asset_id IN (
-                 SELECT id FROM assets WHERE kind = 'FX'
-             )
-             AND (q.asset_id, q.timestamp) IN (
-                 SELECT asset_id, MAX(timestamp) as max_timestamp
-                 FROM quotes
-                 GROUP BY asset_id
-             )
+             FROM LatestIds l
+             JOIN quotes q ON q.id = l.quote_id
              ORDER BY q.asset_id"#,
         )
         .load::<QuoteDB>(&mut conn)

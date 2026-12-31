@@ -521,6 +521,27 @@ pub struct DailyCashBalance {
     pub value_status: ValuationStatus,
 }
 
+/// Base-currency totals and status fields of one stored valuation day.
+/// Used by multi-account chart aggregation so storage does not read or parse
+/// account-currency and performance-only columns.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DailyBaseValuation {
+    pub valuation_date: NaiveDate,
+    pub cash_balance_base: Decimal,
+    pub investment_market_value_base: Decimal,
+    pub total_value_base: Decimal,
+    pub cost_basis_base: Decimal,
+    pub book_basis_base: Decimal,
+    pub net_contribution_base: Decimal,
+    pub external_inflow_base: Decimal,
+    pub external_outflow_base: Decimal,
+    pub external_flow_source: ExternalFlowSource,
+    pub performance_eligible_value_base: Decimal,
+    pub value_status: ValuationStatus,
+    pub basis_status: BasisStatus,
+    pub calculated_at: DateTime<Utc>,
+}
+
 /// Foreign accounts only. Portfolio FX can be missing even on a complete
 /// account day, and performance uses market FX for cash contributions.
 #[derive(Debug, Clone, Copy, PartialEq)]

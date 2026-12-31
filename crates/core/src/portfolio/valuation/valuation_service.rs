@@ -9,7 +9,9 @@ use chrono::NaiveDate;
 use log::debug;
 use rust_decimal::Decimal;
 
-use super::valuation_model::{DailyAccountValuation, NegativeBalanceInfo, ValuationStatus};
+use super::valuation_model::{
+    DailyAccountValuation, DailyBaseValuation, NegativeBalanceInfo, ValuationStatus,
+};
 use super::valuation_traits::ValuationRepositoryTrait;
 use crate::errors::Result as CoreResult;
 use crate::lots::LotRepositoryTrait;
@@ -156,7 +158,7 @@ impl ValuationService {
 fn aggregate_rows(
     scope_id: &str,
     base_currency: &str,
-    rows: Vec<DailyAccountValuation>,
+    rows: Vec<DailyBaseValuation>,
 ) -> Vec<DailyAccountValuation> {
     let mut by_date: BTreeMap<NaiveDate, DailyAccountValuation> = BTreeMap::new();
     for row in rows {
@@ -304,7 +306,7 @@ impl ValuationServiceTrait for ValuationService {
         let account_ids = account_ids.to_vec();
         let base_currency = base_currency.to_string();
         blocking(move || {
-            let rows = repository.get_historical_valuations_for_accounts(
+            let rows = repository.get_historical_base_valuations_for_accounts(
                 &account_ids,
                 start_date_opt,
                 end_date_opt,
