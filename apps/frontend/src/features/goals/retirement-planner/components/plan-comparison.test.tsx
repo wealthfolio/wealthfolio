@@ -82,13 +82,19 @@ const comparison = (proposal: RetirementOverview): RetirementComparison => ({
   planVersion: 3,
 });
 
-function renderComparison() {
+function renderComparison(planVersion?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <FormattingProvider locale="en-US">
         <TooltipProvider>
-          <PlanComparison plan={plan} plannerMode="traditional" goalId="goal" overview={saved} />
+          <PlanComparison
+            plan={plan}
+            planVersion={planVersion}
+            plannerMode="traditional"
+            goalId="goal"
+            overview={saved}
+          />
         </TooltipProvider>
       </FormattingProvider>
     </QueryClientProvider>,
@@ -285,6 +291,37 @@ describe("PlanComparison", () => {
       expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
     });
 
+    it("is not offered while the page shows another revision than the one compared", async () => {
+      // The comparison below was worked out from revision 3.
+      adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(67, 78)));
+      renderComparison(2);
+      setRetirementAge(67);
+      await screen.findByText("The first spending gap moves from age 75 to 78.");
+      expect(screen.getByRole("button", { name: "Review and apply" })).toBeDisabled();
+      cleanup();
+
+      renderComparison(3);
+      setRetirementAge(67);
+      await screen.findByText("The first spending gap moves from age 75 to 78.");
+      expect(screen.getByRole("button", { name: "Review and apply" })).toBeEnabled();
+    });
+
+    it("cannot be confirmed once the comparison it lists is out of date", async () => {
+      const dialog = await review();
+      // A newer change is being worked out while the review is open.
+      adapters.compareRetirementProposal.mockReturnValue(new Promise(() => {}));
+      // The page behind an open dialog is hidden from assistive technology.
+      fireEvent.change(screen.getByRole("slider", { name: "Retirement age", hidden: true }), {
+        target: { value: "68" },
+      });
+
+      await waitFor(() =>
+        expect(within(dialog).getByRole("button", { name: "Apply to plan" })).toBeDisabled(),
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply to plan" }));
+      expect(adapters.applyRetirementProposal).not.toHaveBeenCalled();
+    });
+
     it("cancelling the review saves nothing and keeps the proposal", async () => {
       const dialog = await review();
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -339,9 +376,9 @@ describe("PlanComparison", () => {
       neverStarted: 0,
       paidInFull,
       withUnpaid: 5_000 - paidInFull,
-      medianFirstUnpaidAge: unpaidPath === null ? null : 84,
-      medianUnpaidYears: unpaidPath === null ? null : 6,
-      medianUnpaidToday: unpaidPath === null ? null : 120_000,
+      typicalFirstUnpaidAge: unpaidPath === null ? null : 84,
+      typicalUnpaidYears: unpaidPath === null ? null : 6,
+      typicalUnpaidToday: unpaidPath === null ? null : 120_000,
       unpaidPath,
       closeToday: { p10: 0, p25: 0, p50: 250_000, p75: 0, p90: 0 },
     });
@@ -352,10 +389,10 @@ describe("PlanComparison", () => {
       lost: 0,
       changed: 4_800,
     };
-    const year = (age: number, unpaidToday: number) => ({
+    const year = (age: number, unpaidToday: number, annualReturn = -0.2) => ({
       age,
       retired: age >= 67,
-      annualReturn: -0.2,
+      annualReturn,
       annualInflation: 0.02,
       openingToday: 100_000,
       plannedSpendingToday: 40_000,
@@ -427,7 +464,15 @@ describe("PlanComparison", () => {
       expect(screen.getByText("The first spending gap moves from age 75 to 78.")).toBeVisible();
       expect(screen.getByRole("slider", { name: "Retirement age" })).toHaveValue("67");
       expect(screen.getByRole("button", { name: "Review and apply" })).toBeEnabled();
-      // Failed once, and not run again on its own.
+      // Failed once, and not run again on its own: not when the proposal is changed
+      // and put back either.
+      setRetirementAge(68);
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      setRetirementAge(67);
+      expect(await screen.findByRole("alert")).toBeVisible();
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Review and apply" })).toBeEnabled(),
+      );
       expect(adapters.compareRetirementMarketRisk).toHaveBeenCalledTimes(1);
 
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -474,8 +519,49 @@ describe("PlanComparison", () => {
           42,
         ),
       );
+      // A path number can be typed from an empty field.
+      const field = screen.getByRole("spinbutton", { name: "Path" });
+      fireEvent.change(field, { target: { value: "" } });
+      expect(field).toHaveValue(null);
+      fireEvent.change(field, { target: { value: "7" } });
+      expect(field).toHaveValue(7);
+      await waitFor(() =>
+        expect(adapters.replayRetirementMarketPath).toHaveBeenLastCalledWith(
+          "goal",
+          { retirementAge: 67 },
+          6,
+        ),
+      );
+      // Not a path: nothing is asked for, and leaving the field puts the path back.
+      const asked = adapters.replayRetirementMarketPath.mock.calls.length;
+      fireEvent.change(field, { target: { value: "9000" } });
+      fireEvent.blur(field);
+      expect(field).toHaveValue(7);
+      expect(adapters.replayRetirementMarketPath).toHaveBeenCalledTimes(asked);
+
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("spinbutton", { name: "Path" })).toBeNull();
+    });
+
+    it("gives each plan's return where the same market year treats them differently", async () => {
+      adapters.compareRetirementMarketRisk.mockResolvedValue(risk);
+      // At 66 the saved plan is retired and the proposal still saving.
+      adapters.replayRetirementMarketPath.mockResolvedValue({
+        saved: [year(66, 0, 0.038), year(67, 0)],
+        proposal: [year(66, 0, 0.062), year(67, 0)],
+      });
+      await proposed();
+      run();
+      fireEvent.click(await screen.findByRole("button", { name: "See one path" }));
+
+      const row = (await screen.findByRole("rowheader", { name: "66" })).closest("tr")!;
+      expect(screen.getByRole("columnheader", { name: "Saved plan, return" })).toBeVisible();
+      expect(screen.getByRole("columnheader", { name: "Proposal, return" })).toBeVisible();
+      expect(
+        within(row)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent),
+      ).toEqual(["3.8%", "$100,000.00", "—", "6.2%", "$100,000.00", "—"]);
     });
   });
 

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Button, Icons, useNumberFormatting } from "@wealthfolio/ui";
+import { Button, cn, Icons, useNumberFormatting } from "@wealthfolio/ui";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { compareRetirementMarketRisk, replayRetirementMarketPath } from "@/adapters";
@@ -31,13 +31,15 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
   const [asked, setAsked] = useState<string | null>(null);
   const [openPath, setOpenPath] = useState<{ test: string; path: number } | null>(null);
   const path = openPath?.test === testKey ? openPath.path : null;
+  // What is being typed into the path number, until it is a path or the field is left.
+  const [typedPath, setTypedPath] = useState<string | null>(null);
 
+  // Never fetched on its own: only the button runs it, also after a failure.
   const risk = useQuery({
     queryKey: [QueryKeys.RETIREMENT_MARKET_RISK, goalId, testKey],
     queryFn: () => compareRetirementMarketRisk(goalId, proposal, MARKET_TEST_PATHS),
-    enabled: ready && asked === testKey,
+    enabled: false,
     retry: false,
-    staleTime: 5 * 60 * 1000,
   });
   const replay = useQuery({
     queryKey: [QueryKeys.RETIREMENT_MARKET_PATH, goalId, testKey, path],
@@ -45,7 +47,9 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
     enabled: ready && path !== null,
     retry: false,
     staleTime: 5 * 60 * 1000,
-    placeholderData: (previous) => previous,
+    // While another path of the same test loads, the last one stays up, dimmed.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[2] === testKey ? previous : undefined,
   });
 
   const result = asked === testKey ? risk.data : undefined;
@@ -72,6 +76,11 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
   const lastYear = (rows: MarketPathYear[]) => rows[rows.length - 1];
   const showPath = (next: number) =>
     setOpenPath({ test: testKey, path: Math.min(Math.max(next, 0), MARKET_TEST_PATHS - 1) });
+  // A plan saving through a year and one retired in it draw the same shock on
+  // different expected returns, so their returns for that year differ.
+  const returnsDiffer =
+    !!years &&
+    years.saved.some((year, index) => year.annualReturn !== years.proposal[index]?.annualReturn);
 
   return (
     <div className="border-border space-y-3 border-t pt-4">
@@ -80,7 +89,10 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
         <Button
           variant="outline"
           size="sm"
-          onClick={() => (asked === testKey ? void risk.refetch() : setAsked(testKey))}
+          onClick={() => {
+            setAsked(testKey);
+            void risk.refetch();
+          }}
           disabled={!ready || risk.isFetching}
         >
           {risk.isFetching
@@ -143,15 +155,15 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
                 share(summary.withUnpaid, summary),
               )}
               {row(t("goals:comparison.risk.first_unpaid_age"), (summary) =>
-                summary.medianFirstUnpaidAge == null
+                summary.typicalFirstUnpaidAge == null
                   ? none
-                  : t("goals:dashboard.age_label", { age: summary.medianFirstUnpaidAge }),
+                  : t("goals:dashboard.age_label", { age: summary.typicalFirstUnpaidAge }),
               )}
               {row(t("goals:comparison.risk.unpaid_years"), (summary) =>
-                summary.medianUnpaidYears == null ? none : count(summary.medianUnpaidYears),
+                summary.typicalUnpaidYears == null ? none : count(summary.typicalUnpaidYears),
               )}
               {row(t("goals:comparison.risk.unpaid_amount"), (summary) =>
-                summary.medianUnpaidToday == null ? none : money(summary.medianUnpaidToday),
+                summary.typicalUnpaidToday == null ? none : money(summary.typicalUnpaidToday),
               )}
               {row(t("goals:comparison.risk.close"), (summary) => money(summary.closeToday.p50))}
             </tbody>
@@ -183,11 +195,16 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
                     inputMode="numeric"
                     min={1}
                     max={MARKET_TEST_PATHS}
-                    value={path + 1}
+                    value={typedPath ?? path + 1}
                     onChange={(event) => {
-                      const next = Math.round(Number(event.target.value));
-                      if (Number.isFinite(next) && next >= 1) showPath(next - 1);
+                      const text = event.target.value;
+                      const next = Number(text);
+                      const isPath =
+                        Number.isInteger(next) && next >= 1 && next <= MARKET_TEST_PATHS;
+                      setTypedPath(isPath ? null : text);
+                      if (isPath) showPath(next - 1);
                     }}
+                    onBlur={() => setTypedPath(null)}
                     className="border-input bg-background h-8 w-20 rounded-md border px-2 text-end text-sm font-normal tabular-nums"
                   />
                 </label>
@@ -234,7 +251,13 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
                   <p className="text-muted-foreground text-xs">
                     {t("goals:comparison.risk.path_note")}
                   </p>
-                  <div className="max-h-80 overflow-auto" tabIndex={0}>
+                  <div
+                    className={cn(
+                      "max-h-80 overflow-auto",
+                      replay.isPlaceholderData && "opacity-50",
+                    )}
+                    tabIndex={0}
+                  >
                     <table className="w-full text-sm">
                       <thead className="bg-card sticky top-0">
                         <tr className="text-muted-foreground">
@@ -242,7 +265,9 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
                             {t("goals:comparison.risk.col_age")}
                           </th>
                           <th scope="col" className="px-2 py-1.5 text-end font-normal">
-                            {t("goals:comparison.risk.col_return")}
+                            {returnsDiffer
+                              ? t("goals:comparison.risk.col_saved_return")
+                              : t("goals:comparison.risk.col_return")}
                           </th>
                           <th scope="col" className="px-2 py-1.5 text-end font-normal">
                             {t("goals:comparison.risk.col_saved_start")}
@@ -250,6 +275,11 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
                           <th scope="col" className="px-2 py-1.5 text-end font-normal">
                             {t("goals:comparison.risk.col_saved_unpaid")}
                           </th>
+                          {returnsDiffer && (
+                            <th scope="col" className="px-2 py-1.5 text-end font-normal">
+                              {t("goals:comparison.risk.col_proposal_return")}
+                            </th>
+                          )}
                           <th scope="col" className="px-2 py-1.5 text-end font-normal">
                             {t("goals:comparison.risk.col_proposal_start")}
                           </th>
@@ -274,11 +304,18 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
                               <th scope="row" className="py-1 text-start font-normal">
                                 {saved.age}
                               </th>
-                              <td className="px-2 py-1 text-end" dir="ltr">
+                              <td className="px-2 py-1 text-end">
                                 {numbers.formatPercent(saved.annualReturn, { digits: 1 })}
                               </td>
                               <td className="px-2 py-1 text-end">{money(saved.openingToday)}</td>
                               <td className="px-2 py-1 text-end">{unpaid(saved)}</td>
+                              {returnsDiffer && (
+                                <td className="px-2 py-1 text-end">
+                                  {proposed
+                                    ? numbers.formatPercent(proposed.annualReturn, { digits: 1 })
+                                    : "—"}
+                                </td>
+                              )}
                               <td className="px-2 py-1 text-end">
                                 {proposed ? money(proposed.openingToday) : "—"}
                               </td>

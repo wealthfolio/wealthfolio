@@ -2193,9 +2193,9 @@ fn b6_three_paths_two_pay_the_bill_and_one_is_20_short() {
         (summary.on_time, summary.delayed, summary.never_started),
         (3, 0, 0)
     );
-    assert_eq!(summary.median_first_unpaid_age, Some(65));
-    assert_eq!(summary.median_unpaid_years, Some(1));
-    assert!((summary.median_unpaid_today.unwrap() - 20.0).abs() < 1e-9);
+    assert_eq!(summary.typical_first_unpaid_age, Some(65));
+    assert_eq!(summary.typical_unpaid_years, Some(1));
+    assert!((summary.typical_unpaid_today.unwrap() - 20.0).abs() < 1e-9);
     assert_eq!(summary.unpaid_path, Some(0));
     assert_eq!(summary.close_today.p50, 0.0);
     assert_eq!(summary.close_today.p90, 20.0);
@@ -2362,4 +2362,54 @@ fn a_close_is_ranked_in_its_own_paths_money() {
     let summary = pair_market_paths(&paths, 65, &paths, 65).saved;
     assert_eq!(summary.close_today.p10, 50.0);
     assert_eq!(summary.close_today.p90, 100.0);
+}
+
+/// The typical short path's figures are that path's own, so opening it shows them.
+/// Spending lines that move apart leave gaps of different shapes: here the path with
+/// the middle amount is not the one with the middle number of short years.
+#[test]
+fn the_typical_short_path_is_one_path() {
+    let mut plan = moving_plan();
+    plan.expenses.items = vec![
+        ExpenseBucket {
+            inflation_rate: Some(0.035),
+            ..spending(3_000.0, None, None)
+        },
+        spending(1_500.0, None, Some(75)),
+    ];
+    let portfolio = 150_000.0;
+    for mode in [
+        RetirementTimingMode::Fire,
+        RetirementTimingMode::Traditional,
+    ] {
+        let paths = simulate_paths(&plan, portfolio, 500, mode, MARKET_PATH_SEED);
+        let summary = pair_market_paths(&paths, 65, &paths, 65).saved;
+        let typical = summary.unpaid_path.expect("some paths run short");
+        let years = replay_market_path(&plan, portfolio, mode, typical);
+        let short: Vec<_> = years
+            .iter()
+            .filter(|year| year.unpaid_today > 0.0)
+            .collect();
+        assert_eq!(
+            summary.typical_first_unpaid_age,
+            short.first().map(|year| year.age),
+            "{mode:?}"
+        );
+        assert_eq!(
+            summary.typical_unpaid_years,
+            Some(short.len() as u32),
+            "{mode:?}"
+        );
+        assert_eq!(
+            summary.typical_unpaid_today.map(f64::to_bits),
+            Some(
+                short
+                    .iter()
+                    .map(|year| year.unpaid_today)
+                    .sum::<f64>()
+                    .to_bits()
+            ),
+            "{mode:?}"
+        );
+    }
 }

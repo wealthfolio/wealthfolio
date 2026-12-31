@@ -60,6 +60,7 @@ type PlannerMode = "fire" | "traditional";
 
 interface Props {
   plan: RetirementPlan;
+  planVersion?: number;
   totalValue: number;
   isLoading: boolean;
   retirementOverview?: RetirementOverview;
@@ -2167,6 +2168,7 @@ function useRiskLabQueries({
 
 export default function RiskLabPage({
   plan,
+  planVersion,
   totalValue,
   isLoading,
   retirementOverview,
@@ -2202,6 +2204,7 @@ export default function RiskLabPage({
       {goalId && (
         <PlanComparison
           plan={plan}
+          planVersion={planVersion}
           plannerMode={plannerMode}
           goalId={goalId}
           overview={retirementOverview}
