@@ -1309,7 +1309,8 @@
       "duplicate": "Doublon",
       "forcedDuplicate": "Sera importé – contourne la détection de doublons",
       "duplicateOfLine": "Doublon de la ligne {{line}} dans ce lot d'import",
-      "duplicateExisting": "Doublon d'une activité existante dans votre portefeuille"
+      "duplicateExisting": "Doublon d'une activité existante dans votre portefeuille",
+      "possibleDuplicate": "Doublon possible : une activité avec la même date, le même type et les mêmes valeurs existe déjà"
     },
     "confirm": {
       "noActivitiesTitle": "Aucune activité à importer",

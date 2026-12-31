@@ -1249,7 +1249,8 @@
       "duplicate": "重复",
       "forcedDuplicate": "将被导入——覆盖重复检测",
       "duplicateOfLine": "与本次导入批次中第 {{line}} 行重复",
-      "duplicateExisting": "与您投资组合中现有活动重复"
+      "duplicateExisting": "与您投资组合中现有活动重复",
+      "possibleDuplicate": "可能重复：已存在日期、类型和数值均相同的活动"
     },
     "confirm": {
       "noActivitiesTitle": "没有可导入的活动",

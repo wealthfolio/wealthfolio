@@ -1262,7 +1262,8 @@
       "duplicate": "Duplicate",
       "forcedDuplicate": "Will be imported – overrides duplicate detection",
       "duplicateOfLine": "Duplicate of line {{line}} in this import batch",
-      "duplicateExisting": "Duplicate of an existing activity in your portfolio"
+      "duplicateExisting": "Duplicate of an existing activity in your portfolio",
+      "possibleDuplicate": "Possible duplicate: an activity with the same date, type and values already exists"
     },
     "confirm": {
       "noActivitiesTitle": "No Activities to Import",

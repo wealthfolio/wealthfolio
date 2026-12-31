@@ -1262,7 +1262,8 @@
       "duplicate": "重複",
       "forcedDuplicate": "將匯入（略過重複檢查）",
       "duplicateOfLine": "與本次匯入批次中第 {{line}} 行重複",
-      "duplicateExisting": "與你投資組合中現有交易紀錄重複"
+      "duplicateExisting": "與你投資組合中現有交易紀錄重複",
+      "possibleDuplicate": "可能重複：已有日期、類型和數值皆相同的交易紀錄"
     },
     "confirm": {
       "noActivitiesTitle": "沒有可匯入的交易紀錄",

@@ -1,4 +1,7 @@
-import type { LocalDraftErrorMessages } from "../utils/draft-validation-messages";
+import {
+  POSSIBLE_DUPLICATE_WARNING,
+  type LocalDraftErrorMessages,
+} from "../utils/draft-validation-messages";
 import enActivity from "@/i18n/locales/en/activity.json";
 import {
   createContext,
@@ -868,6 +871,7 @@ export function ImportProvider({ children, initialAccountId }: ImportProviderPro
             }
             const retainedWarnings = { ...(draft.warnings || {}) };
             delete retainedWarnings._duplicate;
+            delete retainedWarnings[POSSIBLE_DUPLICATE_WARNING];
             const mergedWarnings = mergeIssueMaps(retainedWarnings, backendWarnings);
             const hasErrors = Object.keys(mergedErrors).length > 0;
             const hasWarnings = Object.keys(mergedWarnings).length > 0;
