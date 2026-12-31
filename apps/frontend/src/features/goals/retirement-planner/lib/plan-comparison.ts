@@ -114,6 +114,9 @@ export function savedLevers(plan: RetirementPlan): ComparisonLevers {
   };
 }
 
+/** The most core takes as a recurring spending factor. */
+export const MAX_SPENDING_FACTOR = 10;
+
 /** The changes to send: only what differs from the saved plan. */
 export function proposalFromLevers(plan: RetirementPlan, levers: ComparisonLevers) {
   const saved = savedLevers(plan);
@@ -122,7 +125,11 @@ export function proposalFromLevers(plan: RetirementPlan, levers: ComparisonLever
   if (levers.monthlyContribution !== saved.monthlyContribution)
     proposal.monthlyContribution = levers.monthlyContribution;
   if (saved.monthlySpending > 0 && levers.monthlySpending !== saved.monthlySpending)
-    proposal.recurringSpendingFactor = levers.monthlySpending / saved.monthlySpending;
+    // Dividing the largest amount the input takes can land a hair over the limit.
+    proposal.recurringSpendingFactor = Math.min(
+      MAX_SPENDING_FACTOR,
+      levers.monthlySpending / saved.monthlySpending,
+    );
   return proposal;
 }
 

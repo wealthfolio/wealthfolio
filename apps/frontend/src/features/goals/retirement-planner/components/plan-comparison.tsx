@@ -28,6 +28,7 @@ import {
   comparedYearState,
   comparisonHeadline,
   comparisonQuotes,
+  MAX_SPENDING_FACTOR,
   comparisonStartAge,
   gapSummary,
   proposalFromLevers,
@@ -142,7 +143,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
       }
       return compared;
     },
-    enabled: hasChanges && Object.keys(asked).length > 0,
+    enabled: hasChanges && settled,
     // While a newer change is worked out, the last result of the same draft stays up.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === draftId ? previous : undefined,
@@ -375,8 +376,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
               onReset={() => setLever({ monthlySpending: saved.monthlySpending })}
               canReset={current.monthlySpending !== saved.monthlySpending}
               min={0}
-              // Core takes a change of up to ten times what is saved.
-              inputMax={saved.monthlySpending * 10}
+              inputMax={saved.monthlySpending * MAX_SPENDING_FACTOR}
               // The hint beside it wraps; the amount keeps its width.
               inputWidthClassName="w-36 shrink-0"
               max={sliderMaxFor(
