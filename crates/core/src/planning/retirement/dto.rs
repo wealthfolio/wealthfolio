@@ -340,6 +340,11 @@ pub struct RetirementOverview {
     pub income_stream_exhaustion: Vec<IncomeStreamExhaustion>,
     pub required_additional_monthly_contribution: f64,
     pub suggested_goal_age_if_unchanged: Option<u32>,
+    /// The recurring spending a month, as entered and in all, that retiring at the goal
+    /// age pays for with one-time bills left as entered. None when the plan pays for
+    /// what is entered, when nothing recurs, or when no amount is low enough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sustainable_monthly_spending: Option<f64>,
     pub coast_amount_today: f64,
     pub coast_reached: bool,
     /// Today's portfolio already covers retiring now.
@@ -666,6 +671,55 @@ fn solve_required_additional_monthly(
     hi
 }
 
+/// The recurring spending a month, as entered and in all, that gets the plan to a
+/// funded retirement at its goal age. Recurring amounts are scaled together and
+/// one-time bills stay as entered. Each trial is replayed. Spending less never makes
+/// a trial worse, which is what lets the amount be found by halving. None when
+/// nothing recurs, or when a plan with no recurring spending is still short.
+fn solve_sustainable_monthly_spending(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    per_age_payouts: &[HashMap<String, f64>],
+) -> Option<f64> {
+    let entered: f64 = plan
+        .expenses
+        .items
+        .iter()
+        .filter(|item| !item.is_single_year())
+        .map(|item| item.monthly_amount)
+        .sum();
+    if entered <= 0.0 {
+        return None;
+    }
+    let goal_age = plan.personal.target_retirement_age;
+    let reaches_goal = |share: f64| {
+        let mut adjusted = plan.clone();
+        adjusted.expenses.scale_recurring(share);
+        opening_reaches_funded_retirement(
+            &adjusted,
+            &Timeline::from_today(&adjusted, current_portfolio),
+            goal_age,
+            per_age_payouts,
+        )
+    };
+    if !reaches_goal(0.0) {
+        return None;
+    }
+
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    for _ in 0..50 {
+        let mid = (lo + hi) / 2.0;
+        if reaches_goal(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    // Down to the cent, so the amount shown is paid for when spent exactly.
+    Some((lo * entered * 100.0).floor() / 100.0)
+}
+
 /// The first age a plan that goes on saving could retire at: the first year whose
 /// opening pays every year of a retirement begun there. None once a saving year
 /// leaves a confirmed bill unpaid: no later age pays it.
@@ -862,6 +916,12 @@ pub fn compute_retirement_overview_with_mode(
         0.0
     };
 
+    let sustainable_monthly_spending = if !funded_at_goal_age || bill_missed_before_goal {
+        solve_sustainable_monthly_spending(plan, current_portfolio, &per_age_payouts)
+    } else {
+        None
+    };
+
     // If not funded at goal age, find the earliest age at which FI would be reached
     // by going on saving (no forced retirement).
     // A FIRE projection already waits for that age, so one that never retires has none.
@@ -1000,6 +1060,7 @@ pub fn compute_retirement_overview_with_mode(
         income_stream_exhaustion: projection.income_stream_exhaustion.clone(),
         required_additional_monthly_contribution: required_additional,
         suggested_goal_age_if_unchanged: suggested_age,
+        sustainable_monthly_spending,
         coast_amount_today: coast,
         coast_reached: required_capital_reachable && held_today >= coast,
         fi_reached,

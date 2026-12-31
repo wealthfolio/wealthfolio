@@ -1,4 +1,8 @@
-import type { RetirementProposal, RetirementTrajectoryPoint } from "@/lib/types";
+import type {
+  RetirementOverview,
+  RetirementProposal,
+  RetirementTrajectoryPoint,
+} from "@/lib/types";
 import type { RetirementPlan } from "../types";
 import { incomeEndAge } from "./dashboard-math";
 import { countsWhileSaving, expenseItems, isOneTime } from "./expense-items";
@@ -120,6 +124,62 @@ export function proposalFromLevers(plan: RetirementPlan, levers: ComparisonLever
   if (saved.monthlySpending > 0 && levers.monthlySpending !== saved.monthlySpending)
     proposal.recurringSpendingFactor = levers.monthlySpending / saved.monthlySpending;
   return proposal;
+}
+
+type QuoteSource = Pick<
+  RetirementOverview,
+  | "retirementStartAge"
+  | "requiredCapitalReachable"
+  | "suggestedGoalAgeIfUnchanged"
+  | "requiredAdditionalMonthlyContribution"
+  | "sustainableMonthlySpending"
+>;
+
+export interface ComparisonQuote {
+  kind: "retire_at" | "save_more" | "spend";
+  /** The age, the extra saving a month or the spending a month the quote names. */
+  value: number;
+  levers: ComparisonLevers;
+}
+
+/**
+ * The changes core worked out that each, alone, get the saved plan to a funded
+ * retirement: a later age, more saving or less recurring spending.
+ */
+export function comparisonQuotes(plan: RetirementPlan, overview: QuoteSource | undefined) {
+  if (!overview) return [];
+  const saved = savedLevers(plan);
+  const quotes: ComparisonQuote[] = [];
+  const age = overview.suggestedGoalAgeIfUnchanged;
+  // The editor keeps the retirement age under the plan's last age.
+  if (
+    age != null &&
+    age !== overview.retirementStartAge &&
+    age < plan.personal.planningHorizonAge
+  ) {
+    quotes.push({ kind: "retire_at", value: age, levers: { ...saved, retirementAge: age } });
+  }
+  // Without a reachable target the extra saving is only where the search stopped.
+  if (overview.requiredCapitalReachable && overview.requiredAdditionalMonthlyContribution > 0) {
+    const extra = Math.ceil(overview.requiredAdditionalMonthlyContribution * 100) / 100;
+    quotes.push({
+      kind: "save_more",
+      value: extra,
+      levers: {
+        ...saved,
+        monthlyContribution: Math.round((saved.monthlyContribution + extra) * 100) / 100,
+      },
+    });
+  }
+  const spending = overview.sustainableMonthlySpending;
+  if (spending != null) {
+    quotes.push({
+      kind: "spend",
+      value: spending,
+      levers: { ...saved, monthlySpending: spending },
+    });
+  }
+  return quotes;
 }
 
 /**

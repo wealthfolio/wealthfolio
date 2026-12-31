@@ -648,6 +648,12 @@
     "recurring_spending": "定期支出",
     "recurring_spending_hint": "依計畫中輸入的每月金額。一次性支出維持輸入的金額不變。",
     "discard": "捨棄",
+    "quotes_heading": "以下任一調整都能支付每一年：",
+    "quote": {
+      "retire_at": "{{age}}歲退休",
+      "save_more": "每月多存{{amount}}",
+      "spend": "每月支出{{amount}}"
+    },
     "error": "無法計算比較結果。請再試一次。",
     "prompt": "調整一個數值，即可將方案與已儲存的計畫比較。",
     "headline": {

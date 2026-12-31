@@ -13,6 +13,7 @@ import {
   comparedYearFigures,
   comparedYearState,
   comparisonHeadline,
+  comparisonQuotes,
   comparisonStartAge,
   gapSummary,
   proposalFromLevers,
@@ -92,6 +93,7 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
   const current = levers ?? saved;
   const proposal = useMemo(() => (levers ? proposalFromLevers(plan, levers) : {}), [levers, plan]);
   const hasChanges = Object.keys(proposal).length > 0;
+  const quotes = comparisonQuotes(plan, overview);
   const planKey = useMemo(() => JSON.stringify(plan), [plan]);
 
   const comparison = useQuery({
@@ -295,6 +297,27 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
               {t("goals:comparison.discard")}
             </Button>
           </div>
+          {quotes.length > 0 && (
+            <div className="mt-5 space-y-2">
+              <p className="text-muted-foreground text-xs">
+                {t("goals:comparison.quotes_heading")}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {quotes.map((quote) => (
+                  <Button
+                    key={quote.kind}
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setLevers(quote.levers)}
+                  >
+                    {quote.kind === "retire_at"
+                      ? t("goals:comparison.quote.retire_at", { age: quote.value })
+                      : t(`goals:comparison.quote.${quote.kind}`, { amount: money(quote.value) })}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="min-w-0 space-y-4" aria-busy={comparison.isFetching}>

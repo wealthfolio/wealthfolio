@@ -7,10 +7,12 @@ import {
   comparedYearFigures,
   comparedYearState,
   comparisonHeadline,
+  comparisonQuotes,
   comparisonStartAge,
   gapSummary,
   proposalFromLevers,
   recurringMonthlySpending,
+  savedLevers,
   uncountedOneTimeLabels,
 } from "./plan-comparison";
 
@@ -213,6 +215,53 @@ describe("the changes a comparison sends", () => {
     // Nothing recurring to scale.
     const bare = { ...plan, expenses: { items: [] } };
     expect(proposalFromLevers(bare, { ...savedLevers, monthlySpending: 500 })).toEqual({});
+  });
+
+  it("turns the saved plan's quotes into one change each", () => {
+    const overview = {
+      retirementStartAge: 65,
+      requiredCapitalReachable: true,
+      suggestedGoalAgeIfUnchanged: 68,
+      requiredAdditionalMonthlyContribution: 412.3449,
+      sustainableMonthlySpending: 2_450.5,
+    };
+    const saved = savedLevers(plan);
+    expect(comparisonQuotes(plan, overview)).toEqual([
+      { kind: "retire_at", value: 68, levers: { ...saved, retirementAge: 68 } },
+      // Up to the cent: a little more saving is still enough.
+      { kind: "save_more", value: 412.35, levers: { ...saved, monthlyContribution: 1_412.35 } },
+      { kind: "spend", value: 2_450.5, levers: { ...saved, monthlySpending: 2_450.5 } },
+    ]);
+
+    // A plan that pays for itself has nothing to quote.
+    expect(
+      comparisonQuotes(plan, {
+        retirementStartAge: 65,
+        requiredCapitalReachable: true,
+        suggestedGoalAgeIfUnchanged: null,
+        requiredAdditionalMonthlyContribution: 0,
+      }),
+    ).toEqual([]);
+    // A FIRE plan already waits for the age it can retire at.
+    expect(
+      comparisonQuotes(plan, { ...overview, retirementStartAge: 68 }).map((quote) => quote.kind),
+    ).toEqual(["save_more", "spend"]);
+    // No amount of saving gets there: the figure core sends is not a quote.
+    expect(
+      comparisonQuotes(plan, {
+        ...overview,
+        requiredCapitalReachable: false,
+        requiredAdditionalMonthlyContribution: 1.8e19,
+      }).map((quote) => quote.kind),
+    ).toEqual(["retire_at", "spend"]);
+    // An age the editor would not take is not offered.
+    expect(
+      comparisonQuotes(plan, {
+        ...overview,
+        suggestedGoalAgeIfUnchanged: plan.personal.planningHorizonAge,
+      }).map((quote) => quote.kind),
+    ).toEqual(["save_more", "spend"]);
+    expect(comparisonQuotes(plan, undefined)).toEqual([]);
   });
 
   it("names the one-time amounts a later retirement leaves uncounted", () => {

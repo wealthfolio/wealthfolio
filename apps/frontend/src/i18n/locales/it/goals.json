@@ -654,6 +654,12 @@
     "recurring_spending": "Spese ricorrenti",
     "recurring_spending_hint": "Al mese, come inserite nel piano. Le spese una tantum restano come inserite.",
     "discard": "Scarta",
+    "quotes_heading": "Ognuna di queste modifiche da sola paga ogni anno:",
+    "quote": {
+      "retire_at": "Pensione a {{age}} anni",
+      "save_more": "Risparmiare {{amount}} in più al mese",
+      "spend": "Spendere {{amount}} al mese"
+    },
     "error": "Non è stato possibile calcolare il confronto. Riprova.",
     "prompt": "Modifica un valore per confrontare una proposta con il piano salvato.",
     "headline": {

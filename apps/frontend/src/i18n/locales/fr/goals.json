@@ -654,6 +654,12 @@
     "recurring_spending": "Dépenses récurrentes",
     "recurring_spending_hint": "Par mois, telles que saisies dans le plan. Les dépenses ponctuelles restent telles que saisies.",
     "discard": "Abandonner",
+    "quotes_heading": "Chacun de ces changements suffit à payer chaque année :",
+    "quote": {
+      "retire_at": "Retraite à {{age}} ans",
+      "save_more": "Épargner {{amount}} de plus par mois",
+      "spend": "Dépenser {{amount}} par mois"
+    },
     "error": "La comparaison n’a pas pu être calculée. Réessayez.",
     "prompt": "Modifiez une valeur pour comparer une proposition au plan enregistré.",
     "headline": {

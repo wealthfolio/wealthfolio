@@ -648,6 +648,12 @@
     "recurring_spending": "정기 지출",
     "recurring_spending_hint": "계획에 입력한 월 금액입니다. 한 번 발생하는 지출은 입력한 금액 그대로입니다.",
     "discard": "취소",
+    "quotes_heading": "다음 중 하나만으로 모든 해를 충당합니다:",
+    "quote": {
+      "retire_at": "{{age}}세에 은퇴",
+      "save_more": "매달 {{amount}} 더 저축",
+      "spend": "매달 {{amount}} 지출"
+    },
     "error": "비교를 계산할 수 없습니다. 다시 시도하세요.",
     "prompt": "값을 바꾸면 제안을 저장된 계획과 비교할 수 있습니다.",
     "headline": {

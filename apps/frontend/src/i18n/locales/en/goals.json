@@ -648,6 +648,12 @@
     "recurring_spending": "Recurring spending",
     "recurring_spending_hint": "A month, as entered in the plan. One-time bills stay as entered.",
     "discard": "Discard",
+    "quotes_heading": "Any one of these alone pays for every year:",
+    "quote": {
+      "retire_at": "Retire at {{age}}",
+      "save_more": "Save {{amount}} more a month",
+      "spend": "Spend {{amount}} a month"
+    },
     "error": "The comparison could not be worked out. Try again.",
     "prompt": "Change a value to compare a proposal with the saved plan.",
     "headline": {

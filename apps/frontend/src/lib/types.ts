@@ -3073,6 +3073,7 @@ export interface RetirementOverview {
   incomeStreamExhaustion?: IncomeStreamExhaustion[];
   requiredAdditionalMonthlyContribution: number;
   suggestedGoalAgeIfUnchanged: number | null;
+  sustainableMonthlySpending?: number | null;
   coastAmountToday: number;
   coastReached: boolean;
   /** Today's portfolio already covers retiring now. */

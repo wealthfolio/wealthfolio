@@ -654,6 +654,12 @@
     "recurring_spending": "Gastos recurrentes",
     "recurring_spending_hint": "Al mes, como se indicó en el plan. Los gastos únicos se mantienen como se indicaron.",
     "discard": "Descartar",
+    "quotes_heading": "Cualquiera de estos cambios por sí solo paga todos los años:",
+    "quote": {
+      "retire_at": "Jubilarse a los {{age}}",
+      "save_more": "Ahorrar {{amount}} más al mes",
+      "spend": "Gastar {{amount}} al mes"
+    },
     "error": "No se pudo calcular la comparación. Inténtalo de nuevo.",
     "prompt": "Cambia un valor para comparar una propuesta con el plan guardado.",
     "headline": {
