@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { compareRetirementProposal } from "@/adapters";
 import { GoalLeverRow as LeverRow, sliderMaxFor } from "@/features/goals/components/goal-lever-row";
 import { useGoalPlanMutations } from "@/features/goals/hooks/use-goal-detail";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { backendError } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
 import type { RetirementOverview, RetirementTrajectoryPoint } from "@/lib/types";
@@ -114,6 +115,10 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
   const current = levers ?? saved;
   const proposal = useMemo(() => (levers ? proposalFromLevers(plan, levers) : {}), [levers, plan]);
   const hasChanges = Object.keys(proposal).length > 0;
+  // What the comparison is asked for: the proposal once the levers have rested, so a
+  // drag asks once.
+  const asked = useDebouncedValue(proposal, 250);
+  const settled = asked === proposal;
   const quotes = comparisonQuotes(plan, overview);
   const planKey = useMemo(() => JSON.stringify(plan), [plan]);
 
@@ -127,17 +132,17 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
       planVersion,
       overview?.portfolioNow,
       overview?.taxBucketBalances,
-      proposal,
+      asked,
     ],
     queryFn: async () => {
-      const compared = await compareRetirementProposal(goalId, proposal);
+      const compared = await compareRetirementProposal(goalId, asked);
       // The backend compared a newer plan than the one on this page: read it again.
       if (planVersion !== undefined && compared.planVersion !== planVersion) {
         void queryClient.invalidateQueries({ queryKey: QueryKeys.goalPlan(goalId) });
       }
       return compared;
     },
-    enabled: hasChanges,
+    enabled: hasChanges && Object.keys(asked).length > 0,
     // While a newer change is worked out, the last result of the same draft stays up.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === draftId ? previous : undefined,
@@ -176,6 +181,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
   // page shows can be applied: the inputs and the review list are read from that plan.
   const reviewed =
     result &&
+    settled &&
     !comparison.isPlaceholderData &&
     !comparison.isFetching &&
     (planVersion === undefined || result.planVersion === planVersion)
@@ -369,6 +375,10 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
               onReset={() => setLever({ monthlySpending: saved.monthlySpending })}
               canReset={current.monthlySpending !== saved.monthlySpending}
               min={0}
+              // Core takes a change of up to ten times what is saved.
+              inputMax={saved.monthlySpending * 10}
+              // The hint beside it wraps; the amount keeps its width.
+              inputWidthClassName="w-36 shrink-0"
               max={sliderMaxFor(
                 Math.max(current.monthlySpending, saved.monthlySpending * 2),
                 1000,
@@ -404,7 +414,9 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
           {quotes.length > 0 && (
             <div className="mt-5 space-y-2">
               <p className="text-muted-foreground text-xs">
-                {t("goals:comparison.quotes_heading")}
+                {plannerMode === "fire"
+                  ? t("goals:comparison.quotes_heading_fire")
+                  : t("goals:comparison.quotes_heading")}
               </p>
               <div className="flex flex-wrap gap-2">
                 {quotes.map((quote) => (
@@ -424,7 +436,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
           )}
         </div>
 
-        <div className="min-w-0 space-y-4" aria-busy={comparison.isFetching}>
+        <div className="min-w-0 space-y-4" aria-busy={comparison.isFetching || !settled}>
           <div aria-live="polite">
             {comparison.isError && hasChanges ? (
               <p className="text-destructive text-sm">{t("goals:comparison.error")}</p>
@@ -450,7 +462,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
             <div
               className={cn(
                 "space-y-4 transition-opacity",
-                comparison.isPlaceholderData && "opacity-60",
+                hasChanges && (comparison.isPlaceholderData || !settled) && "opacity-60",
               )}
             >
               <div className="space-y-1.5">

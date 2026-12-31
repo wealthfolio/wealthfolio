@@ -86,6 +86,10 @@ describe("comparing a saved plan with a proposal", () => {
       unpaid: 34_581,
     });
     const rows = [
+      // Income at the year's spending, a cent under and a cent over.
+      year(70, { annualIncome: 36_000, netWithdrawalFromPortfolio: 0 }),
+      year(70, { annualIncome: 35_999.99, netWithdrawalFromPortfolio: 0.01 }),
+      year(70, { annualIncome: 36_000.01, netWithdrawalFromPortfolio: 0 }),
       year(70, { annualIncome: 50_000, netWithdrawalFromPortfolio: 0 }),
       year(70, { annualIncome: 10_000, netWithdrawalFromPortfolio: 26_000 }),
       short(75, 1_419),

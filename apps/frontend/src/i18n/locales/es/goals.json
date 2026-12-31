@@ -654,7 +654,7 @@
     "saved_plan": "Plan guardado",
     "proposal": "Propuesta",
     "recurring_spending": "Gastos recurrentes",
-    "recurring_spending_hint": "Al mes, como se indicó en el plan. Los gastos únicos se mantienen como se indicaron.",
+    "recurring_spending_hint": "Suma mensual de todos los gastos recurrentes del plan. Cada uno cambia en la misma proporción; los gastos únicos se mantienen como se indicaron.",
     "discard": "Descartar",
     "review_apply": "Revisar y aplicar",
     "applying": "Aplicando...",
@@ -664,6 +664,7 @@
     "plan_changed": "El plan o los valores de sus cuentas han cambiado desde esta comparación. Se ha vuelto a calcular: revísala y aplícala después.",
     "apply_failed": "El cambio no se guardó. Tu propuesta sigue aquí: inténtalo de nuevo.",
     "quotes_heading": "Cualquiera de estos cambios por sí solo paga todos los años:",
+    "quotes_heading_fire": "Cualquiera de estos cambios por sí solo financia la jubilación a la edad deseada:",
     "quote": {
       "retire_at": "Jubilarse a los {{age}}",
       "save_more": "Ahorrar {{amount}} más al mes",

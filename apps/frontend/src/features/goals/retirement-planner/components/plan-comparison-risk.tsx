@@ -260,27 +260,27 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
                   >
                     <table className="w-full text-sm">
                       <thead className="bg-card sticky top-0">
-                        <tr className="text-muted-foreground">
+                        <tr className="text-muted-foreground text-xs">
                           <th scope="col" className="py-1.5 text-start font-normal">
                             {t("goals:comparison.risk.col_age")}
                           </th>
-                          <th scope="col" className="px-2 py-1.5 text-end font-normal">
+                          <th scope="col" className="py-1.5 ps-3 text-end font-normal">
                             {returnsDiffer
                               ? t("goals:comparison.risk.col_saved_return")
                               : t("goals:comparison.risk.col_return")}
                           </th>
-                          <th scope="col" className="px-2 py-1.5 text-end font-normal">
+                          <th scope="col" className="py-1.5 ps-3 text-end font-normal">
                             {t("goals:comparison.risk.col_saved_start")}
                           </th>
-                          <th scope="col" className="px-2 py-1.5 text-end font-normal">
+                          <th scope="col" className="py-1.5 ps-3 text-end font-normal">
                             {t("goals:comparison.risk.col_saved_unpaid")}
                           </th>
                           {returnsDiffer && (
-                            <th scope="col" className="px-2 py-1.5 text-end font-normal">
+                            <th scope="col" className="py-1.5 ps-3 text-end font-normal">
                               {t("goals:comparison.risk.col_proposal_return")}
                             </th>
                           )}
-                          <th scope="col" className="px-2 py-1.5 text-end font-normal">
+                          <th scope="col" className="py-1.5 ps-3 text-end font-normal">
                             {t("goals:comparison.risk.col_proposal_start")}
                           </th>
                           <th scope="col" className="py-1.5 ps-2 text-end font-normal">
@@ -304,19 +304,19 @@ export function PlanComparisonRisk({ goalId, proposal, basisKey, ready, money }:
                               <th scope="row" className="py-1 text-start font-normal">
                                 {saved.age}
                               </th>
-                              <td className="px-2 py-1 text-end">
+                              <td className="py-1 ps-3 text-end">
                                 {numbers.formatPercent(saved.annualReturn, { digits: 1 })}
                               </td>
-                              <td className="px-2 py-1 text-end">{money(saved.openingToday)}</td>
-                              <td className="px-2 py-1 text-end">{unpaid(saved)}</td>
+                              <td className="py-1 ps-3 text-end">{money(saved.openingToday)}</td>
+                              <td className="py-1 ps-3 text-end">{unpaid(saved)}</td>
                               {returnsDiffer && (
-                                <td className="px-2 py-1 text-end">
+                                <td className="py-1 ps-3 text-end">
                                   {proposed
                                     ? numbers.formatPercent(proposed.annualReturn, { digits: 1 })
                                     : "—"}
                                 </td>
                               )}
-                              <td className="px-2 py-1 text-end">
+                              <td className="py-1 ps-3 text-end">
                                 {proposed ? money(proposed.openingToday) : "—"}
                               </td>
                               <td className="py-1 ps-2 text-end">{unpaid(proposed)}</td>

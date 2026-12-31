@@ -648,7 +648,7 @@
     "saved_plan": "Saved plan",
     "proposal": "Proposal",
     "recurring_spending": "Recurring spending",
-    "recurring_spending_hint": "A month, as entered in the plan. One-time bills stay as entered.",
+    "recurring_spending_hint": "The plan's recurring spending lines added together, a month. Each line changes by the same share; one-time bills stay as entered.",
     "discard": "Discard",
     "review_apply": "Review and apply",
     "applying": "Applying...",
@@ -658,6 +658,7 @@
     "plan_changed": "The plan or its account values changed since this comparison. It has been worked out again: review it, then apply.",
     "apply_failed": "The change was not saved. Your proposal is still here: try again.",
     "quotes_heading": "Any one of these alone pays for every year:",
+    "quotes_heading_fire": "Any one of these alone funds retiring at the age you want:",
     "quote": {
       "retire_at": "Retire at {{age}}",
       "save_more": "Save {{amount}} more a month",
