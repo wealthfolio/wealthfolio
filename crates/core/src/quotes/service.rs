@@ -2474,9 +2474,34 @@ where
         }
 
         if !lifecycle_states_to_mark_inactive.is_empty() {
-            self.sync_state_store
-                .mark_inactive_batch(&lifecycle_states_to_mark_inactive, today)
-                .await?;
+            let activity_bounds = self
+                .activity_repo
+                .get_activity_bounds_for_assets(&lifecycle_states_to_mark_inactive)?;
+            let holdings_bounds = self
+                .activity_repo
+                .get_holdings_snapshot_bounds_for_assets(&lifecycle_states_to_mark_inactive)?;
+
+            let mut inactive_by_closed_date: std::collections::BTreeMap<NaiveDate, Vec<String>> =
+                std::collections::BTreeMap::new();
+            for asset_id in lifecycle_states_to_mark_inactive {
+                let last_activity = activity_bounds.get(&asset_id).and_then(|(_, max)| *max);
+                let last_holding = holdings_bounds.get(&asset_id).and_then(|(_, max)| *max);
+                let closed_date = match (last_activity, last_holding) {
+                    (Some(a), Some(h)) => a.max(h).min(today),
+                    (Some(d), None) | (None, Some(d)) => d.min(today),
+                    (None, None) => today,
+                };
+                inactive_by_closed_date
+                    .entry(closed_date)
+                    .or_default()
+                    .push(asset_id);
+            }
+
+            for (closed_date, asset_ids) in inactive_by_closed_date {
+                self.sync_state_store
+                    .mark_inactive_batch(&asset_ids, closed_date)
+                    .await?;
+            }
         }
 
         if marked_active > 0 || marked_inactive > 0 {
@@ -5211,6 +5236,289 @@ mod tests {
         assert!(!stored.is_active);
         assert!(stored.position_closed_date.is_some());
         assert!(deactivated.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_update_position_status_uses_last_activity_date_when_closing_historical_position()
+    {
+        #[derive(Default)]
+        struct BoundsActivityRepository {
+            activity_bounds: HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>,
+            holdings_bounds: HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>,
+        }
+
+        #[async_trait]
+        impl ActivityRepositoryTrait for BoundsActivityRepository {
+            fn get_activity(&self, _: &str) -> Result<Activity> {
+                unimplemented!("unused")
+            }
+            fn get_activities(&self) -> Result<Vec<Activity>> {
+                unimplemented!("unused")
+            }
+            fn get_activities_by_account_id(&self, _: &str) -> Result<Vec<Activity>> {
+                unimplemented!("unused")
+            }
+            fn get_activities_by_account_ids(&self, _: &[String]) -> Result<Vec<Activity>> {
+                unimplemented!("unused")
+            }
+            fn get_trading_activities(&self) -> Result<Vec<Activity>> {
+                unimplemented!("unused")
+            }
+            fn get_income_activities(&self) -> Result<Vec<Activity>> {
+                unimplemented!("unused")
+            }
+            fn get_contribution_activities(
+                &self,
+                _: &[String],
+                _: chrono::DateTime<chrono::Utc>,
+                _: chrono::DateTime<chrono::Utc>,
+            ) -> Result<Vec<ContributionActivity>> {
+                unimplemented!("unused")
+            }
+            fn search_activities(
+                &self,
+                _: i64,
+                _: i64,
+                _: Option<Vec<String>>,
+                _: Option<Vec<String>>,
+                _: Option<String>,
+                _: Option<Sort>,
+                _: Option<bool>,
+                _: Option<NaiveDate>,
+                _: Option<NaiveDate>,
+                _: Option<Vec<String>>,
+                _: Option<Vec<String>>,
+                _: Option<Vec<String>>,
+            ) -> Result<crate::activities::ActivitySearchResponse> {
+                unimplemented!("unused")
+            }
+            async fn create_activity(&self, _: NewActivity) -> Result<Activity> {
+                unimplemented!("unused")
+            }
+            async fn update_activity(&self, _: ActivityUpdate) -> Result<Activity> {
+                unimplemented!("unused")
+            }
+            async fn delete_activity(&self, _: String) -> Result<Activity> {
+                unimplemented!("unused")
+            }
+            async fn link_transfer_activities(
+                &self,
+                _: String,
+                _: String,
+            ) -> Result<(Activity, Activity)> {
+                unimplemented!("unused")
+            }
+            async fn unlink_transfer_activities(
+                &self,
+                _: String,
+                _: String,
+            ) -> Result<(Activity, Activity)> {
+                unimplemented!("unused")
+            }
+            async fn bulk_mutate_activities(
+                &self,
+                _: Vec<NewActivity>,
+                _: Vec<ActivityUpdate>,
+                _: Vec<String>,
+            ) -> Result<ActivityBulkMutationResult> {
+                unimplemented!("unused")
+            }
+            async fn create_activities(&self, _: Vec<NewActivity>) -> Result<usize> {
+                unimplemented!("unused")
+            }
+            fn get_first_activity_date(
+                &self,
+                _: Option<&[String]>,
+            ) -> Result<Option<chrono::DateTime<Utc>>> {
+                unimplemented!("unused")
+            }
+            fn get_import_mapping(&self, _: &str, _: &str) -> Result<Option<ImportMapping>> {
+                unimplemented!("unused")
+            }
+            async fn save_import_mapping(&self, _: &ImportMapping) -> Result<()> {
+                unimplemented!("unused")
+            }
+            async fn link_account_template(&self, _: &str, _: &str, _: &str) -> Result<()> {
+                unimplemented!("unused")
+            }
+            fn list_import_templates(&self) -> Result<Vec<crate::activities::ImportTemplate>> {
+                Ok(Vec::new())
+            }
+            fn get_import_template(
+                &self,
+                _: &str,
+            ) -> Result<Option<crate::activities::ImportTemplate>> {
+                Ok(None)
+            }
+            async fn save_import_template(
+                &self,
+                _: &crate::activities::ImportTemplate,
+            ) -> Result<()> {
+                unimplemented!("unused")
+            }
+            async fn delete_import_template(&self, _: &str) -> Result<()> {
+                unimplemented!("unused")
+            }
+            fn get_broker_sync_profile(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> Result<Option<crate::activities::ImportTemplate>> {
+                Ok(None)
+            }
+            async fn save_broker_sync_profile(
+                &self,
+                _: &crate::activities::ImportTemplate,
+            ) -> Result<()> {
+                Ok(())
+            }
+            async fn link_broker_sync_profile(&self, _: &str, _: &str, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn get_income_activities_data(&self, _: Option<&[String]>) -> Result<Vec<IncomeData>> {
+                unimplemented!("unused")
+            }
+            fn get_first_activity_date_overall(&self) -> Result<chrono::DateTime<Utc>> {
+                unimplemented!("unused")
+            }
+            fn get_activity_bounds_for_assets(
+                &self,
+                asset_ids: &[String],
+            ) -> Result<HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>> {
+                Ok(asset_ids
+                    .iter()
+                    .filter_map(|id| self.activity_bounds.get(id).map(|b| (id.clone(), *b)))
+                    .collect())
+            }
+            fn get_holdings_snapshot_bounds_for_assets(
+                &self,
+                asset_ids: &[String],
+            ) -> Result<HashMap<String, (Option<NaiveDate>, Option<NaiveDate>)>> {
+                Ok(asset_ids
+                    .iter()
+                    .filter_map(|id| self.holdings_bounds.get(id).map(|b| (id.clone(), *b)))
+                    .collect())
+            }
+            fn check_existing_duplicates(&self, _: &[String]) -> Result<HashMap<String, String>> {
+                unimplemented!("unused")
+            }
+            async fn bulk_upsert(
+                &self,
+                _: Vec<crate::activities::ActivityUpsert>,
+            ) -> Result<crate::activities::BulkUpsertResult> {
+                unimplemented!("unused")
+            }
+            async fn reassign_asset(&self, _: &str, _: &str) -> Result<u32> {
+                unimplemented!("unused")
+            }
+            async fn get_activity_accounts_and_currencies_by_asset_id(
+                &self,
+                _: &str,
+            ) -> Result<(Vec<String>, Vec<String>)> {
+                unimplemented!("unused")
+            }
+        }
+
+        let today = Utc::now().date_naive();
+        let now = Utc::now();
+        let old_sell = NaiveDate::from_ymd_opt(2023, 5, 10).unwrap();
+        let newer_snapshot = NaiveDate::from_ymd_opt(2024, 2, 1).unwrap();
+        let future_date = today + chrono::Duration::days(10);
+
+        let ids = [
+            "hist_activity",
+            "hist_snapshot",
+            "no_bounds",
+            "future_bound",
+        ];
+        let mut assets = HashMap::new();
+        let mut states_map = HashMap::new();
+        for id in ids {
+            assets.insert(
+                id.to_string(),
+                Asset {
+                    id: id.to_string(),
+                    kind: AssetKind::Investment,
+                    quote_mode: QuoteMode::Market,
+                    is_active: true,
+                    ..Default::default()
+                },
+            );
+            states_map.insert(
+                id.to_string(),
+                QuoteSyncState {
+                    asset_id: id.to_string(),
+                    is_active: true,
+                    position_closed_date: None,
+                    last_synced_at: Some(now),
+                    data_source: "YAHOO".to_string(),
+                    sync_priority: SyncCategory::Active.default_priority(),
+                    error_count: 0,
+                    last_error: None,
+                    profile_enriched_at: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+            );
+        }
+
+        let states = Arc::new(Mutex::new(states_map));
+        let activity_repo = BoundsActivityRepository {
+            activity_bounds: HashMap::from([
+                (
+                    "hist_activity".to_string(),
+                    (Some(old_sell), Some(old_sell)),
+                ),
+                (
+                    "hist_snapshot".to_string(),
+                    (Some(old_sell), Some(old_sell)),
+                ),
+                (
+                    "future_bound".to_string(),
+                    (Some(old_sell), Some(future_date)),
+                ),
+            ]),
+            holdings_bounds: HashMap::from([(
+                "hist_snapshot".to_string(),
+                (Some(old_sell), Some(newer_snapshot)),
+            )]),
+        };
+        let asset_repo = PositionStatusAssetRepository {
+            assets,
+            reactivated: Arc::new(Mutex::new(Vec::new())),
+            deactivated: Arc::new(Mutex::new(Vec::new())),
+            list_by_asset_ids_calls: Arc::new(AtomicUsize::new(0)),
+        };
+
+        let service = QuoteService::new(
+            Arc::new(NoopQuoteStore),
+            Arc::new(MockSyncStateStore {
+                provider_sync_stats: vec![],
+                with_errors: vec![],
+                with_errors_reads: AtomicUsize::new(0),
+                states: Arc::clone(&states),
+            }),
+            Arc::new(MockProviderSettingsStore { providers: vec![] }),
+            Arc::new(asset_repo),
+            Arc::new(activity_repo),
+            Arc::new(MockSecretStore),
+        )
+        .await
+        .unwrap();
+
+        service
+            .update_position_status_from_holdings(&HashMap::new())
+            .await
+            .unwrap();
+
+        let guard = states.lock().unwrap();
+        assert_eq!(guard["hist_activity"].position_closed_date, Some(old_sell));
+        assert_eq!(
+            guard["hist_snapshot"].position_closed_date,
+            Some(newer_snapshot)
+        );
+        assert_eq!(guard["no_bounds"].position_closed_date, Some(today));
+        assert_eq!(guard["future_bound"].position_closed_date, Some(today));
     }
 
     #[tokio::test]

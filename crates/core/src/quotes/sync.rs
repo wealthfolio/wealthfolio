@@ -190,19 +190,20 @@ fn effective_provider(state: Option<&QuoteSyncState>, asset: &Asset) -> String {
         .unwrap_or_else(|| DATA_SOURCE_YAHOO.to_string())
 }
 
-fn extends_to_fetch_end(category: &SyncCategory) -> bool {
+fn extends_to_fetch_end(category: &SyncCategory, is_active: bool) -> bool {
     matches!(
         category,
-        SyncCategory::Active | SyncCategory::RecentlyClosed | SyncCategory::New
-    )
+        SyncCategory::Active | SyncCategory::RecentlyClosed
+    ) || (matches!(category, SyncCategory::New) && is_active)
 }
 
 fn clamp_end_date_for_fetch(
     category: &SyncCategory,
+    is_active: bool,
     end_date: NaiveDate,
     fetch_end_date: NaiveDate,
 ) -> NaiveDate {
-    if extends_to_fetch_end(category) {
+    if extends_to_fetch_end(category, is_active) {
         end_date.max(fetch_end_date)
     } else {
         end_date
@@ -905,7 +906,7 @@ where
 
                 (
                     start,
-                    clamp_end_date_for_fetch(&category, end, fetch_end_date),
+                    clamp_end_date_for_fetch(&category, inputs.is_active, end, fetch_end_date),
                 )
             }
             SyncMode::RefetchRecent { days } => {
@@ -1548,8 +1549,12 @@ where
                     } else {
                         start_date
                     };
-                    let end_date =
-                        clamp_end_date_for_fetch(&recent_category, end_date, fetch_end_date);
+                    let end_date = clamp_end_date_for_fetch(
+                        &recent_category,
+                        state.is_active,
+                        end_date,
+                        fetch_end_date,
+                    );
 
                     if start_date <= end_date {
                         plans.push(SymbolSyncPlan {
@@ -1591,7 +1596,8 @@ where
             } else {
                 start_date
             };
-            let end_date = clamp_end_date_for_fetch(&category, end_date, fetch_end_date);
+            let end_date =
+                clamp_end_date_for_fetch(&category, inputs.is_active, end_date, fetch_end_date);
 
             if start_date > end_date {
                 continue;
@@ -1862,6 +1868,7 @@ where
                             start_date,
                             end_date: clamp_end_date_for_fetch(
                                 &recent_category,
+                                planning_inputs.is_active,
                                 end_date,
                                 fetch_end_date,
                             ),
@@ -2341,7 +2348,7 @@ mod tests {
         let fetch_end = NaiveDate::from_ymd_opt(2026, 2, 12).unwrap();
 
         assert_eq!(
-            clamp_end_date_for_fetch(&SyncCategory::Active, base_end, fetch_end),
+            clamp_end_date_for_fetch(&SyncCategory::Active, true, base_end, fetch_end),
             fetch_end
         );
     }
@@ -2352,8 +2359,23 @@ mod tests {
         let fetch_end = NaiveDate::from_ymd_opt(2026, 2, 12).unwrap();
 
         assert_eq!(
-            clamp_end_date_for_fetch(&SyncCategory::NeedsBackfill, base_end, fetch_end),
+            clamp_end_date_for_fetch(&SyncCategory::NeedsBackfill, true, base_end, fetch_end),
             base_end
+        );
+    }
+
+    #[test]
+    fn test_clamp_end_date_for_fetch_preserves_cap_for_inactive_new_category() {
+        let capped_end = NaiveDate::from_ymd_opt(2023, 6, 9).unwrap();
+        let fetch_end = NaiveDate::from_ymd_opt(2026, 2, 12).unwrap();
+
+        assert_eq!(
+            clamp_end_date_for_fetch(&SyncCategory::New, false, capped_end, fetch_end),
+            capped_end
+        );
+        assert_eq!(
+            clamp_end_date_for_fetch(&SyncCategory::New, true, capped_end, fetch_end),
+            fetch_end
         );
     }
 
