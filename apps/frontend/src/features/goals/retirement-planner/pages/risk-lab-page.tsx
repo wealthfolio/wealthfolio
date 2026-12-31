@@ -420,7 +420,9 @@ function PlanResilienceHero({
                 {t("goals:risk_lab.hero.your_base_plan_is")}{" "}
                 <span
                   className={cn(
-                    "whitespace-nowrap font-medium",
+                    "font-medium",
+                    // The bill sentence is too long to keep on one line.
+                    !billIsTheStatus && "whitespace-nowrap",
                     isBaselineHealthy ? "text-success" : "text-destructive",
                   )}
                 >
@@ -723,7 +725,9 @@ function StressTestsSection({
                       value={
                         isTraditional
                           ? retirementOutcomeLabel(t, stress.stressed)
-                          : stress.stressed.savingShortfallAge != null
+                          : // The bill, when the stress leaves the FI age where it was.
+                            stress.stressed.savingShortfallAge != null &&
+                              stress.delta.fiAgeYears === 0
                             ? t("goals:risk_lab.results.bill_unpaid_at", {
                                 age: stress.stressed.savingShortfallAge,
                               })

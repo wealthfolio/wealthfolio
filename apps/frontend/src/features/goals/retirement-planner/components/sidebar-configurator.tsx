@@ -230,7 +230,6 @@ function AgeBoundInput({
   placeholder,
   min,
   max,
-  hint,
   showLastPayment,
 }: {
   label: string;
@@ -240,7 +239,6 @@ function AgeBoundInput({
   placeholder: string;
   min: number;
   max: number;
-  hint?: string;
   showLastPayment?: boolean;
 }) {
   const { t } = useTranslation();
@@ -260,7 +258,7 @@ function AgeBoundInput({
   const visibleHint =
     showLastPayment && endAge !== undefined
       ? t("goals:sidebar.last_paid_age", { age: endAge - 1 })
-      : hint;
+      : undefined;
 
   return (
     <label className="block space-y-1.5">

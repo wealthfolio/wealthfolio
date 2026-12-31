@@ -192,6 +192,29 @@ it.each(["traditional", "fire"] as const)(
   },
 );
 
+it("keeps a problem in retirement itself as the base status, and a moved FI age on the stress", async () => {
+  adapters.runRetirementStressTests.mockResolvedValue([
+    { ...billUnpaidStress, delta: { ...billUnpaidStress.delta, fiAgeYears: 2 } },
+  ]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const short = {
+    ...overview(100_000, 0),
+    successStatus: "shortfall",
+    shortfallAtGoalAge: 50_000,
+    savingShortfallAge: 61,
+  };
+  const { unmount } = render(page(client, short));
+  expect(screen.getByText("short at retirement")).toHaveClass("whitespace-nowrap");
+  expect(screen.queryByText(/short of a one-time bill/)).toBeNull();
+  unmount();
+
+  render(page(client, { ...short, fundedAtGoalAge: false, fiAge: 67, desiredFireAge: 65 }, "fire"));
+  expect(screen.queryByText(/short of a one-time bill/)).toBeNull();
+  expect(screen.getAllByText("2 years late")[0]).toHaveClass("whitespace-nowrap");
+  expect(await screen.findByText("↑+2 yr", {}, { timeout: 3_000 })).toBeInTheDocument();
+  expect(screen.queryByText("Bill unpaid at 61")).toBeNull();
+});
+
 const crashPath = {
   label: "Base case",
   returns: [0.05],
