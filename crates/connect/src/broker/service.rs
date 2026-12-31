@@ -481,9 +481,25 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
             };
 
             // Check if account already exists by provider_account_id
-            if let Some(_existing) = provider_account_id_map.get(&provider_account_id) {
-                // Account exists - for now we skip updates to preserve user customizations
-                // In the future, we might want to update certain fields selectively
+            if let Some(existing) = provider_account_id_map.get(&provider_account_id) {
+                let institution_account_id = broker_account
+                    .institution_account_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string);
+                if existing.institution_account_id().is_none() && institution_account_id.is_some() {
+                    if let Err(err) = self
+                        .account_service
+                        .backfill_broker_identity(&existing.id, institution_account_id)
+                        .await
+                    {
+                        warn!(
+                            "Failed to backfill broker identity for account {}: {}",
+                            existing.id, err
+                        );
+                    }
+                }
                 debug!(
                     "Account already synced, skipping: {} ({})",
                     broker_account.display_name(),

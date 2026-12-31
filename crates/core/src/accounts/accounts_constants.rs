@@ -9,6 +9,15 @@ pub const ACCOUNT_NUMBER_MAX_CHARS: usize = 64;
 /// until the user has reviewed the account.
 pub const PENDING_REVIEW_META_KEY: &str = "pending_review";
 
+/// Key broker sync sets in account metadata to record the active connection authorization ID.
+pub const BROKERAGE_AUTHORIZATION_META_KEY: &str = "brokerage_authorization";
+
+/// Key storing the stable underlying institution account ID in `accounts.meta`.
+pub const INSTITUTION_ACCOUNT_ID_META_KEY: &str = "institution_account_id";
+
+/// Key storing explicit account ownership classification (`PERSONAL`, `JOINT`, `LEGACY_PARTNER`).
+pub const OWNERSHIP_KIND_META_KEY: &str = "ownership_kind";
+
 /// Account type constants
 pub mod account_types {
     pub const SECURITIES: &str = "SECURITIES";

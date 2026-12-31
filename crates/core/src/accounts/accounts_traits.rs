@@ -5,8 +5,8 @@
 
 use async_trait::async_trait;
 
-use super::accounts_model::{Account, AccountUpdate, NewAccount};
-use crate::errors::Result;
+use super::accounts_model::{Account, AccountUpdate, BrokerAccountBinding, NewAccount};
+use crate::errors::{DatabaseError, Error, Result};
 
 /// Trait defining the contract for Account repository operations.
 ///
@@ -22,6 +22,42 @@ pub trait AccountRepositoryTrait: Send + Sync {
 
     /// Updates an existing account.
     async fn update(&self, account_update: AccountUpdate) -> Result<Account>;
+
+    /// Rebinds a permanent Wealthfolio account to an external broker feed.
+    ///
+    /// Preserves the account's permanent ID, user customizations, and history,
+    /// enforces single-owner `(provider, provider_account_id)` binding, and clears
+    /// stale local `brokers_sync_state` cursors whenever the feed identity changes.
+    async fn rebind_broker_account(
+        &self,
+        _account_id: &str,
+        _binding: BrokerAccountBinding,
+    ) -> Result<Account> {
+        Err(Error::Database(DatabaseError::Internal(
+            "rebind_broker_account is not implemented for this repository".to_string(),
+        )))
+    }
+
+    /// Detaches an account from its active broker feed (`provider_account_id = NULL`)
+    /// and clears its local `brokers_sync_state`, while retaining `provider`,
+    /// `platform_id`, `meta` (including `institution_account_id`), and all local history.
+    async fn detach_broker_account(&self, _account_id: &str) -> Result<Account> {
+        Err(Error::Database(DatabaseError::Internal(
+            "detach_broker_account is not implemented for this repository".to_string(),
+        )))
+    }
+
+    /// Backfills missing `institution_account_id` in `accounts.meta` on an already-matched
+    /// broker account without overwriting user edits or clearing cursors.
+    async fn backfill_broker_identity(
+        &self,
+        _account_id: &str,
+        _institution_account_id: Option<String>,
+    ) -> Result<Account> {
+        Err(Error::Database(DatabaseError::Internal(
+            "backfill_broker_identity is not implemented for this repository".to_string(),
+        )))
+    }
 
     /// Deletes an account by its ID.
     ///
@@ -56,6 +92,35 @@ pub trait AccountServiceTrait: Send + Sync {
 
     /// Updates an existing account with business validation.
     async fn update_account(&self, account_update: AccountUpdate) -> Result<Account>;
+
+    /// Rebinds an existing permanent account to a broker feed.
+    async fn rebind_broker_account(
+        &self,
+        _account_id: &str,
+        _binding: BrokerAccountBinding,
+    ) -> Result<Account> {
+        Err(Error::Database(DatabaseError::Internal(
+            "rebind_broker_account is not implemented for this service".to_string(),
+        )))
+    }
+
+    /// Detaches an account from its active broker feed while preserving institution identity.
+    async fn detach_broker_account(&self, _account_id: &str) -> Result<Account> {
+        Err(Error::Database(DatabaseError::Internal(
+            "detach_broker_account is not implemented for this service".to_string(),
+        )))
+    }
+
+    /// Backfills missing `institution_account_id` in `accounts.meta` on an already-linked account.
+    async fn backfill_broker_identity(
+        &self,
+        _account_id: &str,
+        _institution_account_id: Option<String>,
+    ) -> Result<Account> {
+        Err(Error::Database(DatabaseError::Internal(
+            "backfill_broker_identity is not implemented for this service".to_string(),
+        )))
+    }
 
     /// Deletes an account and handles related cleanup.
     async fn delete_account(&self, account_id: &str) -> Result<()>;
