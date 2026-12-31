@@ -491,7 +491,11 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
                 if existing.institution_account_id().is_none() && institution_account_id.is_some() {
                     if let Err(err) = self
                         .account_service
-                        .backfill_broker_identity(&existing.id, institution_account_id)
+                        .backfill_broker_identity(
+                            &existing.id,
+                            &provider_account_id,
+                            institution_account_id,
+                        )
                         .await
                     {
                         warn!(

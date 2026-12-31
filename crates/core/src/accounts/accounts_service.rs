@@ -187,10 +187,15 @@ impl AccountServiceTrait for AccountService {
     async fn backfill_broker_identity(
         &self,
         account_id: &str,
+        expected_provider_account_id: &str,
         institution_account_id: Option<String>,
     ) -> Result<Account> {
         self.repository
-            .backfill_broker_identity(account_id, institution_account_id)
+            .backfill_broker_identity(
+                account_id,
+                expected_provider_account_id,
+                institution_account_id,
+            )
             .await
     }
 

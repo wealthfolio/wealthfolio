@@ -18,6 +18,11 @@ pub const INSTITUTION_ACCOUNT_ID_META_KEY: &str = "institution_account_id";
 /// Key storing explicit account ownership classification (`PERSONAL`, `JOINT`, `LEGACY_PARTNER`).
 pub const OWNERSHIP_KIND_META_KEY: &str = "ownership_kind";
 
+/// Key set by `rebind_broker_account` to the bound `provider_account_id` so Device Sync
+/// replay preserves the canonical permanent account ID instead of remapping onto a peer's
+/// legacy/derived broker account row.
+pub const BROKER_REBOUND_ACCOUNT_ID_META_KEY: &str = "broker_rebound_account_id";
+
 /// Account type constants
 pub mod account_types {
     pub const SECURITIES: &str = "SECURITIES";

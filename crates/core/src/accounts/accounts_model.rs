@@ -8,7 +8,7 @@ use crate::{errors::ValidationError, Error, Result};
 
 use super::accounts_constants::{
     account_types, is_spending_account_type, AccountPurpose, ACCOUNT_NUMBER_MAX_CHARS,
-    INSTITUTION_ACCOUNT_ID_META_KEY, OWNERSHIP_KIND_META_KEY,
+    BROKER_REBOUND_ACCOUNT_ID_META_KEY, INSTITUTION_ACCOUNT_ID_META_KEY, OWNERSHIP_KIND_META_KEY,
 };
 
 /// Tracking mode for an account - determines how holdings are tracked.
@@ -143,35 +143,69 @@ pub fn ownership_kind_from_meta(raw_meta: Option<&str>) -> AccountOwnershipKind 
     AccountOwnershipKind::Personal
 }
 
-/// Preserves broker identity and ownership metadata keys from `existing_meta`
-/// whenever an incoming UI `meta` update omits them.
+/// Returns true when `raw_meta` carries an explicit rebind marker matching `provider_account_id`.
+pub fn is_explicit_rebind_for_broker_id(raw_meta: Option<&str>, provider_account_id: &str) -> bool {
+    let broker_id = provider_account_id.trim();
+    if broker_id.is_empty() {
+        return false;
+    }
+    let Some(parsed) = raw_meta
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+    else {
+        return false;
+    };
+    parsed
+        .get(BROKER_REBOUND_ACCOUNT_ID_META_KEY)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        == Some(broker_id)
+}
+
+/// Unconditionally preserves protected broker identity, ownership, and rebind metadata keys
+/// from `existing_meta` during ordinary `AccountUpdate` writes.
+///
+/// Ordinary updates can neither clear/overwrite stored protected keys (even with explicit
+/// `null` or forged values) nor inject protected keys that were absent in storage.
 pub fn preserve_protected_account_meta(
     existing_meta: Option<&str>,
     incoming_meta: Option<String>,
 ) -> Option<String> {
+    const PROTECTED_KEYS: [&str; 4] = [
+        INSTITUTION_ACCOUNT_ID_META_KEY,
+        OWNERSHIP_KIND_META_KEY,
+        "owner",
+        BROKER_REBOUND_ACCOUNT_ID_META_KEY,
+    ];
+
     let Some(incoming_text) = incoming_meta else {
         return existing_meta.map(str::to_string);
-    };
-    let Some(existing_text) = existing_meta else {
-        return Some(incoming_text);
-    };
-    let Ok(Value::Object(existing_obj)) = serde_json::from_str::<Value>(existing_text) else {
-        return Some(incoming_text);
     };
     let Ok(Value::Object(mut incoming_obj)) = serde_json::from_str::<Value>(&incoming_text) else {
         return Some(incoming_text);
     };
+    let existing_obj = existing_meta
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|value| match value {
+            Value::Object(map) => Some(map),
+            _ => None,
+        });
 
     let mut changed = false;
-    for key in [
-        INSTITUTION_ACCOUNT_ID_META_KEY,
-        OWNERSHIP_KIND_META_KEY,
-        "owner",
-    ] {
-        if !incoming_obj.contains_key(key) {
-            if let Some(value) = existing_obj.get(key) {
-                incoming_obj.insert(key.to_string(), value.clone());
-                changed = true;
+    for key in PROTECTED_KEYS {
+        let stored_value = existing_obj.as_ref().and_then(|obj| obj.get(key));
+        match stored_value {
+            Some(value) => {
+                if incoming_obj.get(key) != Some(value) {
+                    incoming_obj.insert(key.to_string(), value.clone());
+                    changed = true;
+                }
+            }
+            None => {
+                if incoming_obj.remove(key).is_some() {
+                    changed = true;
+                }
             }
         }
     }
