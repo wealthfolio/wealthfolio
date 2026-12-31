@@ -341,6 +341,8 @@ export function CashActivityForm({
   // Event id stored separately (not part of the form schema since it's persisted
   // via setActivityEvent rather than the activity create/update payload).
   const [eventId, setEventId] = useState<string | null>(activity?.eventId ?? null);
+  // The event may already be saved when a later payee edit fails.
+  const savedEventId = useRef(eventId);
   // The payee is saved apart too. Undefined leaves it as it is, so a save of
   // anything else never turns an automatic payee into one set by hand.
   const [payeeChange, setPayeeChange] = useState<PayeeChange>();
@@ -397,7 +399,8 @@ export function CashActivityForm({
         description: activity?.description ?? undefined,
         categories: initialCategories,
       });
-      setEventId(activity?.eventId ?? null);
+      savedEventId.current = activity?.eventId ?? null;
+      setEventId(savedEventId.current);
       setPayeeChange(undefined);
       setCurrentStep(activity?.id || isQuickEntry ? 2 : 1);
       // A new session starts on the form, with the amount's placeholder showing.
@@ -630,10 +633,10 @@ export function CashActivityForm({
       }
 
       let eventSaved = true;
-      const oldEventId = activity?.eventId ?? null;
-      if (eventId !== oldEventId) {
+      if (eventId !== savedEventId.current) {
         try {
           await setActivityEvent(saved.id, eventId);
+          savedEventId.current = eventId;
         } catch (error) {
           // An edit can retry in place. A new transaction is already saved.
           if (isEditing) throw error;
@@ -727,7 +730,7 @@ export function CashActivityForm({
     // entry is not input; changing an existing one's type, or its event, is.
     const hasUnsavedInput =
       Object.keys(dirtyFields).some((field) => isEditing || field !== "activityType") ||
-      eventId !== (activity?.eventId ?? null) ||
+      eventId !== savedEventId.current ||
       payeeChange !== undefined;
     if (!next && hasUnsavedInput) {
       setConfirmDiscard(true);
@@ -1006,7 +1009,7 @@ export function CashActivityForm({
     }
     const hasOtherInput =
       Object.keys(dirtyFields).some((field) => field !== "activityType") ||
-      eventId !== (activity?.eventId ?? null) ||
+      eventId !== savedEventId.current ||
       payeeChange !== undefined;
     if (hasOtherInput) {
       setPendingLink({ counterpartId });

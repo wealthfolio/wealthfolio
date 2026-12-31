@@ -81,7 +81,10 @@ vi.mock("../hooks/use-spending-settings", () => {
 vi.mock("../hooks/use-spending-events", () => {
   const empty = { data: [] };
   const events = {
-    data: [{ id: "trip", eventTypeId: "travel", name: "Weekend trip", startDate: "2026-07-13" }],
+    data: [
+      { id: "trip", eventTypeId: "travel", name: "Weekend trip", startDate: "2026-07-13" },
+      { id: "vacation", eventTypeId: "travel", name: "Vacation", startDate: "2026-07-01" },
+    ],
   };
   return { useSpendingEvents: () => events, useEventTypes: () => empty };
 });
@@ -1415,6 +1418,51 @@ describe("CashActivityForm payee", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
     expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      action: "restores the original event",
+      original: "vacation",
+      choice: "Vacation",
+      writes: ["trip", "vacation"],
+    },
+    {
+      action: "clears the newly saved event",
+      original: null,
+      choice: "Clear event",
+      writes: ["trip", null],
+    },
+    {
+      action: "keeps the saved event without rewriting it",
+      original: null,
+      choice: null,
+      writes: ["trip"],
+    },
+  ])("$action when retrying a failed payee edit", async ({ original, choice, writes }) => {
+    payeeAdapters.setActivityPayees.mockRejectedValueOnce(new Error("Payee update failed"));
+    const { onOpenChange, onSaved, user } = renderPayeeForm({ ...charge, eventId: original });
+    await user.click(
+      screen.getByRole("button", { name: original ? "Change event (Vacation)" : "Tag an event" }),
+    );
+    await user.click(await screen.findByText("Weekend trip"));
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(setActivityEvent).toHaveBeenCalledExactlyOnceWith("act-1", "trip");
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+
+    if (choice) {
+      await user.click(screen.getByRole("button", { name: "Change event (Weekend trip)" }));
+      await user.click(await screen.findByText(choice));
+    }
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(setActivityEvent.mock.calls).toEqual(writes.map((id) => ["act-1", id]));
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledTimes(2);
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(createActivity).not.toHaveBeenCalled();
   });
 });
 
