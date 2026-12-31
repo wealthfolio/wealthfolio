@@ -631,6 +631,44 @@ describe("scope-based routing — get_portfolio_allocations", () => {
   });
 });
 
+describe("holding type filter — allocation reads", () => {
+  const holdingTypes = { assetTypes: ["ETF"], includeCash: false };
+
+  it("sends a type-filtered single account through POST /allocations/query", async () => {
+    const mock = stubFetch();
+    await invoke("get_portfolio_allocations", {
+      filter: { type: "account", accountId: "acc_1" },
+      holdingTypes,
+    });
+    const { url, method, body } = lastCall(mock);
+    expect(url).toBe("/api/v1/allocations/query");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body as string)).toEqual({
+      filter: { type: "account", accountId: "acc_1" },
+      holdingTypes,
+    });
+  });
+
+  it("sends a type-filtered drill-down through POST /allocations/holdings/query", async () => {
+    const mock = stubFetch();
+    await invoke("get_holdings_by_allocation", {
+      filter: { type: "account", accountId: "acc_1" },
+      taxonomyId: "regions",
+      categoryId: "R10",
+      holdingTypes,
+    });
+    const { url, method, body } = lastCall(mock);
+    expect(url).toBe("/api/v1/allocations/holdings/query");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body as string)).toEqual({
+      filter: { type: "account", accountId: "acc_1" },
+      taxonomyId: "regions",
+      categoryId: "R10",
+      holdingTypes,
+    });
+  });
+});
+
 describe("scope-based routing — get_holdings_by_allocation", () => {
   const drilldown = { taxonomyId: "asset_classes", categoryId: "EQUITY" };
 

@@ -17,6 +17,7 @@
     "explorer": {
       "lens_allocation": "資產配置",
       "lens_accounts": "帳戶",
+      "accounts_not_type_filtered": "帳戶金額不受類型篩選影響。請清除篩選後查看。",
       "lens_sectors": "產業",
       "lens_regions": "地區",
       "lens_risk": "風險",

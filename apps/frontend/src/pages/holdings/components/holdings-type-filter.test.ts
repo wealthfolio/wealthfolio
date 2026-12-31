@@ -18,6 +18,8 @@ import {
   getHoldingTypeFilterOption,
   getHoldingTypeFilterValue,
   matchesHoldingTypeFilter,
+  pruneHoldingTypes,
+  toHoldingTypeFilter,
 } from "./holdings-type-filter";
 
 const i18n = createInstance();
@@ -166,6 +168,52 @@ describe("holdings type filters", () => {
   it("filters cash alongside taxonomy-backed asset types", () => {
     expect(filterHoldingsByType([stock, etf, cash], [CASH_HOLDING_TYPE_KEY])).toEqual([cash]);
     expect(filterHoldingsByType([stock, etf, cash], ["ETF", "STOCK_COMMON"])).toEqual([stock, etf]);
+  });
+
+  it("sends no backend filter when no type is selected", () => {
+    expect(toHoldingTypeFilter([])).toBeUndefined();
+  });
+
+  it("sends cash balances through includeCash and keeps every key for securities", () => {
+    // A security in a custom category keyed like the cash sentinel matches locally, so the
+    // backend must keep the key too.
+    expect(toHoldingTypeFilter(["ETF", CASH_HOLDING_TYPE_KEY])).toEqual({
+      assetTypes: ["ETF", CASH_HOLDING_TYPE_KEY],
+      includeCash: true,
+    });
+    expect(toHoldingTypeFilter(["CASH"])).toEqual({ assetTypes: ["CASH"], includeCash: false });
+  });
+
+  it("drops saved types the holdings no longer include", () => {
+    const options = [
+      { value: "STOCK", label: "Stock" },
+      { value: CASH_HOLDING_TYPE_KEY, label: "Cash" },
+    ];
+
+    expect(pruneHoldingTypes(["STOCK", "OPTION", CASH_HOLDING_TYPE_KEY], options)).toEqual([
+      "STOCK",
+      CASH_HOLDING_TYPE_KEY,
+    ]);
+    expect(pruneHoldingTypes(["OPTION"], options)).toEqual([]);
+  });
+
+  it("sends every key of a grouped type to the backend", () => {
+    // The backend matches keys exactly, so stocks added before and after 3.14.0 need both keys.
+    expect(toHoldingTypeFilter(["STOCK_COMMON"])).toEqual({
+      assetTypes: ["STOCK_COMMON", "EQUITY_SECURITY"],
+      includeCash: false,
+    });
+    expect(toHoldingTypeFilter(["DIGITAL_ASSET", "ETF"])).toEqual({
+      assetTypes: ["DIGITAL_ASSET", "ETF", "CRYPTO_NATIVE"],
+      includeCash: false,
+    });
+  });
+
+  it("matches nothing for an empty type key, as local filtering does", () => {
+    const unnamed = holding("unnamed", HoldingType.SECURITY, { key: "", name: "Unnamed" });
+    expect(filterHoldingsByType([unnamed, etf], [""])).toEqual([]);
+    expect(toHoldingTypeFilter([""])).toEqual({ assetTypes: [], includeCash: false });
+    expect(toHoldingTypeFilter(["ETF", ""])).toEqual({ assetTypes: ["ETF"], includeCash: false });
   });
 
   it("keeps cash balances distinct from securities classified as Cash Balance", () => {

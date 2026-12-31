@@ -27,6 +27,10 @@ import { useAllocationTargetDrift } from "@/pages/allocation-targets/hooks/use-a
 import { useAllocationTargets } from "@/pages/allocation-targets/hooks/use-allocation-targets";
 import { AllocationDetailSheet } from "@/pages/holdings/components/allocation-detail-sheet";
 import {
+  filterHoldingsByType,
+  toHoldingTypeFilter,
+} from "@/pages/holdings/components/holdings-type-filter";
+import {
   Button,
   Icons,
   Skeleton,
@@ -43,7 +47,11 @@ import { DrillableDonutChart } from "@/pages/holdings/components/drillable-donut
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePersistentState } from "@/hooks/use-persistent-state";
 import { useTranslation } from "react-i18next";
-import { computeValueStrip, valueStripFromCurrentSummary } from "./allocation-derivations";
+import {
+  computeValueStrip,
+  isValueStripUnavailable,
+  valueStripFromCurrentSummary,
+} from "./allocation-derivations";
 import { PortfolioExplorer } from "./portfolio-explorer";
 import { TargetRailsCard } from "./target-rails-card";
 import { ValueWidget } from "./value-strip";
@@ -51,6 +59,8 @@ import { InsightsDashboard } from "./insights-dashboard";
 
 interface OverviewPageProps {
   filter?: AccountScope;
+  /** Holding type keys to show, as the Holdings type filter uses them; empty shows every type. */
+  selectedTypes?: string[];
   onFilterChange?: (filter: AccountScope) => void;
   onToolbarActionsChange?: (actions: ReactNode | null) => void;
   onCustomizeActionChange?: (action: ReactNode | null) => void;
@@ -61,8 +71,11 @@ type TargetEditorMode = "create" | "edit";
 
 const SELECTED_TARGETS_STORAGE_KEY = "insights-selected-targets";
 
+const NO_SELECTED_TYPES: string[] = [];
+
 export function OverviewPage({
   filter: filterProp,
+  selectedTypes = NO_SELECTED_TYPES,
   onFilterChange,
   onToolbarActionsChange,
   onCustomizeActionChange,
@@ -80,7 +93,10 @@ export function OverviewPage({
     accountFilter,
     { includeAccounts: true },
   );
-  const { allocations, isLoading: allocationsLoading } = usePortfolioAllocations(accountFilter);
+  const holdingTypeFilter = useMemo(() => toHoldingTypeFilter(selectedTypes), [selectedTypes]);
+  const { allocations, isLoading: allocationsLoading } = usePortfolioAllocations(accountFilter, {
+    holdingTypes: holdingTypeFilter,
+  });
   const { accounts } = useAccounts();
   const { data: portfolios = [] } = usePortfolios();
   const { targets, isLoading: targetsLoading } = useAllocationTargets();
@@ -149,13 +165,15 @@ export function OverviewPage({
     return undefined; // "all" → every account
   }, [accountFilter, portfolios]);
 
+  // Investments and cash only. Type-filtered allocations leave alternative assets out too, so the
+  // filtered widgets and the Breakdown currency view all read these holdings.
   const portfolioHoldings = useMemo(
     () =>
-      holdings?.filter((h) => {
+      filterHoldingsByType(holdings ?? [], selectedTypes).filter((h) => {
         if (h.assetKind && isAlternativeAssetKind(h.assetKind)) return false;
         return true;
-      }) ?? [],
-    [holdings],
+      }),
+    [holdings, selectedTypes],
   );
 
   const nonCashHoldings = useMemo(
@@ -164,18 +182,38 @@ export function OverviewPage({
   );
   const worksheetSourceVersion = `${holdingsUpdatedAt}:${driftUpdatedAt}:${effectiveTarget?.updatedAt ?? ""}`;
 
-  const valueStrip = useMemo(
-    () =>
-      currentValuation?.summary
-        ? valueStripFromCurrentSummary(currentValuation.summary, portfolioHoldings)
-        : computeValueStrip(portfolioHoldings, accounts),
-    [currentValuation?.summary, portfolioHoldings, accounts],
-  );
+  const valueStrip = useMemo(() => {
+    // The valuation summary covers every holding, so a type filter sums the filtered holdings,
+    // and counts only the accounts that hold them.
+    if (holdingTypeFilter || !currentValuation?.summary) {
+      return computeValueStrip(portfolioHoldings, accounts);
+    }
+    return valueStripFromCurrentSummary(currentValuation.summary, portfolioHoldings);
+  }, [holdingTypeFilter, currentValuation?.summary, portfolioHoldings, accounts]);
+  // Per-account values cover every holding, and aggregated holdings don't split by account, so
+  // the account views can't follow a type filter.
+  const accountsUnavailableMessage = holdingTypeFilter
+    ? t("insights:insights.explorer.accounts_not_type_filtered")
+    : undefined;
+  const valueStripUnavailable = isValueStripUnavailable({
+    summaryStatus: currentValuation?.summary.valueStatus,
+    isTypeFiltered: holdingTypeFilter !== undefined,
+    isHoldingsResponseComplete: holdingsQuery.isComplete,
+    holdings: portfolioHoldings,
+  });
 
   // Detail sheet
   const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [selectedAllocation, setSelectedAllocation] = useState<TaxonomyAllocation | undefined>();
   const [initialCategoryId, setInitialCategoryId] = useState<string | null>(null);
+  // The sheet keeps the allocation it opened with, so close it when the type selection changes
+  // (another tab can change the saved selection while it is open).
+  const sheetTypesKey = selectedTypes.join(",");
+  const [openedWithTypesKey, setOpenedWithTypesKey] = useState(sheetTypesKey);
+  if (openedWithTypesKey !== sheetTypesKey) {
+    setOpenedWithTypesKey(sheetTypesKey);
+    setIsSheetOpen(false);
+  }
 
   function openAllocationSheet(allocation: TaxonomyAllocation | undefined, categoryId?: string) {
     if (!allocation) return;
@@ -441,7 +479,7 @@ export function OverviewPage({
             <ValueWidget
               metric="value"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={valueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />
@@ -450,7 +488,7 @@ export function OverviewPage({
             <ValueWidget
               metric="cash"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={valueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />
@@ -459,7 +497,7 @@ export function OverviewPage({
             <ValueWidget
               metric="invested"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={valueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />
@@ -468,7 +506,7 @@ export function OverviewPage({
             <ValueWidget
               metric="bookCost"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={valueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />
@@ -477,7 +515,7 @@ export function OverviewPage({
             <ValueWidget
               metric="pnl"
               data={valueStrip}
-              isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              isUnavailable={valueStripUnavailable}
               currency={baseCurrency}
               isLoading={isLoading}
             />
@@ -486,6 +524,7 @@ export function OverviewPage({
             <DrillableAccountChart
               isLoading={isLoading}
               isUnavailable={!isValuationComplete(currentValuation?.summary.valueStatus)}
+              unavailableMessage={accountsUnavailableMessage}
               accountIds={filteredAccountIds}
               accountValuations={currentValuation?.accounts}
             />
@@ -579,10 +618,11 @@ export function OverviewPage({
             ) : (
               <PortfolioExplorer
                 allocations={allocations}
-                holdings={holdings ?? []}
+                holdings={holdingTypeFilter ? portfolioHoldings : (holdings ?? [])}
                 accounts={accounts}
                 accountIds={filteredAccountIds}
                 accountValuations={currentValuation?.accounts}
+                accountsUnavailableMessage={accountsUnavailableMessage}
                 currency={baseCurrency}
                 isLoading={isLoading}
                 onOpenAllocation={openAllocationSheet}
@@ -596,6 +636,7 @@ export function OverviewPage({
         onOpenChange={setIsSheetOpen}
         allocation={selectedAllocation}
         accountFilter={accountFilter}
+        holdingTypes={holdingTypeFilter}
         baseCurrency={baseCurrency}
         initialCategoryId={initialCategoryId}
       />

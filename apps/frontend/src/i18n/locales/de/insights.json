@@ -17,6 +17,7 @@
     "explorer": {
       "lens_allocation": "Aufteilung",
       "lens_accounts": "Konten",
+      "accounts_not_type_filtered": "Kontowerte berücksichtigen den Typfilter nicht. Entfernen Sie ihn, um sie anzuzeigen.",
       "lens_sectors": "Sektoren",
       "lens_regions": "Regionen",
       "lens_risk": "Risiko",

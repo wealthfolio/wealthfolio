@@ -17,6 +17,7 @@
     "explorer": {
       "lens_allocation": "配置",
       "lens_accounts": "账户",
+      "accounts_not_type_filtered": "账户金额不受类型筛选影响。请清除筛选后查看。",
       "lens_sectors": "行业",
       "lens_regions": "地区",
       "lens_risk": "风险",

@@ -17,6 +17,7 @@
     "explorer": {
       "lens_allocation": "資産配分",
       "lens_accounts": "口座",
+      "accounts_not_type_filtered": "口座の評価額は種類フィルターに対応していません。表示するにはフィルターを解除してください。",
       "lens_sectors": "セクター",
       "lens_regions": "地域",
       "lens_risk": "リスク",

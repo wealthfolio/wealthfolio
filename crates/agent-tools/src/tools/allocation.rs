@@ -172,6 +172,7 @@ impl AgentTool for GetAssetAllocation {
                         taxonomy_id,
                         category_id,
                         "all",
+                        None,
                     )
                     .await
                     .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
@@ -182,6 +183,7 @@ impl AgentTool for GetAssetAllocation {
                         &base_currency,
                         taxonomy_id,
                         category_id,
+                        None,
                     )
                     .await
                     .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
@@ -216,7 +218,7 @@ impl AgentTool for GetAssetAllocation {
         // Allocation mode: get allocation breakdown
         let allocations = if let Some(account_ids) = &scoped_account_ids {
             env.allocation_service()
-                .get_portfolio_allocations_for_accounts(account_ids, &base_currency, "all")
+                .get_portfolio_allocations_for_accounts(account_ids, &base_currency, "all", None)
                 .await
                 .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
         } else {
@@ -224,6 +226,7 @@ impl AgentTool for GetAssetAllocation {
                 .get_portfolio_allocations(
                     account_id.expect("single-account branch checked"),
                     &base_currency,
+                    None,
                 )
                 .await
                 .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?
