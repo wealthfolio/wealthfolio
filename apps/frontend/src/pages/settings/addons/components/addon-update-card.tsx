@@ -217,41 +217,71 @@ export function AddonUpdateCard({
           </div>
 
           <div className="ms-4 flex items-center gap-2">
-            {(updateInfo.releaseNotes || updateInfo.changelogUrl) && (
+            {updateInfo.releaseUrl ? (
+              // A community release is downloaded from GitHub and installed by hand.
               <ExternalLink
-                href={addonDetailUrl}
+                href={updateInfo.releaseUrl}
                 aria-disabled={disabled || undefined}
                 tabIndex={disabled ? -1 : undefined}
                 onClick={(event) => {
                   if (disabled) event.preventDefault();
                 }}
                 className={cn(
-                  buttonVariants({ variant: "ghost", size: "sm" }),
+                  buttonVariants({ size: "sm" }),
                   disabled && "pointer-events-none opacity-50",
                 )}
               >
-                <span className="inline-flex items-center">
-                  <Icons.FileText className="me-1 h-3 w-3" />
-                  {t("settings:addon_update_release_notes")}
-                </span>
+                <Icons.ExternalLink className="me-1 h-3 w-3" />
+                {t("settings:addon_update_view_release")}
               </ExternalLink>
-            )}
+            ) : (
+              <>
+                {(updateInfo.releaseNotes || updateInfo.changelogUrl) && (
+                  <ExternalLink
+                    href={addonDetailUrl}
+                    aria-disabled={disabled || undefined}
+                    tabIndex={disabled ? -1 : undefined}
+                    onClick={(event) => {
+                      if (disabled) event.preventDefault();
+                    }}
+                    className={cn(
+                      buttonVariants({ variant: "ghost", size: "sm" }),
+                      disabled && "pointer-events-none opacity-50",
+                    )}
+                  >
+                    <span className="inline-flex items-center">
+                      <Icons.FileText className="me-1 h-3 w-3" />
+                      {t("settings:addon_update_release_notes")}
+                    </span>
+                  </ExternalLink>
+                )}
 
-            <Button onClick={handleUpdate} disabled={isUpdating || disabled} size="sm">
-              {isUpdating ? (
-                <>
-                  <Spinner className="me-1 h-3 w-3" />
-                  {t("settings:addon_update_updating")}
-                </>
-              ) : (
-                <>
-                  <Icons.Download className="me-1 h-3 w-3" />
-                  {t("settings:addon_update_update_button")}
-                </>
-              )}
-            </Button>
+                <Button onClick={handleUpdate} disabled={isUpdating || disabled} size="sm">
+                  {isUpdating ? (
+                    <>
+                      <Spinner className="me-1 h-3 w-3" />
+                      {t("settings:addon_update_updating")}
+                    </>
+                  ) : (
+                    <>
+                      <Icons.Download className="me-1 h-3 w-3" />
+                      {t("settings:addon_update_update_button")}
+                    </>
+                  )}
+                </Button>
+              </>
+            )}
           </div>
         </div>
+
+        {updateInfo.releaseUrl && (
+          <p className="text-warning-subtle-foreground mt-2 text-sm">
+            {t("settings:addon_update_not_reviewed")}{" "}
+            {t("settings:addon_update_install_by_hand", {
+              action: t("settings:addons_install_from_file"),
+            })}
+          </p>
+        )}
 
         {updateInfo.minWealthfolioVersion && (
           <div className="bg-warning-subtle mt-3 rounded-md p-2">

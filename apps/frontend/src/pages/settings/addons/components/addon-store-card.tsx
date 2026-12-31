@@ -524,9 +524,6 @@ export function AddonStoreCard({
         onOpenChange={setRatingDialogOpen}
         addonId={listing.id}
         addonName={listing.name}
-        onRatingSubmitted={() => {
-          // Could refresh rating data here if needed
-        }}
       />
     </Card>
   );

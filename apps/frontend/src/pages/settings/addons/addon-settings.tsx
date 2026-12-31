@@ -1,6 +1,7 @@
 import { getDynamicNavItems, subscribeToNavigationUpdates } from "@/addons/addons-runtime-context";
 import { useAddonNavigationPins } from "@/pages/layouts/navigation/addon-navigation-pins";
 import { PermissionDialog } from "@/pages/settings/addons/components/addon-permission-dialog";
+import { AddonRatingBadge } from "@/pages/settings/addons/components/addon-rating-badge";
 import { AddonStoreBrowser } from "@/pages/settings/addons/components/addon-store-browser";
 import { AddonUpdateCard } from "@/pages/settings/addons/components/addon-update-card";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
@@ -124,14 +125,6 @@ export default function AddonSettingsPage() {
       open: true,
       addonId,
       addonName,
-    });
-  };
-
-  const handleRatingSubmitted = () => {
-    // Could refresh addon data here if needed in the future
-    toast({
-      title: t("settings:addons_rating_thanks"),
-      description: t("settings:addons_rating_success"),
     });
   };
 
@@ -364,6 +357,7 @@ export default function AddonSettingsPage() {
                   const addonNavItem = addonNavItemsByAddonId.get(addon.metadata.id);
                   const isPinned = addonNavItem ? isAddonPinned(addonNavItem) : false;
                   const isRemoving = uninstallingAddonIds.includes(addon.metadata.id);
+                  const updateResult = getUpdateResult(addon.metadata.id);
 
                   return (
                     <div
@@ -403,6 +397,7 @@ export default function AddonSettingsPage() {
                             >
                               v{addon.metadata.version}
                             </Badge>
+                            {updateResult?.rating && <AddonRatingBadge {...updateResult.rating} />}
                             {!addon.metadata.enabled && (
                               <Badge variant="warning-subtle" className="shrink-0">
                                 <Icons.AlertCircle className="me-1 h-3 w-3" />
@@ -458,20 +453,6 @@ export default function AddonSettingsPage() {
                               </span>
                             </Button>
 
-                            {/* Rating button */}
-                            <Button
-                              variant="outline"
-                              size="icon"
-                              disabled={isRemoving}
-                              onClick={() =>
-                                handleRateAddon(addon.metadata.id, addon.metadata.name)
-                              }
-                              className="text-muted-foreground hover:bg-accent hover:text-foreground h-9 w-9 p-0 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 pointer-coarse:opacity-100"
-                            >
-                              <Icons.Star className="h-4 w-4" />
-                              <span className="sr-only">{t("settings:addons_rate_addon")}</span>
-                            </Button>
-
                             {/* Delete button with confirmation */}
                             <DeleteConfirm
                               deleteConfirmTitle={t("settings:addons_remove_confirm_title")}
@@ -517,6 +498,20 @@ export default function AddonSettingsPage() {
                                 </Button>
                               }
                             />
+
+                            {/* Rating button */}
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              disabled={isRemoving}
+                              onClick={() =>
+                                handleRateAddon(addon.metadata.id, addon.metadata.name)
+                              }
+                              className="text-muted-foreground hover:bg-accent hover:text-foreground h-9 w-9 p-0"
+                            >
+                              <Icons.Star className="h-4 w-4" />
+                              <span className="sr-only">{t("settings:addons_rate_addon")}</span>
+                            </Button>
 
                             {addon.metadata.enabled && addonNavItem && (
                               <Tooltip>
@@ -572,22 +567,19 @@ export default function AddonSettingsPage() {
                       </div>
 
                       {/* Update Card - Show if update is available */}
-                      {(() => {
-                        const updateResult = getUpdateResult(addon.metadata.id);
-                        return updateResult?.updateInfo.updateAvailable ? (
-                          <div className="mt-3">
-                            <AddonUpdateCard
-                              addonId={addon.metadata.id}
-                              addonName={addon.metadata.name}
-                              updateInfo={updateResult.updateInfo}
-                              onUpdateComplete={() => handleUpdateComplete(addon.metadata.id)}
-                              disabled={togglingAddonId === addon.metadata.id || isRemoving}
-                              enableAfterInstall={addon.metadata.enabled ?? true}
-                              approvedNetworkHosts={addon.metadata.network?.approvedHosts ?? []}
-                            />
-                          </div>
-                        ) : null;
-                      })()}
+                      {updateResult?.updateInfo.updateAvailable && (
+                        <div className="mt-3">
+                          <AddonUpdateCard
+                            addonId={addon.metadata.id}
+                            addonName={addon.metadata.name}
+                            updateInfo={updateResult.updateInfo}
+                            onUpdateComplete={() => handleUpdateComplete(addon.metadata.id)}
+                            disabled={togglingAddonId === addon.metadata.id || isRemoving}
+                            enableAfterInstall={addon.metadata.enabled ?? true}
+                            approvedNetworkHosts={addon.metadata.network?.approvedHosts ?? []}
+                          />
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -661,7 +653,6 @@ export default function AddonSettingsPage() {
         onOpenChange={(open) => setRatingDialog({ ...ratingDialog, open })}
         addonId={ratingDialog.addonId || ""}
         addonName={ratingDialog.addonName || ""}
-        onRatingSubmitted={handleRatingSubmitted}
       />
     </div>
   );

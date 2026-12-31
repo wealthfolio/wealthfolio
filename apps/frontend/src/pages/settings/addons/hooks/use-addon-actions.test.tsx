@@ -100,6 +100,73 @@ describe("useAddonActions approval failures", () => {
   });
 });
 
+describe("useAddonActions install from file", () => {
+  const zip = new Uint8Array([1]);
+  // The package asks for a kept and a new host, and claims both are approved.
+  const update = {
+    metadata: {
+      id: "broker-sync",
+      name: "Broker Sync",
+      version: "2.0.0",
+      permissions: [],
+      network: {
+        allowedHosts: ["api.broker.com", "new.broker.com"],
+        approvedHosts: ["api.broker.com", "new.broker.com"],
+      },
+    },
+    files: [],
+  } as unknown as ExtractedAddon;
+
+  const openInstall = async (installed: object[]) => {
+    const queryClient = createQueryClient();
+    queryClient.setQueryData([QueryKeys.INSTALLED_ADDONS], installed);
+    mocks.getInstalledAddons.mockResolvedValue(installed);
+    const { result } = renderHook(() => useAddonActions(), { wrapper: createWrapper(queryClient) });
+    await act(() => result.current.handleInstallZipAddon("addon.zip", zip));
+    return result;
+  };
+
+  const installedAddon = (enabled: boolean) => ({
+    metadata: {
+      id: "broker-sync",
+      name: "Broker Sync",
+      version: "1.0.0",
+      enabled,
+      network: {
+        allowedHosts: ["api.broker.com", "old.broker.com"],
+        approvedHosts: ["api.broker.com", "old.broker.com"],
+      },
+    },
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.extractAddon.mockResolvedValue(update);
+    mocks.installAddon.mockResolvedValue(update.metadata);
+  });
+
+  it.each([true, false])(
+    "keeps approved hosts and the on/off state of an update (enabled: %s)",
+    async (enabled) => {
+      const result = await openInstall([installedAddon(enabled)]);
+      const { manifest, onApprove } = result.current.permissionDialog;
+      expect(manifest?.network?.approvedHosts).toEqual(["api.broker.com"]);
+
+      await act(async () => onApprove?.(["api.broker.com"]));
+      expect(mocks.installAddon).toHaveBeenCalledExactlyOnceWith(zip, enabled, ["api.broker.com"]);
+    },
+  );
+
+  it("starts a new add-on enabled, with no host approved", async () => {
+    const result = await openInstall([]);
+    const { manifest, onApprove } = result.current.permissionDialog;
+    expect(manifest?.network?.approvedHosts).toEqual([]);
+
+    await act(async () => onApprove?.([]));
+    expect(mocks.installAddon).toHaveBeenCalledExactlyOnceWith(zip, true, []);
+  });
+});
+
 describe("useAddonActions uninstall", () => {
   const installed = { metadata: { id: "slow-addon", name: "Slow Add-on", permissions: [] } };
   const other = { metadata: { id: "other-addon", name: "Other Add-on", permissions: [] } };

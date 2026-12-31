@@ -19,16 +19,9 @@ interface RatingDialogProps {
   onOpenChange: (open: boolean) => void;
   addonId: string;
   addonName: string;
-  onRatingSubmitted?: () => void;
 }
 
-export function RatingDialog({
-  open,
-  onOpenChange,
-  addonId,
-  addonName,
-  onRatingSubmitted,
-}: RatingDialogProps) {
+export function RatingDialog({ open, onOpenChange, addonId, addonName }: RatingDialogProps) {
   const { t } = useTranslation();
   const [rating, setRating] = React.useState<number>(0);
   const [review, setReview] = React.useState("");
@@ -51,7 +44,6 @@ export function RatingDialog({
       setRating(0);
       setReview("");
       onOpenChange(false);
-      onRatingSubmitted?.();
     } catch (error) {
       // Error handling is done in the mutation hook
       console.error("Failed to submit rating:", error);
