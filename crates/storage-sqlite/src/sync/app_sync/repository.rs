@@ -5,6 +5,7 @@ use diesel::prelude::*;
 use diesel::r2d2::{self, Pool};
 use diesel::sqlite::SqliteConnection;
 use rust_decimal::Decimal;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
@@ -42,6 +43,10 @@ use super::outbox_models::{is_syncable_app_preference_key, is_syncable_spending_
 use wealthfolio_core::settings::{
     ACCOUNT_GROUP_ORDER_KEY, ACCOUNT_ORDER_KEY, GAIN_COLORS_KEY, INSIGHTS_OVERVIEW_LAYOUT_KEY,
 };
+
+/// Local-only device setting recording that a recoverable trust reset preserved
+/// enabled portfolio sync and expects a recovery restore (so canceling preserves consent).
+const DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY: &str = "device_sync.pending_recovery";
 
 fn enum_to_db<T: serde::Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?.trim_matches('"').to_string())
@@ -169,15 +174,23 @@ struct PortfolioAccountForeignKeyContext {
 enum SyncRowFilter {
     SnapshotHoldings,
     SnapshotPositions,
+    NonCalculatedHoldings,
+    NonCalculatedPositions,
     SyncableSettings,
+    UserModifiedSyncableSettings,
+    UserAssets,
+    ManualQuotes,
+    UserImportTemplates,
     UserTaxonomies,
     SyncableTaxonomyCategories,
+    UserModifiedTaxonomyCategories,
     UserModifiedBudgetGroups,
     UserModifiedBudgetGroupAssignments,
+    UserModifiedEventTypes,
     BudgetGroupAssignmentsWithExistingDependencies,
     BudgetTargetsWithExistingDependencies,
     BudgetRolloverSettingsWithExistingDependencies,
-    OverwriteRiskAccounts,
+    UnresolvedOutboxRows,
     ValidPortfolioAccounts,
     RowsWithExistingActivity,
 }
@@ -195,20 +208,51 @@ impl SyncRowFilter {
                       AND source IN ('MANUAL_ENTRY', 'CSV_IMPORT', 'BROKER_IMPORTED')
                 )"
             }
+            Self::NonCalculatedHoldings => {
+                "source IN ('MANUAL_ENTRY', 'CSV_IMPORT', 'BROKER_IMPORTED')"
+            }
+            Self::NonCalculatedPositions => {
+                "snapshot_id IN (
+                    SELECT id FROM holdings_snapshots
+                    WHERE source IN ('MANUAL_ENTRY', 'CSV_IMPORT', 'BROKER_IMPORTED')
+                )"
+            }
             Self::SyncableSettings => {
                 static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("setting_key IN ('spending.enabled', 'spending.excluded_category_ids', '{}', '{}', '{}', '{}', '{}')", INSIGHTS_OVERVIEW_LAYOUT_KEY, GAIN_COLORS_KEY, ACCOUNT_ORDER_KEY, ACCOUNT_GROUP_ORDER_KEY, wealthfolio_spending::category_merge::SETTING_KEY_CATEGORY_MERGES));
                 FILTER.as_str()
-            },
+            }
+            Self::UserModifiedSyncableSettings => {
+                static FILTER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+                    format!(
+                        "({}) AND NOT (setting_key = 'spending.enabled' AND LOWER(TRIM(setting_value)) = 'true')",
+                        SyncRowFilter::SyncableSettings.sql()
+                    )
+                });
+                FILTER.as_str()
+            }
+            Self::UserAssets => "kind != 'FX' OR UPPER(TRIM(quote_mode)) = 'MANUAL'",
+            Self::ManualQuotes => "UPPER(TRIM(source)) = 'MANUAL'",
+            Self::UserImportTemplates => "UPPER(TRIM(scope)) != 'SYSTEM'",
             Self::UserTaxonomies => "is_system = 0",
-            // Spending/income seed category IDs use the `cat_` prefix; user-created rows use UUIDs.
+            // Include complete spending, income, and savings category lists (including built-ins)
+            // alongside custom groups and user taxonomies so renames, moves, and deletions survive restore.
             Self::SyncableTaxonomyCategories => {
                 "taxonomy_id = 'custom_groups' \
                  OR taxonomy_id IN (SELECT id FROM taxonomies WHERE is_system = 0) \
-                 OR (taxonomy_id IN ('spending_categories', 'income_sources', 'savings_categories') AND id NOT LIKE 'cat_%')"
+                 OR taxonomy_id IN ('spending_categories', 'income_sources', 'savings_categories')"
+            }
+            // Untouched migration-seeded `cat_` categories have `updated_at == created_at`.
+            // Deletions of seeded categories are caught separately via `sync_outbox` and `sync_entity_metadata`.
+            Self::UserModifiedTaxonomyCategories => {
+                "taxonomy_id = 'custom_groups' \
+                 OR taxonomy_id IN (SELECT id FROM taxonomies WHERE is_system = 0) \
+                 OR (taxonomy_id IN ('spending_categories', 'income_sources', 'savings_categories') \
+                     AND (id NOT LIKE 'cat_%' OR updated_at != created_at))"
             }
             Self::UserModifiedBudgetGroups | Self::UserModifiedBudgetGroupAssignments => {
                 "is_system = 0 OR updated_at != created_at"
             }
+            Self::UserModifiedEventTypes => "key IS NULL OR updated_at != created_at",
             Self::BudgetGroupAssignmentsWithExistingDependencies => {
                 "group_id IN (SELECT id FROM budget_groups) \
                  AND EXISTS (
@@ -241,8 +285,9 @@ impl SyncRowFilter {
                  OR (target_type = 'group' \
                     AND group_id IN (SELECT id FROM budget_groups))"
             }
-            Self::OverwriteRiskAccounts => {
-                "provider_account_id IS NULL OR TRIM(provider_account_id) = '' OR updated_at != created_at"
+            Self::UnresolvedOutboxRows => {
+                "(status = 'pending' AND sent = 0) \
+                 OR (status = 'dead' AND (last_error_code IS NULL OR last_error_code != 'dismissed'))"
             }
             Self::ValidPortfolioAccounts => {
                 "account_id IN (SELECT id FROM accounts) AND portfolio_id IN (SELECT id FROM portfolios)"
@@ -257,7 +302,43 @@ struct SyncTableFilterSpec {
     filter: SyncRowFilter,
 }
 
-const OVERWRITE_RISK_UNFILTERED_TABLES: &[&str] = &["goals"];
+const OVERWRITE_RISK_UNFILTERED_TABLES: &[&str] = &[
+    "accounts",
+    "activities",
+    "import_runs",
+    "goals",
+    "goal_plans",
+    "goals_allocation",
+    "portfolios",
+    "portfolio_accounts",
+    "allocation_targets",
+    "allocation_target_weights",
+    "allocation_target_constraints",
+    "contribution_limits",
+    "platforms",
+    "spending_payees",
+    "spending_payee_merges",
+    "spending_subscriptions",
+    "spending_events",
+    "spending_categorization_rules",
+    "spending_preset_rule_deletions",
+    "activity_taxonomy_assignments",
+    "spending_activity_splits",
+    "spending_activity_events",
+    "spending_activity_payees",
+    "asset_taxonomy_assignments",
+    "budget_targets",
+    "budget_rollover_settings",
+    "ai_threads",
+    "ai_messages",
+    "ai_thread_tags",
+    "market_data_custom_providers",
+    "addon_storage",
+    "entity_images",
+    "import_account_templates",
+    "sync_pending_broker_patches",
+    "sync_entity_metadata",
+];
 
 const PORTFOLIO_DATA_UNFILTERED_TABLES: &[&str] = &["accounts", "goals"];
 
@@ -282,8 +363,28 @@ const USER_MODIFIED_BUDGET_TABLES: &[SyncTableFilterSpec] = &[
 
 const OVERWRITE_RISK_FILTERED_TABLES: &[SyncTableFilterSpec] = &[
     SyncTableFilterSpec {
-        table: "accounts",
-        filter: SyncRowFilter::OverwriteRiskAccounts,
+        table: "holdings_snapshots",
+        filter: SyncRowFilter::NonCalculatedHoldings,
+    },
+    SyncTableFilterSpec {
+        table: "snapshot_positions",
+        filter: SyncRowFilter::NonCalculatedPositions,
+    },
+    SyncTableFilterSpec {
+        table: "assets",
+        filter: SyncRowFilter::UserAssets,
+    },
+    SyncTableFilterSpec {
+        table: "quotes",
+        filter: SyncRowFilter::ManualQuotes,
+    },
+    SyncTableFilterSpec {
+        table: "import_templates",
+        filter: SyncRowFilter::UserImportTemplates,
+    },
+    SyncTableFilterSpec {
+        table: "app_settings",
+        filter: SyncRowFilter::UserModifiedSyncableSettings,
     },
     SyncTableFilterSpec {
         table: "budget_groups",
@@ -294,14 +395,34 @@ const OVERWRITE_RISK_FILTERED_TABLES: &[SyncTableFilterSpec] = &[
         filter: SyncRowFilter::UserModifiedBudgetGroupAssignments,
     },
     SyncTableFilterSpec {
-        table: "budget_targets",
-        filter: SyncRowFilter::BudgetTargetsWithExistingDependencies,
+        table: "spending_event_types",
+        filter: SyncRowFilter::UserModifiedEventTypes,
     },
     SyncTableFilterSpec {
-        table: "budget_rollover_settings",
-        filter: SyncRowFilter::BudgetRolloverSettingsWithExistingDependencies,
+        table: "taxonomies",
+        filter: SyncRowFilter::UserTaxonomies,
+    },
+    SyncTableFilterSpec {
+        table: "taxonomy_categories",
+        filter: SyncRowFilter::UserModifiedTaxonomyCategories,
+    },
+    SyncTableFilterSpec {
+        table: "sync_outbox",
+        filter: SyncRowFilter::UnresolvedOutboxRows,
     },
 ];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalRestoreGuard {
+    pub local_rows: i64,
+    pub revision: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotRestoreOutcome {
+    Restored,
+    LocalDataChanged,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncTableRowCount {
@@ -961,7 +1082,8 @@ const SYNC_TABLE_SNAPSHOT_COPY_FILTERS: &[SyncTableFilterSpec] = &[
         table: "taxonomies",
         filter: SyncRowFilter::UserTaxonomies,
     },
-    // Only export user-created categories under syncable system taxonomies.
+    // Export complete spending, income, and savings category lists (including built-ins)
+    // alongside custom groups and user taxonomies.
     SyncTableFilterSpec {
         table: "taxonomy_categories",
         filter: SyncRowFilter::SyncableTaxonomyCategories,
@@ -1035,18 +1157,6 @@ const SYNC_TABLE_SNAPSHOT_CLEAR_FILTERS: &[SyncTableFilterSpec] = &[
     SyncTableFilterSpec {
         table: "app_settings",
         filter: SyncRowFilter::SyncableSettings,
-    },
-    SyncTableFilterSpec {
-        table: "budget_group_assignments",
-        filter: SyncRowFilter::BudgetGroupAssignmentsWithExistingDependencies,
-    },
-    SyncTableFilterSpec {
-        table: "budget_targets",
-        filter: SyncRowFilter::BudgetTargetsWithExistingDependencies,
-    },
-    SyncTableFilterSpec {
-        table: "budget_rollover_settings",
-        filter: SyncRowFilter::BudgetRolloverSettingsWithExistingDependencies,
     },
 ];
 
@@ -3544,6 +3654,77 @@ impl AppSyncRepository {
         })
     }
 
+    /// Returns `true` when this device is recovering an established sync stream
+    /// (prior bootstrap, stale cursor, or legacy implicit sync state without an
+    /// explicit opt-in setting) rather than performing first-time setup.
+    pub fn is_recovery_restore(&self, device_id: &str) -> Result<bool> {
+        let mut conn = get_connection(&self.pool)?;
+        let has_device_bootstrap = sync_device_config::table
+            .find(device_id)
+            .first::<SyncDeviceConfigDB>(&mut conn)
+            .optional()
+            .map_err(StorageError::from)?
+            .is_some_and(|row| row.last_bootstrap_at.is_some());
+        if has_device_bootstrap {
+            return Ok(true);
+        }
+
+        if read_device_setting(&mut conn, DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY)?
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        {
+            return Ok(true);
+        }
+
+        let engine_state = sync_engine_state::table
+            .find(1)
+            .first::<SyncEngineStateDB>(&mut conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        if engine_state
+            .as_ref()
+            .and_then(|row| row.last_cycle_status.as_deref())
+            == Some("stale_cursor")
+        {
+            return Ok(true);
+        }
+
+        // Legacy profiles upgraded from builds without an explicit portfolio-sync
+        // setting may lack `last_bootstrap_at` on the current device row while
+        // already having established sync history.
+        let explicit_setting =
+            read_device_setting(&mut conn, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY)?;
+        if explicit_setting.is_none() {
+            let has_any_bootstrap: i64 = sync_device_config::table
+                .filter(sync_device_config::last_bootstrap_at.is_not_null())
+                .count()
+                .get_result(&mut conn)
+                .map_err(StorageError::from)?;
+            if has_any_bootstrap > 0 {
+                return Ok(true);
+            }
+            let has_cursor_progress = sync_cursor::table
+                .find(1)
+                .first::<SyncCursorDB>(&mut conn)
+                .optional()
+                .map_err(StorageError::from)?
+                .is_some_and(|row| row.cursor > 0);
+            if has_cursor_progress {
+                return Ok(true);
+            }
+            if engine_state
+                .as_ref()
+                .is_some_and(|row| row.last_push_at.is_some() || row.last_pull_at.is_some())
+            {
+                return Ok(true);
+            }
+            if read_device_setting(&mut conn, DEVICE_SYNC_PAUSED_SETTING_KEY)?.is_some() {
+                return Ok(true);
+            }
+        }
+
+        Ok(false)
+    }
+
     pub fn get_local_sync_data_summary(&self) -> Result<SyncLocalDataSummary> {
         let mut conn = get_connection(&self.pool)?;
         let mut total_rows = 0_i64;
@@ -3577,12 +3758,11 @@ impl AppSyncRepository {
         })
     }
 
-    fn summarize_local_tables(
-        &self,
+    fn summarize_local_tables_tx(
+        conn: &mut SqliteConnection,
         unfiltered: &[&str],
         filtered: &[SyncTableFilterSpec],
     ) -> Result<SyncLocalDataSummary> {
-        let mut conn = get_connection(&self.pool)?;
         let mut total_rows = 0_i64;
         let mut non_empty_tables = Vec::new();
 
@@ -3595,7 +3775,7 @@ impl AppSyncRepository {
                 None => format!("SELECT COUNT(*) AS count FROM {table_ident}"),
             };
             let row = diesel::sql_query(count_sql)
-                .get_result::<TableRowCountResult>(&mut conn)
+                .get_result::<TableRowCountResult>(conn)
                 .map_err(StorageError::from)?;
             total_rows += row.count;
             if row.count > 0 {
@@ -3622,11 +3802,120 @@ impl AppSyncRepository {
         })
     }
 
+    fn summarize_local_tables(
+        &self,
+        unfiltered: &[&str],
+        filtered: &[SyncTableFilterSpec],
+    ) -> Result<SyncLocalDataSummary> {
+        let mut conn = get_connection(&self.pool)?;
+        Self::summarize_local_tables_tx(&mut conn, unfiltered, filtered)
+    }
+
+    fn compute_local_restore_revision_tx(conn: &mut SqliteConnection) -> Result<String> {
+        #[derive(diesel::QueryableByName)]
+        struct FingerprintRow {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            row_repr: String,
+        }
+
+        let mut hasher = Sha256::new();
+
+        let mut hash_table = |table: &str, where_clause: Option<&str>| -> Result<()> {
+            let columns: Vec<String> = load_table_columns(conn, "main", table)?
+                .into_iter()
+                .filter(|col| !(table == "entity_images" && col == "data"))
+                .collect();
+            if columns.is_empty() {
+                return Ok(());
+            }
+            hasher.update(b"TABLE:");
+            hasher.update(table.as_bytes());
+            hasher.update(b"\n");
+
+            let table_ident = quote_identifier(table);
+            let cols_expr = columns
+                .iter()
+                .map(|col| format!("quote({})", quote_identifier(col)))
+                .collect::<Vec<_>>()
+                .join(" || ',' || ");
+            let sql = match where_clause {
+                Some(filter) => format!(
+                    "SELECT ({cols_expr}) AS row_repr FROM {table_ident} WHERE {filter} ORDER BY rowid"
+                ),
+                None => {
+                    format!("SELECT ({cols_expr}) AS row_repr FROM {table_ident} ORDER BY rowid")
+                }
+            };
+            let rows = diesel::sql_query(sql)
+                .load_iter::<FingerprintRow, diesel::connection::DefaultLoadingMode>(conn)
+                .map_err(StorageError::from)?;
+            for row in rows {
+                let row = row.map_err(StorageError::from)?;
+                hasher.update(row.row_repr.as_bytes());
+                hasher.update(b"\n");
+            }
+            Ok(())
+        };
+
+        // Hash all synced user-data tables, excluding derived CALCULATED portfolio
+        // projections, background provider quotes, FX rate assets, system import
+        // templates, and non-syncable device settings so background work does not
+        // invalidate pending restore consent.
+        for table in APP_SYNC_TABLES {
+            let filter = match *table {
+                "holdings_snapshots" => Some(SyncRowFilter::NonCalculatedHoldings.sql()),
+                "snapshot_positions" => Some(SyncRowFilter::NonCalculatedPositions.sql()),
+                "assets" => Some(SyncRowFilter::UserAssets.sql()),
+                "quotes" => Some(SyncRowFilter::ManualQuotes.sql()),
+                "import_templates" => Some(SyncRowFilter::UserImportTemplates.sql()),
+                "app_settings" => Some(SyncRowFilter::SyncableSettings.sql()),
+                "taxonomies" => Some(SyncRowFilter::UserTaxonomies.sql()),
+                "taxonomy_categories" => Some(SyncRowFilter::SyncableTaxonomyCategories.sql()),
+                _ => None,
+            };
+            hash_table(table, filter)?;
+        }
+
+        // Hash pending/unresolved outgoing state and deferred/LWW metadata that
+        // replacement discards, ignoring already-sent/dismissed outbox rows so
+        // background outbox pruning does not invalidate consent.
+        hash_table(
+            "sync_outbox",
+            Some(SyncRowFilter::UnresolvedOutboxRows.sql()),
+        )?;
+        hash_table("sync_pending_broker_patches", None)?;
+        hash_table("sync_entity_metadata", None)?;
+
+        Ok(hex::encode(hasher.finalize()))
+    }
+
     pub fn get_local_sync_overwrite_risk_summary(&self) -> Result<SyncLocalDataSummary> {
         self.summarize_local_tables(
             OVERWRITE_RISK_UNFILTERED_TABLES,
             OVERWRITE_RISK_FILTERED_TABLES,
         )
+    }
+
+    /// Captures both the conservative overwrite-risk count and a deterministic
+    /// local portfolio revision in a single read transaction so intervening writes
+    /// during consent or backup are detected before destructive replacement.
+    pub fn get_local_restore_guard(&self) -> Result<LocalRestoreGuard> {
+        let mut conn = get_connection(&self.pool)?;
+        conn.transaction::<LocalRestoreGuard, StorageError, _>(|tx| {
+            let summary = Self::summarize_local_tables_tx(
+                tx,
+                OVERWRITE_RISK_UNFILTERED_TABLES,
+                OVERWRITE_RISK_FILTERED_TABLES,
+            )
+            .map_err(StorageError::from)?;
+            let revision =
+                Self::compute_local_restore_revision_tx(tx).map_err(StorageError::from)?;
+            Ok(LocalRestoreGuard {
+                local_rows: summary.total_rows,
+                revision,
+            })
+        })
+        .map_err(Error::from)
     }
 
     /// Counts user portfolio records (including untouched broker-imported accounts)
@@ -3680,11 +3969,23 @@ impl AppSyncRepository {
         self.writer
             .exec(move |conn| {
                 upsert_device_setting(conn, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY, "false")?;
+                diesel::delete(
+                    crate::schema::app_settings::table.filter(
+                        crate::schema::app_settings::setting_key
+                            .eq(DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY),
+                    ),
+                )
+                .execute(conn)
+                .map_err(StorageError::from)?;
                 diesel::update(sync_device_config::table)
                     .set((
                         sync_device_config::last_bootstrap_at.eq(None::<String>),
                         sync_device_config::min_snapshot_created_at.eq(None::<String>),
                     ))
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                diesel::update(sync_engine_state::table)
+                    .set(sync_engine_state::last_cycle_status.eq(None::<String>))
                     .execute(conn)
                     .map_err(StorageError::from)?;
                 Ok(())
@@ -3755,6 +4056,7 @@ impl AppSyncRepository {
                 Self::reset_sync_session_in_tx(conn, false, true, &now, None)?;
                 if effective_consent {
                     upsert_device_setting(conn, DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY, "true")?;
+                    upsert_device_setting(conn, DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY, "true")?;
                 }
                 sync_state.broker_activity_patches.clear();
 
@@ -3824,6 +4126,7 @@ impl AppSyncRepository {
                 crate::schema::app_settings::setting_key.eq_any([
                     DEVICE_SYNC_PAUSED_SETTING_KEY,
                     DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
+                    DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY,
                 ]),
             ))
             .execute(conn)
@@ -3834,6 +4137,7 @@ impl AppSyncRepository {
                     DEVICE_SYNC_PAUSED_SETTING_KEY,
                     DEVICE_SYNC_PORTFOLIO_ENABLED_SETTING_KEY,
                     DEVICE_SYNC_LAST_CHECK_SETTING_KEY,
+                    DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY,
                 ]),
             ))
             .execute(conn)
@@ -3975,6 +4279,15 @@ impl AppSyncRepository {
                     .bind::<diesel::sql_types::BigInt, _>(exported_max_outbox_rowid)
                     .execute(conn)
                     .map_err(StorageError::from)?;
+
+                diesel::delete(
+                    crate::schema::app_settings::table.filter(
+                        crate::schema::app_settings::setting_key
+                            .eq(DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY),
+                    ),
+                )
+                .execute(conn)
+                .map_err(StorageError::from)?;
 
                 diesel::insert_into(sync_cursor::table)
                     .values(SyncCursorDB {
@@ -4851,6 +5164,10 @@ impl AppSyncRepository {
                 "ATTACH DATABASE '{}' AS {} KEY ''",
                 escaped_path, snapshot_alias
             );
+            diesel::sql_query(attach_sql)
+                .execute(&mut conn)
+                .map_err(StorageError::from)?;
+
             let tx_result =
                 conn.immediate_transaction::<(i64, Option<i32>, i64), StorageError, _>(|tx| {
                     let (cursor_anchor, generation_anchor) = sync_cursor::table
@@ -4867,11 +5184,6 @@ impl AppSyncRepository {
                     .map_err(StorageError::from)?
                     .max_rowid;
 
-                    diesel::sql_query(attach_sql.clone())
-                        .execute(tx)
-                        .map_err(StorageError::from)?;
-
-                let run_export = (|| -> Result<()> {
                     for table in &table_set {
                         let table_ident = quote_identifier(table);
                         let filter = snapshot_copy_filter_for_table(table);
@@ -4982,15 +5294,16 @@ impl AppSyncRepository {
                     ))
                     .execute(tx)
                     .map_err(StorageError::from)?;
-                    Ok(())
-                })();
-
-                let detach_sql = format!("DETACH DATABASE {}", snapshot_alias);
-                let _ = diesel::sql_query(detach_sql).execute(tx);
-                run_export
-                    .map(|()| (cursor_anchor, generation_anchor, max_outbox_rowid))
-                    .map_err(StorageError::from)
-            });
+                    Ok((cursor_anchor, generation_anchor, max_outbox_rowid))
+                });
+            let detach_sql = format!("DETACH DATABASE {}", snapshot_alias);
+            if let Err(err) = diesel::sql_query(detach_sql).execute(&mut conn) {
+                log::warn!(
+                    "Failed to detach snapshot export database '{}': {}",
+                    snapshot_alias,
+                    err
+                );
+            }
             let (cursor_anchor, generation_anchor, max_outbox_rowid) = match tx_result {
                 Ok(anchors) => anchors,
                 Err(err) => {
@@ -5047,9 +5360,37 @@ impl AppSyncRepository {
         key_version_value: Option<i32>,
         portfolio_generation_value: Option<i32>,
     ) -> Result<()> {
+        let _ = self
+            .restore_snapshot_tables_from_file_guarded(
+                snapshot_db_path,
+                tables,
+                cursor_value,
+                device_id_value,
+                key_version_value,
+                portfolio_generation_value,
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors restore_snapshot_tables_from_file_with_generation plus optional local revision guard"
+    )]
+    pub async fn restore_snapshot_tables_from_file_guarded(
+        &self,
+        snapshot_db_path: String,
+        tables: Vec<String>,
+        cursor_value: i64,
+        device_id_value: String,
+        key_version_value: Option<i32>,
+        portfolio_generation_value: Option<i32>,
+        expected_local_revision: Option<String>,
+    ) -> Result<SnapshotRestoreOutcome> {
         let sync_state = self.writer.sync_state();
         self.writer
-            .exec(move |conn| {
+            .exec_raw(move |conn| {
                 let table_set = canonical_sync_table_set(tables)?;
                 let table_set_lookup = table_set.iter().cloned().collect::<HashSet<_>>();
 
@@ -5058,7 +5399,8 @@ impl AppSyncRepository {
                 let snapshot_alias = format!("snapshot_{}", Uuid::new_v4().simple());
                 // Downloaded snapshots are plaintext (see the export site), so
                 // the attachment must say so explicitly rather than inheriting
-                // the main database's key.
+                // the main database's key. Attach/detach outside the immediate
+                // transaction so DETACH always releases the scratch file.
                 let attach_sql = format!(
                     "ATTACH DATABASE '{}' AS {} KEY ''",
                     escaped_path, snapshot_alias
@@ -5070,9 +5412,19 @@ impl AppSyncRepository {
                     .execute(conn)
                     .map_err(StorageError::from)?;
 
-                let restore_result = (|| -> Result<()> {
-                    // Reset local control-plane state. The contribution-limit clocks
-                    // carried by schema-5 snapshots are restored with their rows below.
+                let restore_result: Result<SnapshotRestoreOutcome> = conn
+                    .immediate_transaction::<SnapshotRestoreOutcome, StorageError, _>(|conn| {
+                        let inner = (|| -> Result<SnapshotRestoreOutcome> {
+                            if let Some(expected_revision) = expected_local_revision.as_deref() {
+                                let current_revision =
+                                    Self::compute_local_restore_revision_tx(conn)?;
+                                if current_revision != expected_revision {
+                                    return Ok(SnapshotRestoreOutcome::LocalDataChanged);
+                                }
+                            }
+
+                            // Reset local control-plane state. The contribution-limit clocks
+                            // carried by schema-5 snapshots are restored with their rows below.
                     diesel::delete(sync_outbox::table)
                         .execute(conn)
                         .map_err(StorageError::from)?;
@@ -5226,9 +5578,8 @@ impl AppSyncRepository {
                         .map_err(StorageError::from)?;
                     }
 
-                    // Seeded categories are preserved by the snapshot filter.
-                    // A merge ledger in the snapshot still makes their removal
-                    // permanent, after local sidecars have been retargeted.
+                    // Replay any recorded merge redirects after restoring categories so
+                    // retargeted sidecars and removed merge sources stay consistent.
                     for taxonomy in wealthfolio_core::taxonomies::TRANSACTION_CATEGORY_TAXONOMY_IDS {
                         crate::spending::category_merge::replay_redirects(conn, taxonomy)?;
                     }
@@ -5303,12 +5654,30 @@ impl AppSyncRepository {
                         .execute(conn)
                         .map_err(StorageError::from)?;
 
-                    Ok(())
-                })();
+                    diesel::delete(
+                        crate::schema::app_settings::table.filter(
+                            crate::schema::app_settings::setting_key
+                                .eq(DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY),
+                        ),
+                    )
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+
+                    Ok(SnapshotRestoreOutcome::Restored)
+                        })();
+                        inner.map_err(StorageError::from)
+                    })
+                    .map_err(Error::from);
 
                 let detach_sql = format!("DETACH DATABASE {}", snapshot_alias);
-                let _ = diesel::sql_query(detach_sql).execute(conn);
-                if restore_result.is_ok() {
+                if let Err(err) = diesel::sql_query(detach_sql).execute(conn) {
+                    log::warn!(
+                        "Failed to detach restored snapshot database '{}': {}",
+                        snapshot_alias,
+                        err
+                    );
+                }
+                if matches!(restore_result, Ok(SnapshotRestoreOutcome::Restored)) {
                     sync_state.broker_activity_patches.clear();
                 }
                 restore_result
@@ -5392,16 +5761,116 @@ mod tests {
         (pool, writer, dir)
     }
 
-    #[test]
-    fn taxonomy_category_snapshot_filter_includes_user_category_taxonomies() {
-        let filter = snapshot_copy_filter_for_table("taxonomy_categories").expect("filter");
+    #[tokio::test]
+    async fn category_snapshot_restore_preserves_builtin_renames_moves_deletions_and_empty_lists() {
+        #[derive(diesel::QueryableByName)]
+        struct CatRow {
+            #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+            parent_id: Option<String>,
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            name: String,
+        }
+        #[derive(diesel::QueryableByName)]
+        struct CountRow {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            c: i64,
+        }
 
-        assert!(filter.contains("custom_groups"));
-        assert!(filter.contains("SELECT id FROM taxonomies WHERE is_system = 0"));
-        assert!(filter.contains("spending_categories"));
-        assert!(filter.contains("income_sources"));
-        assert!(filter.contains("savings_categories"));
-        assert!(filter.contains("id NOT LIKE 'cat_%'"));
+        let (sender_pool, sender_writer, _sender_dir) = setup_db();
+        let sender_repo = AppSyncRepository::new(sender_pool.clone(), sender_writer);
+
+        {
+            let mut conn = get_connection(&sender_pool).expect("sender conn");
+            // Create a new custom parent AFTER migrations (higher rowid than seeded cat_food),
+            // rename & reparent a built-in child under it, delete another built-in, and
+            // intentionally empty savings_categories.
+            conn.batch_execute(
+                "INSERT INTO taxonomy_categories
+                 (id, taxonomy_id, parent_id, name, key, color, description, sort_order, created_at, updated_at, icon)
+                 VALUES
+                 ('custom-parent-later', 'spending_categories', NULL, 'Living Essentials', 'living_essentials',
+                  '#112233', NULL, 1, '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z', NULL);
+                 UPDATE taxonomy_categories
+                 SET name = 'Dining & Groceries', parent_id = 'custom-parent-later', updated_at = '2026-03-01T00:01:00Z'
+                 WHERE taxonomy_id = 'spending_categories' AND id = 'cat_food';
+                 DELETE FROM taxonomy_categories
+                 WHERE taxonomy_id = 'income_sources' AND id = 'cat_income_gifts';
+                 DELETE FROM taxonomy_categories
+                 WHERE taxonomy_id = 'savings_categories';",
+            )
+            .expect("mutate sender categories");
+        }
+
+        let payload = sender_repo
+            .export_snapshot_sqlite_image(vec![
+                "budget_groups".to_string(),
+                "taxonomy_categories".to_string(),
+                "budget_group_assignments".to_string(),
+            ])
+            .await
+            .expect("export category snapshot");
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("categories-snapshot.db");
+        std::fs::write(&path, payload).expect("write snapshot");
+
+        let (recv_pool, recv_writer, _recv_dir) = setup_db();
+        let recv_repo = AppSyncRepository::new(recv_pool.clone(), recv_writer);
+
+        // Restore twice to prove idempotency and self-referential FK safety when child rowid < parent rowid.
+        for seq in [100_i64, 101_i64] {
+            recv_repo
+                .restore_snapshot_tables_from_file(
+                    path.to_string_lossy().to_string(),
+                    vec![
+                        "budget_groups".to_string(),
+                        "taxonomy_categories".to_string(),
+                        "budget_group_assignments".to_string(),
+                    ],
+                    seq,
+                    "device-cat-restore".to_string(),
+                    Some(1),
+                )
+                .await
+                .expect("restore category snapshot");
+        }
+
+        let mut recv_conn = get_connection(&recv_pool).expect("recv conn");
+        let food: CatRow = diesel::sql_query(
+            "SELECT parent_id, name FROM taxonomy_categories
+             WHERE taxonomy_id = 'spending_categories' AND id = 'cat_food'",
+        )
+        .get_result(&mut recv_conn)
+        .expect("cat_food restored");
+        assert_eq!(food.name, "Dining & Groceries");
+        assert_eq!(food.parent_id.as_deref(), Some("custom-parent-later"));
+
+        let deleted_income: CountRow = diesel::sql_query(
+            "SELECT COUNT(*) AS c FROM taxonomy_categories
+             WHERE taxonomy_id = 'income_sources' AND id = 'cat_income_gifts'",
+        )
+        .get_result(&mut recv_conn)
+        .expect("count deleted income");
+        assert_eq!(deleted_income.c, 0);
+
+        let savings_count: CountRow = diesel::sql_query(
+            "SELECT COUNT(*) AS c FROM taxonomy_categories
+             WHERE taxonomy_id = 'savings_categories'",
+        )
+        .get_result(&mut recv_conn)
+        .expect("count savings categories");
+        assert_eq!(
+            savings_count.c, 0,
+            "intentionally empty list must stay empty"
+        );
+
+        // Unrelated system reference taxonomies (e.g. GICS / asset classes) remain intact.
+        let reference_count: CountRow = diesel::sql_query(
+            "SELECT COUNT(*) AS c FROM taxonomy_categories
+             WHERE taxonomy_id NOT IN ('spending_categories', 'income_sources', 'savings_categories', 'custom_groups')",
+        )
+        .get_result(&mut recv_conn)
+        .expect("count reference taxonomy categories");
+        assert!(reference_count.c > 0);
     }
 
     #[tokio::test]
@@ -8348,7 +8817,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn overwrite_risk_summary_ignores_broker_rehydratable_accounts() {
+    async fn overwrite_risk_summary_counts_untouched_broker_accounts_and_related_records() {
         let (pool, writer, _dir) = setup_db();
         let repo = AppSyncRepository::new(pool.clone(), writer);
 
@@ -8409,12 +8878,15 @@ mod tests {
             .get_local_sync_overwrite_risk_summary()
             .expect("overwrite risk summary");
 
-        assert_eq!(summary.total_rows, 0);
-        assert!(summary.non_empty_tables.is_empty());
+        assert!(summary.total_rows > 0);
+        assert!(summary
+            .non_empty_tables
+            .iter()
+            .any(|row| row.table == "accounts" && row.rows == 1));
     }
 
     #[tokio::test]
-    async fn overwrite_risk_summary_counts_locally_edited_broker_accounts() {
+    async fn overwrite_risk_summary_counts_untouched_and_edited_broker_accounts() {
         use crate::accounts::AccountRepository;
         use wealthfolio_core::accounts::{
             AccountRepositoryTrait, AccountUpdate, NewAccount, TrackingMode,
@@ -8444,10 +8916,11 @@ mod tests {
             .await
             .expect("create untouched broker account");
 
+        // Even an untouched broker account triggers receiver protection.
         let untouched = repo
             .get_local_sync_overwrite_risk_summary()
             .expect("untouched overwrite risk summary");
-        assert_eq!(untouched.total_rows, 0);
+        assert_eq!(untouched.total_rows, 1);
 
         account_repo
             .update(AccountUpdate {
@@ -8472,7 +8945,7 @@ mod tests {
         let renamed = repo
             .get_local_sync_overwrite_risk_summary()
             .expect("renamed overwrite risk summary");
-        assert_eq!(renamed.total_rows, 1);
+        assert!(renamed.total_rows >= 1);
         assert!(renamed
             .non_empty_tables
             .iter()
@@ -8489,7 +8962,7 @@ mod tests {
         let account_repo = AccountRepository::new(pool.clone(), writer);
 
         // Freshly migrated DB has seeded system rows in raw sync summary,
-        // but must report 0 portfolio rows so empty-device detection triggers.
+        // but must report 0 portfolio rows and 0 overwrite-risk rows.
         let raw_summary = repo
             .get_local_sync_data_summary()
             .expect("raw sync summary");
@@ -8502,9 +8975,15 @@ mod tests {
             .expect("empty portfolio summary");
         assert_eq!(empty.total_rows, 0);
         assert!(empty.non_empty_tables.is_empty());
+        assert_eq!(
+            repo.get_local_sync_overwrite_risk_summary()
+                .expect("empty overwrite risk")
+                .total_rows,
+            0
+        );
 
-        // An untouched broker-imported account is not an overwrite risk, but DOES
-        // mark this device as having real portfolio data for source confirmation.
+        // An untouched broker-imported account marks this device as populated for
+        // both receiver protection and initial source confirmation.
         account_repo
             .create(NewAccount {
                 id: None,
@@ -8529,7 +9008,7 @@ mod tests {
             repo.get_local_sync_overwrite_risk_summary()
                 .expect("overwrite risk summary")
                 .total_rows,
-            0
+            1
         );
         let with_broker = repo
             .get_local_portfolio_data_summary()
@@ -8564,7 +9043,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn overwrite_risk_summary_ignores_broker_activity_sidecars() {
+    async fn overwrite_risk_summary_protects_broker_activity_sidecars() {
         let (pool, writer, _dir) = setup_db();
         let repo = AppSyncRepository::new(pool.clone(), writer);
 
@@ -8623,49 +9102,58 @@ mod tests {
             .get_local_sync_overwrite_risk_summary()
             .expect("overwrite risk summary");
 
-        assert_eq!(summary.total_rows, 0);
-        assert!(summary.non_empty_tables.is_empty());
+        assert!(summary.total_rows > 0);
+        assert!(summary
+            .non_empty_tables
+            .iter()
+            .any(|row| row.table == "activity_taxonomy_assignments" && row.rows == 1));
+        assert!(summary
+            .non_empty_tables
+            .iter()
+            .any(|row| row.table == "spending_activity_events" && row.rows == 1));
     }
 
     #[tokio::test]
-    async fn overwrite_risk_summary_ignores_standalone_asset_kinds() {
+    async fn overwrite_risk_summary_counts_user_assets_and_ignores_auto_fx_and_provider_quotes() {
         let (pool, writer, _dir) = setup_db();
         let repo = AppSyncRepository::new(pool.clone(), writer);
-        let counted_kinds = [
-            "PROPERTY",
-            "VEHICLE",
-            "COLLECTIBLE",
-            "PRECIOUS_METAL",
-            "PRIVATE_EQUITY",
-            "LIABILITY",
-            "OTHER",
-        ];
 
+        // Automatic market-quoted FX asset + provider quote must NOT trigger consent.
         {
             let mut conn = get_connection(&pool).expect("conn");
-            for kind in counted_kinds {
-                insert_asset_kind_for_test(
-                    &mut conn,
-                    &format!("asset-{}", kind.to_ascii_lowercase()),
-                    kind,
-                )
-                .expect("insert counted asset");
-            }
-            insert_asset_kind_for_test(&mut conn, "asset-investment", "INVESTMENT")
-                .expect("insert investment asset");
-            insert_asset_kind_for_test(&mut conn, "asset-fx", "FX").expect("insert fx asset");
+            conn.batch_execute(
+                "INSERT INTO assets (id, kind, name, display_code, notes, metadata, is_active, quote_mode, quote_ccy, instrument_type, instrument_symbol, instrument_exchange_mic, provider_config, created_at, updated_at) \
+                 VALUES ('auto-fx-usdcad', 'FX', 'USD/CAD', 'USDCAD', NULL, NULL, 1, 'MARKET', 'CAD', 'FX', 'USDCAD=X', NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+                 INSERT INTO quotes (id, asset_id, day, source, open, high, low, close, adjclose, volume, currency, notes, created_at, timestamp) \
+                 VALUES ('auto-fx-quote', 'auto-fx-usdcad', '2026-02-12', 'YAHOO', NULL, NULL, NULL, '1.35', NULL, NULL, 'CAD', NULL, '2026-02-12T00:00:00Z', '2026-02-12T00:00:00Z')",
+            )
+            .expect("insert auto fx and provider quote");
         }
+        assert_eq!(
+            repo.get_local_sync_overwrite_risk_summary()
+                .expect("auto fx only")
+                .total_rows,
+            0
+        );
 
+        // User-created assets (and manual quotes) DO trigger consent.
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_asset_kind_for_test(&mut conn, "asset-property", "PROPERTY")
+                .expect("insert property asset");
+        }
         let summary = repo
             .get_local_sync_overwrite_risk_summary()
-            .expect("overwrite risk summary");
-
-        assert_eq!(summary.total_rows, 0);
-        assert!(summary.non_empty_tables.is_empty());
+            .expect("with user asset");
+        assert_eq!(summary.total_rows, 1);
+        assert!(summary
+            .non_empty_tables
+            .iter()
+            .any(|row| row.table == "assets" && row.rows == 1));
     }
 
     #[tokio::test]
-    async fn overwrite_risk_summary_ignores_non_account_goal_budget_tables() {
+    async fn overwrite_risk_summary_protects_standalone_user_tables() {
         let (pool, writer, _dir) = setup_db();
         let repo = AppSyncRepository::new(pool.clone(), writer);
 
@@ -8809,19 +9297,414 @@ mod tests {
         let summary = repo
             .get_local_sync_overwrite_risk_summary()
             .expect("overwrite risk summary");
-        assert_eq!(summary.total_rows, 2);
-        assert!(summary
-            .non_empty_tables
-            .iter()
-            .any(|row| row.table == "accounts" && row.rows == 1));
-        assert!(summary
-            .non_empty_tables
-            .iter()
-            .any(|row| row.table == "goals" && row.rows == 1));
-        assert!(summary
-            .non_empty_tables
-            .iter()
-            .all(|row| matches!(row.table.as_str(), "accounts" | "goals")));
+        assert_eq!(summary.total_rows, 20);
+        for expected_table in [
+            "accounts",
+            "goals",
+            "quotes",
+            "import_templates",
+            "contribution_limits",
+            "ai_threads",
+            "market_data_custom_providers",
+            "taxonomies",
+            "taxonomy_categories",
+        ] {
+            assert!(
+                summary
+                    .non_empty_tables
+                    .iter()
+                    .any(|row| row.table == expected_table && row.rows >= 1),
+                "expected {expected_table} to count toward overwrite risk"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn overwrite_risk_summary_protects_zero_account_edits_templates_patches_and_pruned_metadata(
+    ) {
+        let check_single = |setup_sql: &str, label: &str| {
+            let (pool, writer, _dir) = setup_db();
+            let repo = AppSyncRepository::new(pool.clone(), writer);
+            assert_eq!(
+                repo.get_local_sync_overwrite_risk_summary()
+                    .expect("clean db")
+                    .total_rows,
+                0,
+                "fresh db must start at 0 before {label}"
+            );
+            {
+                let mut conn = get_connection(&pool).expect("conn");
+                conn.batch_execute(setup_sql).expect(label);
+            }
+            let summary = repo
+                .get_local_sync_overwrite_risk_summary()
+                .expect("after single edit");
+            assert!(
+                summary.total_rows > 0,
+                "expected {label} alone to trigger receiver protection"
+            );
+        };
+
+        check_single(
+            "INSERT INTO import_templates (id, name, scope, kind, source_system, config_version, config, created_at, updated_at) \
+             VALUES ('user-tmpl-1', 'My CSV', 'USER', 'CSV_ACTIVITY', '', 1, '{}', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            "single user import template",
+        );
+        check_single(
+            "UPDATE app_settings SET setting_value = 'false' WHERE setting_key = 'spending.enabled'",
+            "disabling spending setting",
+        );
+        check_single(
+            "INSERT INTO spending_payees (id, name, normalized_name, created_at, updated_at) \
+             VALUES ('payee-1', 'Coffee Shop', 'coffee shop', '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z')",
+            "standalone payee",
+        );
+        check_single(
+            "INSERT INTO sync_entity_metadata (entity, entity_id, last_event_id, last_client_timestamp, last_op, last_seq) \
+             VALUES ('spending_event_type', '255600dc-c2a3-47e0-979d-a602c21fc337', 'evt-pruned-del', '2026-03-01T00:00:00Z', 'delete', 5)",
+            "previously synced deletion metadata after outbox pruning",
+        );
+        check_single(
+            "INSERT INTO sync_pending_broker_patches (entity_id, event_id, payload, client_timestamp, seq, op, created_at) \
+             VALUES ('broker-act-1', 'evt-patch-1', '{}', '2026-03-01T00:00:00Z', 1, 'update', '2026-03-01T00:00:00Z')",
+            "deferred broker patch",
+        );
+        check_single(
+            "UPDATE taxonomy_categories SET name = 'Groceries Renamed', updated_at = '2026-03-01T00:05:00Z' \
+             WHERE taxonomy_id = 'spending_categories' AND id = 'cat_food'",
+            "renamed built-in category",
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_guard_aborts_on_intervening_edits_and_ignores_background_noise() {
+        let (sender_pool, sender_writer, _sender_dir) = setup_db();
+        let sender_repo = AppSyncRepository::new(sender_pool.clone(), sender_writer);
+        {
+            let mut conn = get_connection(&sender_pool).expect("sender conn");
+            insert_account_for_test(&mut conn, "sender-acc-1").expect("sender acc");
+        }
+        let snapshot_bytes = sender_repo
+            .export_snapshot_sqlite_image(vec!["accounts".to_string()])
+            .await
+            .expect("export sender snapshot");
+        let dir = tempdir().expect("tempdir");
+        let snapshot_path = dir.path().join("guarded.db");
+        std::fs::write(&snapshot_path, snapshot_bytes).expect("write snapshot");
+
+        let (recv_pool, recv_writer, _recv_dir) = setup_db();
+        let recv_repo = AppSyncRepository::new(recv_pool.clone(), recv_writer);
+        {
+            let mut conn = get_connection(&recv_pool).expect("recv conn");
+            insert_account_for_test(&mut conn, "recv-acc-1").expect("recv acc");
+            insert_broker_import_run_for_test(&mut conn, "recv-run-1", "recv-acc-1")
+                .expect("recv run");
+            insert_activity_for_snapshot_filter_test(
+                &mut conn,
+                "recv-broker-act-1",
+                "recv-acc-1",
+                "SNAPTRADE",
+                Some("recv-run-1"),
+                Some("src-1"),
+                0,
+            )
+            .expect("recv broker act");
+        }
+
+        let guard = recv_repo
+            .get_local_restore_guard()
+            .expect("initial restore guard");
+        assert!(guard.local_rows > 0);
+
+        // Background non-manual FX asset + provider quote + derived CALCULATED holdings
+        // projection + sent outbox pruning + engine state update must NOT invalidate
+        // the captured revision.
+        {
+            let mut conn = get_connection(&recv_pool).expect("recv conn");
+            conn.batch_execute(
+                "INSERT INTO assets (id, kind, name, display_code, notes, metadata, is_active, quote_mode, quote_ccy, instrument_type, instrument_symbol, instrument_exchange_mic, provider_config, created_at, updated_at) \
+                 VALUES ('bg-fx', 'FX', 'EUR/USD', 'EURUSD', NULL, NULL, 1, 'MARKET', 'USD', 'FX', 'EURUSD=X', NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+                 INSERT INTO quotes (id, asset_id, day, source, open, high, low, close, adjclose, volume, currency, notes, created_at, timestamp) \
+                 VALUES ('bg-q', 'bg-fx', '2026-03-01', 'YAHOO', NULL, NULL, NULL, '1.10', NULL, NULL, 'USD', NULL, '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z');
+                 INSERT INTO holdings_snapshots (id, account_id, snapshot_date, currency, positions, cash_balances, cost_basis, net_contribution, calculated_at, net_contribution_base, cash_total_account_currency, cash_total_base_currency, source) \
+                 VALUES ('calc-snap-1', 'recv-acc-1', '2026-03-01', 'USD', '{}', '{}', '0', '0', '2026-03-01T00:00:00Z', '0', '0', '0', 'CALCULATED');
+                 INSERT INTO snapshot_positions (snapshot_id, asset_id, quantity, average_cost, total_cost_basis, currency, inception_date, is_alternative, contract_multiplier, created_at, last_updated) \
+                 VALUES ('calc-snap-1', 'bg-fx', '1', '1', '1', 'USD', '2026-03-01T00:00:00Z', 0, '1', '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z');
+                 INSERT INTO sync_outbox (event_id, entity, entity_id, op, client_timestamp, payload, payload_key_version, sent, status, retry_count, next_retry_at, last_error, last_error_code, device_id, created_at) \
+                 VALUES ('sent-evt-1', 'goal', 'g-sent', 'create', '2026-02-01T00:00:00Z', '{}', 1, 1, 'sent', 0, NULL, NULL, NULL, 'dev-recv', '2026-02-01T00:00:00Z');
+                 UPDATE sync_engine_state SET last_pull_at = '2026-03-01T00:00:00Z' WHERE id = 1;",
+            )
+            .expect("background writes");
+        }
+        let guard_after_bg = recv_repo
+            .get_local_restore_guard()
+            .expect("guard after background writes");
+        assert_eq!(guard_after_bg.revision, guard.revision);
+
+        // Pruning old sent outbox rows and rewriting CALCULATED snapshots must also
+        // leave the captured revision unchanged.
+        {
+            let mut conn = get_connection(&recv_pool).expect("recv conn");
+            conn.batch_execute(
+                "DELETE FROM sync_outbox WHERE event_id = 'sent-evt-1';
+                 DELETE FROM snapshot_positions WHERE snapshot_id = 'calc-snap-1';
+                 DELETE FROM holdings_snapshots WHERE id = 'calc-snap-1';",
+            )
+            .expect("background prune and projection clear");
+        }
+        let guard_after_prune = recv_repo
+            .get_local_restore_guard()
+            .expect("guard after background prune");
+        assert_eq!(guard_after_prune.revision, guard.revision);
+
+        // 1. A broker activity annotation (which bypasses sync_outbox) MUST invalidate the guard
+        // and leave local accounts untouched.
+        {
+            let mut conn = get_connection(&recv_pool).expect("recv conn");
+            conn.batch_execute(
+                "INSERT INTO activity_taxonomy_assignments \
+                 (id, activity_id, taxonomy_id, category_id, weight, source, created_at, updated_at) \
+                 VALUES ('ann-1', 'recv-broker-act-1', 'spending_categories', 'cat_food', 10000, 'manual', \
+                         '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z')",
+            )
+            .expect("insert broker annotation");
+        }
+        let outcome = recv_repo
+            .restore_snapshot_tables_from_file_guarded(
+                snapshot_path.to_string_lossy().to_string(),
+                vec!["accounts".to_string()],
+                10,
+                "dev-recv".to_string(),
+                Some(1),
+                Some(1),
+                Some(guard.revision.clone()),
+            )
+            .await
+            .expect("guarded restore returns LocalDataChanged");
+        assert_eq!(outcome, SnapshotRestoreOutcome::LocalDataChanged);
+
+        // 2. Outbox prune + new row reusing rowid=1 MUST also change revision.
+        {
+            let mut conn = get_connection(&recv_pool).expect("recv conn");
+            insert_outbox_event(
+                &mut conn,
+                OutboxWriteRequest::new(
+                    SyncEntity::Goal,
+                    "g-1",
+                    SyncOperation::Create,
+                    serde_json::json!({"id": "g-1"}),
+                ),
+            )
+            .expect("insert outbox 1");
+        }
+        let guard_outbox_1 = recv_repo.get_local_restore_guard().expect("guard outbox 1");
+        {
+            let mut conn = get_connection(&recv_pool).expect("recv conn");
+            diesel::delete(sync_outbox::table)
+                .execute(&mut conn)
+                .expect("prune outbox");
+            insert_outbox_event(
+                &mut conn,
+                OutboxWriteRequest::new(
+                    SyncEntity::Goal,
+                    "g-2",
+                    SyncOperation::Create,
+                    serde_json::json!({"id": "g-2"}),
+                ),
+            )
+            .expect("insert outbox 2 reusing rowid 1");
+        }
+        let guard_outbox_2 = recv_repo.get_local_restore_guard().expect("guard outbox 2");
+        assert_ne!(guard_outbox_1.revision, guard_outbox_2.revision);
+
+        // 3. Passing the current revision succeeds and commits atomically.
+        let outcome_ok = recv_repo
+            .restore_snapshot_tables_from_file_guarded(
+                snapshot_path.to_string_lossy().to_string(),
+                vec!["accounts".to_string()],
+                10,
+                "dev-recv".to_string(),
+                Some(1),
+                Some(1),
+                Some(guard_outbox_2.revision),
+            )
+            .await
+            .expect("guarded restore with fresh revision succeeds");
+        assert_eq!(outcome_ok, SnapshotRestoreOutcome::Restored);
+    }
+
+    #[tokio::test]
+    async fn is_recovery_restore_distinguishes_first_setup_stale_cursor_and_legacy_profiles() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = AppSyncRepository::new(pool.clone(), writer);
+
+        // Brand-new profile: first setup.
+        assert!(!repo
+            .is_recovery_restore("dev-1")
+            .expect("fresh device is first setup"));
+
+        // Re-paired profile with explicit portfolio_sync_enabled='true' and cleared bootstrap:
+        // still first setup (canceling should turn sync back off).
+        repo.set_portfolio_sync_enabled(true)
+            .await
+            .expect("set explicit true");
+        repo.mark_device_trusted_awaiting_bootstrap("dev-1".to_string(), Some(2))
+            .await
+            .expect("mark awaiting bootstrap");
+        assert!(!repo
+            .is_recovery_restore("dev-1")
+            .expect("explicit awaiting bootstrap is first setup"));
+
+        // Stale cursor detected -> recovery.
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            diesel::sql_query(
+                "UPDATE sync_engine_state SET last_cycle_status = 'stale_cursor' WHERE id = 1",
+            )
+            .execute(&mut conn)
+            .expect("mark stale_cursor");
+        }
+        assert!(repo
+            .is_recovery_restore("dev-1")
+            .expect("stale cursor is recovery"));
+
+        // Re-pairing after a prior stale_cursor clears the stale status so turning
+        // Device Sync back on afterwards is treated as first setup again.
+        repo.prepare_local_state_for_re_pair()
+            .await
+            .expect("prepare re-pair");
+        repo.set_portfolio_sync_enabled(true)
+            .await
+            .expect("enable sync after re-pair");
+        assert!(!repo
+            .is_recovery_restore("dev-1")
+            .expect("post re-pair setup is first setup, not recovery"));
+
+        // Recoverable trust reset while portfolio sync is enabled marks recovery so
+        // cancelling the post-reset restore preserves enabled portfolio sync.
+        repo.reset_local_sync_session_for_trusted_epoch("dev-1".to_string(), 3)
+            .await
+            .expect("recoverable trust reset");
+        assert!(repo
+            .is_recovery_restore("dev-1")
+            .expect("recoverable trust reset with enabled sync is recovery"));
+
+        // Legacy profile (no explicit portfolio_sync_enabled, cursor > 0, no last_bootstrap_at) -> recovery.
+        let (legacy_pool, legacy_writer, _legacy_dir) = setup_db();
+        let legacy_repo = AppSyncRepository::new(legacy_pool.clone(), legacy_writer);
+        {
+            let mut conn = get_connection(&legacy_pool).expect("legacy conn");
+            diesel::sql_query("UPDATE sync_cursor SET cursor = 25 WHERE id = 1")
+                .execute(&mut conn)
+                .expect("set legacy cursor");
+        }
+        assert!(legacy_repo
+            .is_recovery_restore("legacy-dev")
+            .expect("legacy cursor > 0 is recovery"));
+    }
+
+    #[tokio::test]
+    async fn seeded_editable_defaults_survive_restore_and_preserve_deletions() {
+        #[derive(diesel::QueryableByName)]
+        struct CountRow {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            c: i64,
+        }
+        #[derive(diesel::QueryableByName)]
+        struct TextRow {
+            #[diesel(sql_type = diesel::sql_types::Text)]
+            val: String,
+        }
+
+        let (sender_pool, sender_writer, _sender_dir) = setup_db();
+        let sender_repo = AppSyncRepository::new(sender_pool.clone(), sender_writer);
+        {
+            let mut conn = get_connection(&sender_pool).expect("sender conn");
+            // Edit/delete a built-in budget group, built-in event type, add preset rule deletion,
+            // and disable spending.enabled.
+            conn.batch_execute(
+                "DELETE FROM budget_groups WHERE key = 'wants';
+                 UPDATE budget_groups SET name = 'Core Needs', updated_at = '2026-03-01T00:00:00Z' WHERE key = 'needs';
+                 DELETE FROM spending_event_types WHERE key = 'holiday';
+                 UPDATE spending_event_types SET name = 'Trips', updated_at = '2026-03-01T00:00:00Z' WHERE key = 'travel';
+                 INSERT INTO spending_preset_rule_deletions (preset_id, preset_rule_key, rule_id, deleted_at)
+                 VALUES ('default', 'coffee', 'rule-coffee-1', '2026-03-01T00:00:00Z');
+                 UPDATE app_settings SET setting_value = 'false' WHERE setting_key = 'spending.enabled';",
+            )
+            .expect("mutate sender seeded defaults");
+        }
+
+        let tables = vec![
+            "app_settings".to_string(),
+            "budget_groups".to_string(),
+            "spending_event_types".to_string(),
+            "spending_categorization_rules".to_string(),
+            "spending_preset_rule_deletions".to_string(),
+            "taxonomy_categories".to_string(),
+            "budget_group_assignments".to_string(),
+        ];
+        let payload = sender_repo
+            .export_snapshot_sqlite_image(tables.clone())
+            .await
+            .expect("export seeded defaults snapshot");
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("seeded-defaults.db");
+        std::fs::write(&path, payload).expect("write snapshot");
+
+        let (recv_pool, recv_writer, _recv_dir) = setup_db();
+        let recv_repo = AppSyncRepository::new(recv_pool.clone(), recv_writer);
+
+        // Restore twice to verify idempotency and no resurrection of deleted defaults.
+        for seq in [50_i64, 51_i64] {
+            recv_repo
+                .restore_snapshot_tables_from_file(
+                    path.to_string_lossy().to_string(),
+                    tables.clone(),
+                    seq,
+                    "dev-seeded".to_string(),
+                    Some(1),
+                )
+                .await
+                .expect("restore seeded defaults");
+        }
+
+        let mut recv_conn = get_connection(&recv_pool).expect("recv conn");
+        let deleted_wants: CountRow =
+            diesel::sql_query("SELECT COUNT(*) AS c FROM budget_groups WHERE key = 'wants'")
+                .get_result(&mut recv_conn)
+                .expect("wants count");
+        assert_eq!(deleted_wants.c, 0);
+        let renamed_needs: TextRow =
+            diesel::sql_query("SELECT name AS val FROM budget_groups WHERE key = 'needs'")
+                .get_result(&mut recv_conn)
+                .expect("needs name");
+        assert_eq!(renamed_needs.val, "Core Needs");
+
+        let deleted_holiday: CountRow = diesel::sql_query(
+            "SELECT COUNT(*) AS c FROM spending_event_types WHERE key = 'holiday'",
+        )
+        .get_result(&mut recv_conn)
+        .expect("holiday count");
+        assert_eq!(deleted_holiday.c, 0);
+        let renamed_travel: TextRow =
+            diesel::sql_query("SELECT name AS val FROM spending_event_types WHERE key = 'travel'")
+                .get_result(&mut recv_conn)
+                .expect("travel name");
+        assert_eq!(renamed_travel.val, "Trips");
+
+        let preset_del: CountRow = diesel::sql_query(
+            "SELECT COUNT(*) AS c FROM spending_preset_rule_deletions WHERE preset_id = 'default' AND preset_rule_key = 'coffee'",
+        )
+        .get_result(&mut recv_conn)
+        .expect("preset deletion count");
+        assert_eq!(preset_del.c, 1);
+
+        let spending_enabled: TextRow = diesel::sql_query(
+            "SELECT setting_value AS val FROM app_settings WHERE setting_key = 'spending.enabled'",
+        )
+        .get_result(&mut recv_conn)
+        .expect("spending.enabled");
+        assert_eq!(spending_enabled.val, "false");
     }
 
     #[tokio::test]
@@ -12225,7 +13108,7 @@ mod tests {
         .expect("count custom budget assignment");
         assert_eq!(custom_assignment_count.c, 1);
 
-        let missing_dependency_rows: CountRow = diesel::sql_query(
+        let future_cat_rows: CountRow = diesel::sql_query(
             "SELECT COUNT(*) AS c FROM budget_group_assignments WHERE id = 'budget-assignment-future'
              UNION ALL
              SELECT COUNT(*) AS c FROM budget_targets WHERE id = 'budget-target-future'
@@ -12233,13 +13116,129 @@ mod tests {
              SELECT COUNT(*) AS c FROM budget_rollover_settings WHERE id = 'budget-rollover-future'",
         )
         .get_results::<CountRow>(&mut restore_conn)
-        .expect("count skipped budget rows")
+        .expect("count restored budget rows for sender cat_ category")
         .into_iter()
         .fold(CountRow { c: 0 }, |mut acc, row| {
             acc.c += row.c;
             acc
         });
-        assert_eq!(missing_dependency_rows.c, 0);
+        assert_eq!(
+            future_cat_rows.c, 3,
+            "sender cat_future_budget and all three dependent budget links must survive restore"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_restore_clears_receiver_orphan_budget_rows_and_skips_missing_incoming_parents(
+    ) {
+        #[derive(diesel::QueryableByName)]
+        struct CountRow {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            c: i64,
+        }
+
+        // Export a clean valid snapshot from sender.
+        let (sender_pool, sender_writer, _sender_dir) = setup_db();
+        let sender_repo = AppSyncRepository::new(sender_pool.clone(), sender_writer);
+        let tables = vec![
+            "budget_groups".to_string(),
+            "taxonomy_categories".to_string(),
+            "budget_group_assignments".to_string(),
+            "budget_targets".to_string(),
+            "budget_rollover_settings".to_string(),
+        ];
+        let payload = sender_repo
+            .export_snapshot_sqlite_image(tables.clone())
+            .await
+            .expect("export valid budget snapshot");
+        let dir = tempdir().expect("tempdir");
+        let valid_path = dir.path().join("valid-budget.db");
+        std::fs::write(&valid_path, &payload).expect("write valid snapshot");
+
+        // Plant orphaned rows on the receiver (with FKs temporarily off) and verify
+        // restore clears all three stale links cleanly and passes FK checks.
+        let (recv_pool, recv_writer, _recv_dir) = setup_db();
+        let recv_repo = AppSyncRepository::new(recv_pool.clone(), recv_writer);
+        {
+            let mut conn = get_connection(&recv_pool).expect("recv conn");
+            conn.batch_execute(
+                "PRAGMA foreign_keys = OFF;
+                 INSERT INTO budget_group_assignments (id, group_id, taxonomy_id, category_id, is_system, created_at, updated_at)
+                 VALUES ('orphan-assign', 'missing-group', 'spending_categories', 'missing-cat', 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                 INSERT INTO budget_targets (id, period_key, target_type, taxonomy_id, category_id, group_id, amount, created_at, updated_at)
+                 VALUES ('orphan-target', 'default', 'category', 'spending_categories', 'missing-cat', NULL, '50', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                 INSERT INTO budget_rollover_settings (id, target_type, taxonomy_id, category_id, group_id, enabled, start_month, starting_balance, created_at, updated_at)
+                 VALUES ('orphan-rollover', 'category', 'spending_categories', 'missing-cat', NULL, 1, '2026-01', '0', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                 PRAGMA foreign_keys = ON;",
+            )
+            .expect("plant receiver orphans");
+        }
+
+        recv_repo
+            .restore_snapshot_tables_from_file(
+                valid_path.to_string_lossy().to_string(),
+                tables.clone(),
+                205,
+                "device-clear-orphans".to_string(),
+                Some(1),
+            )
+            .await
+            .expect("restore clears orphaned budget rows");
+
+        {
+            let mut conn = get_connection(&recv_pool).expect("recv conn");
+            let remaining: CountRow = diesel::sql_query(
+                "SELECT (SELECT COUNT(*) FROM budget_group_assignments WHERE id = 'orphan-assign')
+                      + (SELECT COUNT(*) FROM budget_targets WHERE id = 'orphan-target')
+                      + (SELECT COUNT(*) FROM budget_rollover_settings WHERE id = 'orphan-rollover') AS c",
+            )
+            .get_result(&mut conn)
+            .expect("count remaining orphans");
+            assert_eq!(remaining.c, 0);
+        }
+
+        // Separately, mutate the snapshot DB to contain an incoming budget target referencing
+        // a truly absent category and verify copy filtering skips only the invalid row.
+        let bad_incoming_path = dir.path().join("bad-incoming-budget.db");
+        std::fs::write(&bad_incoming_path, &payload).expect("write snapshot copy");
+        {
+            let mut snap_conn =
+                SqliteConnection::establish(bad_incoming_path.to_str().expect("path"))
+                    .expect("open snapshot");
+            snap_conn
+                .batch_execute(
+                    "INSERT INTO budget_targets (id, period_key, target_type, taxonomy_id, category_id, group_id, amount, created_at, updated_at)
+                     VALUES
+                     ('incoming-missing-parent', 'default', 'category', 'spending_categories', 'truly-missing-cat', NULL, '99', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                     ('incoming-valid-target', 'default', 'category', 'spending_categories', 'cat_food', NULL, '250', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');",
+                )
+                .expect("insert incoming rows");
+        }
+
+        recv_repo
+            .restore_snapshot_tables_from_file(
+                bad_incoming_path.to_string_lossy().to_string(),
+                tables,
+                206,
+                "device-skip-missing-incoming".to_string(),
+                Some(1),
+            )
+            .await
+            .expect("restore skips missing incoming parent");
+
+        let mut conn = get_connection(&recv_pool).expect("recv conn");
+        let missing_incoming: CountRow = diesel::sql_query(
+            "SELECT COUNT(*) AS c FROM budget_targets WHERE id = 'incoming-missing-parent'",
+        )
+        .get_result(&mut conn)
+        .expect("missing incoming count");
+        let valid_incoming: CountRow = diesel::sql_query(
+            "SELECT COUNT(*) AS c FROM budget_targets WHERE id = 'incoming-valid-target'",
+        )
+        .get_result(&mut conn)
+        .expect("valid incoming count");
+        assert_eq!(missing_incoming.c, 0);
+        assert_eq!(valid_incoming.c, 1);
     }
 
     #[tokio::test]

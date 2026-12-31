@@ -32,6 +32,7 @@ pub type OutboxObserver = Arc<dyn Fn() + Send + Sync + 'static>;
 #[allow(clippy::type_complexity)]
 enum WriteMessage {
     Job(Job, oneshot::Sender<Result<Box<dyn Any + Send + 'static>>>),
+    RawJob(Job, oneshot::Sender<Result<Box<dyn Any + Send + 'static>>>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -88,6 +89,36 @@ impl WriteHandle {
             })
         })
         .await
+    }
+
+    /// Executes a database job on the writer actor's dedicated connection without
+    /// wrapping it in an outer transaction (for callers that must run SQLite
+    /// statements like `ATTACH` / `DETACH` around their own `immediate_transaction`).
+    pub(crate) async fn exec_raw<F, T>(&self, job: F) -> Result<T>
+    where
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+        T: Send + 'static + Any,
+    {
+        let (ret_tx, ret_rx) = oneshot::channel();
+        let wrapped: Job = Box::new(move |conn| {
+            job(conn).map(|value| WriteJobResult {
+                value: Box::new(value) as Box<dyn Any + Send>,
+                outbox_writes: 0,
+            })
+        });
+        self.tx
+            .send(WriteMessage::RawJob(wrapped, ret_tx))
+            .await
+            .map_err(|_| writer_stopped())?;
+
+        ret_rx
+            .await
+            .map_err(|_| writer_stopped())?
+            .map(|boxed: Box<dyn Any + Send + 'static>| {
+                *boxed
+                    .downcast::<T>()
+                    .expect("a write job returns its own result type")
+            })
     }
 
     async fn exec_job<F, T>(&self, job: F) -> Result<T>
@@ -350,23 +381,27 @@ fn spawn_writer_inner(
 
         // Loop to receive and process jobs.
         while let Some(message) = rx.recv().await {
-            let (job, reply_tx) = match message {
-                WriteMessage::Job(job, reply_tx) => (job, reply_tx),
+            let (job, reply_tx, transactional) = match message {
+                WriteMessage::Job(job, reply_tx) => (job, reply_tx, true),
+                WriteMessage::RawJob(job, reply_tx) => (job, reply_tx, false),
                 WriteMessage::Shutdown(ack) => {
                     shutdown_ack = Some(ack);
                     break;
                 }
             };
 
-            // Execute the job within an immediate database transaction.
-            // We wrap the job to return StorageError which implements From<diesel::result::Error>.
-            // Then convert back to core::Error at the boundary.
-            let result: Result<WriteJobResult> = conn
-                .immediate_transaction::<_, StorageError, _>(|c| {
+            let result: Result<WriteJobResult> = if transactional {
+                // Execute the job within an immediate database transaction.
+                // We wrap the job to return StorageError which implements From<diesel::result::Error>.
+                // Then convert back to core::Error at the boundary.
+                conn.immediate_transaction::<_, StorageError, _>(|c| {
                     // Call the job and convert its error to StorageError if needed
                     job(c).map_err(StorageError::from)
                 })
-                .map_err(|e: StorageError| e.into());
+                .map_err(|e: StorageError| e.into())
+            } else {
+                job(&mut conn)
+            };
 
             let result = result.map(|job_result| {
                 if job_result.outbox_writes > 0 {

@@ -15,5 +15,6 @@ pub use model::{
 pub(crate) use outbox_projector::{flush_projected_outbox, ProjectedChange};
 pub(crate) use repository::stamp_category_merge_write;
 pub use repository::{
-    AppSyncRepository, OutboxWriteRequest, SyncLocalDataSummary, SyncTableRowCount,
+    AppSyncRepository, LocalRestoreGuard, OutboxWriteRequest, SnapshotRestoreOutcome,
+    SyncLocalDataSummary, SyncTableRowCount,
 };
