@@ -1,6 +1,8 @@
 //! Goals domain models.
 
-use crate::planning::retirement::{RetirementOverview, RetirementPlan, RetirementTimingMode};
+use crate::planning::retirement::{
+    RetirementOverview, RetirementPlan, RetirementTimingMode, TaxBucketBalances,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -143,6 +145,10 @@ pub struct SaveGoalPlan {
     pub planner_mode: Option<String>,
     pub settings_json: String,
     pub summary_json: Option<String>,
+    /// The revision this save was made from. When given, the save is refused unless
+    /// the stored plan is still at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<i32>,
 }
 
 /// Backend-owned retirement simulation inputs derived from a goal plan and funding rules.
@@ -174,6 +180,16 @@ pub struct RetirementProposal {
 
 /// The saved plan and a proposal, worked out from one plan revision and one set of
 /// account values.
+/// A reviewed proposal to save, with what its comparison was worked out from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApplyRetirementProposal {
+    pub proposal: RetirementProposal,
+    pub plan_version: i32,
+    pub portfolio_now: f64,
+    pub tax_bucket_balances: TaxBucketBalances,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetirementComparison {

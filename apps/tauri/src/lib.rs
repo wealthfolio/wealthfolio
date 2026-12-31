@@ -460,6 +460,7 @@ pub fn run() {
             commands::goal::refresh_goal_summary,
             commands::goal::get_retirement_overview,
             commands::goal::compare_retirement_proposal,
+            commands::goal::apply_retirement_proposal,
             commands::goal::get_save_up_overview,
             commands::goal::preview_save_up_overview,
             // Portfolios (saved reporting scopes)

@@ -577,6 +577,7 @@ fn save_up_plan(goal_id: &str, monthly: u32) -> SaveGoalPlan {
         planner_mode: None,
         settings_json: format!("{{\"monthlyContribution\":{monthly}}}"),
         summary_json: None,
+        expected_version: None,
     }
 }
 

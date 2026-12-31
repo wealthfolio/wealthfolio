@@ -654,6 +654,13 @@
     "recurring_spending": "Gastos recurrentes",
     "recurring_spending_hint": "Al mes, como se indicó en el plan. Los gastos únicos se mantienen como se indicaron.",
     "discard": "Descartar",
+    "review_apply": "Revisar y aplicar",
+    "applying": "Aplicando...",
+    "review_title": "¿Aplicar este cambio a tu plan?",
+    "review_description": "El plan guardado se sustituye por la propuesta. Puedes volver a cambiarlo cuando quieras.",
+    "apply": "Aplicar al plan",
+    "plan_changed": "El plan o los valores de sus cuentas han cambiado desde esta comparación. Se ha vuelto a calcular: revísala y aplícala después.",
+    "apply_failed": "El cambio no se guardó. Tu propuesta sigue aquí: inténtalo de nuevo.",
     "quotes_heading": "Cualquiera de estos cambios por sí solo paga todos los años:",
     "quote": {
       "retire_at": "Jubilarse a los {{age}}",

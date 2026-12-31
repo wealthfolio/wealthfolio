@@ -4,6 +4,7 @@ import type {
   GoalUpdate,
   GoalFundingRule,
   GoalFundingRuleInput,
+  ApplyRetirementProposal,
   GoalPlan,
   NewGoal,
   RetirementComparison,
@@ -151,6 +152,23 @@ export const compareRetirementProposal = async (
     });
   } catch (error) {
     logger.error("Error comparing a retirement proposal.");
+    throw error;
+  }
+};
+
+/**
+ * Saves a reviewed proposal into the plan. Rejects with `GOAL_PLAN_CHANGED`, with
+ * nothing written, when the plan, its funding or the account values are no longer
+ * the ones the review was worked out from.
+ */
+export const applyRetirementProposal = async (
+  goalId: string,
+  request: ApplyRetirementProposal,
+): Promise<GoalPlan> => {
+  try {
+    return await invoke<GoalPlan>("apply_retirement_proposal", { goalId, request });
+  } catch (error) {
+    logger.error("Error applying a retirement proposal.");
     throw error;
   }
 };

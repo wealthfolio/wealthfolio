@@ -145,6 +145,7 @@ export {
   getGoalPlan,
   getGoals,
   compareRetirementProposal,
+  applyRetirementProposal,
   getRetirementOverview,
   getSaveUpOverview,
   previewSaveUpOverview,

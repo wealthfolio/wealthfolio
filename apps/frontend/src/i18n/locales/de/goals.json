@@ -648,6 +648,13 @@
     "recurring_spending": "Regelmäßige Ausgaben",
     "recurring_spending_hint": "Pro Monat, wie im Plan eingegeben. Einmalige Ausgaben bleiben wie eingegeben.",
     "discard": "Verwerfen",
+    "review_apply": "Prüfen und anwenden",
+    "applying": "Wird angewendet...",
+    "review_title": "Diese Änderung auf Ihren Plan anwenden?",
+    "review_description": "Der gespeicherte Plan wird durch den Vorschlag ersetzt. Sie können ihn jederzeit wieder ändern.",
+    "apply": "Auf Plan anwenden",
+    "plan_changed": "Der Plan oder seine Kontowerte haben sich seit diesem Vergleich geändert. Er wurde neu berechnet: Prüfen Sie ihn und wenden Sie ihn dann an.",
+    "apply_failed": "Die Änderung wurde nicht gespeichert. Ihr Vorschlag ist noch da: Versuchen Sie es erneut.",
     "quotes_heading": "Jede dieser Änderungen allein deckt jedes Jahr:",
     "quote": {
       "retire_at": "Mit {{age}} in den Ruhestand",

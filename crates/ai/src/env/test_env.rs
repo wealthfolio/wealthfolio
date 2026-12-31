@@ -28,8 +28,8 @@ use wealthfolio_core::{
     },
     errors::DatabaseError,
     goals::{
-        AccountValuationMap, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan,
-        GoalServiceTrait, GoalUpdate, NewGoal, PreparedRetirementSimulationInput,
+        AccountValuationMap, ApplyRetirementProposal, Goal, GoalFundingRule, GoalFundingRuleInput,
+        GoalPlan, GoalServiceTrait, GoalUpdate, NewGoal, PreparedRetirementSimulationInput,
         RetirementComparison, RetirementProposal, SaveGoalPlan,
     },
     health::{
@@ -1035,6 +1035,17 @@ impl GoalServiceTrait for MockGoalService {
     ) -> CoreResult<RetirementComparison> {
         Err(CoreError::Unexpected(
             "MockGoalService::compare_retirement_proposal is not implemented".to_string(),
+        ))
+    }
+
+    async fn apply_retirement_proposal(
+        &self,
+        _goal_id: &str,
+        _request: &ApplyRetirementProposal,
+        _valuation_map: &AccountValuationMap,
+    ) -> CoreResult<GoalPlan> {
+        Err(CoreError::Unexpected(
+            "MockGoalService::apply_retirement_proposal is not implemented".to_string(),
         ))
     }
 

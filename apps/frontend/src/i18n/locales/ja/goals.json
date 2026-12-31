@@ -648,6 +648,13 @@
     "recurring_spending": "定期的な支出",
     "recurring_spending_hint": "プランに入力した月額です。1回のみの支出は入力額のままです。",
     "discard": "破棄",
+    "review_apply": "確認して適用",
+    "applying": "適用中...",
+    "review_title": "この変更をプランに適用しますか？",
+    "review_description": "保存済みのプランが提案に置き換わります。いつでも再度変更できます。",
+    "apply": "プランに適用",
+    "plan_changed": "この比較の後で、プランまたは口座の評価額が変更されました。再計算しましたので、確認してから適用してください。",
+    "apply_failed": "変更は保存されませんでした。提案はそのまま残っています。もう一度お試しください。",
     "quotes_heading": "次のいずれか1つで、すべての年を賄えます：",
     "quote": {
       "retire_at": "{{age}}歳で退職",

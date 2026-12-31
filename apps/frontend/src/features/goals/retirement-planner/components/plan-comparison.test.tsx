@@ -8,11 +8,15 @@ import type {
   RetirementOverview,
   RetirementTrajectoryPoint,
 } from "@/lib/types";
+import { BackendError } from "@/lib/backend-error";
 import { DEFAULT_RETIREMENT_PLAN } from "../lib/plan-adapter";
 import type { RetirementPlan } from "../types";
 import { PlanComparison } from "./plan-comparison";
 
-const adapters = vi.hoisted(() => ({ compareRetirementProposal: vi.fn() }));
+const adapters = vi.hoisted(() => ({
+  compareRetirementProposal: vi.fn(),
+  applyRetirementProposal: vi.fn(),
+}));
 vi.mock("@/adapters", () => adapters);
 vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: false }),
@@ -102,6 +106,7 @@ const cells = (table: HTMLElement, rowName: string) =>
 describe("PlanComparison", () => {
   beforeEach(() => {
     adapters.compareRetirementProposal.mockReset();
+    adapters.applyRetirementProposal.mockReset();
   });
 
   it("shows the saved plan at its first gap, and asks nothing of the backend, until a value changes", () => {
@@ -237,6 +242,89 @@ describe("PlanComparison", () => {
         retirementAge: 68,
       }),
     );
+  });
+
+  describe("applying a proposal", () => {
+    const review = async () => {
+      adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(67, 78)));
+      renderComparison();
+      expect(screen.getByRole("button", { name: "Review and apply" })).toBeDisabled();
+      setRetirementAge(67);
+      await screen.findByText("The first spending gap moves from age 75 to 78.");
+      fireEvent.click(screen.getByRole("button", { name: "Review and apply" }));
+      return screen.findByRole("alertdialog");
+    };
+    const reviewedRequest = {
+      proposal: { retirementAge: 67 },
+      planVersion: 3,
+      portfolioNow: 400_000,
+      taxBucketBalances: { taxable: 400_000, taxDeferred: 0, taxFree: 0 },
+    };
+
+    it("shows what changes, saves it once with what was reviewed, and drops the proposal", async () => {
+      adapters.applyRetirementProposal.mockResolvedValue({});
+      const dialog = await review();
+      expect(cells(dialog, "Retirement age")).toEqual(["65", "67"]);
+      expect(within(dialog).getAllByRole("row")).toHaveLength(2);
+      // Nothing is saved before the review is confirmed.
+      expect(adapters.applyRetirementProposal).not.toHaveBeenCalled();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply to plan" }));
+
+      await waitFor(() =>
+        expect(
+          screen.getByText("Change a value to compare a proposal with the saved plan."),
+        ).toBeVisible(),
+      );
+      expect(adapters.applyRetirementProposal).toHaveBeenCalledTimes(1);
+      expect(adapters.applyRetirementProposal).toHaveBeenCalledWith("goal", reviewedRequest);
+      expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
+    });
+
+    it("cancelling the review saves nothing and keeps the proposal", async () => {
+      const dialog = await review();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(adapters.applyRetirementProposal).not.toHaveBeenCalled();
+      expect(screen.getByRole("slider", { name: "Retirement age" })).toHaveValue("67");
+    });
+
+    it("keeps the proposal and compares again when the plan changed under it", async () => {
+      adapters.applyRetirementProposal.mockRejectedValue(new BackendError("GOAL_PLAN_CHANGED"));
+      const dialog = await review();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply to plan" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The plan or its account values changed since this comparison.",
+      );
+      expect(screen.getByRole("slider", { name: "Retirement age" })).toHaveValue("67");
+      await waitFor(() => expect(adapters.compareRetirementProposal).toHaveBeenCalledTimes(2));
+      // Refused once, and not sent again on its own.
+      expect(adapters.applyRetirementProposal).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the proposal for another try when the save fails", async () => {
+      adapters.applyRetirementProposal
+        .mockRejectedValueOnce(new Error("disk full"))
+        .mockResolvedValueOnce({});
+      const dialog = await review();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply to plan" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("The change was not saved.");
+      expect(screen.getByRole("slider", { name: "Retirement age" })).toHaveValue("67");
+      expect(adapters.applyRetirementProposal).toHaveBeenCalledTimes(1);
+      expect(adapters.compareRetirementProposal).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: "Review and apply" }));
+      fireEvent.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: "Apply to plan",
+        }),
+      );
+      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+      expect(adapters.applyRetirementProposal).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("says so when the comparison fails, and keeps the saved plan on screen", async () => {
