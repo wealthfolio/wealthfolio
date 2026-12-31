@@ -613,10 +613,16 @@ export function CashActivityForm({
         }
       }
 
-      // Sync event_id if changed
+      let eventSaved = true;
       const oldEventId = activity?.eventId ?? null;
       if (eventId !== oldEventId) {
-        await setActivityEvent(saved.id, eventId);
+        try {
+          await setActivityEvent(saved.id, eventId);
+        } catch (error) {
+          // An edit can retry in place. A new transaction is already saved.
+          if (isEditing) throw error;
+          eventSaved = false;
+        }
       }
 
       // After the activity, so an automatic payee is found by its new text.
@@ -641,22 +647,25 @@ export function CashActivityForm({
         categorySaved && newCategory && newCategory !== oldCategory
           ? { taxonomyId: categoryTaxonomy, categoryId: newCategory }
           : undefined;
-      return { saved, payeeSet, category };
+      return { saved, payeeSet, category, eventSaved };
     },
-    onSuccess: ({ saved, payeeSet, category }) => {
+    onSuccess: ({ saved, payeeSet, category, eventSaved }) => {
       invalidateSpendingCaches(qc);
       qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });
       qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
       onSaved?.(saved.id, { category, payee: payeeSet });
-      toast.success(
-        isEditing
-          ? t("spending:cashForm.activityUpdated")
-          : intent === "expense"
-            ? t("spending:cashForm.expenseAdded")
-            : intent === "income"
-              ? t("spending:cashForm.incomeAdded")
-              : t("spending:cashForm.activityCreated"),
-      );
+      const message = isEditing
+        ? t("spending:cashForm.activityUpdated")
+        : intent === "expense"
+          ? t("spending:cashForm.expenseAdded")
+          : intent === "income"
+            ? t("spending:cashForm.incomeAdded")
+            : t("spending:cashForm.activityCreated");
+      if (eventSaved) {
+        toast.success(message);
+      } else {
+        toast.warning(message, { description: t("common:notifications.failed_to_set_event") });
+      }
       onOpenChange(false);
     },
     onError: (e: unknown) => {

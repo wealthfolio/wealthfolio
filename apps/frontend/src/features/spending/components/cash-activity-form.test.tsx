@@ -80,7 +80,10 @@ vi.mock("../hooks/use-spending-settings", () => {
 });
 vi.mock("../hooks/use-spending-events", () => {
   const empty = { data: [] };
-  return { useSpendingEvents: () => empty, useEventTypes: () => empty };
+  const events = {
+    data: [{ id: "trip", eventTypeId: "travel", name: "Weekend trip", startDate: "2026-07-13" }],
+  };
+  return { useSpendingEvents: () => events, useEventTypes: () => empty };
 });
 const payeeAdapters = vi.hoisted(() => ({
   createPayee: vi.fn(),
@@ -91,6 +94,7 @@ vi.mock("../adapters/payees", () => ({
   ...payeeAdapters,
   listPayees: () => Promise.resolve([{ id: "p-cafe", name: "Corner Cafe", mergedIds: [] }]),
 }));
+const setActivityEvent = vi.hoisted(() => vi.fn());
 const categoryAdapters = vi.hoisted(() => ({
   assignActivityCategory: vi.fn(),
   unassignActivityCategory: vi.fn(),
@@ -98,6 +102,7 @@ const categoryAdapters = vi.hoisted(() => ({
 vi.mock("../adapters/cash-activities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../adapters/cash-activities")>()),
   ...categoryAdapters,
+  setActivityEvent,
 }));
 // The picker loads its own data; its trigger and clear action are what the
 // form wires up.
@@ -1136,6 +1141,50 @@ describe("CashActivityForm payee", () => {
   };
   const save = (user: ReturnType<typeof userEvent.setup>) =>
     user.click(screen.getByRole("button", { name: /^(Update|Create)$/ }));
+
+  it("keeps the new expense and its payee when the event tag fails", async () => {
+    vi.spyOn(toast, "warning");
+    vi.spyOn(toast, "success");
+    setActivityEvent.mockRejectedValueOnce(new Error("Event removed"));
+    const { onOpenChange, onSaved, user } = renderPayeeForm();
+    await chooseAccount(user, /WS Chequing/);
+    await user.type(screen.getByLabelText("Amount"), "12");
+    await openPayees(user);
+    await user.click(await screen.findByText("Corner Cafe"));
+    await user.click(screen.getByRole("button", { name: "Tag an event" }));
+    await user.click(await screen.findByText("Weekend trip"));
+    await save(user);
+    await waitFor(() => expect(setActivityEvent).toHaveBeenCalledExactlyOnceWith("new-1", "trip"));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(createActivity).toHaveBeenCalledOnce();
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(
+      ["new-1"],
+      "p-cafe",
+      true,
+    );
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith("new-1", { category: undefined, payee: true });
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(enSpending.cashForm.expenseAdded, {
+      description: enCommon.notifications.failed_to_set_event,
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("keeps an edit open when the event tag fails and lets the user retry", async () => {
+    setActivityEvent.mockRejectedValueOnce(new Error("Event removed"));
+    const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
+    await user.click(screen.getByRole("button", { name: "Tag an event" }));
+    await user.click(await screen.findByText("Weekend trip"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(onSaved).not.toHaveBeenCalled();
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(setActivityEvent).toHaveBeenNthCalledWith(2, "act-1", "trip");
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(createActivity).not.toHaveBeenCalled();
+  });
 
   it("leaves the payee alone when something else is edited", async () => {
     const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
