@@ -745,6 +745,14 @@ pub fn compute_retirement_overview_with_mode(
     as_of: chrono::NaiveDate,
 ) -> RetirementOverview {
     let mut required_capital_cache = RequiredCapitalCache::new();
+    // First, so the targets below are the ones its own openings need.
+    let projection = project_retirement_with_mode_cached(
+        plan,
+        current_portfolio,
+        mode,
+        &mut required_capital_cache,
+        as_of,
+    );
 
     // Schedule-based targets
     let net_target_today =
@@ -766,13 +774,6 @@ pub fn compute_retirement_overview_with_mode(
                 .unwrap_or(0.0)
         }
     };
-    let projection = project_retirement_with_mode_cached(
-        plan,
-        current_portfolio,
-        mode,
-        &mut required_capital_cache,
-        as_of,
-    );
 
     let fi_age = projection.fire_age;
 
@@ -852,8 +853,15 @@ pub fn compute_retirement_overview_with_mode(
         "on_track"
     };
 
+    // Today's balance as the projection holds it, summed from its tax buckets. The
+    // last digit can differ from the amount passed in, and today's targets are worked
+    // out from this one.
+    let held_today = match projection.year_by_year.first() {
+        Some(today) if current_portfolio > 0.0 => today.portfolio_value,
+        _ => current_portfolio,
+    };
     // Needing nothing, because income pays for it all, is reached too.
-    let fi_reached = net_target_today.is_some_and(|target| current_portfolio >= target);
+    let fi_reached = net_target_today.is_some_and(|target| held_today >= target);
 
     // Match readiness across detail views and persisted goal summaries.
     // Warnings take precedence over FI reached; traditional retirement isn't a FIRE milestone.
@@ -904,7 +912,7 @@ pub fn compute_retirement_overview_with_mode(
     // Measured against the target shown beside it, in the same money as today's portfolio.
     let progress = match target_reconciliation.required_capital_today_value {
         _ if !required_capital_reachable => 0.0,
-        target if target > 0.0 => (current_portfolio / target).clamp(0.0, 1.0),
+        target if target > 0.0 => (held_today / target).clamp(0.0, 1.0),
         _ => 1.0,
     };
     let tax_bucket_balances = plan
@@ -950,7 +958,7 @@ pub fn compute_retirement_overview_with_mode(
         required_additional_monthly_contribution: required_additional,
         suggested_goal_age_if_unchanged: suggested_age,
         coast_amount_today: coast,
-        coast_reached: required_capital_reachable && current_portfolio >= coast,
+        coast_reached: required_capital_reachable && held_today >= coast,
         fi_reached,
         progress,
         tax_bucket_balances,

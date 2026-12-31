@@ -61,12 +61,9 @@ pub(super) fn simulate_paths(
     let annual_fee_rate = plan.investment.annual_investment_fee_rate;
     let glide_path = plan.investment.glide_path.as_ref();
 
-    // Precompute per-age required capital and DC payouts for all possible retirement ages.
-    // These are deterministic and shared across all simulations.
+    // Precompute the DC payouts for all possible retirement ages. These are
+    // deterministic and shared across all simulations.
     let age_range = horizon_years as usize + 1;
-    let per_age_capitals: Vec<Option<f64>> = (0..age_range)
-        .map(|i| try_compute_required_capital(plan, current_age + i as u32))
-        .collect();
     let per_age_payouts: Vec<HashMap<String, f64>> = (0..age_range)
         .map(|i| {
             resolve_plan_dc_payouts(
@@ -74,6 +71,22 @@ pub(super) fn simulate_paths(
                 current_age,
                 current_age + i as u32,
                 plan_accumulation_return(plan),
+            )
+        })
+        .collect();
+    // The funds as the plan expects them on reaching each age, which is what a path
+    // decides on. Its own funds differ once their payments have followed sampled
+    // inflation.
+    let per_age_funds: Vec<DrawdownLedger> = (0..age_range)
+        .map(|i| {
+            drawdown_ledger_entering_retirement(
+                &plan.income_streams,
+                &per_age_payouts[i],
+                current_age,
+                current_age + i as u32,
+                plan_accumulation_return(plan),
+                inflation_rate,
+                plan_retirement_return(plan),
             )
         })
         .collect();
@@ -92,20 +105,24 @@ pub(super) fn simulate_paths(
 
             for i in 0..=horizon_years {
                 let age = timeline.age();
-                // Read before the retirement split below, which can move the last digit.
-                let portfolio = timeline.total();
-                openings.push(portfolio.max(0.0));
+                openings.push(timeline.total().max(0.0));
 
                 if timeline.retired_at().is_none() {
-                    let required = per_age_capitals[i as usize];
-                    if first_funded_age.is_none()
-                        && required.is_some_and(|target| portfolio >= target)
-                    {
+                    // Would retiring now pay every year, on the plan's own returns and
+                    // inflation? Asked only where the answer is used: until the path
+                    // is first funded, and where a plan waits to be funded.
+                    let waits_to_be_funded =
+                        matches!(mode, RetirementTimingMode::Fire) && age >= target_fire_age;
+                    let funded = (first_funded_age.is_none() || waits_to_be_funded)
+                        && opening_funds_retirement(
+                            plan,
+                            &timeline.with_funds(per_age_funds[i as usize].clone()),
+                            &per_age_payouts[i as usize],
+                        );
+                    if first_funded_age.is_none() && funded {
                         first_funded_age = Some(age);
                     }
-                    if retirement_start_decision(mode, age, target_fire_age, portfolio, required)
-                        .is_some()
-                    {
+                    if retirement_start_decision(mode, age, target_fire_age, funded).is_some() {
                         timeline.retire();
                         payouts_at_retirement = Some(&per_age_payouts[i as usize]);
                     }
@@ -348,12 +365,6 @@ fn risk_lab_plan_outcome(
     as_of: chrono::NaiveDate,
 ) -> RiskLabPlanOutcome {
     let mut required_capital_cache = RequiredCapitalCache::new();
-    let required_capital = required_capital_for(
-        plan,
-        plan.personal.target_retirement_age,
-        &mut required_capital_cache,
-    );
-    let required_capital_value = required_capital.unwrap_or(0.0);
     let projection = project_retirement_with_mode_cached(
         plan,
         current_portfolio,
@@ -361,6 +372,12 @@ fn risk_lab_plan_outcome(
         &mut required_capital_cache,
         as_of,
     );
+    let required_capital = required_capital_for(
+        plan,
+        plan.personal.target_retirement_age,
+        &mut required_capital_cache,
+    );
+    let required_capital_value = required_capital.unwrap_or(0.0);
     let portfolio_at_goal = projection
         .year_by_year
         .iter()
@@ -698,6 +715,31 @@ pub fn run_sorr(
         retirement_start_age,
         plan_accumulation_return(plan),
     );
+    // A total and an age alone: the balance in the plan's mix, the funds as the plan
+    // expects them.
+    let opening = Timeline::from_hypothetical_capital(
+        plan,
+        retirement_start_age,
+        portfolio_at_fire,
+        &resolved_payouts,
+    );
+    crash_scenarios(plan, &opening)
+}
+
+/// The crash scenarios for a retirement that starts from `opening`, each from its own
+/// copy of it.
+pub(crate) fn crash_scenarios(plan: &RetirementPlan, opening: &Timeline) -> Vec<SorrScenario> {
+    if opening.total() <= 0.0 {
+        return vec![]; // Nothing is invested, so there is nothing to crash.
+    }
+
+    let retirement_start_age = opening.age();
+    let resolved_payouts = resolve_plan_dc_payouts(
+        &plan.income_streams,
+        plan.personal.current_age,
+        retirement_start_age,
+        plan_accumulation_return(plan),
+    );
     let r = plan_retirement_return(plan);
     // The plan's last age is a year of spending too, as in every other projection.
     let years =
@@ -739,12 +781,7 @@ pub fn run_sorr(
             // Each scenario depletes its own funds; a shock year does not change
             // the draw, but the fund still has to have the money. A fund that started
             // paying before retirement arrives already part-drawn.
-            let mut timeline = Timeline::from_hypothetical_capital(
-                plan,
-                retirement_start_age,
-                portfolio_at_fire,
-                &resolved_payouts,
-            );
+            let mut timeline = opening.clone();
             let mut path = Vec::with_capacity(years);
             let mut spending_shortfall_age = None;
             let mut failure_age = None;
@@ -1965,7 +2002,17 @@ mod tests {
             let simulated = two_year_monte_carlo(&p, balance);
             assert_eq!(simulated.success_rate == 1.0, funded, "paths, {label}");
             assert_eq!(simulated.success_rate == 0.0, !funded, "no paths, {label}");
-            let steady = &run_sorr(&p, overview.portfolio_at_goal_age, 65)[0];
+            // The crash path with no crash starts from the projection's own opening.
+            // A total and an age alone would be split by the plan's mix again, and at
+            // this balance that moves the last digit and the verdict with it.
+            let (_, opening) = project_to_retirement_opening(
+                &p,
+                balance,
+                RetirementTimingMode::Traditional,
+                &mut RequiredCapitalCache::new(),
+                AS_OF,
+            );
+            let steady = &crash_scenarios(&p, &opening.unwrap())[0];
             assert_eq!(steady.survived, funded, "steady path, {label}");
         }
     }

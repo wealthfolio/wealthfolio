@@ -745,40 +745,25 @@ fn initial_required_capital_upper_bound(plan: &RetirementPlan, retirement_age: u
     (annual_expenses - annual_income).max(0.0) * REQUIRED_CAPITAL_SEED_MULTIPLE
 }
 
-fn retirement_feasible_from_capital(
+/// Whether a retirement that has just begun pays every year to the plan's last age,
+/// on the plan's own returns and inflation.
+fn pays_every_year(
     plan: &RetirementPlan,
-    retirement_age: u32,
-    starting_capital: f64,
+    mut timeline: Timeline,
+    payouts: &HashMap<String, f64>,
 ) -> bool {
+    let retirement_age = timeline.age();
     let horizon = plan.personal.planning_horizon_age;
-    let resolved_payouts = resolve_plan_dc_payouts(
-        &plan.income_streams,
-        plan.personal.current_age,
-        retirement_age,
-        plan_accumulation_return(plan),
-    );
-
-    // Sizing has to see a drawdown fund's income stop, or it would size the
-    // portfolio against income the fund cannot actually pay for that long. A fund
-    // that started paying before this retirement age arrives already part-drawn.
-    let mut timeline = Timeline::from_hypothetical_capital(
-        plan,
-        retirement_age,
-        starting_capital.max(0.0),
-        &resolved_payouts,
-    );
     for _ in 0..=(horizon as i32 - retirement_age as i32).max(0) as u32 {
         timeline.open_due_funds();
         let annual_return =
             plan_blended_return(plan, timeline.years_from_now(), true, retirement_age);
-        // Required capital is a target-sizing problem: can the portfolio fund
-        // the planned spending schedule? This drives the dashed "need" path.
         let row = timeline.step(
             YearDraw {
                 annual_return,
                 cumulative_inflation: None,
             },
-            Some(&resolved_payouts),
+            Some(payouts),
         );
         if is_material_shortfall(row.unpaid) {
             return false;
@@ -789,20 +774,53 @@ fn retirement_feasible_from_capital(
     true
 }
 
-/// Schedule-feasibility FI trigger computed by reusing the retirement ledger
-/// with a binary search over starting capital at `retirement_age`.
-pub fn try_compute_required_capital(plan: &RetirementPlan, retirement_age: u32) -> Option<f64> {
-    let horizon = plan.personal.planning_horizon_age;
-    if retirement_age > horizon {
-        return Some(0.0);
+/// Whether retiring at this opening pays every year, with `payouts` resolved for its
+/// age. The opening is left as it is: this is one future from it, not the one taken.
+pub(crate) fn opening_funds_retirement(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+    payouts: &HashMap<String, f64>,
+) -> bool {
+    // Past the plan's last age there is no year left to pay, as for a plan and an age.
+    if opening.age() > plan.personal.planning_horizon_age {
+        return true;
     }
-    if retirement_feasible_from_capital(plan, retirement_age, 0.0) {
-        return Some(0.0);
-    }
+    let mut trial = opening.clone();
+    trial.retire();
+    pays_every_year(plan, trial, payouts)
+}
 
-    let mut hi = initial_required_capital_upper_bound(plan, retirement_age).max(1.0);
+fn retirement_feasible_from_capital(
+    plan: &RetirementPlan,
+    retirement_age: u32,
+    starting_capital: f64,
+) -> bool {
+    let resolved_payouts = resolve_plan_dc_payouts(
+        &plan.income_streams,
+        plan.personal.current_age,
+        retirement_age,
+        plan_accumulation_return(plan),
+    );
+
+    // Sizing has to see a drawdown fund's income stop, or it would size the
+    // portfolio against income the fund cannot actually pay for that long. A fund
+    // that started paying before this retirement age arrives already part-drawn.
+    let timeline = Timeline::from_hypothetical_capital(
+        plan,
+        retirement_age,
+        starting_capital.max(0.0),
+        &resolved_payouts,
+    );
+    // Required capital is a target-sizing problem: can the portfolio fund
+    // the planned spending schedule? This drives the dashed "need" path.
+    pays_every_year(plan, timeline, &resolved_payouts)
+}
+
+/// An amount that pays, found by doubling from `start`. None when no amount does.
+fn capital_that_pays(start: f64, pays: &impl Fn(f64) -> bool) -> Option<f64> {
+    let mut hi = start;
     for _ in 0..MAX_REQUIRED_CAPITAL_DOUBLING_STEPS {
-        if retirement_feasible_from_capital(plan, retirement_age, hi) {
+        if pays(hi) {
             break;
         }
         if !hi.is_finite() || hi >= f64::MAX / 2.0 {
@@ -810,31 +828,91 @@ pub fn try_compute_required_capital(plan: &RetirementPlan, retirement_age: u32) 
         }
         hi *= 2.0;
     }
-    if !retirement_feasible_from_capital(plan, retirement_age, hi) {
-        return None;
-    }
+    pays(hi).then_some(hi)
+}
 
-    // Narrow until no amount lies between the two, so the result is the least that pays
-    // every year and a balance can be compared with it exactly.
-    let mut lo = 0.0;
+/// The least amount that pays, between one that does not (`lo`) and one that does
+/// (`hi`). Narrowed until no amount lies between the two, so the result is the least
+/// that pays every year and a balance can be compared with it exactly.
+fn least_capital_that_pays(mut lo: f64, mut hi: f64, pays: &impl Fn(f64) -> bool) -> f64 {
     for _ in 0..MAX_REQUIRED_CAPITAL_BISECTIONS {
         let mid = lo + (hi - lo) / 2.0;
         if mid <= lo || mid >= hi {
             break;
         }
-        if retirement_feasible_from_capital(plan, retirement_age, mid) {
+        if pays(mid) {
             hi = mid;
         } else {
             lo = mid;
         }
     }
-    Some(hi)
+    hi
+}
+
+/// What retiring at `retirement_age` would need, for a plan and an age alone: the
+/// balance is taken to be in the plan's mix and the funds as the plan expects them.
+/// A projection that has reached the age asks `required_capital_at_opening`.
+pub fn try_compute_required_capital(plan: &RetirementPlan, retirement_age: u32) -> Option<f64> {
+    let horizon = plan.personal.planning_horizon_age;
+    if retirement_age > horizon {
+        return Some(0.0);
+    }
+    let pays = |capital: f64| retirement_feasible_from_capital(plan, retirement_age, capital);
+    if pays(0.0) {
+        return Some(0.0);
+    }
+    let seed = initial_required_capital_upper_bound(plan, retirement_age).max(1.0);
+    let hi = capital_that_pays(seed, &pays)?;
+    Some(least_capital_that_pays(0.0, hi, &pays))
+}
+
+/// What this opening would need to fund retiring now, kept in its own proportions.
+///
+/// The search starts from what the opening holds, tried exactly as it is: a balance
+/// that pays is the most the answer can be, one that does not is less than it. So
+/// "holds at least this much" and "pays every year" are one verdict, for any mix.
+pub(crate) fn required_capital_at_opening(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+) -> Option<f64> {
+    let payouts = resolve_plan_dc_payouts(
+        &plan.income_streams,
+        plan.personal.current_age,
+        opening.age(),
+        plan_accumulation_return(plan),
+    );
+    let held = opening.total();
+    let held_pays = opening_funds_retirement(plan, opening, &payouts);
+    let pays = |capital: f64| {
+        if capital == held {
+            held_pays
+        } else {
+            opening_funds_retirement(plan, &opening.with_total(capital), &payouts)
+        }
+    };
+    if pays(0.0) {
+        return Some(0.0);
+    }
+    if held_pays {
+        return Some(least_capital_that_pays(0.0, held, &pays));
+    }
+    let seed = initial_required_capital_upper_bound(plan, opening.age())
+        .max(1.0)
+        .max(held * 2.0);
+    let hi = capital_that_pays(seed, &pays)?;
+    Some(least_capital_that_pays(held, hi, &pays))
 }
 
 pub fn compute_required_capital(plan: &RetirementPlan, retirement_age: u32) -> Option<f64> {
     try_compute_required_capital(plan, retirement_age)
 }
 
+/// What retiring at each age needs, for one plan and one projection of it.
+///
+/// A projection records the amount for each opening it saves through, in that
+/// opening's own proportions. An age it never opens in saving has no opening to ask,
+/// and gets the plan-and-age amount. Read it after the projection has run, and never
+/// share it with a projection of other inputs.
 pub(crate) type RequiredCapitalCache = HashMap<u32, Option<f64>>;
 
 pub(crate) fn required_capital_for(
@@ -861,31 +939,21 @@ pub fn project_retirement(
     project_retirement_with_mode(plan, current_portfolio, RetirementTimingMode::Fire, as_of)
 }
 
+/// Whether retirement starts at this opening. `funded` is whether the opening pays
+/// every year of a retirement begun now.
 pub(crate) fn retirement_start_decision(
     mode: RetirementTimingMode,
     age: u32,
     target_age: u32,
-    portfolio: f64,
-    required_capital: Option<f64>,
+    funded: bool,
 ) -> Option<RetirementStartReason> {
+    if age < target_age {
+        return None;
+    }
     match mode {
-        RetirementTimingMode::Fire
-            if age >= target_age
-                && required_capital.is_some_and(|required| portfolio >= required) =>
-        {
-            Some(RetirementStartReason::Funded)
-        }
+        _ if funded => Some(RetirementStartReason::Funded),
         RetirementTimingMode::Fire => None,
-        RetirementTimingMode::Traditional
-            if age >= target_age
-                && required_capital.is_some_and(|required| portfolio >= required) =>
-        {
-            Some(RetirementStartReason::Funded)
-        }
-        RetirementTimingMode::Traditional if age >= target_age => {
-            Some(RetirementStartReason::TargetAgeForced)
-        }
-        RetirementTimingMode::Traditional => None,
+        RetirementTimingMode::Traditional => Some(RetirementStartReason::TargetAgeForced),
     }
 }
 
@@ -912,34 +980,38 @@ pub(crate) fn project_retirement_with_mode_cached(
     required_capital_cache: &mut RequiredCapitalCache,
     as_of: chrono::NaiveDate,
 ) -> FireProjection {
-    let target_at_goal = required_capital_for(
-        plan,
-        plan.personal.target_retirement_age,
-        required_capital_cache,
-    );
-    let coast_amount = {
-        let years = plan.personal.target_retirement_age as i32 - plan.personal.current_age as i32;
-        if years <= 0 {
-            target_at_goal.unwrap_or(0.0)
-        } else {
-            target_at_goal
-                .map(|target| target / (1.0 + plan_accumulation_return(plan)).powi(years))
-                .unwrap_or(0.0)
-        }
-    };
+    project_to_retirement_opening(plan, current_portfolio, mode, required_capital_cache, as_of).0
+}
 
+/// The projection, and the opening its retirement starts from when it has one: the
+/// balances and funds as that year begins, for anything that replays the retirement.
+pub(crate) fn project_to_retirement_opening<'a>(
+    plan: &'a RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    required_capital_cache: &mut RequiredCapitalCache,
+    as_of: chrono::NaiveDate,
+) -> (FireProjection, Option<Timeline<'a>>) {
     let start_year = as_of.year() as u32;
     let current_age = plan.personal.current_age;
     let horizon_years =
         (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
 
     let mut timeline = Timeline::from_today(plan, current_portfolio);
+    // Today's balance as summed from its tax buckets, which is what today's target is
+    // worked out from. The last digit can differ from the amount passed in.
+    let held_today = if current_portfolio > 0.0 {
+        timeline.total()
+    } else {
+        current_portfolio
+    };
     let mut fire_age: Option<u32> = None;
     let mut fire_year: Option<u32> = None;
     let mut retirement_start_reason: Option<RetirementStartReason> = None;
     let mut portfolio_at_fire = 0.0;
     let mut funded_at_retirement = false;
     let mut resolved_payouts: Option<HashMap<String, f64>> = None;
+    let mut retirement_opening = None;
     let mut year_by_year = Vec::new();
 
     let mut pension_balances: HashMap<String, f64> = plan
@@ -951,24 +1023,24 @@ pub(crate) fn project_retirement_with_mode_cached(
     for i in 0..=horizon_years {
         let age = timeline.age();
         let year = start_year + i;
-        // Read before the retirement split below, which can move the last digit.
         let portfolio = timeline.total();
 
         if timeline.retired_at().is_none() {
-            let required = required_capital_for(plan, age, required_capital_cache);
-            if fire_age.is_none() && required.is_some_and(|target| portfolio >= target) {
+            // What this opening needs, in its own proportions, and so whether it is
+            // funded. The years below are the same sums if retirement starts here.
+            let required = required_capital_at_opening(plan, &timeline);
+            required_capital_cache.insert(age, required);
+            let funded = required.is_some_and(|target| portfolio >= target);
+            if fire_age.is_none() && funded {
                 fire_age = Some(age);
                 fire_year = Some(year);
                 portfolio_at_fire = portfolio;
             }
-            if let Some(start_reason) = retirement_start_decision(
-                mode,
-                age,
-                plan.personal.target_retirement_age,
-                portfolio,
-                required,
-            ) {
+            if let Some(start_reason) =
+                retirement_start_decision(mode, age, plan.personal.target_retirement_age, funded)
+            {
                 timeline.retire();
+                retirement_opening = Some(timeline.clone());
                 retirement_start_reason = Some(start_reason);
                 if start_reason == RetirementStartReason::Funded {
                     funded_at_retirement = true;
@@ -1115,7 +1187,25 @@ pub(crate) fn project_retirement_with_mode_cached(
         .collect();
     income_stream_exhaustion.sort_by_key(|entry| entry.exhausted_age);
 
-    FireProjection {
+    // Asked after the years above, so the goal age's amount is the one its own
+    // opening needs when the plan saves up to it.
+    let target_at_goal = required_capital_for(
+        plan,
+        plan.personal.target_retirement_age,
+        required_capital_cache,
+    );
+    let coast_amount = {
+        let years = plan.personal.target_retirement_age as i32 - plan.personal.current_age as i32;
+        if years <= 0 {
+            target_at_goal.unwrap_or(0.0)
+        } else {
+            target_at_goal
+                .map(|target| target / (1.0 + plan_accumulation_return(plan)).powi(years))
+                .unwrap_or(0.0)
+        }
+    };
+
+    let projection = FireProjection {
         fire_age,
         fire_year,
         retirement_start_age,
@@ -1123,10 +1213,11 @@ pub(crate) fn project_retirement_with_mode_cached(
         portfolio_at_fire,
         funded_at_retirement,
         coast_fire_amount: coast_amount,
-        coast_fire_reached: target_at_goal.is_some() && current_portfolio >= coast_amount,
+        coast_fire_reached: target_at_goal.is_some() && held_today >= coast_amount,
         year_by_year,
         income_stream_exhaustion,
-    }
+    };
+    (projection, retirement_opening)
 }
 
 #[cfg(test)]
