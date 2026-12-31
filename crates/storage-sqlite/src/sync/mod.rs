@@ -27,8 +27,8 @@ pub mod broker_ingest {
 // Re-export for convenience
 pub(crate) use app_sync::flush_projected_outbox;
 pub use app_sync::{
-    AppSyncRepository, OutboxWriteRequest, SqliteSyncEngineDbPorts, SyncLocalDataSummary,
-    SyncTableRowCount,
+    AppSyncRepository, LocalRestoreGuard, OutboxWriteRequest, SnapshotRestoreOutcome,
+    SqliteSyncEngineDbPorts, SyncLocalDataSummary, SyncTableRowCount,
 };
 pub use import_run::{ImportRunDB, ImportRunRepository};
 pub use platform::{Platform, PlatformDB, PlatformRepository};
