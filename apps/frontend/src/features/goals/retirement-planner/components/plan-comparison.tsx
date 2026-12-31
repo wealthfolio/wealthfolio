@@ -17,10 +17,15 @@ import { useTranslation } from "react-i18next";
 import { compareRetirementProposal } from "@/adapters";
 import { GoalLeverRow as LeverRow, sliderMaxFor } from "@/features/goals/components/goal-lever-row";
 import { useGoalPlanMutations } from "@/features/goals/hooks/use-goal-detail";
+import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { backendError } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
-import type { RetirementOverview, RetirementTrajectoryPoint } from "@/lib/types";
+import type {
+  RetirementComparison,
+  RetirementOverview,
+  RetirementTrajectoryPoint,
+} from "@/lib/types";
 import { usePrivateAmountFormatting } from "../hooks/use-private-amount-formatting";
 import { boundedInflationFactor, type PlannerMode } from "../lib/dashboard-math";
 import {
@@ -103,18 +108,25 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const formatting = usePrivateAmountFormatting();
+  const { isBalanceHidden, toggleBalanceVisibility } = useBalancePrivacy();
   const currency = plan.currency;
   const saved = savedLevers(plan);
-  const [levers, setLevers] = useState<ComparisonLevers | null>(null);
+  // Only the values that were changed. One left alone follows the saved plan, also
+  // when that is changed elsewhere while a proposal is open.
+  const [levers, setLevers] = useState<Partial<ComparisonLevers> | null>(null);
   // Counts the discards, so a result from before one is never shown again.
   const [draftId, setDraftId] = useState(0);
   const [pickedAge, setPickedAge] = useState<number | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(false);
+  // The comparison the open review dialog was opened on.
+  const [reviewing, setReviewing] = useState<RetirementComparison | null>(null);
   // Why the last apply saved nothing. The proposal stays as it was either way.
   const [applyRefusal, setApplyRefusal] = useState<"plan_changed" | "apply_failed" | null>(null);
   const { applyProposalMutation } = useGoalPlanMutations(goalId);
-  const current = levers ?? saved;
-  const proposal = useMemo(() => (levers ? proposalFromLevers(plan, levers) : {}), [levers, plan]);
+  const current = { ...saved, ...levers };
+  const proposal = useMemo(
+    () => (levers ? proposalFromLevers(plan, { ...savedLevers(plan), ...levers }) : {}),
+    [levers, plan],
+  );
   const hasChanges = Object.keys(proposal).length > 0;
   // What the comparison is asked for: the proposal once the levers have rested, so a
   // drag asks once.
@@ -137,9 +149,11 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
     ],
     queryFn: async () => {
       const compared = await compareRetirementProposal(goalId, asked);
-      // The backend compared a newer plan than the one on this page: read it again.
+      // The backend compared a newer plan than the one on this page: read it again,
+      // and the overview the quotes come from.
       if (planVersion !== undefined && compared.planVersion !== planVersion) {
         void queryClient.invalidateQueries({ queryKey: QueryKeys.goalPlan(goalId) });
+        void queryClient.invalidateQueries({ queryKey: QueryKeys.retirementOverview(goalId) });
       }
       return compared;
     },
@@ -167,11 +181,17 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
   const ageLabel = (age: number | null | undefined, none: string) =>
     age == null ? none : t("goals:dashboard.age_label", { age });
 
-  const changeLevers = (next: ComparisonLevers) => {
+  const changeLevers = (next: Partial<ComparisonLevers>) => {
     setApplyRefusal(null);
-    setLevers(next);
+    setLevers(
+      Object.fromEntries(
+        Object.entries(next).filter(
+          ([key, value]) => value !== saved[key as keyof ComparisonLevers],
+        ),
+      ),
+    );
   };
-  const setLever = (change: Partial<ComparisonLevers>) => changeLevers({ ...current, ...change });
+  const setLever = (change: Partial<ComparisonLevers>) => changeLevers({ ...levers, ...change });
   const discard = () => {
     setApplyRefusal(null);
     setLevers(null);
@@ -190,6 +210,12 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
       : undefined;
   const apply = () => {
     if (!reviewed || applyProposalMutation.isPending) return;
+    // Worked out again while the review was open, on other account values: what was
+    // reviewed is not what would be saved.
+    if (reviewed !== reviewing) {
+      setApplyRefusal("plan_changed");
+      return;
+    }
     setApplyRefusal(null);
     applyProposalMutation.mutate(
       {
@@ -349,50 +375,70 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
             step={1}
             format={(value) => String(Math.round(value))}
           />
-          <LeverRow
-            label={t("goals:sidebar.plan.monthly_contribution")}
-            kind="money"
-            value={current.monthlyContribution}
-            onChange={(value) => setLever({ monthlyContribution: value })}
-            onReset={() => setLever({ monthlyContribution: saved.monthlyContribution })}
-            canReset={current.monthlyContribution !== saved.monthlyContribution}
-            min={0}
-            max={sliderMaxFor(
-              Math.max(current.monthlyContribution, saved.monthlyContribution),
-              20000,
-              5000,
-            )}
-            step={100}
-            prefix={formatting.formatCurrencySymbol(currency)}
-            format={(value) => String(Math.round(value))}
-          />
-          {saved.monthlySpending > 0 && (
-            <LeverRow
-              label={t("goals:comparison.recurring_spending")}
-              hint={t("goals:comparison.recurring_spending_hint")}
-              kind="money"
-              value={current.monthlySpending}
-              onChange={(value) => setLever({ monthlySpending: value })}
-              onReset={() => setLever({ monthlySpending: saved.monthlySpending })}
-              canReset={current.monthlySpending !== saved.monthlySpending}
-              min={0}
-              inputMax={saved.monthlySpending * MAX_SPENDING_FACTOR}
-              // The hint beside it wraps; the amount keeps its width.
-              inputWidthClassName="w-36 shrink-0"
-              max={sliderMaxFor(
-                Math.max(current.monthlySpending, saved.monthlySpending * 2),
-                1000,
-                1000,
+          {isBalanceHidden ? (
+            // An input would show its amount. The two amounts come back with balances.
+            <div className="space-y-2 py-4">
+              {[
+                t("goals:sidebar.plan.monthly_contribution"),
+                ...(saved.monthlySpending > 0 ? [t("goals:comparison.recurring_spending")] : []),
+              ].map((label) => (
+                <div key={label} className="flex items-center justify-between gap-3 text-sm">
+                  <span className="font-semibold">{label}</span>
+                  <span className="text-muted-foreground">{money(0)}</span>
+                </div>
+              ))}
+              <Button variant="outline" size="sm" onClick={toggleBalanceVisibility}>
+                {t("common:component.show_balance")}
+              </Button>
+            </div>
+          ) : (
+            <>
+              <LeverRow
+                label={t("goals:sidebar.plan.monthly_contribution")}
+                kind="money"
+                value={current.monthlyContribution}
+                onChange={(value) => setLever({ monthlyContribution: value })}
+                onReset={() => setLever({ monthlyContribution: saved.monthlyContribution })}
+                canReset={current.monthlyContribution !== saved.monthlyContribution}
+                min={0}
+                max={sliderMaxFor(
+                  Math.max(current.monthlyContribution, saved.monthlyContribution),
+                  20000,
+                  5000,
+                )}
+                step={100}
+                prefix={formatting.formatCurrencySymbol(currency)}
+                format={(value) => String(Math.round(value))}
+              />
+              {saved.monthlySpending > 0 && (
+                <LeverRow
+                  label={t("goals:comparison.recurring_spending")}
+                  hint={t("goals:comparison.recurring_spending_hint")}
+                  kind="money"
+                  value={current.monthlySpending}
+                  onChange={(value) => setLever({ monthlySpending: value })}
+                  onReset={() => setLever({ monthlySpending: saved.monthlySpending })}
+                  canReset={current.monthlySpending !== saved.monthlySpending}
+                  min={0}
+                  inputMax={saved.monthlySpending * MAX_SPENDING_FACTOR}
+                  // The hint beside it wraps; the amount keeps its width.
+                  inputWidthClassName="w-36 shrink-0"
+                  max={sliderMaxFor(
+                    Math.max(current.monthlySpending, saved.monthlySpending * 2),
+                    1000,
+                    1000,
+                  )}
+                  step={50}
+                  prefix={formatting.formatCurrencySymbol(currency)}
+                  format={(value) => String(Math.round(value))}
+                />
               )}
-              step={50}
-              prefix={formatting.formatCurrencySymbol(currency)}
-              format={(value) => String(Math.round(value))}
-            />
+            </>
           )}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button
               size="sm"
-              onClick={() => setReviewOpen(true)}
+              onClick={() => setReviewing(reviewed ?? null)}
               disabled={!reviewed || applyProposalMutation.isPending}
             >
               {applyProposalMutation.isPending
@@ -593,7 +639,12 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
         </div>
       </div>
 
-      <AlertDialog open={reviewOpen} onOpenChange={setReviewOpen}>
+      <AlertDialog
+        open={reviewing !== null}
+        onOpenChange={(open) => {
+          if (!open) setReviewing(null);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("goals:comparison.review_title")}</AlertDialogTitle>

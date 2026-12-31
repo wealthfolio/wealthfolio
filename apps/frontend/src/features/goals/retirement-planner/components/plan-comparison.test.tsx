@@ -21,8 +21,12 @@ const adapters = vi.hoisted(() => ({
   replayRetirementMarketPath: vi.fn(),
 }));
 vi.mock("@/adapters", () => adapters);
+const privacy = vi.hoisted(() => ({ hidden: false, toggle: vi.fn() }));
 vi.mock("@/hooks/use-balance-privacy", () => ({
-  useBalancePrivacy: () => ({ isBalanceHidden: false }),
+  useBalancePrivacy: () => ({
+    isBalanceHidden: privacy.hidden,
+    toggleBalanceVisibility: privacy.toggle,
+  }),
 }));
 
 const plan: RetirementPlan = {
@@ -83,24 +87,32 @@ const comparison = (proposal: RetirementOverview): RetirementComparison => ({
   planVersion: 3,
 });
 
-function renderComparison(planVersion?: number) {
+/** The page as it stands, and `show` to give it a newer plan or overview. */
+function renderPage(first: {
+  plan?: RetirementPlan;
+  planVersion?: number;
+  overview?: RetirementOverview;
+}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const page = (props: typeof first) => (
     <QueryClientProvider client={client}>
       <FormattingProvider locale="en-US">
         <TooltipProvider>
           <PlanComparison
-            plan={plan}
-            planVersion={planVersion}
+            plan={props.plan ?? plan}
+            planVersion={props.planVersion}
             plannerMode="traditional"
             goalId="goal"
-            overview={saved}
+            overview={props.overview ?? saved}
           />
         </TooltipProvider>
       </FormattingProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { rerender } = render(page(first));
+  return { show: (next: typeof first) => rerender(page(next)) };
 }
+const renderComparison = (planVersion?: number) => renderPage({ planVersion });
 
 const setRetirementAge = (age: number) =>
   fireEvent.change(screen.getByRole("slider", { name: "Retirement age" }), {
@@ -268,11 +280,13 @@ describe("PlanComparison", () => {
 
     renderQuoted("traditional");
     expect(screen.getByText("Any one of these alone pays for every year:")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Save $412.35 more a month" }));
+    // Whole amounts, which is what the input shows.
+    fireEvent.click(screen.getByRole("button", { name: "Save $413.00 more a month" }));
     await screen.findByText("The spending gap from age 75 is closed.");
     expect(adapters.compareRetirementProposal).toHaveBeenLastCalledWith("goal", {
-      monthlyContribution: 1_412.35,
+      monthlyContribution: 1_413,
     });
+    expect(screen.getByRole("textbox", { name: "Monthly contribution" })).toHaveValue("1,413");
 
     // A quote is one change from the saved plan, not one more on top of the last.
     fireEvent.click(screen.getByRole("button", { name: "Spend $2,700.00 a month" }));
@@ -287,6 +301,41 @@ describe("PlanComparison", () => {
         retirementAge: 68,
       }),
     );
+  });
+
+  it("keeps only what was changed when the saved plan changes under an open proposal", async () => {
+    adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(67, 78)));
+    const { show } = renderPage({ planVersion: 3 });
+    setRetirementAge(67);
+    await screen.findByText("The first spending gap moves from age 75 to 78.");
+
+    // Another device raised the contribution; the page reads the plan again.
+    show({
+      planVersion: 4,
+      plan: { ...plan, investment: { ...plan.investment, monthlyContribution: 1_500 } },
+    });
+    await waitFor(() => expect(adapters.compareRetirementProposal).toHaveBeenCalledTimes(2));
+    // The proposal is still the age alone: it does not put the old contribution back.
+    expect(adapters.compareRetirementProposal).toHaveBeenLastCalledWith("goal", {
+      retirementAge: 67,
+    });
+    expect(screen.getByRole("textbox", { name: "Monthly contribution" })).toHaveValue("1,500");
+  });
+
+  it("shows no saved amount in an input while balances are hidden", () => {
+    privacy.hidden = true;
+    try {
+      renderComparison();
+      expect(screen.getByRole("slider", { name: "Retirement age" })).toBeVisible();
+      expect(screen.queryByRole("textbox", { name: "Monthly contribution" })).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Recurring spending" })).toBeNull();
+      expect(screen.queryByDisplayValue("1,000")).toBeNull();
+      expect(screen.queryByDisplayValue("3,000")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Show Balance" }));
+      expect(privacy.toggle).toHaveBeenCalledTimes(1);
+    } finally {
+      privacy.hidden = false;
+    }
   });
 
   describe("applying a proposal", () => {
@@ -361,6 +410,36 @@ describe("PlanComparison", () => {
       );
       fireEvent.click(within(dialog).getByRole("button", { name: "Apply to plan" }));
       expect(adapters.applyRetirementProposal).not.toHaveBeenCalled();
+    });
+
+    it("asks for another review when account values moved while the review was open", async () => {
+      adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(67, 78)));
+      const { show } = renderPage({ planVersion: 3 });
+      setRetirementAge(67);
+      await screen.findByText("The first spending gap moves from age 75 to 78.");
+      fireEvent.click(screen.getByRole("button", { name: "Review and apply" }));
+      const dialog = await screen.findByRole("alertdialog");
+
+      // Prices refresh: the page's overview and the comparison are worked out again.
+      const repriced = { ...saved, portfolioNow: 410_000 } as RetirementOverview;
+      adapters.compareRetirementProposal.mockResolvedValue({
+        saved: repriced,
+        proposal: overview(67, 79),
+        planVersion: 3,
+      });
+      show({ planVersion: 3, overview: repriced });
+      await waitFor(() => expect(adapters.compareRetirementProposal).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(within(dialog).getByRole("button", { name: "Apply to plan" })).toBeEnabled(),
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply to plan" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The plan or its account values changed since this comparison.",
+      );
+      expect(adapters.applyRetirementProposal).not.toHaveBeenCalled();
+      // The proposal is still there, to review on the new values.
+      expect(screen.getByRole("slider", { name: "Retirement age" })).toHaveValue("67");
     });
 
     it("cancelling the review saves nothing and keeps the proposal", async () => {
