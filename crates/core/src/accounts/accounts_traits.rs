@@ -47,11 +47,13 @@ pub trait AccountRepositoryTrait: Send + Sync {
         )))
     }
 
-    /// Backfills missing `institution_account_id` in `accounts.meta` on an already-matched
-    /// broker account without overwriting user edits or clearing cursors.
+    /// Backfills missing `institution_account_id` in `accounts.meta` locally on an
+    /// already-matched broker account without emitting a sync event, overwriting user edits,
+    /// or clearing cursors. Verifies `provider_account_id` still matches `expected_provider_account_id`.
     async fn backfill_broker_identity(
         &self,
         _account_id: &str,
+        _expected_provider_account_id: &str,
         _institution_account_id: Option<String>,
     ) -> Result<Account> {
         Err(Error::Database(DatabaseError::Internal(
@@ -111,10 +113,12 @@ pub trait AccountServiceTrait: Send + Sync {
         )))
     }
 
-    /// Backfills missing `institution_account_id` in `accounts.meta` on an already-linked account.
+    /// Backfills missing `institution_account_id` locally in `accounts.meta` on an already-linked
+    /// account when its binding still matches `expected_provider_account_id`.
     async fn backfill_broker_identity(
         &self,
         _account_id: &str,
+        _expected_provider_account_id: &str,
         _institution_account_id: Option<String>,
     ) -> Result<Account> {
         Err(Error::Database(DatabaseError::Internal(

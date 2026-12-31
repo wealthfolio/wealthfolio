@@ -953,6 +953,10 @@ fn local_id_of_synced_broker_account(
     else {
         return Ok(None);
     };
+    let meta_str = payload.get("meta").and_then(|value| value.as_str());
+    if wealthfolio_core::accounts::is_explicit_rebind_for_broker_id(meta_str, provider_account_id) {
+        return Ok(None);
+    }
     let mut copies = diesel::sql_query(
         "SELECT id FROM accounts \
          WHERE provider_account_id = ? \
@@ -1002,6 +1006,13 @@ fn synced_account_copies_a_broker_account(
     else {
         return Ok(false);
     };
+    let meta_str = fields
+        .iter()
+        .find(|(column, _)| column == "meta")
+        .and_then(|(_, value)| value.as_str());
+    if wealthfolio_core::accounts::is_explicit_rebind_for_broker_id(meta_str, provider_account_id) {
+        return Ok(false);
+    }
     let copies = diesel::sql_query(
         "SELECT count(*) AS count FROM accounts \
          WHERE provider_account_id = ? \
@@ -1080,9 +1091,19 @@ fn account_has_local_data_or_references_tx(
             (SELECT count(*) FROM activities WHERE account_id = ?) + \
             (SELECT count(*) FROM holdings_snapshots WHERE account_id = ?) + \
             (SELECT count(*) FROM portfolio_accounts WHERE account_id = ?) + \
-            (SELECT count(*) FROM goals_allocation WHERE account_id = ?) \
+            (SELECT count(*) FROM goals_allocation WHERE account_id = ?) + \
+            (SELECT count(*) FROM allocation_targets WHERE scope_type = 'account' AND scope_id = ?) + \
+            (SELECT count(*) FROM allocation_target_constraints WHERE subject_type = 'account' AND subject_id = ?) + \
+            (SELECT count(*) FROM import_account_templates WHERE account_id = ?) + \
+            (SELECT count(*) FROM import_runs WHERE account_id = ?) + \
+            (SELECT count(*) FROM spending_categorization_rules WHERE account_id = ?) \
         ) AS count",
     )
+    .bind::<diesel::sql_types::Text, _>(account_id_value)
+    .bind::<diesel::sql_types::Text, _>(account_id_value)
+    .bind::<diesel::sql_types::Text, _>(account_id_value)
+    .bind::<diesel::sql_types::Text, _>(account_id_value)
+    .bind::<diesel::sql_types::Text, _>(account_id_value)
     .bind::<diesel::sql_types::Text, _>(account_id_value)
     .bind::<diesel::sql_types::Text, _>(account_id_value)
     .bind::<diesel::sql_types::Text, _>(account_id_value)
@@ -1090,7 +1111,20 @@ fn account_has_local_data_or_references_tx(
     .get_result::<Count>(conn)
     .map_err(StorageError::from)?;
 
-    Ok(total.count > 0)
+    if total.count > 0 {
+        return Ok(true);
+    }
+
+    let limit_account_lists: Vec<Option<String>> = crate::schema::contribution_limits::table
+        .select(crate::schema::contribution_limits::account_ids)
+        .load(conn)
+        .map_err(StorageError::from)?;
+    let referenced_in_limits = limit_account_lists
+        .iter()
+        .flatten()
+        .any(|csv| csv.split(',').any(|value| value.trim() == account_id_value));
+
+    Ok(referenced_in_limits)
 }
 
 /// Enforces the single-owner invariant for `(provider, provider_account_id)` during
@@ -17294,5 +17328,285 @@ mod tests {
                 .as_deref(),
             Some("shared-prov")
         );
+    }
+
+    #[tokio::test]
+    async fn rebind_replay_preserves_canonical_id_when_receiver_lacks_original_and_keeps_referenced_duplicates(
+    ) {
+        use crate::accounts::AccountRepository;
+        use wealthfolio_core::accounts::{
+            AccountRepositoryTrait, BrokerAccountBinding, NewAccount, TrackingMode,
+        };
+
+        let (pool_a, writer_a, _dir_a) = setup_db();
+        let (pool_b, writer_b, _dir_b) = setup_db();
+        let sync_a = AppSyncRepository::new(pool_a.clone(), writer_a.clone());
+        let sync_b = AppSyncRepository::new(pool_b.clone(), writer_b.clone());
+        let acc_a = AccountRepository::new(pool_a.clone(), writer_a);
+        let acc_b = AccountRepository::new(pool_b.clone(), writer_b);
+
+        // Device A has an original permanent account that Device B does NOT have yet.
+        let orig_a = acc_a
+            .create(NewAccount {
+                id: None,
+                name: "Original Permanent".to_string(),
+                account_type: "SECURITIES".to_string(),
+                group: None,
+                currency: "USD".to_string(),
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: None,
+                meta: None,
+                provider: None,
+                provider_account_id: None,
+                is_archived: false,
+                tracking_mode: TrackingMode::Holdings,
+            })
+            .await
+            .unwrap();
+        let create_ev = sync_a.list_pending_outbox(10).unwrap().pop().unwrap();
+        // Simulate Device B not having pulled the initial Create yet.
+        sync_a
+            .mark_outbox_sent(vec![create_ev.event_id])
+            .await
+            .unwrap();
+
+        // Device B independently discovers `prov-x` under its derived ID.
+        let derived_b = acc_b
+            .create(NewAccount {
+                id: None,
+                name: "Derived Copy".to_string(),
+                account_type: "SECURITIES".to_string(),
+                group: None,
+                currency: "USD".to_string(),
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: None,
+                meta: None,
+                provider: Some("SNAPTRADE".to_string()),
+                provider_account_id: Some("prov-x".to_string()),
+                is_archived: false,
+                tracking_mode: TrackingMode::Holdings,
+            })
+            .await
+            .unwrap();
+
+        // Attach a user-configured allocation target to `derived_b` (no activities/snapshots).
+        {
+            let mut conn = get_connection(&pool_b).unwrap();
+            diesel::sql_query(
+                "INSERT INTO taxonomies (id, name, scope, is_single_select, is_system, sort_order, created_at, updated_at) \
+                 VALUES ('tax-1', 'Asset Class', 'ASSET', 1, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            )
+            .execute(&mut conn)
+            .unwrap();
+            diesel::sql_query(
+                "INSERT INTO allocation_targets (id, name, scope_type, scope_id, taxonomy_id) \
+                 VALUES ('target-1', 'Target', 'account', ?, 'tax-1')",
+            )
+            .bind::<diesel::sql_types::Text, _>(&derived_b.id)
+            .execute(&mut conn)
+            .unwrap();
+        }
+
+        // Device A explicitly rebinds `orig_a -> prov-x` and Device B replays it.
+        acc_a
+            .rebind_broker_account(
+                &orig_a.id,
+                BrokerAccountBinding {
+                    provider: "SNAPTRADE".to_string(),
+                    provider_account_id: "prov-x".to_string(),
+                    institution_account_id: Some("inst-x".to_string()),
+                    brokerage_authorization: None,
+                    platform_id: None,
+                    account_number: None,
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                },
+            )
+            .await
+            .unwrap();
+        let rebind_ev = sync_a.list_pending_outbox(10).unwrap().pop().unwrap();
+        sync_b
+            .apply_remote_event_lww(
+                rebind_ev.entity,
+                rebind_ev.entity_id.clone(),
+                rebind_ev.op,
+                rebind_ev.event_id.clone(),
+                rebind_ev.client_timestamp.clone(),
+                30,
+                serde_json::from_str(&rebind_ev.payload).unwrap(),
+            )
+            .await
+            .unwrap();
+        sync_a
+            .mark_outbox_sent(vec![rebind_ev.event_id])
+            .await
+            .unwrap();
+
+        // Device B must preserve canonical `orig_a.id` bound to `prov-x` (NOT remap onto `derived_b`).
+        let orig_on_b = acc_b
+            .get_by_id(&orig_a.id)
+            .expect("canonical permanent account ID must exist on Device B");
+        assert_eq!(orig_on_b.provider_account_id.as_deref(), Some("prov-x"));
+
+        // `derived_b` had an allocation target, so it must be detached & archived (not deleted),
+        // keeping its allocation target intact.
+        let derived_after = acc_b
+            .get_by_id(&derived_b.id)
+            .expect("referenced derived duplicate must be preserved detached/archived");
+        assert_eq!(derived_after.provider_account_id, None);
+        assert!(derived_after.is_archived);
+        {
+            let mut conn = get_connection(&pool_b).unwrap();
+            let target_count: i64 = crate::schema::allocation_targets::table
+                .filter(crate::schema::allocation_targets::scope_id.eq(&derived_b.id))
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            assert_eq!(
+                target_count, 1,
+                "user allocation target must not be deleted"
+            );
+        }
+
+        // Now Device A detaches `orig_a` -> Device B detaches `orig_a` cleanly, leaving ZERO
+        // accounts connected to `prov-x`.
+        acc_a.detach_broker_account(&orig_a.id).await.unwrap();
+        let detach_ev = sync_a.list_pending_outbox(10).unwrap().pop().unwrap();
+        sync_b
+            .apply_remote_event_lww(
+                detach_ev.entity,
+                detach_ev.entity_id.clone(),
+                detach_ev.op,
+                detach_ev.event_id.clone(),
+                detach_ev.client_timestamp.clone(),
+                31,
+                serde_json::from_str(&detach_ev.payload).unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            acc_b.get_by_id(&orig_a.id).unwrap().provider_account_id,
+            None
+        );
+        let connected: Vec<_> = acc_b
+            .list(None, None, None)
+            .unwrap()
+            .into_iter()
+            .filter(|account| account.provider_account_id.as_deref() == Some("prov-x"))
+            .collect();
+        assert!(
+            connected.is_empty(),
+            "no account should remain connected to prov-x"
+        );
+    }
+
+    #[tokio::test]
+    async fn local_identity_backfill_cannot_overwrite_peer_rename_or_rebind() {
+        use crate::accounts::AccountRepository;
+        use wealthfolio_core::accounts::{
+            AccountRepositoryTrait, AccountUpdate, BrokerAccountBinding, NewAccount, TrackingMode,
+        };
+
+        let (pool_a, writer_a, _dir_a) = setup_db();
+        let (pool_b, writer_b, _dir_b) = setup_db();
+        let sync_a = AppSyncRepository::new(pool_a.clone(), writer_a.clone());
+        let sync_b = AppSyncRepository::new(pool_b.clone(), writer_b.clone());
+        let acc_a = AccountRepository::new(pool_a.clone(), writer_a);
+        let acc_b = AccountRepository::new(pool_b.clone(), writer_b);
+
+        let make_initial = || NewAccount {
+            id: None,
+            name: "Brokerage".to_string(),
+            account_type: "SECURITIES".to_string(),
+            group: None,
+            currency: "USD".to_string(),
+            is_default: false,
+            is_active: true,
+            platform_id: None,
+            account_number: None,
+            meta: None,
+            provider: Some("SNAPTRADE".to_string()),
+            provider_account_id: Some("prov-1".to_string()),
+            is_archived: false,
+            tracking_mode: TrackingMode::Holdings,
+        };
+        let a_row = acc_a.create(make_initial()).await.unwrap();
+        let b_row = acc_b.create(make_initial()).await.unwrap();
+        assert_eq!(a_row.id, b_row.id);
+
+        // Device A renames and rebinds the account before Device B pulls.
+        acc_a
+            .update(AccountUpdate {
+                id: Some(a_row.id.clone()),
+                name: "User Renamed".to_string(),
+                account_type: "SECURITIES".to_string(),
+                group: None,
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: None,
+                meta: None,
+                provider: None,
+                provider_account_id: None,
+                is_archived: None,
+                tracking_mode: None,
+                clear_pending_review: false,
+            })
+            .await
+            .unwrap();
+        acc_a
+            .rebind_broker_account(
+                &a_row.id,
+                BrokerAccountBinding {
+                    provider: "SNAPTRADE".to_string(),
+                    provider_account_id: "prov-2".to_string(),
+                    institution_account_id: Some("inst-1".to_string()),
+                    brokerage_authorization: None,
+                    platform_id: None,
+                    account_number: None,
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Device B runs opportunistic background backfill locally AFTER Device A's edits.
+        acc_b
+            .backfill_broker_identity(&b_row.id, "prov-1", Some("inst-1".to_string()))
+            .await
+            .unwrap();
+
+        // Device B must emit ZERO sync outbox events from background backfill.
+        assert!(sync_b.list_pending_outbox(10).unwrap().is_empty());
+
+        // When Device B pulls Device A's events, A's rename and rebind win cleanly.
+        for (idx, ev) in sync_a
+            .list_pending_outbox(10)
+            .unwrap()
+            .into_iter()
+            .enumerate()
+        {
+            sync_b
+                .apply_remote_event_lww(
+                    ev.entity,
+                    ev.entity_id,
+                    ev.op,
+                    ev.event_id,
+                    ev.client_timestamp,
+                    (idx + 1) as i64,
+                    serde_json::from_str(&ev.payload).unwrap(),
+                )
+                .await
+                .unwrap();
+        }
+        let b_after = acc_b.get_by_id(&b_row.id).unwrap();
+        assert_eq!(b_after.name, "User Renamed");
+        assert_eq!(b_after.provider_account_id.as_deref(), Some("prov-2"));
     }
 }

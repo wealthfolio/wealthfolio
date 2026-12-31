@@ -17,7 +17,7 @@ use wealthfolio_core::accounts::{
     institution_account_id_from_meta, normalize_account_number, ownership_kind_from_meta,
     preserve_protected_account_meta, Account, AccountOwnershipKind, AccountRepositoryTrait,
     AccountUpdate, BrokerAccountBinding, NewAccount, BROKERAGE_AUTHORIZATION_META_KEY,
-    INSTITUTION_ACCOUNT_ID_META_KEY, PENDING_REVIEW_META_KEY,
+    BROKER_REBOUND_ACCOUNT_ID_META_KEY, INSTITUTION_ACCOUNT_ID_META_KEY, PENDING_REVIEW_META_KEY,
 };
 use wealthfolio_core::errors::{DatabaseError, Error, Result, ValidationError};
 use wealthfolio_core::sync::{SyncEntity, SyncOperation};
@@ -296,6 +296,7 @@ impl AccountRepositoryTrait for AccountRepository {
                 let now = chrono::Utc::now().naive_utc();
                 for mut holder in existing_holders {
                     holder.provider_account_id = None;
+                    holder.meta = without_rebind_marker(holder.meta);
                     holder.updated_at = now;
                     diesel::update(accounts.find(&holder.id))
                         .set(&holder)
@@ -316,7 +317,7 @@ impl AccountRepositoryTrait for AccountRepository {
                 let was_broker_linked = target.provider_account_id.is_some();
 
                 target.provider = Some(next_provider);
-                target.provider_account_id = Some(next_provider_account_id);
+                target.provider_account_id = Some(next_provider_account_id.clone());
                 if next_platform_id.is_some() && (target.platform_id.is_none() || was_broker_linked)
                 {
                     target.platform_id = next_platform_id;
@@ -330,6 +331,7 @@ impl AccountRepositoryTrait for AccountRepository {
                     target.meta,
                     next_institution_account_id.as_deref(),
                     next_authorization.as_deref(),
+                    Some(next_provider_account_id.as_str()),
                     true,
                 );
                 if reactivate_if_archived && target.is_archived {
@@ -382,6 +384,7 @@ impl AccountRepositoryTrait for AccountRepository {
                 }
 
                 target.provider_account_id = None;
+                target.meta = without_rebind_marker(target.meta);
                 target.updated_at = chrono::Utc::now().naive_utc();
 
                 diesel::update(accounts.find(&target.id))
@@ -401,20 +404,28 @@ impl AccountRepositoryTrait for AccountRepository {
     async fn backfill_broker_identity(
         &self,
         account_id_param: &str,
+        expected_provider_account_id: &str,
         next_institution_account_id: Option<String>,
     ) -> Result<Account> {
         let target_id = account_id_param.to_string();
+        let expected_broker_id = expected_provider_account_id.trim().to_string();
         let next_institution_account_id = normalize_optional_id(next_institution_account_id);
 
+        // Background identity enrichment stays strictly local: never emit a full-row
+        // sync Update or bump LWW clocks, so enrichment cannot overwrite user edits
+        // or rebinds made on another device.
         self.writer
-            .exec_tx(move |tx| {
+            .exec(move |conn| {
                 let mut target = accounts
                     .select(AccountDB::as_select())
                     .find(&target_id)
-                    .first::<AccountDB>(tx.conn())
+                    .first::<AccountDB>(conn)
                     .map_err(StorageError::from)?;
 
-                if institution_account_id_from_meta(target.meta.as_deref()).is_some()
+                if expected_broker_id.is_empty()
+                    || target.provider_account_id.as_deref().map(str::trim)
+                        != Some(expected_broker_id.as_str())
+                    || institution_account_id_from_meta(target.meta.as_deref()).is_some()
                     || next_institution_account_id.is_none()
                 {
                     return Ok(target.into());
@@ -424,20 +435,16 @@ impl AccountRepositoryTrait for AccountRepository {
                     target.meta,
                     next_institution_account_id.as_deref(),
                     None,
+                    None,
                     false,
                 );
-                target.updated_at = chrono::Utc::now().naive_utc();
 
                 diesel::update(accounts.find(&target.id))
-                    .set(&target)
-                    .execute(tx.conn())
+                    .set(accounts::meta.eq(&target.meta))
+                    .execute(conn)
                     .map_err(StorageError::from)?;
 
-                let payload_db = target.clone();
-                let account: Account = target.into();
-                tx.update(&payload_db)?;
-
-                Ok(account)
+                Ok(target.into())
             })
             .await
     }
@@ -521,6 +528,7 @@ fn with_rebind_meta(
     stored_meta: Option<String>,
     institution_account_id: Option<&str>,
     brokerage_authorization: Option<&str>,
+    rebound_provider_account_id: Option<&str>,
     clear_pending_review: bool,
 ) -> Option<String> {
     let mut fields = match stored_meta.as_deref() {
@@ -545,11 +553,31 @@ fn with_rebind_meta(
             serde_json::Value::String(auth_id.to_string()),
         );
     }
+    if let Some(rebound_id) = rebound_provider_account_id {
+        fields.insert(
+            BROKER_REBOUND_ACCOUNT_ID_META_KEY.to_string(),
+            serde_json::Value::String(rebound_id.to_string()),
+        );
+    }
     if fields.is_empty() {
         None
     } else {
         Some(serde_json::Value::Object(fields).to_string())
     }
+}
+
+/// Removes the explicit rebind marker from `accounts.meta` when an account is detached.
+fn without_rebind_marker(stored_meta: Option<String>) -> Option<String> {
+    let Some(text) = stored_meta.as_deref() else {
+        return stored_meta;
+    };
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(text) else {
+        return stored_meta;
+    };
+    if fields.remove(BROKER_REBOUND_ACCOUNT_ID_META_KEY).is_none() {
+        return stored_meta;
+    }
+    Some(serde_json::Value::Object(fields).to_string())
 }
 
 /// The metadata without broker sync's review mark; other keys stay as stored.
@@ -1269,9 +1297,21 @@ mod tests {
             .unwrap();
         }
 
-        // Backfill missing institution_account_id into meta without disturbing cursor.
+        // Backfill ignores mismatched expected_provider_account_id.
+        let skipped = repo
+            .backfill_broker_identity(
+                &permanent_id,
+                "wrong-prov-id",
+                Some("inst-wrong".to_string()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(skipped.institution_account_id(), None);
+
+        // Backfill missing institution_account_id into meta locally without
+        // disturbing cursor or emitting a sync outbox event / LWW metadata row.
         let backfilled = repo
-            .backfill_broker_identity(&permanent_id, Some("inst-acc-42".to_string()))
+            .backfill_broker_identity(&permanent_id, "old-prov-1", Some("inst-acc-42".to_string()))
             .await
             .unwrap();
         assert_eq!(
@@ -1286,10 +1326,28 @@ mod tests {
                 .get_result(&mut conn)
                 .unwrap();
             assert_eq!(cursor_count, 1, "backfill must not clear broker cursor");
+            let outbox_count: i64 = crate::schema::sync_outbox::table
+                .filter(crate::schema::sync_outbox::entity_id.eq(&permanent_id))
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            assert_eq!(
+                outbox_count, 0,
+                "background backfill must stay local and emit zero sync outbox events"
+            );
+            let meta_count: i64 = sync_entity_metadata::table
+                .filter(sync_entity_metadata::entity_id.eq(&permanent_id))
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            assert_eq!(
+                meta_count, 0,
+                "background backfill must not bump LWW sync metadata"
+            );
         }
 
-        // Normal user update (even with a stale meta payload omitting institution_account_id)
-        // preserves institution_account_id and ownership.
+        // Normal user update (even with explicit institution_account_id: null or forged
+        // ownership_kind) preserves stored institution_account_id and ownership.
         let renamed = repo
             .update(AccountUpdate {
                 id: Some(permanent_id.clone()),
@@ -1300,7 +1358,14 @@ mod tests {
                 is_active: true,
                 platform_id: None,
                 account_number: None,
-                meta: Some(serde_json::json!({ "includeIn": { "spending": false } }).to_string()),
+                meta: Some(
+                    serde_json::json!({
+                        "includeIn": { "spending": false },
+                        "institution_account_id": null,
+                        "ownership_kind": "JOINT"
+                    })
+                    .to_string(),
+                ),
                 provider: None,
                 provider_account_id: None,
                 is_archived: Some(true),
@@ -1381,6 +1446,38 @@ mod tests {
         let partner = repo.create(partner).await.unwrap();
         assert_eq!(
             partner.ownership_kind(),
+            AccountOwnershipKind::LegacyPartner
+        );
+
+        // An ordinary AccountUpdate attempting to forge ownership_kind or owner cannot bypass
+        // the LegacyPartner guard.
+        let updated_partner = repo
+            .update(AccountUpdate {
+                id: Some(partner.id.clone()),
+                name: "Partner TFSA Renamed".to_string(),
+                account_type: partner.account_type.clone(),
+                group: None,
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: None,
+                meta: Some(
+                    serde_json::json!({
+                        "ownership_kind": "PERSONAL",
+                        "owner": { "is_own_account": true }
+                    })
+                    .to_string(),
+                ),
+                provider: None,
+                provider_account_id: None,
+                is_archived: None,
+                tracking_mode: None,
+                clear_pending_review: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            updated_partner.ownership_kind(),
             AccountOwnershipKind::LegacyPartner
         );
 
