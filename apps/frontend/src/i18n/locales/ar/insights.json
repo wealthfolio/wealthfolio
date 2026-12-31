@@ -52,6 +52,7 @@
     "explorer": {
       "breakdown": "التفاصيل",
       "lens_accounts": "الحسابات",
+      "accounts_not_type_filtered": "لا تتبع قيم الحسابات عامل تصفية النوع. امسحه لعرضها.",
       "lens_allocation": "التوزيع",
       "lens_currency": "العملة",
       "lens_regions": "المناطق",

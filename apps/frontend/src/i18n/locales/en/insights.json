@@ -17,6 +17,7 @@
     "explorer": {
       "lens_allocation": "Allocation",
       "lens_accounts": "Accounts",
+      "accounts_not_type_filtered": "Account values don't follow the type filter. Clear it to see them.",
       "lens_sectors": "Sectors",
       "lens_regions": "Regions",
       "lens_risk": "Risk",

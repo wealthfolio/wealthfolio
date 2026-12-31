@@ -42,7 +42,7 @@ use wealthfolio_core::{
     holdings::{Holding, HoldingsServiceTrait},
     planning::SaveUpOverview,
     portfolio::allocation::{
-        AllocationHoldings, AllocationServiceTrait, PortfolioAllocations,
+        AllocationHoldings, AllocationServiceTrait, HoldingTypeFilter, PortfolioAllocations,
         TaxonomyHoldingContributions,
     },
     portfolio::economic_events::BasisStatus,
@@ -1542,6 +1542,7 @@ impl AllocationServiceTrait for MockAllocationService {
         &self,
         _account_id: &str,
         _base_currency: &str,
+        _type_filter: Option<&HoldingTypeFilter>,
     ) -> CoreResult<PortfolioAllocations> {
         Ok(PortfolioAllocations::default())
     }
@@ -1551,6 +1552,7 @@ impl AllocationServiceTrait for MockAllocationService {
         _account_ids: &[String],
         _base_currency: &str,
         _aggregated_account_id: &str,
+        _type_filter: Option<&HoldingTypeFilter>,
     ) -> CoreResult<PortfolioAllocations> {
         Ok(PortfolioAllocations::default())
     }
@@ -1561,6 +1563,7 @@ impl AllocationServiceTrait for MockAllocationService {
         base_currency: &str,
         taxonomy_id: &str,
         category_id: &str,
+        _type_filter: Option<&HoldingTypeFilter>,
     ) -> CoreResult<AllocationHoldings> {
         Ok(AllocationHoldings {
             taxonomy_id: taxonomy_id.to_string(),
@@ -1581,6 +1584,7 @@ impl AllocationServiceTrait for MockAllocationService {
         taxonomy_id: &str,
         category_id: &str,
         _aggregated_account_id: &str,
+        _type_filter: Option<&HoldingTypeFilter>,
     ) -> CoreResult<AllocationHoldings> {
         Ok(AllocationHoldings {
             taxonomy_id: taxonomy_id.to_string(),
