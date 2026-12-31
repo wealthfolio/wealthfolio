@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { FormattingProvider } from "@wealthfolio/ui";
 import { TooltipProvider } from "@wealthfolio/ui/components/ui/tooltip";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,8 @@ import { PlanComparison } from "./plan-comparison";
 const adapters = vi.hoisted(() => ({
   compareRetirementProposal: vi.fn(),
   applyRetirementProposal: vi.fn(),
+  compareRetirementMarketRisk: vi.fn(),
+  replayRetirementMarketPath: vi.fn(),
 }));
 vi.mock("@/adapters", () => adapters);
 vi.mock("@/hooks/use-balance-privacy", () => ({
@@ -107,6 +109,8 @@ describe("PlanComparison", () => {
   beforeEach(() => {
     adapters.compareRetirementProposal.mockReset();
     adapters.applyRetirementProposal.mockReset();
+    adapters.compareRetirementMarketRisk.mockReset();
+    adapters.replayRetirementMarketPath.mockReset();
   });
 
   it("shows the saved plan at its first gap, and asks nothing of the backend, until a value changes", () => {
@@ -324,6 +328,154 @@ describe("PlanComparison", () => {
       );
       await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
       expect(adapters.applyRetirementProposal).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("the market test", () => {
+    const summary = (paidInFull: number, unpaidPath: number | null) => ({
+      paths: 5_000,
+      onTime: 5_000,
+      delayed: 0,
+      neverStarted: 0,
+      paidInFull,
+      withUnpaid: 5_000 - paidInFull,
+      medianFirstUnpaidAge: unpaidPath === null ? null : 84,
+      medianUnpaidYears: unpaidPath === null ? null : 6,
+      medianUnpaidToday: unpaidPath === null ? null : 120_000,
+      unpaidPath,
+      closeToday: { p10: 0, p25: 0, p50: 250_000, p75: 0, p90: 0 },
+    });
+    const risk = {
+      saved: summary(3_000, 12),
+      proposal: summary(4_000, 41),
+      gained: 1_000,
+      lost: 0,
+      changed: 4_800,
+    };
+    const year = (age: number, unpaidToday: number) => ({
+      age,
+      retired: age >= 67,
+      annualReturn: -0.2,
+      annualInflation: 0.02,
+      openingToday: 100_000,
+      plannedSpendingToday: 40_000,
+      unpaidToday,
+      closeToday: 80_000,
+    });
+    const proposed = async () => {
+      adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(67, 78)));
+      renderComparison();
+      setRetirementAge(67);
+      await screen.findByText("The first spending gap moves from age 75 to 78.");
+    };
+    const run = () => fireEvent.click(screen.getByRole("button", { name: "Run market test" }));
+
+    it("is not offered without a proposal and runs only when asked", async () => {
+      adapters.compareRetirementMarketRisk.mockResolvedValue(risk);
+      renderComparison();
+      expect(screen.queryByRole("button", { name: "Run market test" })).toBeNull();
+      cleanup();
+
+      await proposed();
+      expect(adapters.compareRetirementMarketRisk).not.toHaveBeenCalled();
+      run();
+
+      const table = (await screen.findByText("Pays every bill")).closest("table")!;
+      expect(adapters.compareRetirementMarketRisk).toHaveBeenCalledTimes(1);
+      expect(adapters.compareRetirementMarketRisk).toHaveBeenCalledWith(
+        "goal",
+        { retirementAge: 67 },
+        5_000,
+      );
+      expect(cells(table, "Pays every bill")).toEqual(["60.0%", "80.0%"]);
+      expect(cells(table, "Has unfunded spending")).toEqual(["40.0%", "20.0%"]);
+      expect(cells(table, "First year short, typically")).toEqual(["Age 84", "Age 84"]);
+      expect(cells(table, "Unfunded spending, typically")).toEqual(["$120,000.00", "$120,000.00"]);
+      // Every path retires on time here, so the three start rows say nothing.
+      expect(within(table).queryByText("Retires later")).toBeNull();
+      expect(
+        screen.getByText(
+          "On 1,000 of 5,000 paths the proposal pays every bill where the saved plan does not. On 0 it is the other way round.",
+        ),
+      ).toBeVisible();
+    });
+
+    it("drops the result when the proposal changes, until it is asked for again", async () => {
+      adapters.compareRetirementMarketRisk.mockResolvedValue(risk);
+      await proposed();
+      run();
+      await screen.findByText("Pays every bill");
+
+      adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(68, null)));
+      setRetirementAge(68);
+
+      await waitFor(() => expect(screen.queryByText("Pays every bill")).toBeNull());
+      await screen.findByText("The spending gap from age 75 is closed.");
+      expect(adapters.compareRetirementMarketRisk).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the comparison and the proposal usable when the test fails", async () => {
+      adapters.compareRetirementMarketRisk
+        .mockRejectedValueOnce(new Error("worker died"))
+        .mockResolvedValueOnce(risk);
+      await proposed();
+      run();
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "The market test could not be run. The comparison above is not affected.",
+      );
+      expect(screen.getByText("The first spending gap moves from age 75 to 78.")).toBeVisible();
+      expect(screen.getByRole("slider", { name: "Retirement age" })).toHaveValue("67");
+      expect(screen.getByRole("button", { name: "Review and apply" })).toBeEnabled();
+      // Failed once, and not run again on its own.
+      expect(adapters.compareRetirementMarketRisk).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByText("Pays every bill");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(adapters.compareRetirementMarketRisk).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows one path year by year, starting with a typical short one", async () => {
+      adapters.compareRetirementMarketRisk.mockResolvedValue(risk);
+      adapters.replayRetirementMarketPath.mockResolvedValue({
+        saved: [year(66, 0), year(67, 20_000)],
+        proposal: [year(66, 0), year(67, 0)],
+      });
+      await proposed();
+      run();
+      fireEvent.click(await screen.findByRole("button", { name: "See one path" }));
+
+      const row = (await screen.findByRole("rowheader", { name: "67" })).closest("tr")!;
+      expect(adapters.replayRetirementMarketPath).toHaveBeenCalledWith(
+        "goal",
+        { retirementAge: 67 },
+        41,
+      );
+      // Paths are numbered from 1 on screen.
+      expect(screen.getByRole("spinbutton", { name: "Path" })).toHaveValue(42);
+      expect(
+        within(row)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent),
+      ).toEqual(["-20.0%", "$100,000.00", "$20,000.00", "$100,000.00", "—"]);
+      const end = screen.getByRole("rowheader", { name: "Left at the end" }).closest("tr")!;
+      expect(
+        within(end)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent),
+      ).toEqual(["$80,000.00", "$80,000.00"]);
+
+      fireEvent.click(screen.getByRole("button", { name: "Next path" }));
+      await waitFor(() =>
+        expect(adapters.replayRetirementMarketPath).toHaveBeenLastCalledWith(
+          "goal",
+          { retirementAge: 67 },
+          42,
+        ),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("spinbutton", { name: "Path" })).toBeNull();
     });
   });
 

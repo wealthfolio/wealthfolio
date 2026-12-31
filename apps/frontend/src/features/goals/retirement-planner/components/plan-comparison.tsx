@@ -36,6 +36,7 @@ import {
   type ComparisonLevers,
 } from "../lib/plan-comparison";
 import type { RetirementPlan } from "../types";
+import { PlanComparisonRisk } from "./plan-comparison-risk";
 
 interface Props {
   plan: RetirementPlan;
@@ -542,6 +543,21 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
                 <p className="text-muted-foreground text-xs">
                   {t("goals:comparison.basis", { amount: money(savedOverview.portfolioNow) })}
                 </p>
+              )}
+              {hasChanges && (
+                <PlanComparisonRisk
+                  goalId={goalId}
+                  proposal={proposal}
+                  basisKey={JSON.stringify([
+                    draftId,
+                    plannerMode,
+                    planKey,
+                    overview?.portfolioNow,
+                    overview?.taxBucketBalances,
+                  ])}
+                  ready={!!reviewed}
+                  money={money}
+                />
               )}
             </div>
           )}
