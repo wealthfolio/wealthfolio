@@ -3068,6 +3068,8 @@ export interface RetirementOverview {
   fundedThroughAge: number | null;
   failureAge: number | null;
   spendingShortfallAge: number | null;
+  /** The first saving year that left a confirmed one-time bill unpaid. */
+  savingShortfallAge?: number | null;
   incomeStreamExhaustion?: IncomeStreamExhaustion[];
   requiredAdditionalMonthlyContribution: number;
   suggestedGoalAgeIfUnchanged: number | null;

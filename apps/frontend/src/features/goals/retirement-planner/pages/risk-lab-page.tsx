@@ -510,6 +510,8 @@ function retirementOutcomeLabel(t: TFunction, outcome: StressTestResult["baselin
     return t("goals:risk_lab.results.runs_short_at", { age: outcome.failureAge });
   if (outcome.spendingShortfallAge)
     return t("goals:risk_lab.results.gap_starts_at", { age: outcome.spendingShortfallAge });
+  if (outcome.savingShortfallAge)
+    return t("goals:risk_lab.results.bill_unpaid_at", { age: outcome.savingShortfallAge });
   if (outcome.fundedAtGoalAge) return t("goals:risk_lab.results.funded");
   if (outcome.shortfallAtGoalAge > 0) return t("goals:risk_lab.results.gap");
   return t("goals:risk_lab.results.funded");
@@ -723,7 +725,8 @@ function StressTestsSection({
                             ? stress.stressed.shortfallAtGoalAge >
                                 stress.baseline.shortfallAtGoalAge ||
                               Boolean(stress.stressed.failureAge) ||
-                              Boolean(stress.stressed.spendingShortfallAge)
+                              Boolean(stress.stressed.spendingShortfallAge) ||
+                              Boolean(stress.stressed.savingShortfallAge)
                             : stress.delta.fiAgeYears && stress.delta.fiAgeYears > 0
                         )
                           ? "text-destructive"
