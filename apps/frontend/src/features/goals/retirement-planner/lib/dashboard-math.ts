@@ -142,9 +142,10 @@ export function coverageIncomeNominalAtPoint(
   retirementAge: number,
 ) {
   if (point.phase === "fire") return point.annualIncome;
-  // Until retirement the projection only records what drawdown funds really paid.
+  // Until retirement the projection only records what really arrived: what drawdown
+  // funds paid, and a confirmed one-time receipt in its year.
   const incomeStreams = plan.incomeStreams.filter(
-    (s) => !(s.streamType === "dc" && s.payoutMode === "drawdown"),
+    (s) => !(s.streamType === "dc" && s.payoutMode === "drawdown") && s.appliesWhileSaving !== true,
   );
   return (
     point.annualIncome +
@@ -204,6 +205,58 @@ export function coverageTimingLabel(
   return t("goals:dashboard.coverage.not_active");
 }
 
+interface CoverageChartSource {
+  age: number;
+  phase: string;
+  annualIncome: number;
+  netWithdrawalFromPortfolio: number;
+  plannedExpenses?: number;
+  fundedExpenses?: number;
+  annualShortfall?: number;
+  annualTaxes?: number;
+}
+
+/**
+ * One year of the coverage chart, in that year's money.
+ *
+ * A retirement year is the engine's own. A year still waiting to be funded, at or after
+ * the goal age, shows what retiring would cost against what is there to pay it. A
+ * working year before the goal age shows only what it really settled: a confirmed
+ * one-time bill, the receipts that paid it and what was drawn for the rest.
+ */
+export function coverageChartYear(
+  plan: RetirementPlan,
+  point: CoverageChartSource,
+  workStopsAge: number,
+) {
+  const drawn = Math.max(0, point.netWithdrawalFromPortfolio);
+  let planned: number;
+  let incomeAvailable: number;
+  let unpaid: number | undefined;
+  if (point.phase === "fire") {
+    planned = point.plannedExpenses ?? projectedAnnualExpenseNominalAtAge(plan, point.age);
+    incomeAvailable = point.annualIncome;
+    unpaid = point.annualShortfall;
+  } else if (point.age >= plan.personal.targetRetirementAge) {
+    planned = projectedAnnualExpenseNominalAtAge(plan, point.age);
+    incomeAvailable = coverageIncomeNominalAtPoint(plan, point, workStopsAge);
+  } else {
+    planned = point.plannedExpenses ?? 0;
+    incomeAvailable = (point.fundedExpenses ?? 0) - drawn;
+    unpaid = point.annualShortfall;
+  }
+  const plannedSpending = Math.max(0, planned);
+  const retirementIncome = Math.min(plannedSpending, Math.max(0, incomeAvailable));
+  const portfolioWithdrawal = Math.min(plannedSpending - retirementIncome, drawn);
+  return {
+    plannedSpending,
+    retirementIncome,
+    portfolioWithdrawal,
+    shortfall: Math.max(0, unpaid ?? plannedSpending - retirementIncome - portfolioWithdrawal),
+    taxes: Math.max(0, point.annualTaxes ?? 0),
+  };
+}
+
 interface CoverageSnapshotLike {
   phase?: string;
   plannedExpenses?: number;
@@ -235,11 +288,14 @@ export function resolveCoverageAnnualNominalValues({
   fallbackMonthlyIncome,
   effectiveTaxRate,
 }: CoverageAnnualNominalValuesInput): CoverageAnnualNominalValues {
+  // A saving year's own figures are a confirmed one-time amount it settled, not the
+  // budget this card is about.
   const snapshotSpending =
-    snapshot?.plannedExpenses ?? (snapshot?.phase === "fire" ? snapshot.annualExpenses : undefined);
+    snapshot?.phase === "fire" ? (snapshot.plannedExpenses ?? snapshot.annualExpenses) : undefined;
   const snapshotIncome = snapshot?.phase === "fire" ? snapshot.annualIncome : undefined;
-  // Zero while still accumulating: a plan that never retires draws nothing.
-  const snapshotPortfolioGap = snapshot?.netWithdrawalFromPortfolio;
+  // Zero while still accumulating: a plan that never retires draws nothing for it.
+  const snapshotPortfolioGap =
+    snapshot && snapshot.phase !== "fire" ? 0 : snapshot?.netWithdrawalFromPortfolio;
   const snapshotGrossWithdrawal = snapshot?.phase === "fire" ? snapshot.grossWithdrawal : undefined;
   const snapshotTaxes = snapshot?.phase === "fire" ? snapshot.annualTaxes : undefined;
 
@@ -311,6 +367,7 @@ interface RetirementOverviewLike {
   successStatus?: string;
   failureAge?: number | null;
   spendingShortfallAge?: number | null;
+  savingShortfallAge?: number | null;
   incomeStreamExhaustion?: { label: string; exhaustedAge: number }[] | null;
 }
 
@@ -330,6 +387,7 @@ export interface RetirementReadiness {
     | "status-only"
     | "unreachable-target"
     | "spending-gap"
+    | "bill-unpaid"
     | "portfolio-depletion"
     | "fund-exhaustion"
     | "on-track"
@@ -386,6 +444,14 @@ function deriveRetirementGuidance(
       tone: "watch",
       problem: "spending-gap",
       body: t("goals:dashboard.guidance.gap", { age: overview.spendingShortfallAge }),
+    };
+  }
+
+  if (overview.savingShortfallAge != null) {
+    return {
+      tone: "watch",
+      problem: "bill-unpaid",
+      body: t("goals:dashboard.guidance.bill", { age: overview.savingShortfallAge }),
     };
   }
 

@@ -88,6 +88,7 @@ export interface ScenarioResult {
   success: boolean;
   failureAge?: number | null;
   spendingShortfallAge?: number | null;
+  savingShortfallAge?: number | null;
   yearByYear: YearlySnapshot[];
 }
 
@@ -143,6 +144,8 @@ export interface StressOutcome {
   portfolioAtHorizon: number;
   failureAge?: number | null;
   spendingShortfallAge?: number | null;
+  /** The first saving year that left a confirmed one-time bill unpaid. */
+  savingShortfallAge?: number | null;
 }
 
 export interface StressDelta {

@@ -21,6 +21,7 @@ function renderOverview(
   fat: number | null,
   overrides: Record<string, unknown> = {},
   plan = DEFAULT_RETIREMENT_PLAN,
+  plannerMode: "fire" | "traditional" = "fire",
 ) {
   const overview = {
     analysisMode: "fire",
@@ -51,7 +52,7 @@ function renderOverview(
       <TooltipProvider>
         <DashboardPage
           plan={plan}
-          plannerMode="fire"
+          plannerMode={plannerMode}
           isLoading={false}
           portfolioData={{ totalValue: 100_000, holdings: [], isLoading: false, error: null }}
           retirementOverview={overview}
@@ -535,6 +536,42 @@ it("takes financial independence from the backend, not from its own comparison",
 it("does not claim financial independence the backend has not reported", () => {
   renderOverview(null, null, { netFireTarget: 50_000, fiReached: false });
   expect(screen.queryByText("FI reached")).not.toBeInTheDocument();
+});
+
+it("says a one-time bill goes unpaid before retirement, not that the goal is short by nothing", () => {
+  const missed = { status: "at_risk", successStatus: "shortfall", savingShortfallAge: 61 };
+  renderOverview(null, null, missed, DEFAULT_RETIREMENT_PLAN, "traditional");
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    "A one-time bill is projected to go unpaid at age 61 before retirement starts.",
+  );
+});
+
+it("says so under the verdict of a plan waiting to be funded, which still gives its age", () => {
+  renderOverview(null, null, { status: "at_risk", savingShortfallAge: 61 });
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    /financial independence at age 50/,
+  );
+  expect(
+    screen.getByText(/A one-time bill at age 61 is projected to go unpaid before retirement/),
+  ).toBeInTheDocument();
+});
+
+it("keeps the goal-age shortfall as the verdict when both are reported", () => {
+  renderOverview(
+    null,
+    null,
+    {
+      status: "at_risk",
+      successStatus: "shortfall",
+      savingShortfallAge: 61,
+      shortfallAtGoalAge: 50_000,
+    },
+    DEFAULT_RETIREMENT_PLAN,
+    "traditional",
+  );
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+    /your projected shortfall is/,
+  );
 });
 
 it("shows what the engine reports unpaid in both value modes", () => {

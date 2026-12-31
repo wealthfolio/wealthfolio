@@ -39,7 +39,7 @@ import {
   deriveRetirementReadiness,
   incomeAgeRangeLabel,
   incomeEndAge,
-  coverageIncomeNominalAtPoint,
+  coverageChartYear,
   incomeStreamMonthlyAmount,
   isIncomeActiveAtAge,
   modeLabel,
@@ -365,7 +365,7 @@ export default function DashboardPage({
     coverageAnnualIncomeNominal,
   );
   const coverageUnfundedNominal =
-    coverageYear?.annualShortfall ??
+    (coverageYear?.phase === "fire" ? coverageYear.annualShortfall : undefined) ??
     Math.round(
       (coverageAnnualSpendingNominal -
         coverageIncomeAppliedNominal -
@@ -441,37 +441,29 @@ export default function DashboardPage({
 
   const coverageProjectionData: CoverageProjectionPoint[] = useMemo(() => {
     if (!retirementOverview?.trajectory?.length) return [];
-    const coverageStartAge = plan.personal.targetRetirementAge;
+    // From the goal age, or from the first working year that settled a confirmed
+    // one-time amount when that comes sooner.
+    const firstSettledAge = retirementOverview.trajectory.find(
+      (pt) => pt.phase !== "fire" && pt.plannedExpenses != null,
+    )?.age;
+    const coverageStartAge = Math.min(
+      plan.personal.targetRetirementAge,
+      firstSettledAge ?? plan.personal.targetRetirementAge,
+    );
     // A plan that never gets to retire keeps paying into its funds until they start.
     const workStopsAge = retirementOverview.retirementStartAge ?? plan.personal.planningHorizonAge;
     return retirementOverview.trajectory
       .filter((pt) => pt.age >= coverageStartAge && pt.age <= plan.personal.planningHorizonAge)
       .map((pt) => {
-        const plannedSpending = Math.max(
-          0,
-          pt.plannedExpenses ?? projectedAnnualExpenseNominalAtAge(plan, pt.age),
-        );
-        const retirementIncomeAvailable = Math.max(
-          0,
-          coverageIncomeNominalAtPoint(plan, pt, workStopsAge),
-        );
-        const portfolioWithdrawalAvailable =
-          pt.phase === "fire" ? Math.max(0, pt.netWithdrawalFromPortfolio) : 0;
-        const retirementIncome = Math.min(plannedSpending, retirementIncomeAvailable);
-        const remainingAfterIncome = Math.max(0, plannedSpending - retirementIncome);
-        const portfolioWithdrawal = Math.min(remainingAfterIncome, portfolioWithdrawalAvailable);
-        const shortfall = Math.max(
-          0,
-          pt.annualShortfall ?? plannedSpending - retirementIncome - portfolioWithdrawal,
-        );
+        const year = coverageChartYear(plan, pt, workStopsAge);
         return {
           label: t("goals:dashboard.age_label", { age: pt.age }),
           age: pt.age,
-          plannedSpending: scaleForModeAtAge(plannedSpending, pt.age),
-          retirementIncome: scaleForModeAtAge(retirementIncome, pt.age),
-          portfolioWithdrawal: scaleForModeAtAge(portfolioWithdrawal, pt.age),
-          shortfall: scaleForModeAtAge(shortfall, pt.age),
-          taxes: scaleForModeAtAge(Math.max(0, pt.annualTaxes ?? 0), pt.age),
+          plannedSpending: scaleForModeAtAge(year.plannedSpending, pt.age),
+          retirementIncome: scaleForModeAtAge(year.retirementIncome, pt.age),
+          portfolioWithdrawal: scaleForModeAtAge(year.portfolioWithdrawal, pt.age),
+          shortfall: scaleForModeAtAge(year.shortfall, pt.age),
+          taxes: scaleForModeAtAge(year.taxes, pt.age),
         };
       });
   }, [plan, retirementOverview?.trajectory, scaleForModeAtAge, t]);
@@ -511,6 +503,7 @@ export default function DashboardPage({
     effectiveFiAge != null ? effectiveFiAge - plan.personal.targetRetirementAge : null;
   const traditionalStatus = retirementOverview?.successStatus;
   const spendingShortfallAge = retirementOverview?.spendingShortfallAge ?? null;
+  const savingShortfallAge = retirementOverview?.savingShortfallAge ?? null;
   const firstUnfundedAge = retirementOverview
     ? [retirementOverview.failureAge, spendingShortfallAge]
         .filter((age): age is number => typeof age === "number")
@@ -750,6 +743,19 @@ export default function DashboardPage({
                             {t("goals:dashboard.verdict.spending_gap_suffix", {
                               age: plan.personal.planningHorizonAge,
                             })}
+                          </span>
+                        </>
+                      ) : traditionalStatus === "shortfall" &&
+                        savingShortfallAge != null &&
+                        goalShortfall <= 0 ? (
+                        <>
+                          {t("goals:dashboard.verdict.bill_unpaid_prefix")}{" "}
+                          <span className={`font-medium ${statusAccent} whitespace-nowrap`}>
+                            {t("goals:dashboard.verdict.age", { age: savingShortfallAge })}
+                          </span>
+                          <span className="text-muted-foreground font-sans text-[0.6em] font-normal italic">
+                            {" "}
+                            {t("goals:dashboard.verdict.bill_unpaid_suffix")}
                           </span>
                         </>
                       ) : traditionalStatus === "shortfall" ? (
@@ -1015,10 +1021,12 @@ export default function DashboardPage({
                     </div>
                   </div>
 
+                  {/* A bill left unpaid before retirement is said here: the verdict
+                      above is about the age, which it does not change. */}
                   {!isTraditionalMode &&
                     heroGuidance &&
                     !isFinanciallyIndependent &&
-                    yearsFromDesired == null && (
+                    (yearsFromDesired == null || readiness.problem === "bill-unpaid") && (
                       <p
                         className={`mt-4 border-t pt-4 text-xs ${
                           heroHealth === "on_track"

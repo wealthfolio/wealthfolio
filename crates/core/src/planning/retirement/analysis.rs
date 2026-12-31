@@ -73,24 +73,6 @@ pub(super) fn simulate_paths(
         .collect()
 }
 
-/// What each fund pays for a retirement starting at each age from today's to the
-/// plan's last. The same for every path.
-pub(super) fn payouts_by_age(plan: &RetirementPlan) -> Vec<HashMap<String, f64>> {
-    let current_age = plan.personal.current_age;
-    let horizon_years =
-        (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
-    (0..=horizon_years)
-        .map(|years| {
-            resolve_plan_dc_payouts(
-                &plan.income_streams,
-                current_age,
-                current_age + years,
-                plan_accumulation_return(plan),
-            )
-        })
-        .collect()
-}
-
 /// One path from today to the plan's last age. `draw` gives each year's return and
 /// inflation, from that year's mean return and its spread, after the year's decision
 /// has been made.
@@ -364,6 +346,7 @@ pub fn run_scenario_analysis_with_mode(
                 success,
                 failure_age: overview.failure_age,
                 spending_shortfall_age: overview.spending_shortfall_age,
+                saving_shortfall_age: overview.saving_shortfall_age,
                 year_by_year: proj.year_by_year,
             }
         })
@@ -383,6 +366,7 @@ struct RiskLabPlanOutcome<'a> {
     required_capital_at_goal_age: f64,
     failure_age: Option<u32>,
     spending_shortfall_age: Option<u32>,
+    saving_shortfall_age: Option<u32>,
 }
 
 fn risk_lab_plan_outcome(
@@ -429,6 +413,7 @@ fn risk_lab_plan_outcome(
         required_capital_at_goal_age: required_capital_value,
         failure_age,
         spending_shortfall_age,
+        saving_shortfall_age: saving_shortfall_age(&projection.year_by_year),
     }
 }
 
@@ -596,6 +581,8 @@ fn build_early_crash_stress(
             portfolio_at_horizon: scenario.final_value,
             failure_age: scenario.failure_age,
             spending_shortfall_age: scenario.spending_shortfall_age,
+            // The crash is in retirement: the saving years are the baseline's.
+            saving_shortfall_age: baseline.saving_shortfall_age,
         },
         // Nothing is invested when retirement starts, so there is nothing to crash.
         None => baseline.clone(),
@@ -652,6 +639,7 @@ fn stress_outcome_from_plan_outcome(outcome: &RiskLabPlanOutcome) -> StressOutco
         portfolio_at_horizon: outcome.portfolio_at_horizon,
         failure_age: outcome.failure_age,
         spending_shortfall_age: outcome.spending_shortfall_age,
+        saving_shortfall_age: outcome.saving_shortfall_age,
     }
 }
 
@@ -664,6 +652,7 @@ fn classify_stress(
     let shortfall_increase = delta.shortfall_at_goal_age.max(0.0);
     if stressed.failure_age.is_some()
         || stressed.spending_shortfall_age.is_some()
+        || stressed.saving_shortfall_age.is_some()
         || (baseline.fi_age.is_some() && stressed.fi_age.is_none())
         || delta.fi_age_years.is_some_and(|years| years >= 3)
         || shortfall_increase >= severity_base * 0.15
@@ -1606,6 +1595,7 @@ mod tests {
             portfolio_at_horizon: 100_000.0,
             failure_age: None,
             spending_shortfall_age: None,
+            saving_shortfall_age: None,
         };
         let stressed = StressOutcome {
             fi_age: Some(59),
@@ -1615,6 +1605,7 @@ mod tests {
             portfolio_at_horizon: 0.0,
             failure_age: None,
             spending_shortfall_age: None,
+            saving_shortfall_age: None,
         };
         let delta = StressDelta {
             fi_age_years: Some(4),

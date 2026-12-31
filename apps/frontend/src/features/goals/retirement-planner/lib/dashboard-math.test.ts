@@ -5,6 +5,7 @@ import {
   netAnnualReturn,
   payoutPhaseReturn,
   planAccumulationReturn,
+  coverageChartYear,
   coverageIncomeNominalAtPoint,
   isIncomeActiveAtAge,
   projectedAnnualIncomeNominalAtAge,
@@ -239,6 +240,175 @@ describe("retirement dashboard math", () => {
       annualGrossWithdrawalNominal: 0,
       annualEstimatedTaxesNominal: 0,
     });
+  });
+
+  it("reads a saving year's settled bill as a one-time amount, not as the budget", () => {
+    // A plan that never retires, with a confirmed bill landing at its goal age: the
+    // card is still about the budget, and nothing is drawn for that.
+    expect(
+      resolveCoverageAnnualNominalValues({
+        snapshot: {
+          phase: "accumulation",
+          plannedExpenses: 5_000,
+          annualExpenses: 5_000,
+          netWithdrawalFromPortfolio: 5_000,
+          grossWithdrawal: 6_000,
+          annualTaxes: 1_000,
+        },
+        totalMonthlyBudget: 3_000,
+        fallbackMonthlyIncome: 1_000,
+        effectiveTaxRate: 0,
+      }),
+    ).toEqual({
+      annualSpendingNominal: 36_000,
+      annualIncomeNominal: 12_000,
+      annualPortfolioGapNominal: 0,
+      annualGrossWithdrawalNominal: 0,
+      annualEstimatedTaxesNominal: 0,
+    });
+  });
+
+  it("charts each kind of year from what it really settled", () => {
+    const plan: RetirementPlan = {
+      ...DEFAULT_RETIREMENT_PLAN,
+      personal: {
+        ...DEFAULT_RETIREMENT_PLAN.personal,
+        currentAge: 60,
+        targetRetirementAge: 65,
+        planningHorizonAge: 90,
+      },
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0 },
+      expenses: {
+        items: [
+          { id: "living", label: "Living", monthlyAmount: 1_000, inflationRate: 0 },
+          {
+            id: "roof",
+            label: "Roof",
+            monthlyAmount: 500,
+            inflationRate: 0,
+            startAge: 66,
+            endAge: 67,
+            appliesWhileSaving: true,
+          },
+        ],
+      },
+      incomeStreams: [
+        {
+          id: "sale",
+          label: "Sale",
+          streamType: "db",
+          startAge: 66,
+          endAge: 67,
+          adjustForInflation: false,
+          monthlyAmount: 250,
+          appliesWhileSaving: true,
+        },
+      ],
+    };
+    const saving = { phase: "accumulation", annualIncome: 0, netWithdrawalFromPortfolio: 0 };
+
+    // A working year before the goal age with nothing confirmed: nothing to show.
+    expect(coverageChartYear(plan, { ...saving, age: 62 }, 90)).toEqual({
+      plannedSpending: 0,
+      retirementIncome: 0,
+      portfolioWithdrawal: 0,
+      shortfall: 0,
+      taxes: 0,
+    });
+    // One that settled a 10,000 bill: 3,000 from a receipt, 6,000 drawn, 1,000 unpaid.
+    expect(
+      coverageChartYear(
+        plan,
+        {
+          ...saving,
+          age: 62,
+          annualIncome: 3_000,
+          plannedExpenses: 10_000,
+          fundedExpenses: 9_000,
+          netWithdrawalFromPortfolio: 6_000,
+          annualShortfall: 1_000,
+          annualTaxes: 400,
+        },
+        90,
+      ),
+    ).toEqual({
+      plannedSpending: 10_000,
+      retirementIncome: 3_000,
+      portfolioWithdrawal: 6_000,
+      shortfall: 1_000,
+      taxes: 400,
+    });
+    // Waiting to be funded at 66: the year's budget with the bill in it, against the
+    // receipt that arrived and what was drawn for the bill. The receipt counts once.
+    expect(
+      coverageChartYear(
+        plan,
+        {
+          ...saving,
+          age: 66,
+          annualIncome: 3_000,
+          plannedExpenses: 6_000,
+          fundedExpenses: 6_000,
+          netWithdrawalFromPortfolio: 3_000,
+          annualShortfall: 0,
+        },
+        90,
+      ),
+    ).toEqual({
+      plannedSpending: 18_000,
+      retirementIncome: 3_000,
+      portfolioWithdrawal: 3_000,
+      shortfall: 12_000,
+      taxes: 0,
+    });
+    // Retired: the engine's own year.
+    expect(
+      coverageChartYear(
+        plan,
+        {
+          age: 66,
+          phase: "fire",
+          annualIncome: 3_000,
+          plannedExpenses: 18_000,
+          netWithdrawalFromPortfolio: 14_000,
+          annualShortfall: 1_000,
+          annualTaxes: 2_000,
+        },
+        66,
+      ),
+    ).toEqual({
+      plannedSpending: 18_000,
+      retirementIncome: 3_000,
+      portfolioWithdrawal: 14_000,
+      shortfall: 1_000,
+      taxes: 2_000,
+    });
+  });
+
+  it("names a bill left unpaid before retirement, after a gap in retirement", () => {
+    const input = {
+      plannerMode: "fire" as const,
+      isFinanciallyIndependent: false,
+      effectiveFiAge: 60,
+      desiredAge: 65,
+      horizonAge: 90,
+    };
+    expect(
+      deriveRetirementReadiness({
+        ...input,
+        overview: { requiredCapitalReachable: true, savingShortfallAge: 61 },
+      }),
+    ).toMatchObject({ tone: "watch", problem: "bill-unpaid" });
+    expect(
+      deriveRetirementReadiness({
+        ...input,
+        overview: {
+          requiredCapitalReachable: true,
+          savingShortfallAge: 61,
+          spendingShortfallAge: 78,
+        },
+      }),
+    ).toMatchObject({ problem: "spending-gap" });
   });
 
   it("counts what a drawdown fund really paid before a delayed retirement", () => {

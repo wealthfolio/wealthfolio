@@ -1284,6 +1284,267 @@ fn d6_every_calculation_walks_the_same_saving_years() {
     }
 }
 
+fn overview(plan: &RetirementPlan, portfolio: f64) -> RetirementOverview {
+    compute_retirement_overview_with_mode(plan, portfolio, RetirementTimingMode::Traditional, AS_OF)
+}
+
+/// Whether the plan gets to its goal age funded, with every bill on the way paid.
+fn gets_there(plan: &RetirementPlan, portfolio: f64) -> bool {
+    let overview = overview(plan, portfolio);
+    overview.funded_at_goal_age && overview.saving_shortfall_age.is_none()
+}
+
+fn need_line(overview: &RetirementOverview) -> Vec<(u32, f64)> {
+    overview
+        .trajectory
+        .iter()
+        .filter_map(|point| Some((point.age, point.required_capital?)))
+        .collect()
+}
+
+/// The figures that read the working years (the need line, Coast, extra saving and
+/// the suggested age) each say where a line is. The projection is asked at that
+/// line, a cent under and a cent over, and has to agree. `plan` saves 6,000 a year
+/// and holds `held`, short of what its goal age needs.
+fn assert_readers_agree_with_the_projection(plan: &RetirementPlan, held: f64) {
+    let base = overview(plan, held);
+    assert!(!base.funded_at_goal_age, "the fixture has to start short");
+
+    // The need line today: holding it gets there, a cent less does not.
+    let needed_today = need_line(&base)[0].1;
+    assert!(gets_there(plan, needed_today));
+    assert!(gets_there(plan, needed_today + 0.01));
+    assert!(!gets_there(plan, needed_today - 0.01));
+    // And at the goal age it is the target.
+    let at_goal = need_line(&base)
+        .into_iter()
+        .find(|(age, _)| *age == plan.personal.target_retirement_age)
+        .unwrap();
+    assert_eq!(at_goal.1, base.required_capital_at_goal_age);
+
+    // Coast: the same question with no more saving.
+    let mut coasting = plan.clone();
+    coasting.investment.monthly_contribution = 0.0;
+    assert!(gets_there(&coasting, base.coast_amount_today));
+    assert!(gets_there(&coasting, base.coast_amount_today + 0.01));
+    assert!(!gets_there(&coasting, base.coast_amount_today - 0.01));
+    assert!(overview(plan, base.coast_amount_today).coast_reached);
+    assert!(!overview(plan, base.coast_amount_today - 0.01).coast_reached);
+
+    // Extra saving: that much more a month gets there, a cent a month less does not.
+    let extra = base.required_additional_monthly_contribution;
+    assert!(extra > 0.0);
+    let mut saving_more = plan.clone();
+    saving_more.investment.monthly_contribution += extra + 0.01;
+    assert!(gets_there(&saving_more, held));
+    saving_more.investment.monthly_contribution -= 0.02;
+    assert!(!gets_there(&saving_more, held));
+
+    // The suggested age is where a plan waiting to be funded first is.
+    let waiting = project_retirement_with_mode(plan, held, RetirementTimingMode::Fire, AS_OF);
+    assert!(base.suggested_goal_age_if_unchanged.is_some());
+    assert_eq!(base.suggested_goal_age_if_unchanged, waiting.fire_age);
+}
+
+/// Retiring at 65 on 12,000 a year to 70 needs 72,000. Five years of 6,000 make
+/// 30,000 of it, so today needs 42,000, and with no more saving 72,000.
+#[test]
+fn readers_of_the_working_years_agree_with_the_projection() {
+    let mut plan = flat_plan(60, 65, 70);
+    plan.investment.monthly_contribution = 500.0;
+
+    let base = overview(&plan, 30_000.0);
+    let line = need_line(&base);
+    for (age, needed) in [
+        (60, 42_000.0),
+        (61, 48_000.0),
+        (64, 66_000.0),
+        (65, 72_000.0),
+    ] {
+        let at = line.iter().find(|(line_age, _)| *line_age == age).unwrap();
+        assert_money(at.1, needed, &format!("needed at {age}"));
+    }
+    assert_money(base.coast_amount_today, 72_000.0, "coast");
+    assert_money(
+        base.required_additional_monthly_contribution,
+        200.0,
+        "extra saving",
+    );
+    assert_eq!(base.suggested_goal_age_if_unchanged, Some(66));
+    assert_eq!(base.saving_shortfall_age, None);
+    assert_readers_agree_with_the_projection(&plan, 30_000.0);
+
+    // With growth, prices, a fee and tax, the figures are no longer round and the
+    // agreement is the same.
+    plan.investment.pre_retirement_annual_return = 0.05;
+    plan.investment.retirement_annual_return = 0.03;
+    plan.investment.annual_investment_fee_rate = 0.005;
+    plan.investment.inflation_rate = 0.02;
+    plan.investment.contribution_growth_rate = 0.02;
+    plan.expenses.items = vec![indexed_spending(12_000.0)];
+    plan.tax = tax(
+        0.15,
+        0.3,
+        TaxBucketBalances {
+            taxable: 2.0,
+            tax_deferred: 2.0,
+            tax_free: 1.0,
+        },
+    );
+    assert_readers_agree_with_the_projection(&plan, 30_000.0);
+}
+
+/// The same plan with a confirmed 10,000 bill at 62: every figure that reads the
+/// working years counts it, once, until it is paid.
+#[test]
+fn readers_of_the_working_years_count_a_confirmed_bill() {
+    let mut plan = flat_plan(60, 65, 70);
+    plan.investment.monthly_contribution = 500.0;
+    plan.expenses.items.push(confirmed_bill(10_000.0, 62));
+
+    let base = overview(&plan, 40_000.0);
+    let line = need_line(&base);
+    // The bill is in what a year needs while it is still ahead, and gone after.
+    for (age, needed) in [
+        (60, 52_000.0),
+        (61, 58_000.0),
+        (62, 64_000.0),
+        (63, 60_000.0),
+        (64, 66_000.0),
+        (65, 72_000.0),
+    ] {
+        let at = line.iter().find(|(line_age, _)| *line_age == age).unwrap();
+        assert_money(at.1, needed, &format!("needed at {age}"));
+    }
+    assert_money(base.coast_amount_today, 82_000.0, "coast");
+    // 40,000 and 30,000 of saving less the bill is 60,000 at 65: 12,000 short.
+    assert_money(base.portfolio_at_goal_age, 60_000.0, "held at 65");
+    assert_money(
+        base.required_additional_monthly_contribution,
+        200.0,
+        "extra saving",
+    );
+    assert_eq!(base.suggested_goal_age_if_unchanged, Some(66));
+    assert_readers_agree_with_the_projection(&plan, 40_000.0);
+
+    // A quote for retiring at an age after the bill does not charge it again, and one
+    // for an age before it does, once.
+    assert_money(
+        compute_required_capital(&plan, 63).unwrap(),
+        96_000.0,
+        "quote at 63",
+    );
+    assert_money(
+        compute_required_capital(&plan, 62).unwrap(),
+        118_000.0,
+        "quote at 62",
+    );
+
+    // The bill is paid from taxable money, so the mix at 65 depends on how much was
+    // saved. Each trial is judged on the mix it would hold.
+    plan.tax = tax(
+        0.0,
+        0.4,
+        TaxBucketBalances {
+            taxable: 1.0,
+            tax_deferred: 1.0,
+            tax_free: 0.0,
+        },
+    );
+    assert_readers_agree_with_the_projection(&plan, 40_000.0);
+
+    // With a receipt as well, and both following prices.
+    plan.investment.inflation_rate = 0.03;
+    plan.investment.pre_retirement_annual_return = 0.04;
+    plan.expenses.items[1].inflation_rate = None;
+    plan.income_streams = vec![confirmed_receipt("sale", 4_000.0, 61)];
+    assert_readers_agree_with_the_projection(&plan, 40_000.0);
+}
+
+/// A 60,000 bill at 61 that two years of saving cannot pay, and a 100,000 receipt at
+/// 63 that more than makes up for it. The goal age is funded and every retirement
+/// year is paid, and the plan is still reported as having missed the bill.
+#[test]
+fn a_missed_saving_year_bill_is_reported_apart_from_retirement() {
+    let mut plan = flat_plan(60, 65, 70);
+    plan.investment.monthly_contribution = 500.0;
+    plan.expenses.items.push(confirmed_bill(60_000.0, 61));
+    plan.income_streams = vec![confirmed_receipt("sale", 100_000.0, 63)];
+
+    for mode in BOTH_MODES {
+        let overview = compute_retirement_overview_with_mode(&plan, 0.0, mode, AS_OF);
+        assert_eq!(overview.saving_shortfall_age, Some(61), "{mode:?}");
+        // Retirement itself is paid in full, and reported so.
+        assert!(overview.funded_at_goal_age, "{mode:?}");
+        assert_eq!(overview.spending_shortfall_age, None, "{mode:?}");
+        assert_eq!(overview.failure_age, None, "{mode:?}");
+        assert_eq!(overview.funded_through_age, Some(70), "{mode:?}");
+        assert_eq!(overview.retirement_start_age, Some(65), "{mode:?}");
+        // The plan as a whole is not on track.
+        assert_eq!(overview.success_status, "shortfall", "{mode:?}");
+        assert_eq!(overview.status, "at_risk", "{mode:?}");
+        // The row says what was planned, paid and left unpaid.
+        let row = overview
+            .trajectory
+            .iter()
+            .find(|point| point.age == 61)
+            .unwrap();
+        assert_eq!(row.phase, "accumulation");
+        assert_eq!(row.planned_expenses, Some(60_000.0));
+        assert_money(row.funded_expenses.unwrap(), 12_000.0, "paid at 61");
+        assert_money(row.annual_shortfall.unwrap(), 48_000.0, "unpaid at 61");
+
+        // What it would take to pay the bill: 30,000 a year, 2,000 a month more.
+        assert_money(
+            overview.required_additional_monthly_contribution,
+            2_000.0,
+            "extra saving",
+        );
+        let mut saving_more = plan.clone();
+        saving_more.investment.monthly_contribution += 2_000.01;
+        let fixed = compute_retirement_overview_with_mode(&saving_more, 0.0, mode, AS_OF);
+        assert_eq!(fixed.saving_shortfall_age, None, "{mode:?}");
+        assert!(matches!(
+            fixed.success_status.as_str(),
+            "on_track" | "overfunded"
+        ));
+
+        // Scenarios and stresses carry the same miss.
+        for scenario in run_scenario_analysis_with_mode(&plan, 0.0, mode, AS_OF) {
+            assert_eq!(
+                scenario.saving_shortfall_age,
+                Some(61),
+                "{}",
+                scenario.label
+            );
+            assert!(!scenario.success, "{}", scenario.label);
+        }
+        for stress in run_stress_tests_with_mode(&plan, 0.0, mode, AS_OF) {
+            assert_eq!(
+                stress.baseline.saving_shortfall_age,
+                Some(61),
+                "{:?}",
+                stress.id
+            );
+            assert!(
+                stress.stressed.saving_shortfall_age.is_some(),
+                "{:?}",
+                stress.id
+            );
+            assert_eq!(stress.severity, StressSeverity::High, "{:?}", stress.id);
+        }
+        // No simulated path that missed it counts as a success.
+        assert_eq!(simulate(&plan, 0.0, mode).success_rate, 0.0, "{mode:?}");
+    }
+
+    // An old client's result, without the field, still reads.
+    let mut json = serde_json::to_value(overview(&plan, 100_000.0)).unwrap();
+    assert!(json.get("savingShortfallAge").is_none());
+    json.as_object_mut().unwrap().remove("savingShortfallAge");
+    let read: RetirementOverview = serde_json::from_value(json).unwrap();
+    assert_eq!(read.saving_shortfall_age, None);
+}
+
 /// With nothing random in a plan, every simulated path is the projection: the same
 /// opening balances, the same retirement age and the same first unpaid year.
 ///

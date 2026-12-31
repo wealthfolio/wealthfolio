@@ -6,7 +6,7 @@ use rand_distr::{Distribution, StandardNormal};
 
 use super::dto::is_material_shortfall;
 use super::model::*;
-use super::timeline::{Timeline, YearDraw};
+use super::timeline::{Timeline, YearDraw, YearRow};
 use crate::portfolio::fire::GlidepathSettings;
 
 // Re-export output types used by this module's public API
@@ -922,6 +922,93 @@ fn least_capital_that_pays(mut lo: f64, mut hi: f64, pays: &impl Fn(f64) -> bool
         }
     }
     hi
+}
+
+/// What each fund pays for a retirement starting at each age from today's to the
+/// plan's last. The same for every path and every replay.
+pub(crate) fn payouts_by_age(plan: &RetirementPlan) -> Vec<HashMap<String, f64>> {
+    let current_age = plan.personal.current_age;
+    let horizon_years =
+        (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
+    (0..=horizon_years)
+        .map(|years| {
+            resolve_plan_dc_payouts(
+                &plan.income_streams,
+                current_age,
+                current_age + years,
+                plan_accumulation_return(plan),
+            )
+        })
+        .collect()
+}
+
+/// One more year of saving from this opening, settled as the projection settles it:
+/// the plan's return, its saving, any fund already paying and the year's confirmed
+/// one-time amounts.
+pub(crate) fn save_a_year(
+    plan: &RetirementPlan,
+    timeline: &mut Timeline,
+    per_age_payouts: &[HashMap<String, f64>],
+) -> YearRow {
+    let years_from_now = timeline.years_from_now();
+    timeline.open_due_funds();
+    timeline.step(
+        YearDraw {
+            annual_return: plan_accumulation_return(plan),
+            cumulative_inflation: None,
+        },
+        per_age_payouts.get(years_from_now as usize),
+    )
+}
+
+/// Whether a plan carried on from `opening` gets to a funded retirement at
+/// `retirement_age`: saving on the way pays each confirmed one-time bill, and the
+/// opening it arrives with pays every year after.
+///
+/// Suggested age, extra saving, the need line and Coast all ask this of a trial, so
+/// each trial is judged on the balances and the tax mix it would really hold.
+pub(crate) fn opening_reaches_funded_retirement(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+    retirement_age: u32,
+    per_age_payouts: &[HashMap<String, f64>],
+) -> bool {
+    let mut timeline = opening.clone();
+    while timeline.age() < retirement_age {
+        let row = save_a_year(plan, &mut timeline, per_age_payouts);
+        if is_material_shortfall(row.unpaid) {
+            return false;
+        }
+    }
+    // Past the plan's last age there is nothing left to pay, and no payouts to give.
+    let no_payouts = HashMap::new();
+    let payouts = per_age_payouts
+        .get(timeline.years_from_now() as usize)
+        .unwrap_or(&no_payouts);
+    opening_funds_retirement(plan, &timeline, payouts, None)
+}
+
+/// The least this opening could hold, in its own proportions, and still get to a
+/// funded retirement at `retirement_age`. None when no amount does.
+pub(crate) fn required_capital_to_reach(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+    retirement_age: u32,
+    per_age_payouts: &[HashMap<String, f64>],
+) -> Option<f64> {
+    let pays = |capital: f64| {
+        opening_reaches_funded_retirement(
+            plan,
+            &opening.with_total(capital),
+            retirement_age,
+            per_age_payouts,
+        )
+    };
+    if pays(0.0) {
+        return Some(0.0);
+    }
+    let hi = capital_that_pays(opening.total().max(1.0), &pays)?;
+    Some(least_capital_that_pays(0.0, hi, &pays))
 }
 
 /// What retiring at `retirement_age` would need, for a plan and an age alone: the
