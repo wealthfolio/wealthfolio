@@ -1428,6 +1428,8 @@ pub(crate) mod tests {
         /// Writes fail as SQLite does when another writer stored the same
         /// idempotency key after the service's duplicate check.
         idempotency_conflict_on_write: Arc<std::sync::atomic::AtomicBool>,
+        /// Reads of an account's rows between two dates fail.
+        date_range_read_fails: Arc<std::sync::atomic::AtomicBool>,
         /// When this "device" applied the description migration, as storage
         /// reads it from Diesel's migration table.
         description_migrated_at: Arc<Mutex<Option<DateTime<Utc>>>>,
@@ -1541,6 +1543,27 @@ pub(crate) mod tests {
 
     #[async_trait]
     impl ActivityRepositoryTrait for MockActivityRepository {
+        fn get_activities_by_account_ids_in_date_range(
+            &self,
+            account_ids: &[String],
+            start_utc: DateTime<Utc>,
+            end_utc: DateTime<Utc>,
+        ) -> Result<Vec<Activity>> {
+            if self
+                .date_range_read_fails
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(crate::Error::Unexpected("database is locked".to_string()));
+            }
+            let mut rows = self.get_activities()?;
+            rows.retain(|row| {
+                account_ids.contains(&row.account_id)
+                    && row.activity_date >= start_utc
+                    && row.activity_date <= end_utc
+            });
+            Ok(rows)
+        }
+
         fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
             let names = self.imported_payees.lock().unwrap();
             Ok(activity_ids
@@ -27618,6 +27641,31 @@ pub(crate) mod tests {
                 row.line_number.unwrap()
             })
             .collect()
+    }
+
+    /// The warning is advice: when its read fails, the rows keep what the check
+    /// already found.
+    #[tokio::test]
+    async fn possible_duplicate_read_failure_leaves_the_check_as_it_was() {
+        let (service, repository) = msft_service();
+        service
+            .import_activities(vec![msft_buy(1, Some("Bought"))])
+            .await
+            .unwrap();
+        repository
+            .date_range_read_fails
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let checked = service
+            .check_activities_import(vec![
+                msft_buy(1, Some("Bought")),
+                msft_buy(2, Some("Microsoft Corp")),
+            ])
+            .await
+            .unwrap();
+        assert!(checked[0].is_valid && checked[0].duplicate_of_id.is_some());
+        assert!(checked[1].is_valid && checked[1].errors.is_none());
+        assert!(possible_duplicate_lines(&checked).is_empty());
     }
 
     /// The same export imported again with another column mapped as the

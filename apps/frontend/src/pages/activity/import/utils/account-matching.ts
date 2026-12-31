@@ -133,8 +133,11 @@ export function assignCsvAccounts(
 ): Record<string, string> {
   const matched = autoMatchAccountMappings(csvAccountValues, accounts, accountMappings);
   const [onlyValue] = csvAccountValues;
-  if (csvAccountValues.length !== 1 || !selectedAccountId || matched[onlyValue]) return matched;
-  return { ...matched, [onlyValue]: selectedAccountId };
+  if (csvAccountValues.length !== 1 || matched[onlyValue]) return matched;
+  // Until the accounts load, a match that would win can't be ruled out.
+  if (!accounts.some((account) => account.id === selectedAccountId)) return matched;
+  // A choice saved in lower case counts too, as when the import reads it.
+  return { ...matched, [onlyValue]: matched[onlyValue.toLowerCase()] || selectedAccountId };
 }
 
 /**
