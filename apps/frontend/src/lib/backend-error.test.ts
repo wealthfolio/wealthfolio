@@ -122,6 +122,7 @@ describe("public backend errors", () => {
     ["OFX_INVESTMENT_STATEMENT", "ofxInvestmentStatement"],
     ["OFX_NO_STATEMENT", "ofxNoStatement"],
     ["OFX_NO_TRANSACTIONS", "ofxNoTransactions"],
+    ["WEIGHTED_CATEGORY_MOVE", "weightedCategoryMove"],
   ] as const)("names the refusal the user can act on (%s)", async (errorCode, key) => {
     const i18n = createInstance();
     await i18n.init({

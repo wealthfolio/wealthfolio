@@ -2,7 +2,7 @@
 
 use crate::taxonomies::{Category, TaxonomyServiceTrait, TaxonomyWithCategories};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Represents an asset's classifications across all taxonomies
@@ -194,22 +194,73 @@ impl AssetClassificationService {
         Self::find_top_level_ancestor_static(category, all_categories)
     }
 
-    /// Static version for use in batch method
+    /// Static version for use in batch method. A parent cycle already in the data
+    /// ends the walk at the last category before one repeats.
     fn find_top_level_ancestor_static<'a>(
         category: &'a Category,
         all_categories: &'a [Category],
     ) -> &'a Category {
-        match &category.parent_id {
-            None => category, // This is already top-level
-            Some(parent_id) => {
-                // Find the parent category
-                if let Some(parent) = all_categories.iter().find(|c| &c.id == parent_id) {
-                    Self::find_top_level_ancestor_static(parent, all_categories)
-                } else {
-                    // Parent not found, return current category as fallback
-                    category
-                }
+        let mut current = category;
+        let mut visited = HashSet::from([current.id.as_str()]);
+        while let Some(parent_id) = &current.parent_id {
+            // Parent not found: the current category is the fallback
+            let Some(parent) = all_categories.iter().find(|c| &c.id == parent_id) else {
+                break;
+            };
+            if !visited.insert(parent.id.as_str()) {
+                break;
             }
+            current = parent;
         }
+        current
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn category(id: &str, parent_id: Option<&str>) -> Category {
+        Category {
+            id: id.to_string(),
+            taxonomy_id: "custom_groups".to_string(),
+            parent_id: parent_id.map(str::to_string),
+            name: id.to_string(),
+            key: id.to_string(),
+            color: "#808080".to_string(),
+            description: None,
+            sort_order: 0,
+            created_at: chrono::NaiveDateTime::default(),
+            updated_at: chrono::NaiveDateTime::default(),
+            icon: None,
+        }
+    }
+
+    #[test]
+    fn top_level_ancestor_walks_to_the_root() {
+        let categories = [
+            category("commodities", None),
+            category("metals", Some("commodities")),
+            category("gold", Some("metals")),
+        ];
+
+        let top =
+            AssetClassificationService::find_top_level_ancestor_static(&categories[2], &categories);
+
+        assert_eq!(top.id, "commodities");
+    }
+
+    #[test]
+    fn top_level_ancestor_stops_at_a_cycle() {
+        // Saving refuses a cycle, but the walk must not hang on data that has one.
+        let categories = [
+            category("metals", Some("gold")),
+            category("gold", Some("metals")),
+        ];
+
+        let top =
+            AssetClassificationService::find_top_level_ancestor_static(&categories[1], &categories);
+
+        assert_eq!(top.id, "metals");
     }
 }

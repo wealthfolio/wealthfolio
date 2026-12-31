@@ -48,6 +48,7 @@ const ERROR_KEYS: Record<string, string> = {
   OFX_INVESTMENT_STATEMENT: "common:backendErrors.ofxInvestmentStatement",
   OFX_NO_STATEMENT: "common:backendErrors.ofxNoStatement",
   OFX_NO_TRANSACTIONS: "common:backendErrors.ofxNoTransactions",
+  WEIGHTED_CATEGORY_MOVE: "common:backendErrors.weightedCategoryMove",
   SUBSCRIPTION_REQUIRED: "connect:subscription.syncPausedDescription",
   PLAN_UPGRADE_REQUIRED: "connect:upgrade.title",
   RATE_LIMITED: "common:backendErrors.rateLimited",

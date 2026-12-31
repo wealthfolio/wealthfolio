@@ -91,7 +91,8 @@ pub async fn update_category(category: Category, state: ProfileAccess) -> Result
         .taxonomy_service()
         .update_category(category)
         .await
-        .map_err(|e| format!("Failed to update category: {}", e))
+        // The public code, so the category form can explain a refused move.
+        .map_err(String::from)
 }
 
 #[tauri::command]

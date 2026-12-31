@@ -8,9 +8,11 @@ use diesel::SqliteConnection;
 use std::sync::Arc;
 use uuid::Uuid;
 
+use wealthfolio_core::taxonomies::is_user_category_id;
 use wealthfolio_core::taxonomies::{
     AssetTaxonomyAssignment, Category, CategoryReferences, NewAssetTaxonomyAssignment, NewCategory,
     NewTaxonomy, Taxonomy, TaxonomyRepositoryTrait, TaxonomyWithCategories,
+    EXTENSIBLE_SYSTEM_TAXONOMY_IDS, TOP_LEVEL_TARGET_TAXONOMY_IDS,
     TRANSACTION_CATEGORY_TAXONOMY_IDS,
 };
 use wealthfolio_core::Result;
@@ -119,48 +121,51 @@ fn check_expected_category(
     Ok(())
 }
 
-fn validate_transaction_category_tree(
+/// Refuses a parent outside the category's taxonomy, or one that would make a
+/// cycle, in every taxonomy. Transaction categories also refuse a merged-away
+/// identity and a duplicate key.
+fn validate_category_tree(
     conn: &mut SqliteConnection,
     taxonomy_id: &str,
     category_id: &str,
     key: &str,
     parent_id: Option<&str>,
 ) -> Result<()> {
-    if !TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&taxonomy_id) {
-        return Ok(());
-    }
-    if super::sync::category_merge_redirects(conn)?
-        .iter()
-        .any(|r| r.taxonomy_id == taxonomy_id && r.source_id == category_id)
-    {
-        return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
-            "A merged category identity cannot be restored; create a new category instead".into(),
-        )
-        .into());
-    }
-    // Legacy imports may contain duplicate keys. Cosmetic edits must not force
-    // an unrelated cleanup; only creation or a changed key can add a collision.
-    let stored_key = taxonomy_categories::table
-        .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
-        .filter(taxonomy_categories::id.eq(category_id))
-        .select(taxonomy_categories::key)
-        .first::<String>(conn)
-        .optional()
-        .map_err(StorageError::from)?;
-    if stored_key.as_deref() != Some(key) {
-        let duplicate = diesel::select(diesel::dsl::exists(
-            taxonomy_categories::table
-                .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
-                .filter(taxonomy_categories::key.eq(key))
-                .filter(taxonomy_categories::id.ne(category_id)),
-        ))
-        .get_result::<bool>(conn)
-        .map_err(StorageError::from)?;
-        if duplicate {
-            return Err(wealthfolio_core::errors::DatabaseError::UniqueViolation(
-                "A category with this key already exists in the taxonomy".into(),
+    if TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&taxonomy_id) {
+        if super::sync::category_merge_redirects(conn)?
+            .iter()
+            .any(|r| r.taxonomy_id == taxonomy_id && r.source_id == category_id)
+        {
+            return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+                "A merged category identity cannot be restored; create a new category instead"
+                    .into(),
             )
             .into());
+        }
+        // Legacy imports may contain duplicate keys. Cosmetic edits must not force
+        // an unrelated cleanup; only creation or a changed key can add a collision.
+        let stored_key = taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
+            .filter(taxonomy_categories::id.eq(category_id))
+            .select(taxonomy_categories::key)
+            .first::<String>(conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        if stored_key.as_deref() != Some(key) {
+            let duplicate = diesel::select(diesel::dsl::exists(
+                taxonomy_categories::table
+                    .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
+                    .filter(taxonomy_categories::key.eq(key))
+                    .filter(taxonomy_categories::id.ne(category_id)),
+            ))
+            .get_result::<bool>(conn)
+            .map_err(StorageError::from)?;
+            if duplicate {
+                return Err(wealthfolio_core::errors::DatabaseError::UniqueViolation(
+                    "A category with this key already exists in the taxonomy".into(),
+                )
+                .into());
+            }
         }
     }
     let mut visited = std::collections::HashSet::from([category_id.to_string()]);
@@ -188,6 +193,35 @@ fn validate_transaction_category_tree(
     Ok(())
 }
 
+/// Whether a category is a seeded row of an extensible system taxonomy: one that
+/// ships with every install rather than one a user added.
+fn is_seeded(taxonomy_id: &str, category_id: &str) -> bool {
+    EXTENSIBLE_SYSTEM_TAXONOMY_IDS.contains(&taxonomy_id) && !is_user_category_id(category_id)
+}
+
+/// A seeded category can be renamed but not deleted or moved.
+fn ensure_not_seeded(taxonomy_id: &str, category_id: &str) -> Result<()> {
+    if is_seeded(taxonomy_id, category_id) {
+        return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+            "A built-in category cannot be deleted or moved".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// A category added to an extensible system taxonomy needs a generated id, or it
+/// would pass for a seeded row: undeletable, and left out of sync.
+fn ensure_user_category_id(taxonomy_id: &str, category_id: &str) -> Result<()> {
+    if is_seeded(taxonomy_id, category_id) {
+        return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+            "A category added to a built-in classification takes a generated id".into(),
+        )
+        .into());
+    }
+    Ok(())
+}
+
 impl TaxonomyRepository {
     pub fn new(
         pool: Arc<Pool<r2d2::ConnectionManager<SqliteConnection>>>,
@@ -205,7 +239,47 @@ impl TaxonomyRepository {
         self.writer
             .exec_projected(move |conn, projection| -> Result<Category> {
                 check_expected_category(conn, &taxonomy_id, &id, expected.as_ref())?;
-                validate_transaction_category_tree(
+                let stored_place = taxonomy_categories::table
+                    .filter(taxonomy_categories::taxonomy_id.eq(&taxonomy_id))
+                    .filter(taxonomy_categories::id.eq(&id))
+                    .select((
+                        taxonomy_categories::parent_id,
+                        taxonomy_categories::sort_order,
+                    ))
+                    .first::<(Option<String>, i32)>(conn)
+                    .optional()
+                    .map_err(StorageError::from)?;
+                if stored_place
+                    .as_ref()
+                    .is_some_and(|(parent_id, sort_order)| {
+                        *parent_id != category.parent_id || *sort_order != category.sort_order
+                    })
+                {
+                    ensure_not_seeded(&taxonomy_id, &id)?;
+                }
+                // A target there weights top-level categories only, and would
+                // fail to save with a share on one moved beneath another. The
+                // editor saves a 0% weight for every top-level category; such a
+                // weight does not hold the category, and the next save drops it.
+                if category.parent_id.is_some()
+                    && stored_place.is_some_and(|(parent_id, _)| parent_id != category.parent_id)
+                    && TOP_LEVEL_TARGET_TAXONOMY_IDS.contains(&taxonomy_id.as_str())
+                {
+                    use crate::schema::allocation_target_weights as weights;
+                    let shared: i64 = weights::table
+                        .filter(weights::taxonomy_id.eq(&taxonomy_id))
+                        .filter(weights::category_id.eq(&id))
+                        .filter(weights::target_bps.gt(0))
+                        .count()
+                        .get_result(conn)
+                        .map_err(StorageError::from)?;
+                    if shared > 0 {
+                        return Err(
+                            wealthfolio_core::errors::ValidationError::WeightedCategoryMove.into(),
+                        );
+                    }
+                }
+                validate_category_tree(
                     conn,
                     &taxonomy_id,
                     &id,
@@ -244,14 +318,18 @@ impl TaxonomyRepository {
                     .first::<CategoryDB>(conn)
                     .map_err(StorageError::from)?;
 
-                // Emit taxonomy.update bundle (category modified)
-                sync::queue_custom_taxonomy_bundle(
-                    conn,
-                    projection,
-                    &taxonomy_id,
-                    wealthfolio_core::sync::SyncOperation::Update,
-                )
-                .map_err(StorageError::from)?;
+                // Emit taxonomy.update bundle (category modified). A seeded row
+                // does not sync, and a bundle would carry this device's possibly
+                // stale list of user rows, which replay treats as complete.
+                if !is_seeded(&taxonomy_id, &id) {
+                    sync::queue_custom_taxonomy_bundle(
+                        conn,
+                        projection,
+                        &taxonomy_id,
+                        wealthfolio_core::sync::SyncOperation::Update,
+                    )
+                    .map_err(StorageError::from)?;
+                }
 
                 Ok(Category::from(result))
             })
@@ -269,6 +347,7 @@ impl TaxonomyRepository {
         self.writer
             .exec_projected(move |conn, projection| -> Result<usize> {
                 check_expected_category(conn, &taxonomy_id, &category_id, expected.as_ref())?;
+                ensure_not_seeded(&taxonomy_id, &category_id)?;
                 // Recheck inside the existing writer transaction: read-side
                 // service checks cannot protect against a newly inserted reference.
                 let refs = category_references(conn, &taxonomy_id, &category_id)?;
@@ -484,7 +563,11 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
                 let taxonomy_id = category.taxonomy_id.clone();
                 let mut db: NewCategoryDB = category.into();
                 db.id = Some(db.id.unwrap_or_else(|| Uuid::new_v4().to_string()));
-                validate_transaction_category_tree(
+                ensure_user_category_id(
+                    &taxonomy_id,
+                    db.id.as_deref().expect("category ID assigned above"),
+                )?;
+                validate_category_tree(
                     conn,
                     &taxonomy_id,
                     db.id.as_deref().expect("category ID assigned above"),
@@ -544,6 +627,10 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
                     }
                     let mut db: NewCategoryDB = cat.into();
                     db.id = Some(db.id.unwrap_or_else(|| Uuid::new_v4().to_string()));
+                    ensure_user_category_id(
+                        &db.taxonomy_id,
+                        db.id.as_deref().expect("category ID assigned above"),
+                    )?;
                     if TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&db.taxonomy_id.as_str()) && sync::category_merge_redirects(conn)?.iter().any(|r|
                         r.taxonomy_id == db.taxonomy_id && Some(&r.source_id) == db.id.as_ref()) {
                         return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
@@ -836,5 +923,255 @@ mod tests {
             .expect("get category")
             .expect("category exists");
         assert_eq!(stored.parent_id, None);
+    }
+
+    #[tokio::test]
+    async fn update_category_refuses_a_cycle_in_an_asset_taxonomy() {
+        let (repo, _dir) = setup_repo();
+        let new = |key: &str, parent_id: Option<String>| NewCategory {
+            taxonomy_id: "custom_groups".to_string(),
+            parent_id,
+            name: key.to_string(),
+            key: key.to_string(),
+            color: "#808080".to_string(),
+            ..Default::default()
+        };
+        let metals = repo.create_category(new("metals", None)).await.unwrap();
+        let gold = repo
+            .create_category(new("gold", Some(metals.id.clone())))
+            .await
+            .unwrap();
+
+        let result = repo
+            .update_category(Category {
+                parent_id: Some(gold.id.clone()),
+                ..metals.clone()
+            })
+            .await;
+
+        assert!(
+            result.is_err(),
+            "moving a category under its own child must fail"
+        );
+        let stored = repo
+            .get_category(&metals.taxonomy_id, &metals.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.parent_id, None);
+    }
+
+    fn new_region(key: &str, parent_id: Option<&str>) -> NewCategory {
+        NewCategory {
+            taxonomy_id: "regions".to_string(),
+            parent_id: parent_id.map(str::to_string),
+            name: key.to_string(),
+            key: key.to_string(),
+            color: "#808080".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_category_added_to_regions_syncs_without_the_seeded_rows() {
+        let (repo, _dir) = setup_repo();
+        let global = repo
+            .create_category(new_region("global", None))
+            .await
+            .unwrap();
+
+        let mut conn = get_connection(&repo.pool).unwrap();
+        let payload = sync::build_custom_taxonomy_payload(&mut conn, "regions")
+            .unwrap()
+            .expect("regions takes user categories, so it syncs");
+
+        let ids: Vec<&str> = payload.categories.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec![global.id.as_str()]);
+    }
+
+    #[tokio::test]
+    async fn a_seeded_category_cannot_be_deleted_or_moved() {
+        let (repo, _dir) = setup_repo();
+        let algeria = repo.get_category("regions", "country_DZ").unwrap().unwrap();
+
+        assert!(repo.delete_category("regions", "country_DZ").await.is_err());
+        assert!(repo
+            .update_category(Category {
+                parent_id: Some("R40".to_string()),
+                ..algeria.clone()
+            })
+            .await
+            .is_err());
+        assert!(repo
+            .update_category(Category {
+                sort_order: algeria.sort_order + 5,
+                ..algeria.clone()
+            })
+            .await
+            .is_err());
+        // Renaming a seeded category stays allowed, as before.
+        let renamed = repo
+            .update_category(Category {
+                name: "Algérie".to_string(),
+                ..algeria
+            })
+            .await
+            .unwrap();
+        assert_eq!(renamed.name, "Algérie");
+        assert_eq!(renamed.parent_id.as_deref(), Some("R4010"));
+    }
+
+    #[tokio::test]
+    async fn a_category_added_beneath_a_seeded_one_can_be_moved_and_deleted() {
+        let (repo, _dir) = setup_repo();
+        let maghreb = repo
+            .create_category(new_region("maghreb", Some("R4010")))
+            .await
+            .unwrap();
+
+        let moved = repo
+            .update_category(Category {
+                parent_id: Some("R40".to_string()),
+                ..maghreb.clone()
+            })
+            .await
+            .unwrap();
+        assert_eq!(moved.parent_id.as_deref(), Some("R40"));
+        assert_eq!(
+            repo.delete_category("regions", &maghreb.id).await.unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_category_a_target_weights_cannot_move_beneath_another() {
+        let (repo, _dir) = setup_repo();
+        let global = repo
+            .create_category(new_region("global", None))
+            .await
+            .unwrap();
+        {
+            let mut conn = get_connection(&repo.pool).unwrap();
+            diesel::sql_query(
+                "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+                 VALUES ('t1', 'Regions', 'all', 'regions')",
+            )
+            .execute(&mut conn)
+            .unwrap();
+            diesel::sql_query(format!(
+                "INSERT INTO allocation_target_weights (id, target_id, taxonomy_id, category_id, target_bps)
+                 VALUES ('w1', 't1', 'regions', '{}', 10000)",
+                global.id
+            ))
+            .execute(&mut conn)
+            .unwrap();
+        }
+
+        let result = repo
+            .update_category(Category {
+                parent_id: Some("R40".to_string()),
+                ..global.clone()
+            })
+            .await;
+        // Refused with the code the category form explains, as the target would
+        // no longer save.
+        assert!(matches!(
+            result,
+            Err(wealthfolio_core::errors::Error::Validation(
+                wealthfolio_core::errors::ValidationError::WeightedCategoryMove
+            ))
+        ));
+
+        // Renaming it stays allowed.
+        let renamed = repo
+            .update_category(Category {
+                name: "Worldwide".to_string(),
+                ..global
+            })
+            .await
+            .unwrap();
+        assert_eq!(renamed.parent_id, None);
+    }
+
+    #[tokio::test]
+    async fn a_category_a_target_gives_0_percent_can_move() {
+        let (repo, _dir) = setup_repo();
+        let global = repo
+            .create_category(new_region("global", None))
+            .await
+            .unwrap();
+        let mut conn = get_connection(&repo.pool).unwrap();
+        diesel::sql_query(
+            "INSERT INTO allocation_targets (id, name, scope_type, taxonomy_id)
+             VALUES ('t1', 'Regions', 'all', 'regions')",
+        )
+        .execute(&mut conn)
+        .unwrap();
+        diesel::sql_query(format!(
+            "INSERT INTO allocation_target_weights (id, target_id, taxonomy_id, category_id, target_bps)
+             VALUES ('w1', 't1', 'regions', '{}', 0)",
+            global.id
+        ))
+        .execute(&mut conn)
+        .unwrap();
+
+        let moved = repo
+            .update_category(Category {
+                parent_id: Some("R40".to_string()),
+                ..global
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(moved.parent_id.as_deref(), Some("R40"));
+        let weights: i64 = crate::schema::allocation_target_weights::table
+            .count()
+            .get_result(&mut conn)
+            .unwrap();
+        // The weight stays, for the next target save to drop.
+        assert_eq!(weights, 1);
+    }
+
+    fn outbox_events(repo: &TaxonomyRepository) -> i64 {
+        let mut conn = get_connection(&repo.pool).unwrap();
+        crate::schema::sync_outbox::table
+            .count()
+            .get_result(&mut conn)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn renaming_a_seeded_category_sends_no_bundle() {
+        let (repo, _dir) = setup_repo();
+        repo.create_category(new_region("global", None))
+            .await
+            .unwrap();
+        let before = outbox_events(&repo);
+        assert!(before > 0, "adding a user category queues a bundle");
+
+        // A bundle from here would carry this device's list of user rows, and
+        // replaying it elsewhere deletes the rows it lacks.
+        let algeria = repo.get_category("regions", "country_DZ").unwrap().unwrap();
+        repo.update_category(Category {
+            name: "Algérie".to_string(),
+            ..algeria
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(outbox_events(&repo), before);
+    }
+
+    #[tokio::test]
+    async fn a_category_added_to_regions_must_take_a_generated_id() {
+        let (repo, _dir) = setup_repo();
+
+        let result = repo
+            .create_category(NewCategory {
+                id: Some("global".to_string()),
+                ..new_region("global", None)
+            })
+            .await;
+
+        assert!(result.is_err(), "a readable id would pass for a seeded row");
     }
 }
