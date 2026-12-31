@@ -105,7 +105,7 @@ export function RulePresetPicker({ compact = false }: RulePresetPickerProps) {
                   "focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
                   "disabled:cursor-not-allowed disabled:opacity-60",
                   preset.installed && "border-success/40 bg-success/5",
-                  preset.installed ? "pe-9" : "pe-3",
+                  preset.installed ? "pe-9 pointer-coarse:pe-11" : "pe-3",
                 )}
               >
                 <span className="text-xl leading-none" aria-hidden="true">
@@ -141,6 +141,7 @@ export function RulePresetPicker({ compact = false }: RulePresetPickerProps) {
                     "text-muted-foreground hover:bg-destructive-subtle hover:text-destructive-subtle-foreground absolute end-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md transition-all",
                     "focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2",
                     "opacity-0 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100",
+                    "pointer-coarse:inset-y-0 pointer-coarse:end-0 pointer-coarse:my-auto pointer-coarse:size-11",
                     "disabled:cursor-not-allowed disabled:opacity-40",
                   )}
                 >
