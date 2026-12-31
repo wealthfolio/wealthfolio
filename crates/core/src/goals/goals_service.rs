@@ -69,8 +69,9 @@ pub fn summary_refresh_error_kind(error: &crate::errors::Error) -> &'static str 
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
-/// The goal-age target with every expense scaled, asked the way the plan's own
-/// target is: from the opening the scaled plan saves up to.
+/// The goal-age target with recurring spending scaled, asked the way the plan's own
+/// target is: from the opening the scaled plan saves up to. A one-time bill stays
+/// the amount entered, as on the spending map.
 fn spending_scenario_target(
     plan: &RetirementPlan,
     current_portfolio: f64,
@@ -79,7 +80,12 @@ fn spending_scenario_target(
     spending_factor: f64,
 ) -> Option<f64> {
     let mut scenario = plan.clone();
-    for item in &mut scenario.expenses.items {
+    for item in scenario
+        .expenses
+        .items
+        .iter_mut()
+        .filter(|item| !item.is_single_year())
+    {
         item.monthly_amount *= spending_factor;
     }
     required_capital_at_goal_age(&scenario, current_portfolio, mode, as_of)
@@ -1512,9 +1518,10 @@ mod tests {
 
     /// 18,000 taxable and 2,000 deferred, deferred money taxed at 40%. A confirmed
     /// 18,000 bill at 64 takes the taxable money, so 65 opens with deferred money
-    /// only and 8,000 of spending needs 8,000 / 0.6. At 70% the bill is 12,600: 65
-    /// opens with 5,400 taxable and 2,000 deferred, and 5,600 of spending needs
-    /// 7,400 x 5,600 / 6,600 held in those proportions.
+    /// only and 8,000 of spending needs 8,000 / 0.6. The bill is the same at 70% and
+    /// at 150% of spending, so those open the same way and need 5,600 / 0.6 and
+    /// 12,000 / 0.6. Asked from the plan's own mix instead, 150% would need
+    /// 12,000 / 0.96, less than the plan itself.
     #[test]
     fn spending_scenario_targets_are_asked_the_way_the_plan_target_is() {
         let mut plan = valid_retirement_plan();
@@ -1563,7 +1570,9 @@ mod tests {
         assert!((overview.required_capital_at_goal_age - 8_000.0 / 0.6).abs() < 0.01);
         assert_eq!(scenario(1.0), Some(overview.required_capital_at_goal_age));
         let lean = scenario(0.7).unwrap();
-        assert!((lean - 7_400.0 * 5_600.0 / 6_600.0).abs() < 0.01, "{lean}");
+        assert!((lean - 5_600.0 / 0.6).abs() < 0.01, "{lean}");
+        let fat = scenario(1.5).unwrap();
+        assert!((fat - 12_000.0 / 0.6).abs() < 0.01, "{fat}");
     }
 
     fn retirement_goal(id: &str, status_lifecycle: &str) -> Goal {
