@@ -82,10 +82,15 @@ struct CachedYearCurves {
     fetched_at: DateTime<Utc>,
 }
 
-/// Whether a cached year can still be used at `now`. Past years never
-/// change, so they stay fresh; the current and future years expire.
+/// Whether a cached year can still be used at `now`. A year only stops
+/// changing once its last curve has been published, so an entry fetched
+/// while the year was still running (or just after it ended, before the
+/// final curve appears) expires like a current-year entry instead of
+/// becoming permanently fresh at the January rollover.
 fn cached_curves_are_fresh(year: i32, fetched_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
-    year < now.year()
+    // Fetched more than two days after the year closed: final.
+    let fetched_after_year_end = (fetched_at - chrono::Duration::days(2)).year() > year;
+    fetched_after_year_end
         || now.signed_duration_since(fetched_at).num_seconds()
             < CURRENT_YEAR_CURVE_TTL.as_secs() as i64
 }
@@ -1229,6 +1234,23 @@ mod tests {
             2027,
             fetched_at,
             fetched_at + chrono::Duration::hours(7)
+        ));
+        // A year fetched before it ended is not final just because the
+        // calendar rolled over: the last curves of 2026 may not have
+        // been published when it was fetched on 31 December.
+        let fetched_on_new_years_eve = Utc.with_ymd_and_hms(2026, 12, 31, 12, 0, 0).unwrap();
+        assert!(!cached_curves_are_fresh(
+            2026,
+            fetched_on_new_years_eve,
+            fetched_on_new_years_eve + chrono::Duration::hours(7)
+        ));
+        // Once it has been refetched a few days into the new year, the
+        // year is final and stays fresh.
+        let refetched_in_january = Utc.with_ymd_and_hms(2027, 1, 4, 12, 0, 0).unwrap();
+        assert!(cached_curves_are_fresh(
+            2026,
+            refetched_in_january,
+            refetched_in_january + chrono::Duration::days(365)
         ));
     }
 
