@@ -408,6 +408,16 @@ mod tests {
                 StatusCode::FORBIDDEN,
             ),
             (
+                format!("API error 403: MFA_REQUIRED: Two-factor required ({PRIVATE})"),
+                "MFA_REQUIRED",
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                format!("CONNECT_SESSION_EXPIRED: Session expired. ({PRIVATE})"),
+                "CONNECT_SESSION_EXPIRED",
+                StatusCode::FORBIDDEN,
+            ),
+            (
                 format!("API error 429 ({PRIVATE})"),
                 "RATE_LIMITED",
                 StatusCode::TOO_MANY_REQUESTS,

@@ -463,6 +463,10 @@ mod tests {
                 "API error 403: SUBSCRIPTION_CANCELED: Subscription required (request_id=r)",
                 "SUBSCRIPTION_REQUIRED",
             ),
+            (
+                "API error 403: MFA_REQUIRED: Two-factor required (request_id=r)",
+                "MFA_REQUIRED",
+            ),
             ("API error 429 (request_id=r)", "RATE_LIMITED"),
         ] {
             assert_eq!(connect_error(Error::Unexpected(message.into())), expected);

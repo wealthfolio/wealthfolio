@@ -10,6 +10,9 @@ export const PAIRING_INVALID_CODE = "PAIRING_INVALID_CODE";
 export const PAIRING_SESSION_EXPIRED = "PAIRING_SESSION_EXPIRED";
 export const SYNC_IDENTITY_CHANGED = "SYNC_IDENTITY_CHANGED";
 export const ACCOUNT_PERFORMANCE_PENDING = "ACCOUNT_PERFORMANCE_PENDING";
+export const MFA_REQUIRED = "MFA_REQUIRED";
+export const CONNECT_SESSION_EXPIRED = "CONNECT_SESSION_EXPIRED";
+export const CONNECT_MFA_CODE_REJECTED = "CONNECT_MFA_CODE_REJECTED";
 
 // Backend identifiers are an API contract; translation keys belong to the UI.
 const ERROR_KEYS: Record<string, string> = {
@@ -50,6 +53,9 @@ const ERROR_KEYS: Record<string, string> = {
   OFX_NO_TRANSACTIONS: "common:backendErrors.ofxNoTransactions",
   SUBSCRIPTION_REQUIRED: "connect:subscription.syncPausedDescription",
   PLAN_UPGRADE_REQUIRED: "connect:upgrade.title",
+  [MFA_REQUIRED]: "connect:mfaSyncPaused.description",
+  [CONNECT_SESSION_EXPIRED]: "common:profiles.errors.connectSessionExpired",
+  [CONNECT_MFA_CODE_REJECTED]: "auth:connect.mfa.invalidCode",
   RATE_LIMITED: "common:backendErrors.rateLimited",
   [SYNC_PAIRING_SESSION_INVALID]: "sync:result.connectionFailed",
   [SYNC_PAIRING_SESSION_EXPIRED]: "sync:displayCode.expiredDescription",
@@ -112,11 +118,17 @@ export function backendError(cause: unknown): BackendError | undefined {
         cause,
       )?.[1];
     if (apiCode) return new BackendError(apiCode);
+    // The cloud API's 2FA denial, in device sync's and Connect's wrappers.
+    if (/^(?:Unexpected error: )?API error \(?403\)?: MFA_REQUIRED(?::|$)/.test(cause)) {
+      return new BackendError(MFA_REQUIRED);
+    }
   }
   if (typeof cause === "string") {
     const prefix = cause.split(":")[0];
     if (
       prefix === CONNECT_REBIND_REQUIRED ||
+      prefix === CONNECT_SESSION_EXPIRED ||
+      prefix === CONNECT_MFA_CODE_REJECTED ||
       prefix === SYNC_PAIRING_SESSION_INVALID ||
       prefix === SYNC_PAIRING_SESSION_EXPIRED ||
       prefix === SYNC_IDENTITY_CHANGED

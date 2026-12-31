@@ -1,4 +1,10 @@
 import type { User } from "@supabase/supabase-js";
+import {
+  BackendError,
+  CONNECT_MFA_CODE_REJECTED,
+  CONNECT_SESSION_EXPIRED,
+  MFA_REQUIRED,
+} from "@/lib/backend-error";
 
 /** Two-factor (Supabase MFA) settings live in the Connect dashboard, not in the app. */
 export const MFA_SETTINGS_PATH = "/settings/security";
@@ -8,10 +14,11 @@ export const MFA_NUDGE_SNOOZE_MS = 60 * 24 * 60 * 60 * 1000;
 
 /**
  * The cloud API rejects an aal1 session of a 2FA account with
- * 403 `{ "code": "MFA_REQUIRED" }`. The backends pass the code through in the
- * error text ("API error 403: MFA_REQUIRED: ...").
+ * 403 `{ "code": "MFA_REQUIRED" }`. Commands answer with that code; event
+ * payloads still carry the error text ("API error 403: MFA_REQUIRED: ...").
  */
 export function isMfaRequiredError(error: unknown): boolean {
+  if (error instanceof BackendError) return error.errorCode === MFA_REQUIRED;
   const message =
     error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
   return !!message && /\bMFA_REQUIRED\b/.test(message);
@@ -31,6 +38,7 @@ export function isMfaCodeRejected(error: unknown): boolean {
   }
   // The backend's code step reports it as CONNECT_MFA_CODE_REJECTED
   // (crates/connect token_lifecycle.rs).
+  if (error instanceof BackendError) return error.errorCode === CONNECT_MFA_CODE_REJECTED;
   const message =
     error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
   return !!message && /\bCONNECT_MFA_CODE_REJECTED\b/.test(message);
@@ -60,6 +68,7 @@ export function isSavedLoginGone(error: unknown): boolean {
       return true;
     }
   }
+  if (error instanceof BackendError) return error.errorCode === CONNECT_SESSION_EXPIRED;
   const message =
     error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
   return !!message && /\bCONNECT_SESSION_EXPIRED\b/.test(message);

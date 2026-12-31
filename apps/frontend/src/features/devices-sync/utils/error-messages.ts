@@ -64,7 +64,9 @@ export function cloudSubscriptionErrorMessage(error: unknown): string | null {
   if (code === "SUBSCRIPTION_REQUIRED") return i18n.t("connect:subscription.syncPausedDescription");
   if (code === "PLAN_UPGRADE_REQUIRED") return i18n.t("connect:upgrade.title");
   const message = rawSyncErrorMessage(error);
-  if (isMfaRequiredError(message)) return i18n.t("connect:mfaSyncPaused.description");
+  if (code === "MFA_REQUIRED" || isMfaRequiredError(message)) {
+    return i18n.t("connect:mfaSyncPaused.description");
+  }
   if (/\b(?:SUBSCRIPTION_[A-Z_]+|BACKUP_SUBSCRIPTION_REQUIRED)\b/.test(message)) {
     return i18n.t("connect:subscription.syncPausedDescription");
   }

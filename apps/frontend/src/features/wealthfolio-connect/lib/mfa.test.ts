@@ -1,5 +1,6 @@
 import type { User } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
+import { backendError } from "@/lib/backend-error";
 import {
   hasVerifiedTotpFactor,
   isMfaCodeRejected,
@@ -8,6 +9,24 @@ import {
 } from "./mfa";
 
 describe("two-factor helpers", () => {
+  // Commands reach the app as a BackendError that keeps only a reviewed code.
+  it.each([
+    ["API error 403: MFA_REQUIRED: Two-factor required (request_id=r)", isMfaRequiredError],
+    ["API error (403): MFA_REQUIRED: Enter a code", isMfaRequiredError],
+    [{ code: 403, errorCode: "MFA_REQUIRED", message: "Enter a code" }, isMfaRequiredError],
+    ["CONNECT_SESSION_EXPIRED: Session expired. Please sign in again.", isSavedLoginGone],
+    [{ code: 403, errorCode: "CONNECT_SESSION_EXPIRED", message: "" }, isSavedLoginGone],
+    ["CONNECT_MFA_CODE_REJECTED: Invalid TOTP code entered (r)", isMfaCodeRejected],
+    [{ code: 400, errorCode: "CONNECT_MFA_CODE_REJECTED", message: "" }, isMfaCodeRejected],
+  ])("keeps the two-factor outcome of a command error: %j", (payload, isOutcome) => {
+    const error = backendError(payload);
+    expect(isOutcome(error)).toBe(true);
+    expect(
+      [isMfaRequiredError, isSavedLoginGone, isMfaCodeRejected].filter((is) => is(error)),
+    ).toEqual([isOutcome]);
+    expect(isOutcome(backendError({ code: 500, errorCode: "internal_error" }))).toBe(false);
+  });
+
   it.each([
     [new Error("Unexpected error: API error 403: MFA_REQUIRED: Enter a code (requestId=x)"), true],
     ["API error (403): MFA_REQUIRED: Enter a code", true],

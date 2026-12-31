@@ -186,3 +186,16 @@ it.each([false, true, undefined, "false"])(
     expect(JSON.stringify(vi.mocked(logError).mock.calls)).not.toContain("/private");
   },
 );
+
+it.each([
+  ["API error 403: MFA_REQUIRED: Two-factor required (request_id=r)", "MFA_REQUIRED"],
+  ["MFA_REQUIRED", "MFA_REQUIRED"],
+  [
+    "CONNECT_SESSION_EXPIRED: Session expired. Please sign in again. (r)",
+    "CONNECT_SESSION_EXPIRED",
+  ],
+  ["CONNECT_MFA_CODE_REJECTED: Invalid TOTP code entered (r)", "CONNECT_MFA_CODE_REJECTED"],
+])("keeps the two-factor code of a failed command: %s", async (rejection, errorCode) => {
+  mocks.invoke.mockRejectedValueOnce(rejection);
+  await expect(tauriInvoke("get_user_info")).rejects.toMatchObject({ errorCode });
+});

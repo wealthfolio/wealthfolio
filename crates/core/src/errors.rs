@@ -155,6 +155,20 @@ impl PublicError {
                 "PLAN_UPGRADE_REQUIRED",
                 "Upgrade your plan to use this feature.",
             )),
+            // Two-factor outcomes the app acts on: enter a code, sign in again,
+            // or try another code.
+            "MFA_REQUIRED" => Some(Self::new(
+                "MFA_REQUIRED",
+                "Enter a code from your authenticator app to continue.",
+            )),
+            "CONNECT_SESSION_EXPIRED" => Some(Self::new(
+                "CONNECT_SESSION_EXPIRED",
+                "CONNECT_SESSION_EXPIRED: Session expired. Please sign in again.",
+            )),
+            "CONNECT_MFA_CODE_REJECTED" => Some(Self::new(
+                "CONNECT_MFA_CODE_REJECTED",
+                "CONNECT_MFA_CODE_REJECTED: That code didn't work.",
+            )),
             _ if status == Some("429") => Some(Self::new(
                 "RATE_LIMITED",
                 "Too many requests. Wait a minute and try again.",
@@ -631,6 +645,9 @@ mod public_error_tests {
             "PROFILE_STALE",
             "PROFILE_BUSY",
             "CONNECT_REBIND_REQUIRED",
+            "MFA_REQUIRED",
+            "CONNECT_SESSION_EXPIRED",
+            "CONNECT_MFA_CODE_REJECTED",
             ADDON_MANIFEST_MISSING,
             ADDON_MAIN_FILE_MISSING,
             ADDON_NEEDS_NEWER_VERSION,
