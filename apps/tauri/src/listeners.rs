@@ -189,7 +189,7 @@ fn dispatch_portfolio_request(
         // A recalculation request rebuilds from the first activity.
         payload.force_full |= force_recalc;
         let job = crate::portfolio_jobs::run_portfolio_request(&handle_clone, &context, payload);
-        match run_guarded(job).await {
+        let is_fresh = match run_guarded(job).await {
             Ok(report) => job_is_fresh(broad, report.as_ref()),
             Err(message) => {
                 error!("{}", message);
@@ -203,7 +203,17 @@ fn dispatch_portfolio_request(
                 }
                 false
             }
+        };
+        // Phones have no periodic update, which does this on desktop.
+        if cfg!(mobile) && broad {
+            let observer =
+                crate::portfolio_jobs::TauriJobObserver::new(handle_clone, Arc::clone(&context));
+            context
+                .portfolio_coordinator()
+                .refresh_dividends(&observer)
+                .await;
         }
+        is_fresh
     });
 }
 

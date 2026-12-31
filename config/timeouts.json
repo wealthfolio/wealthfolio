@@ -75,6 +75,7 @@
         "get_performance_summaries",
         "get_realized_sales",
         "get_income_summary",
+        "get_income_report",
         "get_goals",
         "get_goal",
         "create_goal",

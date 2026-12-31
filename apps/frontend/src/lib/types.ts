@@ -1375,6 +1375,83 @@ export interface IncomeSummary {
   unconvertedCurrencies: string[];
 }
 
+export interface IncomeReportHolding {
+  assetId: string;
+  symbol: string;
+  name: string;
+  /** Interest on cash rather than income of an investment. */
+  isCash: boolean;
+  received: number;
+  share: number | null;
+  nextYear: number | null;
+  yieldOnValue: number | null;
+  yieldOnCost: number | null;
+  /** Held now, but for less than a year: too short for an estimate. */
+  isShortHistory: boolean;
+}
+
+/** A month's income of one asset in one account. */
+export interface IncomeReportItem {
+  assetId: string;
+  symbol: string;
+  accountId: string;
+  /** Empty for an account that never recorded income. */
+  accountName: string;
+  received: number;
+  estimated: number;
+}
+
+/** A payment expected on one day, over every account. */
+export interface IncomeUpcomingPayment {
+  date: string;
+  assetId: string;
+  symbol: string;
+  name: string;
+  isCash: boolean;
+  amount: number;
+  /** The amount is an estimate, even of an announced dividend. */
+  isEstimate: boolean;
+  /** Present when the dividend is announced. */
+  exDate: string | null;
+}
+
+export interface IncomeReportMonth {
+  /** `YYYY-MM` */
+  month: string;
+  received: number;
+  estimated: number;
+  previous: number;
+  items: IncomeReportItem[];
+}
+
+/** Income over a period, both days included. Ratios are fractions. */
+export interface IncomeReport {
+  currency: string;
+  startDate: string | null;
+  endDate: string;
+  received: number;
+  dividends: number;
+  interest: number;
+  otherIncome: number;
+  /** The same dates a year earlier; null for all time. */
+  previous: number | null;
+  growth: number | null;
+  /** The last 12 months of payments made again on what is held now. */
+  nextYear: number | null;
+  /** The payments expected in the next 12 months, first to last, whatever the period. */
+  upcoming: IncomeUpcomingPayment[];
+  /** Holdings that paid but were held for less than a year: not in `nextYear`. */
+  shortHistoryCount: number;
+  yieldOnValue: number | null;
+  yieldOnCost: number | null;
+  holdings: IncomeReportHolding[];
+  /** Every month of the period, then of the next 12 when it reaches today. */
+  months: IncomeReportMonth[];
+  /** Currencies with no exchange rate to `currency`, left out of every amount. */
+  unconvertedCurrencies: string[];
+  incompleteAccounts: IncompleteHoldingsAccount[];
+}
+
 // Define custom DateRange type matching react-day-picker's
 export interface DateRange {
   from: Date | undefined;

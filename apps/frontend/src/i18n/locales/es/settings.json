@@ -1017,6 +1017,7 @@
     "failed_count_other": "{{count}} fallidas",
     "failed_count_many": "{{count}} fallidas",
     "feature_dividends": "Dividendos",
+    "feature_upcoming_dividends": "Próximos dividendos",
     "providerDescriptions": {
       "MOEX": "Moscow Exchange ISS proporciona cotizaciones con retraso y de cierre para acciones, certificados de depósito y ETF negociados en MOEX. No se requiere clave API.",
       "YAHOO": "Yahoo Finance es un proveedor líder de datos financieros para muchos mercados. Proporciona datos bursátiles históricos y en tiempo real.",

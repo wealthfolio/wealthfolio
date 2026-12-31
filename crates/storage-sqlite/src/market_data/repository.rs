@@ -12,13 +12,14 @@ use std::sync::Arc;
 use super::model::{MarketDataProviderSettingDB, QuoteDB, UpdateMarketDataProviderSettingDB};
 use crate::db::{get_connection, WriteHandle};
 use crate::errors::{IntoCore, StorageError};
+use crate::schema::asset_dividends;
 use crate::schema::market_data_providers::dsl as market_data_providers_dsl;
 use crate::schema::quotes::dsl as quotes_dsl;
 use crate::utils::{chunk_for_sqlite, SQLITE_MAX_PARAMS_CHUNK};
 use wealthfolio_core::quotes::store::{ProviderSettingsStore, QuoteStore};
 use wealthfolio_core::quotes::types::{AssetId, Day, QuoteSource};
 use wealthfolio_core::quotes::{
-    LatestQuotePair, MarketDataProviderSetting, ProviderHistoryResetContext, Quote,
+    AssetDividends, LatestQuotePair, MarketDataProviderSetting, ProviderHistoryResetContext, Quote,
     ResetProviderHistoryResult, UpdateMarketDataProviderSetting,
 };
 use wealthfolio_core::Result;
@@ -221,6 +222,44 @@ fn reset_context(conn: &mut SqliteConnection, id: &str) -> Result<ProviderHistor
 
 #[async_trait]
 impl QuoteStore for MarketDataRepository {
+    fn get_asset_dividends(&self, ids: &[String]) -> Result<Vec<AssetDividends>> {
+        let mut conn = get_connection(&self.pool)?;
+        let mut found = Vec::new();
+        for chunk in chunk_for_sqlite(ids) {
+            let rows = asset_dividends::table
+                .filter(asset_dividends::asset_id.eq_any(chunk))
+                .load::<(String, String, String, String)>(&mut conn)
+                .map_err(StorageError::from)?;
+            for (asset_id, dividends, fetched_at, refresh_at) in rows {
+                found.push(AssetDividends {
+                    asset_id,
+                    dividends: serde_json::from_str(&dividends)?,
+                    fetched_at: chrono::DateTime::parse_from_rfc3339(&fetched_at)?.to_utc(),
+                    refresh_at: chrono::DateTime::parse_from_rfc3339(&refresh_at)?.to_utc(),
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    async fn save_asset_dividends(&self, kept: AssetDividends) -> Result<()> {
+        let row = (
+            asset_dividends::asset_id.eq(kept.asset_id),
+            asset_dividends::dividends.eq(serde_json::to_string(&kept.dividends)?),
+            asset_dividends::fetched_at.eq(kept.fetched_at.to_rfc3339()),
+            asset_dividends::refresh_at.eq(kept.refresh_at.to_rfc3339()),
+        );
+        self.writer
+            .exec(move |conn: &mut SqliteConnection| -> Result<()> {
+                diesel::replace_into(asset_dividends::table)
+                    .values(row)
+                    .execute(conn)
+                    .map_err(StorageError::from)?;
+                Ok(())
+            })
+            .await
+    }
+
     fn all_sources_in_range(
         &self,
         asset_id: &str,
@@ -1528,6 +1567,34 @@ mod tests {
             created_at: Utc::now(),
             notes: None,
         }
+    }
+
+    #[tokio::test]
+    async fn dividends_are_replaced_whole_and_go_with_their_asset() {
+        let (repo, _dir) = create_test_repository().await;
+        insert_test_asset(&repo, "KO");
+        let ids = ["KO".to_string(), "MSFT".to_string()];
+        let kept = |amount: Option<Decimal>| AssetDividends {
+            asset_id: "KO".to_string(),
+            dividends: vec![wealthfolio_core::quotes::AssetDividend {
+                ex_date: NaiveDate::from_ymd_opt(2027, 1, 26).unwrap(),
+                payment_date: NaiveDate::from_ymd_opt(2027, 2, 24),
+                amount,
+                currency: "USD".to_string(),
+            }],
+            fetched_at: Utc.with_ymd_and_hms(2026, 12, 31, 8, 0, 0).unwrap(),
+            refresh_at: Utc.with_ymd_and_hms(2027, 1, 7, 8, 0, 0).unwrap(),
+        };
+        for amount in [None, Some(Decimal::new(485, 3))] {
+            repo.save_asset_dividends(kept(amount)).await.unwrap();
+            assert_eq!(repo.get_asset_dividends(&ids).unwrap(), vec![kept(amount)]);
+        }
+
+        let mut conn = get_connection(&repo.pool).unwrap();
+        diesel::sql_query("DELETE FROM assets WHERE id = 'KO'")
+            .execute(&mut conn)
+            .unwrap();
+        assert!(repo.get_asset_dividends(&ids).unwrap().is_empty());
     }
 
     struct NoSecrets;

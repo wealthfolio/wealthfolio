@@ -342,6 +342,7 @@ impl MarketDataProvider for BoerseFrankfurtProvider {
             supports_search: false,
             supports_profile: true,
             supports_dividends: false,
+            supports_upcoming_dividends: false,
         }
     }
 

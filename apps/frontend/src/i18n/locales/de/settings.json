@@ -959,6 +959,7 @@
     "failed_count_one": "{{count}} fehlgeschlagen",
     "failed_count_other": "{{count}} fehlgeschlagen",
     "feature_dividends": "Dividenden",
+    "feature_upcoming_dividends": "Anstehende Dividenden",
     "providerDescriptions": {
       "US_TREASURY_CALC": "Berechnet die Kurse von US-Staatsanleihen anhand der vom US-Finanzministerium veröffentlichten Zinskurvendaten.",
       "BOERSE_FRANKFURT": "Börse Frankfurt stellt Preisdaten für Anleihen und Wertpapiere für europäische Märkte bereit.",
