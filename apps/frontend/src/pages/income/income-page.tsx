@@ -1,155 +1,170 @@
-import { ExpandablePercent } from "@/components/expandable-percent";
-import { getIncomeSummary } from "@/adapters";
-import { Card, CardContent, CardHeader, CardTitle } from "@wealthfolio/ui/components/ui/card";
-import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "@wealthfolio/ui/components/ui/chart";
-import { useDirection } from "@wealthfolio/ui/components/ui/direction";
+import { getIncomeReport } from "@/adapters";
+import { AccountScopeSelector } from "@/components/account-filter-selector";
+import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
+import { DatePeriodPicker } from "@/features/spending/components/date-period-picker";
+import { addMonthsToMonthKey } from "@/features/spending/lib/month-period";
+import { formatZonedDateKey, localDateParts } from "@/features/spending/lib/timezone";
+import { yearLabel } from "@/features/spending/lib/year-period";
+import { useAccounts } from "@/hooks/use-accounts";
+import { usePersistentState } from "@/hooks/use-persistent-state";
+import { useAccountScopeStore } from "@/lib/account-scope-store";
+import { isHoldingsScopeReady } from "@/lib/holdings-scope";
+import { QueryKeys } from "@/lib/query-keys";
+import { useSettingsContext } from "@/lib/settings-provider";
+import type { IncomeReport } from "@/lib/types";
+import { cn, parseLocalDate } from "@/lib/utils";
+import { useQuery } from "@tanstack/react-query";
+import { DateRangeSelector, useDateFormatting, useNumberFormatting } from "@wealthfolio/ui";
+import { Card, CardContent, CardHeader } from "@wealthfolio/ui/components/ui/card";
 import {
   Empty,
+  EmptyDescription,
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
-  EmptyDescription,
 } from "@wealthfolio/ui/components/ui/empty";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
-import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
-import { AccountScopeSelector } from "@/components/account-filter-selector";
-import { TickerAvatar } from "@/components/ticker-avatar";
-import { useAccountScopeStore } from "@/lib/account-scope-store";
-
-import { QueryKeys } from "@/lib/query-keys";
-import type { IncomeSummary } from "@/lib/types";
-import { useQuery } from "@tanstack/react-query";
-import {
-  AmountDisplay,
-  AnimatedToggleGroup,
-  GainPercent,
-  PrivacyAmount,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-  useAmountFormatting,
-  useNumberFormatting,
-} from "@wealthfolio/ui";
-import React, { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Cell, Pie, PieChart } from "recharts";
-import { IncomeHistoryChart } from "./income-history-chart";
+import { IncomeBarSheet } from "./income-bar-sheet";
+import { incomeBars } from "./income-bars";
+import { INCOME_CARD_CLASS, IncomeCards } from "./income-cards";
+import { IncomeChart } from "./income-chart";
+import { IncomeHoldingsTable } from "./income-holdings-table";
+import {
+  DEFAULT_INCOME_PERIOD,
+  INCOME_HIDDEN_DATE_RANGES,
+  incomePeriodForRange,
+  incomePeriodView,
+  type IncomePeriod,
+  type IncomePeriodView,
+} from "./income-period";
+import { IncomeUpcoming } from "./income-upcoming";
 import { UnconvertedCurrenciesNotice } from "./unconverted-currencies-notice";
 
-type IncomePeriod = "ALL" | "YTD" | "LAST_YEAR";
-
-const IncomePeriodSelector: React.FC<{
-  selectedPeriod: IncomePeriod;
-  onPeriodSelect: (period: IncomePeriod) => void;
-}> = ({ selectedPeriod, onPeriodSelect }) => {
-  const { t } = useTranslation();
-
-  const periods = [
-    { value: "YTD" as const, label: t("income:year_to_date") },
-    { value: "LAST_YEAR" as const, label: t("income:last_year") },
-    { value: "ALL" as const, label: t("income:all_time") },
-  ];
-
-  const mobilePeriods = [
-    { value: "YTD" as const, label: t("income:ytd") },
-    { value: "LAST_YEAR" as const, label: t("income:last_yr") },
-    { value: "ALL" as const, label: t("income:all") },
-  ];
-
+function IncomePeriodSelector({
+  view,
+  todayISO,
+  onChange,
+}: {
+  view: IncomePeriodView;
+  todayISO: string;
+  onChange: (period: IncomePeriod) => void;
+}) {
+  const { period, range } = view;
+  const today = parseLocalDate(todayISO);
   return (
-    <>
-      <div className="hidden sm:block">
-        <AnimatedToggleGroup
-          variant="secondary"
-          size="sm"
-          items={periods}
-          value={selectedPeriod}
-          onValueChange={onPeriodSelect}
+    <DateRangeSelector
+      asOf={today}
+      value={range}
+      onChange={(next) => {
+        const picked = incomePeriodForRange(next, todayISO);
+        if (picked) onChange(picked);
+      }}
+      hiddenRanges={INCOME_HIDDEN_DATE_RANGES}
+      renderCustomPicker={() => (
+        <DatePeriodPicker
+          appearance="header"
+          customMonth={period.kind === "month" ? period.monthKey : null}
+          customYear={period.kind === "year" ? period.year : null}
+          customRange={period.kind === "range" ? range : undefined}
+          initialCustomRange={period.kind === "preset" && period.code === "ALL" ? undefined : range}
+          maxMonth={addMonthsToMonthKey(todayISO.slice(0, 7), -1)}
+          maxYear={today.getFullYear() - 1}
+          onCustomMonthChange={(monthKey) =>
+            onChange(monthKey ? { kind: "month", monthKey } : DEFAULT_INCOME_PERIOD)
+          }
+          onCustomYearChange={(year) =>
+            onChange(year === null ? DEFAULT_INCOME_PERIOD : { kind: "year", year })
+          }
+          onCustomRangeChange={(next) => {
+            const picked = next ? incomePeriodForRange(next, todayISO) : DEFAULT_INCOME_PERIOD;
+            if (picked) onChange(picked);
+          }}
         />
-      </div>
-      <div className="block sm:hidden">
-        <AnimatedToggleGroup
-          variant="secondary"
-          size="xs"
-          items={mobilePeriods}
-          value={selectedPeriod}
-          onValueChange={onPeriodSelect}
-        />
-      </div>
-    </>
+      )}
+    />
   );
-};
+}
 
-export default function IncomePage() {
+function IncomeContent({ report, period }: { report: IncomeReport; period: IncomePeriod }) {
   const { t } = useTranslation();
-  const [selectedPeriod, setSelectedPeriod] = useState<IncomePeriod>("ALL");
-  const { isBalanceHidden } = useBalancePrivacy();
-  const amountFormatting = useAmountFormatting();
-  const numberFormatting = useNumberFormatting();
-  const direction = useDirection();
+  const formatting = useDateFormatting();
+  const { formatDecimal } = useNumberFormatting();
+  const { accounts } = useAccounts({ filterActive: false });
+  const bars = useMemo(() => {
+    const names = new Map(accounts.map((account) => [account.id, account.name]));
+    return incomeBars(report.months).map((bar) => ({
+      ...bar,
+      items: bar.items.map((item) => ({
+        ...item,
+        accountName: item.accountName || (names.get(item.accountId) ?? ""),
+      })),
+    }));
+  }, [report.months, accounts]);
+  const cashIds = useMemo(
+    () => new Set(report.holdings.filter(({ isCash }) => isCash).map(({ assetId }) => assetId)),
+    [report.holdings],
+  );
+  const [pickedKey, setPickedKey] = useState<string>();
+  const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const selected = bars.find((bar) => bar.key === pickedKey);
 
-  const accountFilter = useAccountScopeStore((state) => state.scope);
-  const setAccountScope = useAccountScopeStore((state) => state.setScope);
+  const receivedTitle = (() => {
+    if (period.kind === "preset") {
+      switch (period.code) {
+        case "YTD":
+          return t("income:report.received_this_year");
+        case "ALL":
+          return t("income:report.received_all_time");
+        case "3Y":
+        case "5Y":
+          return t("income:report.received_last_years", {
+            number: formatDecimal(period.code === "3Y" ? 3 : 5),
+          });
+        default:
+          return t("income:report.received_last_12_months");
+      }
+    }
+    const from = localDateParts(parseLocalDate(report.startDate ?? report.endDate));
+    const dates =
+      period.kind === "year"
+        ? yearLabel(period.year, formatting)
+        : period.kind === "month"
+          ? formatting.formatCalendarDate(from, {
+              calendar: "gregory",
+              month: "long",
+              year: "numeric",
+            })
+          : formatting.formatCalendarDateRange(
+              from,
+              localDateParts(parseLocalDate(report.endDate)),
+              { calendar: "gregory", year: "numeric", month: "short", day: "numeric" },
+            );
+    return t("income:report.received_in", { period: dates });
+  })();
 
-  const {
-    data: incomeData,
-    isLoading,
-    error,
-  } = useQuery<IncomeSummary[], Error>({
-    queryKey: [QueryKeys.INCOME_SUMMARY, accountFilter],
-    queryFn: () => getIncomeSummary(accountFilter),
-  });
-
-  // Keep the selector mounted as queries change so multi-selection can continue
-  // through loading, empty, populated and error states.
-  const filters = (
+  const isComplete = isHoldingsScopeReady(report.incompleteAccounts);
+  const notices = (
     <>
-      <div className="pointer-events-auto fixed end-2 top-4 z-20 hidden items-center gap-2 md:flex lg:end-4">
-        <AccountScopeSelector value={accountFilter} onChange={setAccountScope} />
-        <IncomePeriodSelector selectedPeriod={selectedPeriod} onPeriodSelect={setSelectedPeriod} />
-      </div>
-      <div className="mb-6 flex items-center justify-end gap-2 md:hidden">
-        <IncomePeriodSelector selectedPeriod={selectedPeriod} onPeriodSelect={setSelectedPeriod} />
-        <AccountScopeSelector value={accountFilter} onChange={setAccountScope} />
-      </div>
+      <HoldingsScopeNotice isComplete={isComplete} incompleteAccounts={report.incompleteAccounts} />
+      <UnconvertedCurrenciesNotice
+        currencies={report.unconvertedCurrencies}
+        baseCurrency={report.currency}
+      />
     </>
   );
 
-  if (isLoading) {
+  if (report.holdings.length === 0) {
     return (
       <>
-        {filters}
-        <IncomeDashboardSkeleton />
-      </>
-    );
-  }
-
-  if (error || !incomeData) {
-    return (
-      <>
-        {filters}
-        <div>
-          {t("income:failed_to_load", { error: error?.message || t("income:unknown_error") })}
-        </div>
-      </>
-    );
-  }
-
-  const periodSummary = incomeData.find((summary) => summary.period === selectedPeriod);
-  const totalSummary = incomeData.find((summary) => summary.period === "ALL");
-
-  if (!periodSummary || !totalSummary) {
-    return (
-      <>
-        {filters}
+        {notices}
         <Empty className="mx-auto flex max-w-105 items-center justify-center pt-12">
           <EmptyHeader>
-            <EmptyMedia variant="icon">{<Icons.DollarSign className="size-10" />}</EmptyMedia>
+            <EmptyMedia variant="icon">
+              <Icons.DollarSign className="size-10" />
+            </EmptyMedia>
             <EmptyTitle>{t("income:no_income_data")}</EmptyTitle>
             <EmptyDescription>{t("income:no_income_data_desc")}</EmptyDescription>
           </EmptyHeader>
@@ -158,511 +173,132 @@ export default function IncomePage() {
     );
   }
 
-  const { totalIncome, currency, monthlyAverage, byType, byCurrency, byCurrencyBase } =
-    periodSummary;
-  const dividendIncome = byType.DIVIDEND || 0;
-  const interestIncome = byType.INTEREST || 0;
-  const dividendPercentage = totalIncome > 0 ? (dividendIncome / totalIncome) * 100 : 0;
-  const interestPercentage = totalIncome > 0 ? (interestIncome / totalIncome) * 100 : 0;
+  return (
+    <>
+      {notices}
+      <IncomeCards
+        report={report}
+        bars={bars}
+        receivedTitle={receivedTitle}
+        comparison={
+          period.kind === "preset" && period.code === "1Y"
+            ? t("income:report.vs_12_months_before")
+            : t("income:report.vs_year_earlier")
+        }
+      />
+      <div
+        className={cn(
+          "grid gap-4",
+          report.upcoming.length > 0 && "xl:grid-cols-[minmax(0,2.2fr)_minmax(0,1fr)]",
+        )}
+      >
+        <IncomeChart
+          className="min-w-0"
+          bars={bars}
+          endDate={report.endDate}
+          cashIds={cashIds}
+          currency={report.currency}
+          selectedKey={isDetailOpen ? selected?.key : undefined}
+          onSelect={(key) => {
+            setPickedKey(key);
+            setIsDetailOpen(true);
+          }}
+        />
+        {report.upcoming.length > 0 && <IncomeUpcoming report={report} />}
+      </div>
+      <IncomeHoldingsTable report={report} />
+      {selected && (
+        <IncomeBarSheet
+          open={isDetailOpen}
+          onOpenChange={setIsDetailOpen}
+          bars={bars}
+          selected={selected}
+          report={report}
+          onSelect={setPickedKey}
+        />
+      )}
+    </>
+  );
+}
 
-  const topDividendStocks = Object.values(periodSummary.byAsset)
-    .filter((asset) => asset.dividendIncome > 0)
-    .sort((a, b) => b.dividendIncome - a.dividendIncome)
-    .slice(0, 10);
+export default function IncomePage() {
+  const { t } = useTranslation();
+  const { settings } = useSettingsContext();
+  const todayISO = formatZonedDateKey(new Date(), settings?.timezone);
+  const [storedPeriod, setPeriod] = usePersistentState<IncomePeriod>(
+    "income:period",
+    DEFAULT_INCOME_PERIOD,
+  );
+  const view = useMemo(() => incomePeriodView(storedPeriod, todayISO), [storedPeriod, todayISO]);
+  const { startDate, endDate } = view;
 
-  const monthlyIncomeData: [string, number][] = Object.entries(periodSummary.byMonth)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .slice(selectedPeriod === "ALL" ? 0 : -12)
-    .map(([month, income]) => [month, Number(income) || 0]);
+  const accountFilter = useAccountScopeStore((state) => state.scope);
+  const setAccountScope = useAccountScopeStore((state) => state.setScope);
 
-  const getPreviousPeriodData = (currentMonth: string): number => {
-    const [year, month] = currentMonth.split("-");
-    const previousYear = parseInt(year) - 1;
-    const previousMonth = month;
+  const {
+    data: report,
+    isLoading,
+    error,
+  } = useQuery<IncomeReport, Error>({
+    // The estimate runs from today, whatever the period.
+    queryKey: [QueryKeys.INCOME_REPORT, accountFilter, startDate, endDate, todayISO],
+    queryFn: () => getIncomeReport(accountFilter, startDate, endDate),
+  });
 
-    if (selectedPeriod === "YTD") {
-      return totalSummary.byMonth[`${previousYear}-${month}`] || 0;
-    } else if (selectedPeriod === "LAST_YEAR") {
-      return (
-        incomeData.find((summary) => summary.period === "TWO_YEARS_AGO")?.byMonth[
-          `${previousYear}-${month}`
-        ] || 0
-      );
-    }
-
-    const previousYearMonth = `${previousYear}-${previousMonth}`;
-    const previousIncome = totalSummary.byMonth[previousYearMonth];
-    return Number(previousIncome) || 0;
-  };
-
-  const previousMonthlyIncomeData: [string, number][] = monthlyIncomeData.map(([month]) => [
-    month,
-    getPreviousPeriodData(month),
-  ]);
-
-  // Compare the server-computed monthly averages. All Time has no previous period.
-  const previousPeriod =
-    selectedPeriod === "YTD"
-      ? "LAST_YEAR"
-      : selectedPeriod === "LAST_YEAR"
-        ? "TWO_YEARS_AGO"
-        : null;
-  const previousMonthlyAverage =
-    Number(incomeData.find((summary) => summary.period === previousPeriod)?.monthlyAverage) || 0;
-
-  const currentMonthlyAverageNumber = Number(monthlyAverage) || 0;
-
-  const monthlyAverageChange =
-    previousMonthlyAverage > 0
-      ? (currentMonthlyAverageNumber - previousMonthlyAverage) / previousMonthlyAverage
-      : null;
-
-  // Shown instead of a change when the earlier period has nothing to compare
-  // with: no income (for Year to Date's growth, none by this day last year),
-  // only income without an exchange rate, or an average that rounds to zero.
-  const noComparisonLabel =
-    selectedPeriod === "LAST_YEAR"
-      ? t("income:no_comparison_year_before")
-      : t("income:no_comparison_last_year");
-
-  // Only converted income gets a slice: income without an exchange rate has
-  // none, and a zero-sized slice would still add padding to the pie.
-  const currencyData = Object.entries(byCurrencyBase)
-    .map(([currency, baseAmount]) => ({
-      currency,
-      amount: Number(byCurrency[currency]) || 0,
-      baseAmount: Number(baseAmount) || 0,
-    }))
-    .filter(({ baseAmount }) => baseAmount > 0);
+  const periodSelector = (
+    <IncomePeriodSelector view={view} todayISO={todayISO} onChange={setPeriod} />
+  );
 
   return (
     <>
-      {filters}
-      <div className="space-y-6">
-        <UnconvertedCurrenciesNotice
-          currencies={periodSummary.unconvertedCurrencies}
-          baseCurrency={currency}
-        />
-        <div className="grid gap-6 md:grid-cols-3">
-          <Card className="border-warning/10 bg-warning/10">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                {selectedPeriod === "ALL"
-                  ? t("income:all_time_income")
-                  : selectedPeriod === "LAST_YEAR"
-                    ? t("income:last_year_income")
-                    : t("income:this_year_income")}
-              </CardTitle>
-              <Icons.DollarSign className="text-muted-foreground h-4 w-4" />
-            </CardHeader>
-            <CardContent>
-              {/* The currency pie's tooltip is wider than the pie. Up to 1024 px,
-                  globals.css hides the overflow of every `.flex`; `!` beats that rule.
-                  There, globals.css also lets a long total break, so let it shrink
-                  beside the pie rather than spill out of the card. */}
-              <div className="flex items-center justify-between overflow-visible!">
-                <div className="[@media(width<=1024px)]:min-w-0">
-                  <div className="text-2xl font-bold">
-                    <AmountDisplay
-                      value={totalIncome}
-                      currency={currency}
-                      isHidden={isBalanceHidden}
-                    />
-                  </div>
-                  <div className="justify-start text-xs">
-                    {periodSummary.yoyGrowth !== null ? (
-                      <div className="flex items-center text-xs">
-                        <ExpandablePercent value={periodSummary.yoyGrowth} signDisplay="exceptZero">
-                          <GainPercent
-                            value={periodSummary.yoyGrowth}
-                            className="text-start text-xs"
-                            animated={true}
-                          />
-                        </ExpandablePercent>
-                        <span className="text-muted-foreground ms-2 text-xs">
-                          {t("income:year_over_year")}
-                        </span>
-                      </div>
-                    ) : (
-                      <p className="text-muted-foreground text-xs">
-                        {selectedPeriod === "ALL"
-                          ? t("income:cumulative_income")
-                          : noComparisonLabel}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <div className="h-16 w-16">
-                  <ChartContainer
-                    config={currencyData.reduce(
-                      (acc: Record<string, { label: string; color: string }>, item, index) => {
-                        acc[item.currency] = {
-                          label: item.currency,
-                          color: `var(--chart-${index})`,
-                        };
-                        return acc;
-                      },
-                      {},
-                    )}
-                    className="mx-auto aspect-square max-h-15.5 overflow-visible!"
-                  >
-                    <PieChart>
-                      <ChartTooltip
-                        cursor={false}
-                        // The pie ends the card's row: open the tooltip toward the card.
-                        allowEscapeViewBox={{ x: true }}
-                        reverseDirection={{ x: direction !== "rtl" }}
-                        content={
-                          <ChartTooltipContent
-                            hideLabel
-                            // Slices are sized in the base currency; show each currency's own amount.
-                            formatter={(_value, name, entry) => {
-                              const slice = entry.payload as
-                                | { amount?: number; fill?: string }
-                                | undefined;
-                              const color = slice?.fill ?? entry.color;
-                              return (
-                                <>
-                                  <div
-                                    className="border-border h-2.5 w-2.5 shrink-0 rounded-[2px] bg-(--color-bg)"
-                                    style={
-                                      {
-                                        "--color-bg": color,
-                                        "--color-border": color,
-                                      } as React.CSSProperties
-                                    }
-                                  />
-                                  <div className="flex flex-1 items-center justify-between gap-2 leading-none">
-                                    <span className="text-muted-foreground">{name}</span>
-                                    <span className="text-foreground font-medium tabular-nums">
-                                      {isBalanceHidden
-                                        ? "••••"
-                                        : amountFormatting.formatDecimalAmount(
-                                            Number(slice?.amount),
-                                            String(name),
-                                          )}
-                                    </span>
-                                  </div>
-                                </>
-                              );
-                            }}
-                          />
-                        }
-                      />
-                      <Pie
-                        data={currencyData}
-                        dataKey="baseAmount"
-                        nameKey="currency"
-                        paddingAngle={4}
-                      >
-                        {currencyData.map((_entry, index) => (
-                          <Cell key={`cell-${index}`} fill={`var(--chart-${index + 2})`} />
-                        ))}
-                      </Pie>
-                    </PieChart>
-                  </ChartContainer>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="border-warning/10 bg-warning/10">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("income:monthly_average")}</CardTitle>
-              <Icons.DollarSign className="text-muted-foreground h-4 w-4" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                <AmountDisplay
-                  value={currentMonthlyAverageNumber}
-                  currency={currency}
-                  isHidden={isBalanceHidden}
-                />
-              </div>
-              {monthlyAverageChange !== null ? (
-                <div className="flex items-center text-xs">
-                  <ExpandablePercent value={monthlyAverageChange} signDisplay="exceptZero">
-                    <GainPercent value={monthlyAverageChange} className="text-start text-xs" />
-                  </ExpandablePercent>
-                  <span className="text-muted-foreground ms-2 text-xs">
-                    {t("income:since_last_period_label")}
-                  </span>
-                </div>
-              ) : (
-                <p className="text-muted-foreground text-xs">
-                  {selectedPeriod === "ALL"
-                    ? t("income:average_since_inception")
-                    : noComparisonLabel}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-          <Card className="border-warning/10 bg-warning/10">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">{t("income:income_sources")}</CardTitle>
-              <Icons.PieChart className="text-muted-foreground h-4 w-4" />
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-2">
-                {[
-                  {
-                    name: t("income:dividends"),
-                    amount: (
-                      <AmountDisplay
-                        value={dividendIncome}
-                        currency={currency}
-                        isHidden={isBalanceHidden}
-                      />
-                    ),
-                    percentage: dividendPercentage,
-                  },
-                  {
-                    name: t("income:interest"),
-                    amount: (
-                      <AmountDisplay
-                        value={interestIncome}
-                        currency={currency}
-                        isHidden={isBalanceHidden}
-                      />
-                    ),
-                    percentage: interestPercentage,
-                  },
-                ].map((source, index) => {
-                  const chartColor = `var(--chart-${index + 1})`;
-                  return (
-                    <div key={index} className="flex items-center">
-                      <div className="w-full">
-                        <div className="mb-0 flex justify-between">
-                          <span className="text-xs">{source.name}</span>
-                          <span className="text-muted-foreground text-xs">{source.amount}</span>
-                        </div>
-                        <div
-                          className="relative h-4 w-full rounded-full"
-                          style={{
-                            backgroundColor: `color-mix(in srgb, ${chartColor} 20%, transparent)`,
-                          }}
-                        >
-                          <div
-                            className="text-background flex h-4 items-center justify-center rounded-full text-xs"
-                            style={{
-                              width: `${source.percentage}%`,
-                              backgroundColor: chartColor,
-                            }}
-                          >
-                            {source.percentage > 0
-                              ? numberFormatting.formatPercent(source.percentage / 100, {
-                                  digits: 1,
-                                })
-                              : ""}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-        <div className="grid gap-6 md:grid-cols-3">
-          <IncomeHistoryChart
-            monthlyIncomeData={monthlyIncomeData}
-            previousMonthlyIncomeData={previousMonthlyIncomeData}
-            selectedPeriod={selectedPeriod}
-            currency={currency}
-            isBalanceHidden={isBalanceHidden}
-            byAccount={periodSummary.byAccount}
-          />
-          <Card className="flex flex-col">
-            <CardHeader>
-              <CardTitle className="text-sm font-medium">
-                {t("income:top_10_dividend_sources")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="flex-1 overflow-auto">
-              {topDividendStocks.length === 0 ? (
-                <Empty className="mx-auto flex h-75 max-w-105 items-center justify-center">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      {<Icons.DollarSign className="size-10" />}
-                    </EmptyMedia>
-                    <EmptyTitle>{t("income:no_dividend_income_recorded")}</EmptyTitle>
-                    <EmptyDescription>{t("income:no_dividend_sources_desc")}</EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              ) : (
-                <div className="space-y-5">
-                  {/* Horizontal Bar Chart - Separated Bars */}
-                  <div className="flex w-full space-x-0.5">
-                    {(() => {
-                      const top5Stocks = topDividendStocks.slice(0, DIVIDEND_BAR_TOP_SOURCES);
-                      const otherStocks = topDividendStocks.slice(DIVIDEND_BAR_TOP_SOURCES);
-                      const otherTotal = otherStocks.reduce(
-                        (sum, asset) => sum + asset.dividendIncome,
-                        0,
-                      );
-
-                      const chartItems = [
-                        ...top5Stocks.map((asset) => ({
-                          symbol: asset.symbol,
-                          companyName: asset.name,
-                          income: asset.dividendIncome,
-                          isOther: false,
-                        })),
-                        ...(otherTotal > 0
-                          ? [
-                              {
-                                symbol: t("income:other"),
-                                companyName: t("income:other_sources_count", {
-                                  count: otherStocks.length,
-                                }),
-                                income: otherTotal,
-                                isOther: true,
-                              },
-                            ]
-                          : []),
-                      ];
-
-                      return chartItems.map((item, index) => {
-                        const percentage =
-                          dividendIncome > 0 ? (item.income / dividendIncome) * 100 : 0;
-
-                        return (
-                          <Tooltip key={index}>
-                            <TooltipTrigger
-                              render={<div />}
-                              className="h-5 cursor-pointer rounded-lg transition-all duration-300 ease-in-out hover:brightness-110"
-                              style={{
-                                width: `${percentage}%`,
-                                backgroundColor: item.isOther
-                                  ? "var(--chart-stone)"
-                                  : DIVIDEND_SOURCE_COLORS[index % DIVIDEND_SOURCE_COLORS.length],
-                              }}
-                            />
-                            <TooltipContent className="bg-popover text-popover-foreground min-w-45 rounded-lg border px-3 py-2 shadow-md">
-                              <div className="text-sm font-medium">{item.symbol}</div>
-                              <div className="text-muted-foreground text-xs">
-                                {item.companyName}
-                              </div>
-                              <div className="text-sm font-medium">
-                                <PrivacyAmount value={item.income} currency={currency} />
-                              </div>
-                              <div className="text-muted-foreground text-xs">
-                                {t("income:percent_of_total", {
-                                  percent: numberFormatting.formatPercent(percentage / 100, {
-                                    digits: 1,
-                                  }),
-                                })}
-                              </div>
-                            </TooltipContent>
-                          </Tooltip>
-                        );
-                      });
-                    })()}
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {topDividendStocks.map((asset, index) => (
-                      <div key={asset.assetId} className="flex items-center justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <TickerAvatar
-                            symbol={asset.symbol}
-                            assetId={asset.assetId}
-                            className="size-7 shrink-0"
-                          />
-                          <div className="min-w-0 leading-tight">
-                            <p className="truncate text-sm font-semibold">
-                              <bdi>{asset.symbol}</bdi>
-                            </p>
-                            <p className="text-muted-foreground truncate text-xs">
-                              <bdi>{asset.name}</bdi>
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <span className="text-success text-sm">
-                            <PrivacyAmount value={asset.dividendIncome} currency={currency} />
-                          </span>
-                          {/* Its segment's colour in the bar above; the rest share "Other". */}
-                          <span
-                            aria-hidden
-                            className="h-3.5 w-1 rounded-full"
-                            style={{
-                              backgroundColor:
-                                index < DIVIDEND_BAR_TOP_SOURCES
-                                  ? DIVIDEND_SOURCE_COLORS[index]
-                                  : "var(--chart-stone)",
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
+      {/* Keep the selectors mounted as queries change so multi-selection can continue
+          through loading, empty, populated and error states. Tablets have no room for
+          them beside the tabs. */}
+      <div className="pointer-events-auto mb-4 hidden items-center justify-end gap-2 md:flex xl:fixed xl:end-4 xl:top-4 xl:z-20 xl:mb-0">
+        <AccountScopeSelector value={accountFilter} onChange={setAccountScope} />
+        {periodSelector}
+      </div>
+      <div className="mb-6 flex items-center justify-end gap-2 md:hidden">
+        {periodSelector}
+        <AccountScopeSelector value={accountFilter} onChange={setAccountScope} />
+      </div>
+      <div className="space-y-4 md:space-y-6">
+        <h1 className="text-xl font-semibold tracking-tight">{t("income:report.title")}</h1>
+        {isLoading ? (
+          <IncomeSkeleton />
+        ) : error || !report ? (
+          <p>
+            {t("income:failed_to_load", { error: error?.message || t("income:unknown_error") })}
+          </p>
+        ) : (
+          <IncomeContent report={report} period={view.period} />
+        )}
       </div>
     </>
   );
 }
 
-/** Sources the bar shows one by one; the rest share one "Other" segment. */
-const DIVIDEND_BAR_TOP_SOURCES = 5;
-const DIVIDEND_SOURCE_COLORS = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--chart-4)",
-  "var(--chart-5)",
-  "var(--chart-6)",
-];
-
-function IncomeDashboardSkeleton() {
+function IncomeSkeleton() {
   return (
-    <div className="bg-background flex h-full flex-col">
-      <main className="flex-1 space-y-6 px-4 py-6 md:px-6">
-        <div className="grid gap-6 md:grid-cols-3">
-          {[...Array(3)].map((_, index) => (
-            <Card key={index}>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <Skeleton className="h-4 w-25" />
-                <Skeleton className="h-4 w-4" />
-              </CardHeader>
-              <CardContent>
-                <Skeleton className="h-8 w-37.5" />
-                <Skeleton className="mt-2 h-4 w-25" />
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-        <div className="grid gap-6 md:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <Skeleton className="h-6 w-37.5" />
-              <Skeleton className="h-4 w-25" />
-            </CardHeader>
-            <CardContent>
-              <Skeleton className="h-75 w-full" />
-            </CardContent>
+    <>
+      <div className="grid gap-4 md:grid-cols-3">
+        {[0, 1, 2].map((index) => (
+          <Card key={index} className={INCOME_CARD_CLASS}>
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="mt-3 h-7 w-32" />
+            <Skeleton className="mt-4 h-2 w-full rounded-full" />
+            <Skeleton className="mt-3 h-3 w-3/4" />
           </Card>
-          <Card>
-            <CardHeader>
-              <Skeleton className="h-6 w-50" />
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                {[...Array(10)].map((_, index) => (
-                  <div key={index} className="flex items-center justify-between">
-                    <Skeleton className="h-4 w-25" />
-                    <Skeleton className="h-4 w-20" />
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      </main>
-    </div>
+        ))}
+      </div>
+      <Card>
+        <CardHeader>
+          <Skeleton className="h-4 w-37.5" />
+        </CardHeader>
+        <CardContent>
+          <Skeleton className="h-64 w-full" />
+        </CardContent>
+      </Card>
+    </>
   );
 }

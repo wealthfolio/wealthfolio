@@ -991,6 +991,7 @@
     "imported_count_one": "已匯入 {{count}} 筆",
     "failed_count_one": "{{count}} 筆失敗",
     "feature_dividends": "股利",
+    "feature_upcoming_dividends": "即將發放的股利",
     "providerDescriptions": {
       "US_TREASURY_CALC": "根據美國財政部公佈的殖利率曲線計算美國國債價格。",
       "BOERSE_FRANKFURT": "法蘭克福交易所提供歐洲市場的債券和證券定價資料。",

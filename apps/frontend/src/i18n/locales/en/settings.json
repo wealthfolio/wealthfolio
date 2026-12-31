@@ -969,6 +969,7 @@
       "User-defined": "User-defined"
     },
     "feature_dividends": "Dividends",
+    "feature_upcoming_dividends": "Upcoming dividends",
     "feature_no_api_key": "No API key",
     "us_treasury_name": "US Treasury (Calculated)",
     "templateDescriptions": {

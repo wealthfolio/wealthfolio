@@ -9,6 +9,8 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,11 +22,14 @@ use super::{
 };
 use crate::errors::{MarketDataError, RetryClass};
 use crate::models::{
-    AssetProfile, DividendEvent, InstrumentId, ProviderId, Quote, QuoteContext, SearchResult,
-    SplitEvent,
+    AssetProfile, DividendEvent, InstrumentId, ProviderId, ProviderInstrument, Quote, QuoteContext,
+    SearchResult, SplitEvent, UpcomingDividend,
 };
-use crate::provider::{MarketDataProvider, DATA_SOURCE_CUSTOM_SCRAPER};
+use crate::provider::{MarketDataProvider, ProviderCapabilities, DATA_SOURCE_CUSTOM_SCRAPER};
 use crate::resolver::{check_profile, ResolutionSource, SymbolResolver};
+
+/// What a provider method returns.
+type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, MarketDataError>> + Send + 'a>>;
 
 // Supplementary venue searches must not hold healthy general results for the HTTP timeout.
 fn exchange_search_timeout() -> Duration {
@@ -501,12 +506,47 @@ impl ProviderRegistry {
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     ) -> Result<Vec<DividendEvent>, MarketDataError> {
+        let mut dividends = self
+            .fetch_from_providers(
+                context,
+                |caps| caps.supports_dividends,
+                |provider, instrument| provider.get_dividends(context, instrument, start, end),
+            )
+            .await?;
+        dividends.sort_by_key(|d| d.date);
+        Ok(dividends)
+    }
+
+    /// Fetch the dividends of an instrument that are announced but not paid yet,
+    /// with the same fallback as `fetch_dividends`.
+    pub async fn fetch_upcoming_dividends(
+        &self,
+        context: &QuoteContext,
+    ) -> Result<Vec<UpcomingDividend>, MarketDataError> {
+        let mut dividends = self
+            .fetch_from_providers(
+                context,
+                |caps| caps.supports_upcoming_dividends,
+                |provider, instrument| provider.get_upcoming_dividends(context, instrument),
+            )
+            .await?;
+        dividends.sort_by_key(|d| d.ex_date);
+        Ok(dividends)
+    }
+
+    /// The first answer to `fetch` among the providers that support it, in order.
+    async fn fetch_from_providers<'a, T>(
+        &'a self,
+        context: &'a QuoteContext,
+        supports: impl Fn(&ProviderCapabilities) -> bool,
+        fetch: impl Fn(&'a dyn MarketDataProvider, ProviderInstrument) -> ProviderFuture<'a, T>,
+    ) -> Result<T, MarketDataError> {
         let mut providers: Vec<_> = self
             .providers
             .iter()
             .filter(|p| {
                 let caps = p.capabilities();
-                caps.supports_dividends
+                supports(&caps)
                     && caps.supports_instrument(&context.instrument)
                     && !excluded_by_custom_assignment(p.as_ref(), context)
             })
@@ -547,13 +587,9 @@ impl ProviderRegistry {
 
             self.rate_limiter.acquire(&provider_id).await;
 
-            match provider
-                .get_dividends(context, resolved.instrument, start, end)
-                .await
-            {
-                Ok(mut dividends) => {
+            match fetch(provider.as_ref(), resolved.instrument).await {
+                Ok(dividends) => {
                     self.circuit_breaker.record_success(&provider_id);
-                    dividends.sort_by_key(|d| d.date);
                     return Ok(dividends);
                 }
                 Err(MarketDataError::NotSupported { .. }) => continue,
@@ -1385,6 +1421,7 @@ mod tests {
                 supports_search: false,
                 supports_profile: false,
                 supports_dividends: false,
+                supports_upcoming_dividends: false,
             }
         }
 
@@ -1534,6 +1571,7 @@ mod tests {
                 supports_search: false,
                 supports_profile: true,
                 supports_dividends: true,
+                supports_upcoming_dividends: true,
             }
         }
 
@@ -1894,6 +1932,7 @@ mod tests {
                 supports_search: false,
                 supports_profile: false,
                 supports_dividends: false,
+                supports_upcoming_dividends: false,
             }
         }
 
@@ -2096,6 +2135,7 @@ mod tests {
                     supports_search: false,
                     supports_profile: false,
                     supports_dividends: false,
+                    supports_upcoming_dividends: false,
                 }
             }
             fn rate_limit(&self) -> RateLimit {
@@ -2186,6 +2226,7 @@ mod tests {
                     supports_search: false,
                     supports_profile: false,
                     supports_dividends: false,
+                    supports_upcoming_dividends: false,
                 }
             }
             fn rate_limit(&self) -> RateLimit {
@@ -2364,6 +2405,7 @@ mod tests {
                     supports_search: false,
                     supports_profile: true,
                     supports_dividends: false,
+                    supports_upcoming_dividends: false,
                 }
             }
 
@@ -2460,6 +2502,7 @@ mod tests {
                     supports_search: false,
                     supports_profile: false,
                     supports_dividends: true,
+                    supports_upcoming_dividends: true,
                 }
             }
 
@@ -2514,6 +2557,25 @@ mod tests {
                     },
                 ])
             }
+
+            async fn get_upcoming_dividends(
+                &self,
+                _: &QuoteContext,
+                _: ProviderInstrument,
+            ) -> Result<Vec<UpcomingDividend>, MarketDataError> {
+                if self.should_fail {
+                    return Err(MarketDataError::NotSupported {
+                        operation: "upcoming_dividends".to_string(),
+                        provider: self.id.to_string(),
+                    });
+                }
+                Ok(vec![UpcomingDividend {
+                    ex_date: chrono::NaiveDate::MAX,
+                    payment_date: None,
+                    amount: None,
+                    currency: None,
+                }])
+            }
         }
 
         let first_calls = Arc::new(AtomicUsize::new(0));
@@ -2559,6 +2621,10 @@ mod tests {
             dividends.iter().map(|d| d.date).collect::<Vec<_>>(),
             vec![1, 2]
         );
+
+        // A provider without upcoming dividends leaves them to the next one.
+        let upcoming = registry.fetch_upcoming_dividends(&context).await.unwrap();
+        assert_eq!(upcoming.len(), 1);
     }
 
     /// An unknown venue must not be sent to a profile provider because a bare
@@ -2588,6 +2654,7 @@ mod tests {
                     supports_search: false,
                     supports_profile: true,
                     supports_dividends: false,
+                    supports_upcoming_dividends: false,
                 }
             }
 
@@ -2953,6 +3020,7 @@ mod tests {
                 supports_search: !self.identifier_lookup,
                 supports_profile: false,
                 supports_dividends: false,
+                supports_upcoming_dividends: false,
             }
         }
 

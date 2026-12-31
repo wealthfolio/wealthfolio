@@ -649,6 +649,7 @@ impl MarketDataProvider for MoexProvider {
             supports_search: true,
             supports_profile: true,
             supports_dividends: false,
+            supports_upcoming_dividends: false,
         }
     }
 

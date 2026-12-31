@@ -9,7 +9,7 @@
 //! - `coverage` - Provider market coverage restrictions (Coverage)
 //! - `country` - ISO 3166-1 alpha-2 normalisation for provider country strings
 //! - `search` - Search result data (SearchResult)
-//! - `dividend` - Dividend event data (DividendEvent)
+//! - `dividend` - Dividend event data (DividendEvent, UpcomingDividend)
 
 mod country;
 mod coverage;
@@ -23,7 +23,7 @@ mod types;
 
 pub use country::to_iso_alpha2;
 pub use coverage::Coverage;
-pub use dividend::DividendEvent;
+pub use dividend::{DividendEvent, UpcomingDividend};
 pub use instrument::{AssetKind, InstrumentId, InstrumentKind};
 pub use profile::{AssetProfile, BondProfile};
 pub use provider_params::{ProviderInstrument, ProviderOverrides};

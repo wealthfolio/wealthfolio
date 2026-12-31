@@ -979,6 +979,7 @@
     "imported_count_other": "{{count}}건 가져옴",
     "failed_count_other": "{{count}}건 실패",
     "feature_dividends": "배당금",
+    "feature_upcoming_dividends": "예정 배당금",
     "providerDescriptions": {
       "MOEX": "Moscow Exchange ISS는 MOEX에서 거래되는 주식, 주식예탁증서 및 ETF의 지연 시세와 종가를 제공합니다. API 키가 필요하지 않습니다.",
       "YAHOO": "Yahoo Finance는 많은 시장에서 선도적인 금융 데이터 제공업체입니다. 과거 및 실시간 주식 데이터를 제공합니다.",

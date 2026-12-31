@@ -554,7 +554,8 @@ const useGlobalEventListener = () => {
         if (
           key !== QueryKeys.HOLDINGS &&
           key !== QueryKeys.ASSET_HOLDINGS &&
-          key !== QueryKeys.REALIZED_SALES
+          key !== QueryKeys.REALIZED_SALES &&
+          key !== QueryKeys.INCOME_REPORT
         )
           return;
         const data = event.query.state.data;

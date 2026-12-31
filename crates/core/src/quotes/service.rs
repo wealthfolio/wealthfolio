@@ -20,6 +20,10 @@ use crate::utils::time_utils;
 
 use super::client::{MarketDataClient, ProviderConfig};
 use super::constants::{DATA_SOURCE_CUSTOM_SCRAPER, DATA_SOURCE_MANUAL, MAX_SYNC_ERRORS};
+use super::dividends::{
+    merge_dividends, next_refresh, AssetDividend, AssetDividends, DIVIDEND_HISTORY, RETRY_AFTER,
+};
+use super::errors::MarketDataError;
 use super::import::{
     ImportValidationStatus, QuoteConverter, QuoteImport, QuoteImportOutcome, QuoteImportPreview,
     QuoteImportRow, QuoteValidator,
@@ -714,6 +718,17 @@ pub trait QuoteServiceTrait: Send + Sync {
         unimplemented!("fetch_dividends is not implemented for this quote service")
     }
 
+    /// The dividends kept of these assets, without asking a provider.
+    fn get_asset_dividends(&self, _asset_ids: &[String]) -> Result<Vec<AssetDividends>> {
+        Ok(Vec::new())
+    }
+
+    /// Fetches the dividends of held investments again where those kept are old.
+    /// Whether any changed.
+    async fn refresh_asset_dividends(&self) -> Result<bool> {
+        Ok(false)
+    }
+
     // =========================================================================
     // Sync Operations (via QuoteSyncService)
     // =========================================================================
@@ -852,6 +867,10 @@ pub trait QuoteServiceTrait: Send + Sync {
         ))
     }
 }
+
+/// The longest an asset's dividends are waited for, a provider's rate limit
+/// included.
+const DIVIDEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Unified quote service implementation.
 pub struct QuoteService<Q, S, PS, A, R>
@@ -1025,6 +1044,67 @@ where
             sync_service: Arc::new(RwLock::new(Some(Arc::new(sync_service)))),
             event_sink: Arc::new(NoOpDomainEventSink),
         })
+    }
+
+    /// The dividends of the last year and those announced. An amount in an
+    /// unnamed currency is left out when it could be in either of two units.
+    async fn fetch_asset_dividends(
+        &self,
+        asset: &Asset,
+        kept: Option<&AssetDividends>,
+        now: chrono::DateTime<Utc>,
+    ) -> Result<Vec<AssetDividend>> {
+        let currency_of = |currency: Option<String>| {
+            currency.or_else(|| {
+                get_normalization_rule(&asset.quote_ccy)
+                    .is_none()
+                    .then(|| asset.quote_ccy.clone())
+            })
+        };
+        let client = self.client.read().await;
+        let paid = client
+            .fetch_dividends(asset, now - DIVIDEND_HISTORY, now)
+            .await?
+            .into_iter()
+            .filter_map(|dividend| {
+                Some(AssetDividend {
+                    ex_date: chrono::DateTime::from_timestamp(dividend.date, 0)?.date_naive(),
+                    payment_date: None,
+                    amount: Some(rust_decimal::Decimal::from_f64(dividend.amount)?),
+                    currency: currency_of(dividend.currency)?,
+                })
+            })
+            .collect();
+        let announced = match client.fetch_upcoming_dividends(asset).await {
+            Ok(announced) => announced
+                .into_iter()
+                .map(|dividend| {
+                    let currency = currency_of(dividend.currency);
+                    AssetDividend {
+                        ex_date: dividend.ex_date,
+                        payment_date: dividend.payment_date,
+                        amount: dividend
+                            .amount
+                            .filter(|_| currency.is_some())
+                            .and_then(rust_decimal::Decimal::from_f64),
+                        currency: currency.unwrap_or_else(|| asset.quote_ccy.clone()),
+                    }
+                })
+                .collect(),
+            // Not every provider has these, and none has them of every asset.
+            // What was announced before still holds.
+            Err(error) => {
+                debug!("No upcoming dividends for {}: {error}", asset.id);
+                kept.into_iter()
+                    .flat_map(|kept| &kept.dividends)
+                    .filter(|dividend| {
+                        dividend.payment_date.unwrap_or(dividend.ex_date) > now.date_naive()
+                    })
+                    .cloned()
+                    .collect()
+            }
+        };
+        Ok(merge_dividends(paid, announced))
     }
 
     /// Sets the domain event sink for this service.
@@ -2222,6 +2302,78 @@ where
             .into_iter()
             .map(|dividend| dividend_in_quote_currency(dividend, &temp_asset.quote_ccy))
             .collect())
+    }
+
+    fn get_asset_dividends(&self, asset_ids: &[String]) -> Result<Vec<AssetDividends>> {
+        self.quote_store.get_asset_dividends(asset_ids)
+    }
+
+    async fn refresh_asset_dividends(&self) -> Result<bool> {
+        let mut is_changed = false;
+        let now = Utc::now();
+        let held: Vec<String> = self
+            .sync_state_store
+            .get_active_assets()?
+            .into_iter()
+            .map(|state| state.asset_id)
+            .collect();
+        let mut kept: HashMap<String, AssetDividends> = self
+            .quote_store
+            .get_asset_dividends(&held)?
+            .into_iter()
+            .map(|dividends| (dividends.asset_id.clone(), dividends))
+            .collect();
+        for asset in self.asset_repo.list_by_asset_ids(&held)? {
+            let kept = kept.remove(&asset.id);
+            if !asset.is_active
+                || asset.quote_mode != QuoteMode::Market
+                || asset.instrument_type != Some(InstrumentType::Equity)
+                || kept.as_ref().is_some_and(|kept| kept.refresh_at > now)
+            {
+                continue;
+            }
+            let fetched = tokio::time::timeout(
+                DIVIDEND_TIMEOUT,
+                self.fetch_asset_dividends(&asset, kept.as_ref(), now),
+            )
+            .await
+            .unwrap_or_else(|_| Err(MarketDataError::Timeout("dividends".to_string()).into()));
+            let mut is_rate_limited = false;
+            let dividends = match fetched {
+                Ok(dividends) => {
+                    let before = kept.map(|kept| kept.dividends).unwrap_or_default();
+                    is_changed |= before != dividends;
+                    AssetDividends {
+                        asset_id: asset.id,
+                        refresh_at: next_refresh(&dividends, now),
+                        dividends,
+                        fetched_at: now,
+                    }
+                }
+                Err(error) => {
+                    debug!("No dividends fetched for {}: {error}", asset.id);
+                    is_rate_limited = matches!(
+                        error,
+                        Error::MarketData(MarketDataError::RateLimitExceeded(_))
+                    );
+                    let kept = kept.unwrap_or(AssetDividends {
+                        asset_id: asset.id,
+                        dividends: Vec::new(),
+                        fetched_at: now,
+                        refresh_at: now,
+                    });
+                    AssetDividends {
+                        refresh_at: now + RETRY_AFTER,
+                        ..kept
+                    }
+                }
+            };
+            self.quote_store.save_asset_dividends(dividends).await?;
+            if is_rate_limited {
+                break;
+            }
+        }
+        Ok(is_changed)
     }
 
     // =========================================================================
@@ -3867,10 +4019,27 @@ mod tests {
     struct RangeQuoteStore {
         quotes: Vec<Quote>,
         range_calls: Arc<AtomicUsize>,
+        dividends: Mutex<Vec<AssetDividends>>,
     }
 
     #[async_trait]
     impl QuoteStore for RangeQuoteStore {
+        fn get_asset_dividends(&self, ids: &[String]) -> Result<Vec<AssetDividends>> {
+            let kept = self.dividends.lock().unwrap();
+            Ok(kept
+                .iter()
+                .filter(|kept| ids.contains(&kept.asset_id))
+                .cloned()
+                .collect())
+        }
+
+        async fn save_asset_dividends(&self, dividends: AssetDividends) -> Result<()> {
+            let mut kept = self.dividends.lock().unwrap();
+            kept.retain(|kept| kept.asset_id != dividends.asset_id);
+            kept.push(dividends);
+            Ok(())
+        }
+
         /// A market equity whose stored provider history can be reset; the
         /// asset id `FAIL` fails at commit.
         fn provider_history_reset_context(
@@ -4057,7 +4226,7 @@ mod tests {
         }
 
         fn get_active_assets(&self) -> Result<Vec<QuoteSyncState>> {
-            unimplemented!("unused in this test")
+            self.get_all()
         }
 
         fn get_assets_needing_sync(&self, _grace_period_days: i64) -> Result<Vec<QuoteSyncState>> {
@@ -5347,6 +5516,7 @@ mod tests {
                 ),
             ],
             range_calls: Arc::clone(&range_calls),
+            ..Default::default()
         });
         let service = quote_service_for_asset(asset, quote_store).await?;
 
@@ -5389,6 +5559,7 @@ mod tests {
                 dec!(101.5),
             )],
             range_calls: Arc::clone(&range_calls),
+            ..Default::default()
         });
         let service = quote_service_for_asset(asset, quote_store).await?;
 
@@ -5881,6 +6052,7 @@ mod tests {
             Arc::new(RangeQuoteStore {
                 quotes: Vec::new(),
                 range_calls: Arc::new(AtomicUsize::new(0)),
+                ..Default::default()
             }),
             Arc::new(MockSyncStateStore {
                 provider_sync_stats: vec![],
@@ -5915,6 +6087,153 @@ mod tests {
             service.activity_repo.clone(),
         )));
         Ok(service)
+    }
+
+    /// A quarterly payer, with a dividend announced; either answer can fail.
+    #[derive(Default)]
+    struct DividendProvider {
+        calls: AtomicUsize,
+        paid_fails: std::sync::atomic::AtomicBool,
+        announced_fails: std::sync::atomic::AtomicBool,
+    }
+
+    impl DividendProvider {
+        fn failure() -> wealthfolio_market_data::errors::MarketDataError {
+            wealthfolio_market_data::errors::MarketDataError::NotSupported {
+                operation: "dividends".into(),
+                provider: "YAHOO".into(),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl wealthfolio_market_data::MarketDataProvider for DividendProvider {
+        fn id(&self) -> &'static str {
+            "YAHOO"
+        }
+        fn capabilities(&self) -> wealthfolio_market_data::ProviderCapabilities {
+            wealthfolio_market_data::ProviderCapabilities {
+                supports_dividends: true,
+                supports_upcoming_dividends: true,
+                ..wealthfolio_market_data::FixtureProvider::new("unused").capabilities()
+            }
+        }
+        fn rate_limit(&self) -> wealthfolio_market_data::RateLimit {
+            Default::default()
+        }
+        async fn get_latest_quote(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            _: wealthfolio_market_data::ProviderInstrument,
+        ) -> std::result::Result<
+            wealthfolio_market_data::Quote,
+            wealthfolio_market_data::errors::MarketDataError,
+        > {
+            unreachable!("only dividends are fetched")
+        }
+        async fn get_historical_quotes(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            _: wealthfolio_market_data::ProviderInstrument,
+            _: chrono::DateTime<Utc>,
+            _: chrono::DateTime<Utc>,
+        ) -> std::result::Result<
+            Vec<wealthfolio_market_data::Quote>,
+            wealthfolio_market_data::errors::MarketDataError,
+        > {
+            unreachable!("only dividends are fetched")
+        }
+        async fn get_dividends(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            _: wealthfolio_market_data::ProviderInstrument,
+            _: chrono::DateTime<Utc>,
+            end: chrono::DateTime<Utc>,
+        ) -> std::result::Result<Vec<DividendEvent>, wealthfolio_market_data::errors::MarketDataError>
+        {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.paid_fails.load(Ordering::SeqCst) {
+                return Err(Self::failure());
+            }
+            Ok(vec![DividendEvent {
+                date: (end - Duration::days(60)).timestamp(),
+                amount: 0.5,
+                currency: None,
+            }])
+        }
+        async fn get_upcoming_dividends(
+            &self,
+            _: &wealthfolio_market_data::QuoteContext,
+            _: wealthfolio_market_data::ProviderInstrument,
+        ) -> std::result::Result<
+            Vec<wealthfolio_market_data::UpcomingDividend>,
+            wealthfolio_market_data::errors::MarketDataError,
+        > {
+            if self.announced_fails.load(Ordering::SeqCst) {
+                return Err(Self::failure());
+            }
+            Ok(vec![wealthfolio_market_data::UpcomingDividend {
+                ex_date: Utc::now().date_naive() + Duration::days(30),
+                payment_date: None,
+                amount: None,
+                currency: None,
+            }])
+        }
+    }
+
+    #[tokio::test]
+    async fn dividends_are_fetched_weekly_and_a_failure_keeps_them() -> Result<()> {
+        let provider = Arc::new(DividendProvider::default());
+        let service =
+            quote_service_with_provider(&["AAPL", "SOLD"], provider.clone(), Default::default())
+                .await?;
+        // Only the asset held is in the sync states.
+        service
+            .sync_state_store
+            .upsert(&QuoteSyncState::new("AAPL".into(), "YAHOO".into()))
+            .await?;
+        let ids = ["AAPL".to_string(), "SOLD".to_string()];
+        let kept = || service.get_asset_dividends(&ids).unwrap();
+        let age = |days: i64| {
+            let mut kept = service.quote_store.dividends.lock().unwrap();
+            kept[0].fetched_at -= Duration::days(days);
+            kept[0].refresh_at -= Duration::days(days);
+        };
+
+        assert!(service.refresh_asset_dividends().await?);
+        let first = kept();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].asset_id, "AAPL");
+        assert_eq!(first[0].dividends.len(), 2);
+        assert_eq!(first[0].dividends[0].amount, Some(dec!(0.5)));
+        assert_eq!(first[0].dividends[0].currency, "USD");
+        assert_eq!(first[0].dividends[1].amount, None);
+
+        // Not due again within the week.
+        age(6);
+        assert!(!service.refresh_asset_dividends().await?);
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+
+        // What was announced before outlives a failure to ask again.
+        age(1);
+        provider.announced_fails.store(true, Ordering::SeqCst);
+        service.refresh_asset_dividends().await?;
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(kept()[0].dividends[1], first[0].dividends[1]);
+
+        // So does everything when nothing can be fetched; tried again a day later.
+        age(7);
+        provider.paid_fails.store(true, Ordering::SeqCst);
+        let before = kept();
+        service.refresh_asset_dividends().await?;
+        assert_eq!(kept()[0].dividends, before[0].dividends);
+        assert_eq!(kept()[0].fetched_at, before[0].fetched_at);
+        service.refresh_asset_dividends().await?;
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
+        age(1);
+        service.refresh_asset_dividends().await?;
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 4);
+        Ok(())
     }
 
     /// Core emits `PriceHistoryChanged` once per successful reset, so the

@@ -1411,6 +1411,7 @@
     "validation_url_required": "عنوان URL مطلوب",
     "website": "الموقع الإلكتروني",
     "feature_dividends": "توزيعات الأرباح",
+    "feature_upcoming_dividends": "توزيعات الأرباح القادمة",
     "providerDescriptions": {
       "MOEX": "توفر Moscow Exchange ISS أسعارًا متأخرة وأسعار نهاية اليوم للأسهم وإيصالات الإيداع وصناديق المؤشرات المتداولة في MOEX. لا يلزم مفتاح API.",
       "YAHOO": "Yahoo Finance هي شركة رائدة في توفير البيانات المالية للعديد من الأسواق. ويوفر بيانات المخزون التاريخية وفي الوقت الحقيقي.",

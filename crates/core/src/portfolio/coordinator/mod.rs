@@ -751,6 +751,18 @@ impl PortfolioCoordinator {
     }
 }
 
+impl PortfolioCoordinator {
+    /// Fetches the dividends that are due and has the pages read them. Outside a
+    /// job, so that slow providers hold up none.
+    pub async fn refresh_dividends(&self, observer: &dyn JobObserver) {
+        match self.deps.sources.quotes.refresh_asset_dividends().await {
+            Ok(true) => observer.update_completed().await,
+            Ok(false) => {}
+            Err(error) => warn!("Failed to refresh dividends: {error}"),
+        }
+    }
+}
+
 /// Every this many runs, the periodic sync looks at all holdings instead of only
 /// those whose market is open.
 const RUNS_PER_FULL_PASS: u64 = 6;
@@ -765,7 +777,8 @@ fn scheduled_pass(run: u64) -> ScheduledPass {
 
 /// The app's periodic market sync, shared by both hosts: after
 /// `initial_delay`, every `interval` the quotes that are due are synced and
-/// the portfolio is updated (new quotes, a new day). It reports results and
+/// the portfolio is updated (new quotes, a new day), then dividends that are
+/// due are fetched. It reports results and
 /// failures, but not that it started. Never panics.
 pub async fn run_periodic_update(
     coordinator: Arc<PortfolioCoordinator>,
@@ -791,6 +804,7 @@ pub async fn run_periodic_update(
             report.account_ids.len(),
             report.failures.len()
         );
+        coordinator.refresh_dividends(observer.as_ref()).await;
         run += 1;
         tokio::time::sleep(interval).await;
     }

@@ -31,7 +31,7 @@ export const QueryKeys = {
   ASSET_LOTS: "assetLots",
   PORTFOLIO_ALLOCATIONS: "portfolioAllocations",
   HOLDINGS_BY_ALLOCATION: "holdingsByAllocation",
-  INCOME_SUMMARY: "incomeSummary",
+  INCOME_REPORT: "incomeReport",
   PORTFOLIO_SUMMARY: "portfolioSummary",
   QUOTE_HISTORY: "quoteHistory",
 

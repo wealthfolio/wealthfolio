@@ -60,6 +60,7 @@ impl ProviderCapabilities {
                     "Search".to_string(),
                     "Profiles".to_string(),
                     "Dividends".to_string(),
+                    "Upcoming dividends".to_string(),
                 ],
             }),
             "MARKETDATA_APP" => Some(Self {
@@ -76,6 +77,7 @@ impl ProviderCapabilities {
                     "Search".to_string(),
                     "Profiles".to_string(),
                     "Dividends".to_string(),
+                    "Upcoming dividends".to_string(),
                 ],
             }),
             "METAL_PRICE_API" => Some(Self {

@@ -171,6 +171,18 @@ describe("day-advance recovery through the existing portfolio job", () => {
     expect(mocks.updatePortfolio).toHaveBeenCalledTimes(1);
   });
 
+  it("requests an update when the income report waits on a day advance", async () => {
+    const { client } = await setup();
+    act(() =>
+      client.setQueryData([QueryKeys.INCOME_REPORT, { type: "all" }], {
+        currency: "USD",
+        holdings: [],
+        incompleteAccounts: dayAdvance.incompleteAccounts,
+      }),
+    );
+    expect(mocks.updatePortfolio).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves unchanged, ordinary pending, unavailable, and unrelated reads alone", async () => {
     const { client } = await setup();
     act(() => {

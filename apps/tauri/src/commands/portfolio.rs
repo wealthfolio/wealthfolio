@@ -23,7 +23,7 @@ use wealthfolio_core::{
     allocation::{AllocationHoldings, PortfolioAllocations},
     health::HealthServiceTrait,
     holdings::{Holding, HoldingsListResponse, HoldingsScope, RealizedSales},
-    income::IncomeSummary,
+    income::{IncomeReport, IncomeSummary},
     lots::AssetLotView,
     performance::{
         calculate_performance_summary_batch_for_accounts, empty_performance_metrics,
@@ -643,19 +643,17 @@ pub async fn get_current_valuation(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub async fn get_income_summary(
-    state: ProfileAccess,
+/// The accounts of a scope that report income; every one of them without a scope.
+fn income_scope_account_ids(
+    context: &ServiceContext,
     filter: Option<AccountScopeInput>,
-) -> Result<Vec<IncomeSummary>, String> {
-    let context = state.context()?;
-    debug!("Fetching income summary...");
-    let account_ids: Vec<String> = if let Some(input) = filter {
+) -> Result<Vec<String>, String> {
+    if let Some(input) = filter {
         let af = input.into_account_filter()?;
-        let resolved = resolve_scope_for_purpose(&af, &context, AccountPurpose::Income)?;
-        income_account_ids(&context, &resolved.account_ids)?
+        let resolved = resolve_scope_for_purpose(&af, context, AccountPurpose::Income)?;
+        income_account_ids(context, &resolved.account_ids)
     } else {
-        context
+        Ok(context
             .account_service()
             .get_active_accounts()
             .map_err(|e| format!("Failed to fetch active accounts: {}", e))?
@@ -665,14 +663,51 @@ pub async fn get_income_summary(
                     && account_in_aggregate_scope(account, AccountPurpose::Income)
             })
             .map(|account| account.id)
-            .collect()
-    };
+            .collect())
+    }
+}
+
+#[tauri::command]
+pub async fn get_income_summary(
+    state: ProfileAccess,
+    filter: Option<AccountScopeInput>,
+) -> Result<Vec<IncomeSummary>, String> {
+    let context = state.context()?;
+    debug!("Fetching income summary...");
+    let account_ids = income_scope_account_ids(&context, filter)?;
     if account_ids.is_empty() {
         return Ok(Vec::new());
     }
     context
         .income_service()
         .get_income_summary(Some(&account_ids))
+        .map_err(|e| e.to_string())
+}
+
+/// Income from `start_date` through `end_date`, both included, with what to
+/// expect from it.
+#[tauri::command]
+pub async fn get_income_report(
+    state: ProfileAccess,
+    filter: Option<AccountScopeInput>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+) -> Result<IncomeReport, String> {
+    let context = state.context()?;
+    let parse = |date: Option<String>| {
+        date.map(|text| {
+            NaiveDate::parse_from_str(&text, "%Y-%m-%d")
+                .map_err(|e| format!("Invalid date format '{}': {}", text, e))
+        })
+        .transpose()
+    };
+    let start = parse(start_date)?;
+    let end = parse(end_date)?;
+    let account_ids = income_scope_account_ids(&context, filter)?;
+    context
+        .income_service()
+        .get_income_report(&account_ids, start, end)
+        .await
         .map_err(|e| e.to_string())
 }
 
