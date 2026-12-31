@@ -311,6 +311,141 @@ fn next_year_after(payments: &[&str]) -> Option<Decimal> {
 }
 
 #[test]
+fn a_first_dividend_counts_once_its_amount_is_announced() {
+    let announced = |amount| per_share("2026-06-20", Some("2026-07-01"), amount);
+    let report = |payments, amount| holding_ko("2026-05-01", payments, vec![announced(amount)]);
+    assert_eq!(
+        upcoming(&report(vec![], Some(dec!(1)))),
+        vec![row("2026-07-01", dec!(10), false, true)]
+    );
+    assert!(upcoming(&report(vec![], None)).is_empty());
+    // A payer the provider has no past of: what was recorded says more.
+    let recorded = Setup {
+        payments: vec![dividend("2026-03-10", "KO", dec!(9))],
+        accounts: vec![(
+            "acc",
+            vec![state("2025-01-02", &[("KO", dec!(10))], dec!(0))],
+        )],
+        held: vec![("KO", dec!(10), Some(dec!(1000)), None)],
+        dividends: vec![("KO", vec![announced(Some(dec!(1)))])],
+        ..Default::default()
+    }
+    .report();
+    assert_eq!(
+        upcoming(&recorded),
+        vec![row("2027-03-10", dec!(9), true, false)]
+    );
+}
+
+#[test]
+fn a_dividend_one_broker_paid_is_still_due_from_another() {
+    let mut dividends = quarterly();
+    dividends[4].payment_date = Some(day("2026-06-20"));
+    let held = || vec![state("2025-01-01", &[("KO", dec!(10))], dec!(0))];
+    let report = Setup {
+        payments: vec![dividend("2026-06-15", "KO", dec!(11))],
+        accounts: vec![("acc", held()), ("other", held())],
+        held: vec![("KO", dec!(20), Some(dec!(2000)), None)],
+        dividends: vec![("KO", dividends)],
+        ..Default::default()
+    }
+    .report();
+    let june = month(&report, "2026-06");
+    assert_eq!((june.received, june.estimated), (dec!(11), dec!(11)));
+}
+
+#[test]
+fn a_dividend_recorded_in_a_cash_account_is_paid() {
+    let mut dividends = quarterly();
+    dividends[4].payment_date = Some(day("2026-06-20"));
+    let june = |account: &str, date| {
+        let report = Setup {
+            payments: vec![Payment {
+                account_id: account.to_string(),
+                ..dividend(date, "KO", dec!(11))
+            }],
+            accounts: vec![
+                (
+                    "acc",
+                    vec![state("2025-01-01", &[("KO", dec!(10))], dec!(0))],
+                ),
+                ("cash", vec![state("2025-01-01", &[], dec!(100))]),
+            ],
+            held: vec![("KO", dec!(10), Some(dec!(1000)), None)],
+            dividends: vec![("KO", dividends.clone())],
+            ..Default::default()
+        }
+        .report();
+        month(&report, "2026-06").estimated
+    };
+    assert_eq!(june("cash", "2026-06-15"), dec!(0));
+    // One entered ahead of its day has not come in yet.
+    assert_eq!(june("acc", "2026-06-20"), dec!(11));
+}
+
+#[test]
+fn shares_moved_to_another_broker_pay_as_before() {
+    let paid = |date, account: &str| Payment {
+        account_id: account.to_string(),
+        ..dividend(date, "KO", dec!(10))
+    };
+    let report = |dividends| {
+        Setup {
+            payments: vec![
+                paid("2025-09-10", "old"),
+                paid("2025-12-10", "old"),
+                paid("2026-03-20", "new"),
+                paid("2026-06-10", "new"),
+            ],
+            // Some days in neither.
+            accounts: vec![
+                (
+                    "old",
+                    vec![
+                        state("2025-01-01", &[("KO", dec!(10))], dec!(0)),
+                        state("2026-02-01", &[], dec!(0)),
+                    ],
+                ),
+                (
+                    "new",
+                    vec![state("2026-02-06", &[("KO", dec!(10))], dec!(0))],
+                ),
+            ],
+            held: vec![("KO", dec!(10), Some(dec!(1000)), None)],
+            dividends,
+            ..Default::default()
+        }
+        .report()
+    };
+    assert_eq!(report(vec![]).next_year, Some(dec!(40)));
+    assert_eq!(report(vec![("KO", quarterly())]).upcoming.len(), 4);
+}
+
+#[test]
+fn a_bonus_is_not_interest_that_came_early() {
+    let interest = cash_interest("2025-06-23", dec!(20));
+    let bonus = |date, kind: &str, currency: &str| Payment {
+        income_type: kind.to_string(),
+        currency: currency.to_string(),
+        ..cash_interest(date, dec!(5))
+    };
+    let next_year = |other| {
+        Setup {
+            payments: vec![interest.clone(), other],
+            accounts: vec![("acc", vec![state("2025-01-02", &[], dec!(1000))])],
+            ..Default::default()
+        }
+        .report()
+        .upcoming
+        .iter()
+        .any(|payment| payment.date == day("2026-06-23"))
+    };
+    assert!(next_year(bonus("2026-06-12", "OTHER_INCOME", "USD")));
+    assert!(next_year(bonus("2026-06-12", "INTEREST", "EUR")));
+    assert!(!next_year(bonus("2026-06-12", "INTEREST", "USD")));
+}
+
+#[test]
 fn a_payment_that_came_earlier_than_last_year_counts_once() {
     // Yearly, paid on 23 June last year and on 12 June this year.
     assert_eq!(
@@ -875,4 +1010,66 @@ fn a_weekly_payment_does_not_hide_the_next_one() {
     assert_eq!(days[0], day("2026-06-18"));
     assert!(days[1] <= day("2026-06-26"), "{:?}", &days[..3]);
     assert_eq!(days.len(), 52);
+}
+
+#[test]
+fn a_weekly_payment_two_brokers_post_on_different_days_hides_none() {
+    let mondays: Vec<NaiveDate> = (0..70)
+        .map(|weeks| day("2026-06-15") - chrono::Days::new(7 * weeks))
+        .rev()
+        .collect();
+    let recorded = [("acc", 1), ("other", 4)]
+        .into_iter()
+        .flat_map(|(account, later)| {
+            mondays
+                .iter()
+                .map(move |monday| (account, *monday + chrono::Days::new(later)))
+        })
+        .filter(|(_, date)| *date <= day("2026-06-15"))
+        .map(|(account, date)| Payment {
+            account_id: account.to_string(),
+            ..dividend(&date.to_string(), "KO", dec!(1))
+        })
+        .collect();
+    let held = || vec![state("2025-01-02", &[("KO", dec!(10))], dec!(0))];
+    let report = Setup {
+        payments: recorded,
+        accounts: vec![("acc", held()), ("other", held())],
+        held: vec![("KO", dec!(20), Some(dec!(2000)), None)],
+        dividends: vec![(
+            "KO",
+            mondays
+                .iter()
+                .map(|monday| per_share(&monday.to_string(), None, Some(dec!(0.1))))
+                .collect(),
+        )],
+        ..Default::default()
+    }
+    .report();
+    let days: Vec<NaiveDate> = report.upcoming.iter().map(|payment| payment.date).collect();
+    assert_eq!(days.len(), 52);
+    assert!(
+        days.windows(2)
+            .all(|pair| (pair[1] - pair[0]).num_days() <= 9),
+        "{days:?}"
+    );
+}
+
+#[test]
+fn a_yearly_dividend_later_than_last_year_stays_expected() {
+    // Last year's was on 2 June, and this year's on the 20th.
+    let last_year = || per_share("2025-06-02", None, Some(dec!(3)));
+    let bought_lately = |dividends| holding_ko("2026-01-02", vec![], dividends);
+    let late = bought_lately(vec![last_year()]);
+    assert_eq!(late.next_year, Some(dec!(30)));
+    assert_eq!(
+        upcoming(&bought_lately(vec![
+            last_year(),
+            per_share("2026-06-20", Some("2026-06-25"), None),
+        ])),
+        vec![row("2026-06-25", dec!(30), true, true)]
+    );
+    // One long past was the last.
+    let stopped = per_share("2025-04-01", None, Some(dec!(3)));
+    assert_eq!(bought_lately(vec![stopped]).next_year, None);
 }

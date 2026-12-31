@@ -100,11 +100,14 @@ export function IncomeHoldingsTable({ report }: { report: IncomeReport }) {
                       />
                       {/* A width, as small screens override max-w. */}
                       <div className="w-28 leading-tight sm:w-52">
-                        <p className="truncate font-semibold">
+                        <p dir="auto" className="truncate font-semibold rtl:text-right">
                           <bdi>{holding.isCash ? t("income:report.cash") : holding.symbol}</bdi>
                         </p>
                         {subtitle(holding) && (
-                          <p className="text-muted-foreground truncate text-xs">
+                          <p
+                            dir="auto"
+                            className="text-muted-foreground truncate text-xs rtl:text-right"
+                          >
                             <bdi>{subtitle(holding)}</bdi>
                           </p>
                         )}

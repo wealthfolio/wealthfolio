@@ -1,7 +1,7 @@
 //! What an investment held now is expected to pay over the next 12 months, from
 //! the dividends per share that a market data provider knows.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Days, Months, NaiveDate};
 use rust_decimal::Decimal;
@@ -39,14 +39,15 @@ pub(super) struct ExpectedPayment {
 
 /// The payments of the next 12 months: dividends announced or past their
 /// ex-date and not paid yet, then those of the last 12 months made again a year
-/// later. `None` when the last 12 months had none to go by.
+/// later. `None` when there are none to go by: a first dividend counts once its
+/// amount is announced.
 ///
 /// `dividends` are in the order of their ex-dates, and `recorded` are the days
-/// the accounts recorded a dividend of the asset.
+/// each account recorded a dividend of the asset.
 pub(super) fn expected_dividends(
     asset_id: &str,
     dividends: &[DividendPerShare],
-    recorded: &BTreeSet<NaiveDate>,
+    recorded: &BTreeMap<&str, BTreeSet<NaiveDate>>,
     history: &BalanceHistory,
     today: NaiveDate,
 ) -> Option<Vec<ExpectedPayment>> {
@@ -58,7 +59,7 @@ pub(super) fn expected_dividends(
     let (past, announced): (Vec<&DividendPerShare>, Vec<&DividendPerShare>) = dividends
         .iter()
         .partition(|dividend| dividend.ex_date <= today && dividend.amount.is_some());
-    let past: Vec<(&DividendPerShare, Decimal)> = past
+    let mut past: Vec<(&DividendPerShare, Decimal)> = past
         .into_iter()
         .filter_map(|dividend| Some((dividend, dividend.amount?)))
         .collect();
@@ -66,9 +67,21 @@ pub(super) fn expected_dividends(
         .iter()
         .filter(|(dividend, _)| dividend.ex_date > year_ago)
         .count() as i64;
-    let (_, latest_amount) = *past.last().filter(|_| paid_a_year > 0)?;
+    // One paid yearly has none in the last 12 months while this year's is late.
+    let is_paying = past.last().is_some_and(|(dividend, _)| {
+        (year_ago - dividend.ex_date).num_days() <= LARGEST_SHIFT_DAYS
+    });
+    if !is_paying {
+        past.clear();
+    }
+    let latest_amount = past.last().map(|(_, amount)| *amount);
+    let all_recorded: BTreeSet<NaiveDate> = recorded.values().flatten().copied().collect();
+    if paid_a_year == 0 && all_recorded.range(year_ago..).next().is_some() {
+        return None;
+    }
 
-    let paid_on = |dividend: &DividendPerShare| {
+    // The day `recorded` has the payment of a dividend.
+    let recorded_on = |dividend: &DividendPerShare, recorded: &BTreeSet<NaiveDate>| {
         // Some record a dividend on its ex-date.
         if recorded.contains(&dividend.ex_date) {
             return Some(dividend.ex_date);
@@ -84,8 +97,8 @@ pub(super) fn expected_dividends(
             .next()
             .copied()
             .filter(|date| *date <= latest)
-            .or(dividend.payment_date)
     };
+    let paid_on = |dividend| recorded_on(dividend, &all_recorded).or(dividend.payment_date);
     let mut leads: Vec<i64> = dividends
         .iter()
         .filter_map(|dividend| Some((paid_on(dividend)? - dividend.ex_date).num_days()))
@@ -95,8 +108,13 @@ pub(super) fn expected_dividends(
         .get(leads.len() / 2)
         .and_then(|days| u64::try_from(*days).ok())
         .map_or(EX_DATE_LEAD, Days::new);
-    let payment_date = |dividend: &DividendPerShare| {
-        paid_on(dividend).or_else(|| dividend.ex_date.checked_add_days(usual_lead))
+    let usual_date = |dividend: &DividendPerShare| dividend.ex_date.checked_add_days(usual_lead);
+    // When an account that recorded no payment yet is to be paid.
+    let due_on = |dividend: &DividendPerShare| {
+        dividend
+            .payment_date
+            .or_else(|| usual_date(dividend))
+            .filter(|date| *date > today && *date <= horizon)
     };
 
     let mut expected = Vec::new();
@@ -107,7 +125,26 @@ pub(super) fn expected_dividends(
             .map_or(today, |day| day.min(today));
         // A guessed payment date is no announcement.
         let announced = dividend.filter(|dividend| dividend.payment_date.is_some());
-        for (account_id, units) in history.units_by_account(asset_id, held_on) {
+        let holders = history.units_by_account(asset_id, held_on);
+        let recorded_by: Vec<&str> = recorded
+            .iter()
+            .filter(|(_, days)| {
+                dividend.is_some_and(|dividend| recorded_on(dividend, days).is_some())
+            })
+            .map(|(account_id, _)| *account_id)
+            .collect();
+        // An account without units was paid for those that have some.
+        let is_paid_elsewhere = recorded_by
+            .iter()
+            .any(|account_id| holders.iter().all(|(holder, _)| holder != account_id));
+        if is_paid_elsewhere {
+            return;
+        }
+        for (account_id, units) in holders {
+            // One broker can pay some days before another.
+            if recorded_by.contains(&account_id) {
+                continue;
+            }
             if let Some(amount) = amount.checked_mul(units) {
                 expected.push(ExpectedPayment {
                     date,
@@ -122,15 +159,22 @@ pub(super) fn expected_dividends(
     };
 
     for (dividend, amount) in &past {
-        if let Some(date) = payment_date(dividend).filter(|date| *date > today) {
+        if let Some(date) = due_on(dividend) {
             expect(date, *amount, Some(dividend));
         }
     }
 
     // A payment recorded around `date` that is of none of the known dividends.
-    let known_payments: BTreeSet<NaiveDate> = dividends.iter().filter_map(paid_on).collect();
+    let known_payments: BTreeSet<NaiveDate> = recorded
+        .values()
+        .flat_map(|days| {
+            dividends
+                .iter()
+                .filter_map(|dividend| recorded_on(dividend, days))
+        })
+        .collect();
     let paid_near = |date: NaiveDate| {
-        recorded
+        all_recorded
             .range(date.checked_sub_days(DATE_SHIFT)?..=date.checked_add_days(DATE_SHIFT)?)
             .find(|paid| !known_payments.contains(paid))
             .copied()
@@ -139,7 +183,7 @@ pub(super) fn expected_dividends(
     // Each dividend is made again a year later, unless the one that follows it
     // is known already: that one counts instead. When that one is late or not
     // reported yet, and its payment was due or made, the next is a year after.
-    let largest_shift = (365 / (2 * paid_a_year)).min(LARGEST_SHIFT_DAYS);
+    let largest_shift = (365 / (2 * paid_a_year.max(1))).min(LARGEST_SHIFT_DAYS);
     let mut followers: Vec<NaiveDate> = past
         .iter()
         .map(|(dividend, _)| dividend.ex_date)
@@ -157,7 +201,8 @@ pub(super) fn expected_dividends(
         if let Some((index, _)) = follower {
             amounts_before.push((followers.remove(index), *amount));
         } else if (today - next).num_days() <= largest_shift {
-            let date = payment_date(dividend)
+            let date = paid_on(dividend)
+                .or_else(|| usual_date(dividend))
                 .and_then(|date| date.checked_add_months(year))
                 .and_then(|date| match paid_near(date) {
                     Some(paid) => paid.checked_add_months(year),
@@ -172,16 +217,16 @@ pub(super) fn expected_dividends(
     }
 
     for dividend in announced {
-        let amount = dividend.amount.unwrap_or_else(|| {
+        let amount_before = || {
             amounts_before
                 .iter()
                 .find(|(ex_date, _)| *ex_date == dividend.ex_date)
-                .map_or(latest_amount, |(_, amount)| *amount)
-        });
-        if let Some(date) = payment_date(dividend).filter(|date| *date > today && *date <= horizon)
-        {
+                .map(|(_, amount)| *amount)
+        };
+        let amount = dividend.amount.or_else(amount_before).or(latest_amount);
+        if let Some((date, amount)) = due_on(dividend).zip(amount) {
             expect(date, amount, Some(dividend));
         }
     }
-    Some(expected)
+    (latest_amount.is_some() || !expected.is_empty()).then_some(expected)
 }

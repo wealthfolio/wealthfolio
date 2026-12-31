@@ -292,7 +292,7 @@ fn read_balance_history(
     }
     let split_assets = shared_splits
         .iter()
-        .filter(|split| split.split_date >= from)
+        .filter(|split| from <= split.split_date && split.split_date <= today)
         .map(|split| split.asset.as_str().to_string())
         .collect();
     Ok((history, split_assets))

@@ -564,6 +564,9 @@ impl ProviderRegistry {
             let provider_id: ProviderId = Cow::Borrowed(provider.id());
 
             if !self.circuit_breaker.is_allowed(&provider_id) {
+                last_error = Some(MarketDataError::CircuitOpen {
+                    provider: provider_id.to_string(),
+                });
                 continue;
             }
 
