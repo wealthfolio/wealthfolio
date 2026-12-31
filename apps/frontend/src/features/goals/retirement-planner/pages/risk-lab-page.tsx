@@ -725,9 +725,9 @@ function StressTestsSection({
                       value={
                         isTraditional
                           ? retirementOutcomeLabel(t, stress.stressed)
-                          : // The bill, when the stress leaves the FI age where it was.
-                            stress.stressed.savingShortfallAge != null &&
-                              stress.delta.fiAgeYears === 0
+                          : // The bill, when the stress leaves the FI age where it was
+                            // or there is none to compare.
+                            stress.stressed.savingShortfallAge != null && !stress.delta.fiAgeYears
                             ? t("goals:risk_lab.results.bill_unpaid_at", {
                                 age: stress.stressed.savingShortfallAge,
                               })

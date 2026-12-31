@@ -283,6 +283,21 @@ it("names a bill left unpaid at age zero on a stress result", async () => {
   expect(unpaid).toHaveClass("text-destructive");
 });
 
+it("names the unpaid bill on a stress result when the plan has no FI age to compare", async () => {
+  adapters.runRetirementStressTests.mockResolvedValue([
+    {
+      ...billUnpaidStress,
+      baseline: { ...billUnpaidStress.baseline, fiAge: null },
+      stressed: { ...billUnpaidStress.stressed, fiAge: null },
+      delta: { ...billUnpaidStress.delta, fiAgeYears: null },
+    },
+  ]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(page(client, overview(100_000, 0), "fire"));
+  const unpaid = await screen.findByText("Bill unpaid at 61", {}, { timeout: 3_000 });
+  expect(unpaid).toHaveClass("text-destructive");
+});
+
 it("says to reload when the crash paths are refused as out of date, and does not ask again", async () => {
   adapters.runRetirementSorr.mockRejectedValue(new BackendError("RETIREMENT_PROJECTION_CHANGED"));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
