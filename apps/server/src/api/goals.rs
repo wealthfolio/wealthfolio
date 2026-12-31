@@ -14,7 +14,7 @@ use serde::Deserialize;
 use wealthfolio_core::{
     goals::{
         validate_retirement_plan, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan,
-        GoalUpdate, NewGoal, SaveGoalPlan,
+        GoalUpdate, NewGoal, RetirementComparison, RetirementProposal, SaveGoalPlan,
     },
     planning::retirement::{normalize_retirement_plan_ages, RetirementPlan, RetirementTimingMode},
     planning::{compute_save_up_overview, validate_save_up_input, SaveUpInput, SaveUpOverview},
@@ -211,6 +211,19 @@ async fn get_retirement_overview(
         .compute_retirement_overview(&id, &valuation_map)
         .await?;
     Ok(Json(overview))
+}
+
+async fn compare_retirement_proposal(
+    Path(id): Path<String>,
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(proposal): Json<RetirementProposal>,
+) -> ApiResult<Json<RetirementComparison>> {
+    let valuation_map = state.goal_service.current_valuation_map().await?;
+    let comparison = state
+        .goal_service
+        .compare_retirement_proposal(&id, &proposal, &valuation_map)
+        .await?;
+    Ok(Json(comparison))
 }
 
 async fn get_save_up_overview(
@@ -541,6 +554,10 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/goals/{id}/retirement/overview",
             get(get_retirement_overview),
+        )
+        .route(
+            "/goals/{id}/retirement/compare",
+            post(compare_retirement_proposal),
         )
         .route("/goals/{id}/save-up/overview", get(get_save_up_overview))
         .route("/goals/save-up/preview", post(preview_save_up_overview))

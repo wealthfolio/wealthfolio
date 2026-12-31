@@ -685,7 +685,7 @@ fn apply_inflation_shock_stress(plan: &mut RetirementPlan) {
 }
 
 fn apply_spending_shock_stress(plan: &mut RetirementPlan) {
-    scale_expenses(&mut plan.expenses, 1.10);
+    plan.expenses.scale_recurring(1.10);
 }
 
 fn apply_retire_earlier_stress(plan: &mut RetirementPlan) {
@@ -698,18 +698,6 @@ fn apply_retire_earlier_stress(plan: &mut RetirementPlan) {
 
 fn apply_save_less_stress(plan: &mut RetirementPlan) {
     plan.investment.monthly_contribution *= 0.75;
-}
-
-/// Spending that repeats. A one-time bill stays the amount entered, as on the
-/// spending map and in the Lean and Fat targets.
-fn scale_expenses(expenses: &mut ExpenseBudget, factor: f64) {
-    for item in expenses
-        .items
-        .iter_mut()
-        .filter(|item| !item.is_single_year())
-    {
-        item.monthly_amount *= factor;
-    }
 }
 
 // ─── Sequence of Returns Risk ────────────────────────────────────────────────
@@ -1172,14 +1160,7 @@ fn active_monthly_expense_today(plan: &RetirementPlan, age: u32) -> f64 {
 fn set_total_monthly_expense(expenses: &mut ExpenseBudget, base_total: f64, target_total: f64) {
     if base_total > 0.0 {
         // The axis is recurring spending. A one-time bill stays the amount entered.
-        let factor = target_total / base_total;
-        for item in expenses
-            .items
-            .iter_mut()
-            .filter(|item| !item.is_single_year())
-        {
-            item.monthly_amount *= factor;
-        }
+        expenses.scale_recurring(target_total / base_total);
         return;
     }
 
