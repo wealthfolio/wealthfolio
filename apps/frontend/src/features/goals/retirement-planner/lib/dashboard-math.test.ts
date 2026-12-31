@@ -387,8 +387,8 @@ describe("retirement dashboard math", () => {
       taxes: 0,
     });
     // Waiting at 66 with the bill unpaid: nothing held, and ordinary income that would
-    // pay it in retirement is not there while saving. The year shows the unpaid bill,
-    // not a retirement budget that the income covers.
+    // pay it in retirement is not there while saving. The income covers the living
+    // costs of the year's budget and the bill stays unpaid.
     const withPay: RetirementPlan = {
       ...plan,
       incomeStreams: [
@@ -410,12 +410,31 @@ describe("retirement dashboard math", () => {
         90,
       ),
     ).toEqual({
-      plannedSpending: 6_000,
-      retirementIncome: 0,
+      plannedSpending: 18_000,
+      retirementIncome: 12_000,
       portfolioWithdrawal: 0,
       shortfall: 6_000,
       taxes: 0,
     });
+    // The same year with no income, a cent short of the bill and then paying it: the
+    // living costs are short as in any waiting year, plus the cent.
+    for (const unpaid of [0.01, 0]) {
+      const year = coverageChartYear(
+        { ...plan, incomeStreams: [] },
+        {
+          ...saving,
+          age: 66,
+          plannedExpenses: 6_000,
+          fundedExpenses: 6_000 - unpaid,
+          netWithdrawalFromPortfolio: 6_000 - unpaid,
+          annualShortfall: unpaid,
+        },
+        90,
+      );
+      expect(year.plannedSpending).toBe(18_000);
+      expect(year.portfolioWithdrawal).toBe(6_000 - unpaid);
+      expect(year.shortfall).toBeCloseTo(12_000 + unpaid, 6);
+    }
     // Retired: the engine's own year.
     expect(
       coverageChartYear(
