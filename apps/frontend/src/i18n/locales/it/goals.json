@@ -257,7 +257,6 @@
     "once_at_age": "Una tantum a {{age}} anni",
     "last_paid_age": "Ultimo pagamento a {{age}} anni",
     "before_retirement": "Prima della pensione, non conteggiato",
-    "from_retirement_age": "Da {{age}} anni in poi. Conteggiato solo dall’inizio della pensione.",
     "count_while_saving": "Conteggia prima della pensione",
     "count_while_saving_on_spending": "Pagato con i tuoi risparmi a {{age}} anni, che tu sia in pensione o no, con le imposte sul prelievo. Resta a questa età anche se la pensione si sposta. Disattivalo se il contributo mensile o un altro obiettivo lo copre già.",
     "count_while_saving_on_income": "Aggiunto ai tuoi risparmi a {{age}} anni, che tu sia in pensione o no. Resta a questa età anche se la pensione si sposta. Disattivalo se il contributo mensile lo include già.",
@@ -839,6 +838,7 @@
       "years_late_other": "{{count}} anni di ritardo",
       "projected_run_short": "previsto esaurirsi",
       "short_at_retirement": "in deficit alla pensione",
+      "bill_unpaid": "in deficit per una spesa una tantum a {{age}} anni",
       "ahead_of_target": "avanti rispetto all'obiettivo"
     },
     "hero": {

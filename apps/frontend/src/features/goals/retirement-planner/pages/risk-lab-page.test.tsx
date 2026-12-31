@@ -6,7 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { BackendError } from "@/lib/backend-error";
 import type { RetirementOverview } from "@/lib/types";
 import { DEFAULT_RETIREMENT_PLAN } from "../lib/plan-adapter";
-import type { DecisionSensitivityCell, MonteCarloResult } from "../types";
+import type { DecisionSensitivityCell, MonteCarloResult, StressTestResult } from "../types";
 import RiskLabPage from "./risk-lab-page";
 
 const adapters = vi.hoisted(() => ({
@@ -130,6 +130,67 @@ it("marks the lower outcome as bad only when paths run short, not when they end 
   const short = await screen.findByText("Lower outcome", {}, { timeout: 3_000 });
   expect(short.nextElementSibling).toHaveClass("text-destructive");
 });
+
+// A plan whose retirement is paid in full, with a one-time bill left unpaid at 61
+// on the way there. One stress and one map cell leave the same bill unpaid.
+const paid = { fiAge: 65, retirementStartAge: 65, fundedAtGoalAge: true, shortfallAtGoalAge: 0 };
+const billUnpaidStress: StressTestResult = {
+  id: "save-less",
+  label: "Save less",
+  description: "",
+  category: "saving",
+  severity: "high",
+  baseline: { ...paid, portfolioAtHorizon: 100_000 },
+  stressed: { ...paid, portfolioAtHorizon: 90_000, savingShortfallAge: 61 },
+  delta: { fiAgeYears: 0, shortfallAtGoalAge: 0, portfolioAtHorizon: -10_000 },
+};
+
+it.each(["traditional", "fire"] as const)(
+  "names a one-time bill left unpaid before retirement in a %s plan",
+  async (mode) => {
+    adapters.runRetirementStressTests.mockResolvedValue([billUnpaidStress]);
+    adapters.runRetirementDecisionSensitivityMap.mockResolvedValue({
+      rowLabel: "Contribution",
+      columnLabel: "Age",
+      rowLabels: ["a"],
+      columnLabels: ["b", "c"],
+      rowValues: [1],
+      columnValues: [1, 2],
+      baselineRow: 0,
+      baselineColumn: 0,
+      cells: [[cell({ portfolioAtHorizon: 100_000 }), cell({ savingShortfallAge: 58 })]],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      page(
+        client,
+        {
+          ...overview(100_000, 0),
+          status: "at_risk",
+          successStatus: "shortfall",
+          fundedAtGoalAge: true,
+          fiAge: 65,
+          desiredFireAge: 65,
+          shortfallAtGoalAge: 0,
+          savingShortfallAge: 61,
+        },
+        mode,
+      ),
+    );
+
+    // The base plan is not called on track, nor short at retirement.
+    const status = screen.getByText("short of a one-time bill at age 61");
+    expect(status.parentElement).toHaveTextContent(
+      "Your base plan is short of a one-time bill at age 61.",
+    );
+    expect(status).toHaveClass("text-destructive");
+    // The stress says what went wrong, in both kinds of plan.
+    const unpaid = await screen.findByText("Bill unpaid at 61", {}, { timeout: 3_000 });
+    expect(unpaid).toHaveClass("text-destructive");
+    // So does the cell of each map that leaves a bill unpaid.
+    expect(await screen.findAllByText("Bill unpaid at 58", {}, { timeout: 3_000 })).toHaveLength(2);
+  },
+);
 
 const crashPath = {
   label: "Base case",

@@ -554,6 +554,9 @@ it("says so under the verdict of a plan waiting to be funded, which still gives 
   expect(
     screen.getByText(/A one-time bill at age 61 is projected to go unpaid before retirement/),
   ).toBeInTheDocument();
+  // On time, so not "0 yrs late".
+  expect(screen.getByText("At risk")).toBeInTheDocument();
+  expect(screen.queryByText(/yrs? late/)).toBeNull();
 });
 
 it("keeps the goal-age shortfall as the verdict when both are reported", () => {

@@ -257,7 +257,6 @@
     "once_at_age": "Une fois à {{age}} ans",
     "last_paid_age": "Dernier versement à {{age}} ans",
     "before_retirement": "Avant la retraite, non pris en compte",
-    "from_retirement_age": "À partir de {{age}} ans. Pris en compte seulement une fois la retraite commencée.",
     "count_while_saving": "Compter avant la retraite",
     "count_while_saving_on_spending": "Payé avec votre épargne à {{age}} ans, que vous soyez à la retraite ou non, impôt sur le retrait compris. Reste à cet âge si la retraite est déplacée. Désactivez-le si votre cotisation mensuelle ou un autre objectif le couvre déjà.",
     "count_while_saving_on_income": "Ajouté à votre épargne à {{age}} ans, que vous soyez à la retraite ou non. Reste à cet âge si la retraite est déplacée. Désactivez-le si votre cotisation mensuelle l’inclut déjà.",
@@ -839,6 +838,7 @@
       "years_late_many": "{{count}} ans de retard",
       "projected_run_short": "risque de manquer de fonds",
       "short_at_retirement": "insuffisant à la retraite",
+      "bill_unpaid": "insuffisant pour une dépense ponctuelle à {{age}} ans",
       "ahead_of_target": "en avance sur l'objectif"
     },
     "hero": {

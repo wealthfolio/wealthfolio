@@ -257,7 +257,6 @@
     "once_at_age": "Una vez a los {{age}}",
     "last_paid_age": "Último pago a los {{age}}",
     "before_retirement": "Antes de la jubilación, no se cuenta",
-    "from_retirement_age": "A partir de los {{age}} años. Solo cuenta una vez empieza la jubilación.",
     "count_while_saving": "Contarlo antes de la jubilación",
     "count_while_saving_on_spending": "Se paga con tus ahorros a los {{age}} años, estés jubilado o no, con impuestos sobre la retirada. Se queda en esa edad aunque cambie la jubilación. Desactívalo si tu aportación mensual u otro objetivo ya lo cubre.",
     "count_while_saving_on_income": "Se suma a tus ahorros a los {{age}} años, estés jubilado o no. Se queda en esa edad aunque cambie la jubilación. Desactívalo si tu aportación mensual ya lo incluye.",
@@ -839,6 +838,7 @@
       "years_late_many": "{{count}} años tarde",
       "projected_run_short": "se prevé que se quede corto",
       "short_at_retirement": "corto en la jubilación",
+      "bill_unpaid": "corto para un gasto único a los {{age}} años",
       "ahead_of_target": "por delante del objetivo"
     },
     "hero": {

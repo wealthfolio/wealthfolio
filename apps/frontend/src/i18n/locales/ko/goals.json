@@ -252,7 +252,6 @@
     "once_at_age": "{{age}}세에 한 번",
     "last_paid_age": "마지막 지급 {{age}}세",
     "before_retirement": "은퇴 전이라 반영되지 않음",
-    "from_retirement_age": "{{age}}세부터. 은퇴가 시작된 후에만 반영됩니다.",
     "count_while_saving": "은퇴 전에도 반영",
     "count_while_saving_on_spending": "은퇴 여부와 관계없이 {{age}}세에 저축에서 지급되며, 인출에 대한 세금도 포함됩니다. 은퇴 시점이 바뀌어도 이 나이에 그대로 반영됩니다. 월 납입액이나 다른 목표에 이미 반영되어 있다면 끄세요.",
     "count_while_saving_on_income": "은퇴 여부와 관계없이 {{age}}세에 저축에 더해집니다. 은퇴 시점이 바뀌어도 이 나이에 그대로 반영됩니다. 월 납입액에 이미 포함되어 있다면 끄세요.",
@@ -832,6 +831,7 @@
       "years_late_other": "{{count}}년 지연",
       "projected_run_short": "자금 부족 예상",
       "short_at_retirement": "은퇴 시점 자금 부족",
+      "bill_unpaid": "{{age}}세의 한 번 발생하는 지출에 자금 부족",
       "ahead_of_target": "목표 초과 달성"
     },
     "hero": {

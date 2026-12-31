@@ -252,7 +252,6 @@
     "once_at_age": "Once at age {{age}}",
     "last_paid_age": "Last paid at age {{age}}",
     "before_retirement": "Before retirement, not counted",
-    "from_retirement_age": "Age {{age}} or later. Counted only once retirement starts.",
     "count_while_saving": "Count it before retirement",
     "count_while_saving_on_spending": "Paid from your savings at age {{age}}, retired or not, with tax on the withdrawal. It stays at this age if retirement moves. Turn this off if your monthly contribution or another goal already covers it.",
     "count_while_saving_on_income": "Added to your savings at age {{age}}, retired or not. It stays at this age if retirement moves. Turn this off if your monthly contribution already includes it.",
@@ -832,6 +831,7 @@
       "years_late_other": "{{count}} years late",
       "projected_run_short": "projected to run short",
       "short_at_retirement": "short at retirement",
+      "bill_unpaid": "short of a one-time bill at age {{age}}",
       "ahead_of_target": "ahead of target"
     },
     "hero": {

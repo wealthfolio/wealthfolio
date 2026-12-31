@@ -1175,7 +1175,11 @@ export function SidebarConfigurator({
                         const current = expenseItems(draftWithPendingAge.expenses).find(
                           (row) => row.id === item.id,
                         );
-                        const at = current?.startAge ?? draft.personal.targetRetirementAge;
+                        // An age already past is moved to this year.
+                        const at = Math.max(
+                          current?.startAge ?? draft.personal.targetRetirementAge,
+                          draft.personal.currentAge,
+                        );
                         updateExpenseItem(item.id, {
                           // A new one-time amount is counted at its age, retired or not.
                           ...(next
@@ -1213,20 +1217,9 @@ export function SidebarConfigurator({
                               return patchExpenseItem(item.id, { startAge: at, endAge: at + 1 });
                             })}
                             placeholder={`${draft.personal.targetRetirementAge}`}
-                            // Left out while saving, an earlier age would not be counted.
-                            min={
-                              item.appliesWhileSaving
-                                ? draft.personal.currentAge
-                                : draft.personal.targetRetirementAge
-                            }
+                            // Any age ahead: the switch below says whether it is counted.
+                            min={draft.personal.currentAge}
                             max={draft.personal.planningHorizonAge}
-                            hint={
-                              item.appliesWhileSaving
-                                ? undefined
-                                : t("goals:sidebar.from_retirement_age", {
-                                    age: draft.personal.targetRetirementAge,
-                                  })
-                            }
                           />
                           {countWhileSavingSwitch(
                             "spending",
@@ -1540,10 +1533,12 @@ export function SidebarConfigurator({
                       </div>
                       {s.streamType !== "dc" &&
                         frequencyToggle(once, (next) => {
+                          // An age already past is moved to this year.
+                          const at = Math.max(s.startAge, draft.personal.currentAge);
                           updateStream(s.id, {
                             // A new one-time amount is counted at its age, retired or not.
                             ...(next
-                              ? { endAge: s.startAge + 1, appliesWhileSaving: true }
+                              ? { startAge: at, endAge: at + 1, appliesWhileSaving: true }
                               : { endAge: undefined }),
                             // The number in the box stays the one that was typed.
                             ...(s.monthlyAmount != null && {
@@ -1727,13 +1722,6 @@ export function SidebarConfigurator({
                             once ? t("goals:sidebar.at_age") : t("goals:sidebar.income.start_age")
                           }
                           value={s.startAge}
-                          hint={
-                            once && !s.appliesWhileSaving
-                              ? t("goals:sidebar.from_retirement_age", {
-                                  age: draft.personal.targetRetirementAge,
-                                })
-                              : undefined
-                          }
                           onChange={(v) => {
                             const startAge = Math.round(v);
                             updateStream(
@@ -1741,12 +1729,7 @@ export function SidebarConfigurator({
                               once ? { startAge, endAge: startAge + 1 } : { startAge },
                             );
                           }}
-                          // Left out while saving, an earlier age would not be counted.
-                          min={
-                            once && !s.appliesWhileSaving
-                              ? draft.personal.targetRetirementAge
-                              : draft.personal.currentAge
-                          }
+                          min={draft.personal.currentAge}
                           // Income that repeats keeps two paid years, so moving its start
                           // never turns it into a one-time amount or drops its end.
                           max={
