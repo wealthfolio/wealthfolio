@@ -240,7 +240,8 @@ export function coverageChartStartAge(
  * A retirement year is the engine's own. A year still waiting to be funded, at or after
  * the goal age, shows what retiring would cost against what is there to pay it. A
  * working year before the goal age shows only what it really settled: a confirmed
- * one-time bill, the receipts that paid it and what was drawn for the rest.
+ * one-time bill, the receipts that paid it and what was drawn for the rest. So does a
+ * waiting year that left a bill unpaid, so the budget cannot show it as covered.
  */
 export function coverageChartYear(
   plan: RetirementPlan,
@@ -255,7 +256,7 @@ export function coverageChartYear(
     planned = point.plannedExpenses ?? projectedAnnualExpenseNominalAtAge(plan, point.age);
     incomeAvailable = point.annualIncome;
     unpaid = point.annualShortfall;
-  } else if (point.age >= plan.personal.targetRetirementAge) {
+  } else if (point.age >= plan.personal.targetRetirementAge && !(point.annualShortfall ?? 0)) {
     planned = projectedAnnualExpenseNominalAtAge(plan, point.age);
     incomeAvailable = coverageIncomeNominalAtPoint(plan, point, workStopsAge);
   } else {

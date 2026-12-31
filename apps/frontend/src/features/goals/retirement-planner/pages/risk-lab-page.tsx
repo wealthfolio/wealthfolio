@@ -4,7 +4,6 @@ import {
   runRetirementSorr,
   runRetirementStressTests,
 } from "@/adapters";
-import { backendError } from "@/lib/backend-error";
 import type { RetirementOverview } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
@@ -2260,13 +2259,10 @@ export default function RiskLabPage({
       <AdvancedSection
         plan={plan}
         overview={retirementOverview}
-        // A run refused as out of date leaves the last result in the cache, and that
-        // result is for figures the goal no longer gives.
-        sorrResult={
-          backendError(sorr.error)?.errorCode === "RETIREMENT_PROJECTION_CHANGED"
-            ? undefined
-            : sorr.data
-        }
+        // A failed run leaves the last result in the cache, and one refused as out
+        // of date is for figures the goal no longer gives. Only the latest run that
+        // worked and has paths is shown.
+        sorrResult={sorr.isError || !sorr.data?.length ? undefined : sorr.data}
         sorrRunning={sorr.isFetching}
         sorrError={sorr.error}
         onRunSorr={runSorr}

@@ -259,7 +259,7 @@
     "before_retirement": "Avant la retraite, non pris en compte",
     "count_while_saving": "Compter avant la retraite",
     "count_while_saving_on_spending": "Payé avec votre épargne à {{age}} ans, que vous soyez à la retraite ou non, impôt sur le retrait compris. Reste à cet âge si la retraite est déplacée. Désactivez-le si votre cotisation mensuelle ou un autre objectif le couvre déjà.",
-    "count_while_saving_on_income": "Pris en compte à {{age}} ans, que vous soyez à la retraite ou non : il paie d’abord les dépenses ponctuelles comptées cette année-là, et le reste est ajouté à votre épargne. Reste à cet âge si la retraite est déplacée. Désactivez-le si votre cotisation mensuelle l’inclut déjà.",
+    "count_while_saving_on_income": "Pris en compte à {{age}} ans, que vous soyez à la retraite ou non : il paie d’abord ce qui est dû cette année-là, et le reste est ajouté à votre épargne. Reste à cet âge si la retraite est déplacée. Désactivez-le si votre cotisation mensuelle l’inclut déjà.",
     "count_while_saving_off": "Pris en compte seulement si vous êtes à la retraite à {{age}} ans.",
     "count_while_saving_past": "L’âge de {{age}} ans est passé : ce montant n’est plus pris en compte.",
     "before_retirement_counted": "Avant la retraite, pris en compte",

@@ -255,6 +255,22 @@ it("takes down the last crash paths when a refresh is refused as out of date", a
   await screen.findByText(/This plan has changed since the page loaded/);
   expect(screen.queryByText("Earliest shortfall")).toBeNull();
   expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+
+  // Another failure, of another kind, does not bring them back.
+  adapters.runRetirementSorr.mockRejectedValue(new Error("offline"));
+  fireEvent.click(screen.getAllByRole("button", { name: "Run paths" })[0]);
+  await screen.findByText("offline");
+  expect(screen.queryByText("Earliest shortfall")).toBeNull();
+});
+
+it("shows no crash-path result when a run comes back with no paths", async () => {
+  adapters.runRetirementSorr.mockResolvedValue([]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(page(client, overview(100_000, 0)));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Run paths" }))[0]);
+  await waitFor(() => expect(adapters.runRetirementSorr).toHaveBeenCalledTimes(1));
+  await screen.findAllByRole("button", { name: "Run paths" });
+  expect(screen.queryByText("Earliest shortfall")).toBeNull();
 });
 
 it("names a bill left unpaid at age zero on a stress result", async () => {

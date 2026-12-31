@@ -516,7 +516,9 @@ describe("SidebarConfigurator income and spending timing", () => {
     expect(countSwitch()).toBeChecked();
     expect(
       screen.getByText(
-        new RegExp(`^Counted at age ${retireAge - 5}, retired or not: it pays that year’s counted`),
+        new RegExp(
+          `^Counted at age ${retireAge - 5}, retired or not: it first pays what is due that year`,
+        ),
       ),
     ).toBeVisible();
     typeInto(amountInput("At age"), String(retireAge - 3));

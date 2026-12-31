@@ -386,6 +386,36 @@ describe("retirement dashboard math", () => {
       shortfall: 12_000,
       taxes: 0,
     });
+    // Waiting at 66 with the bill unpaid: nothing held, and ordinary income that would
+    // pay it in retirement is not there while saving. The year shows the unpaid bill,
+    // not a retirement budget that the income covers.
+    const withPay: RetirementPlan = {
+      ...plan,
+      incomeStreams: [
+        {
+          id: "pay",
+          label: "Pay",
+          streamType: "db",
+          startAge: 65,
+          endAge: 68,
+          adjustForInflation: false,
+          monthlyAmount: 2_500,
+        },
+      ],
+    };
+    expect(
+      coverageChartYear(
+        withPay,
+        { ...saving, age: 66, plannedExpenses: 6_000, fundedExpenses: 0, annualShortfall: 6_000 },
+        90,
+      ),
+    ).toEqual({
+      plannedSpending: 6_000,
+      retirementIncome: 0,
+      portfolioWithdrawal: 0,
+      shortfall: 6_000,
+      taxes: 0,
+    });
     // Retired: the engine's own year.
     expect(
       coverageChartYear(
