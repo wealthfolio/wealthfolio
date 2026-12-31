@@ -609,13 +609,8 @@ fn every_period_averages_over_its_months_since_the_first_activity() {
         averages("2026-10-01", &["2026-10-15"]),
         [dec!(120), dec!(120), dec!(0), dec!(0)]
     );
-    // A later day in the current month still counts that month.
-    assert_eq!(
-        averages("2026-10-25", &["2026-10-25"]),
-        [dec!(120), dec!(120), dec!(0), dec!(0)]
-    );
-    // Future months count no elapsed months, even with nonzero income.
-    for first_activity in ["2026-11-01", "2027-01-01"] {
+    // Income dated after today counts nowhere yet, later this month included.
+    for first_activity in ["2026-10-25", "2026-11-01", "2027-01-01"] {
         assert_eq!(
             averages(first_activity, &[first_activity]),
             [dec!(0), dec!(0), dec!(0), dec!(0)]
@@ -834,17 +829,76 @@ fn year_to_date_growth_uses_the_users_day() {
 }
 
 #[test]
-fn year_to_date_growth_leaves_out_income_dated_after_today() {
-    // 100 in March of both years, and December's income already entered in
-    // June: 300 against last year's 100.
+fn income_dated_after_today_is_left_out_of_every_period() {
+    // 100 in March of both years, with December's income and next year's
+    // already entered in June.
     let payments = [
         ("2025-03-20T00:00:00Z", dec!(100)),
         ("2025-12-20T00:00:00Z", dec!(100)),
         ("2026-03-20T00:00:00Z", dec!(100)),
         ("2026-12-20T00:00:00Z", dec!(300)),
+        ("2027-01-10T00:00:00Z", dec!(500)),
     ];
     let summaries = summaries_at("2026-06-15T12:00:00Z", "", &payments);
+
     let ytd = summary(&summaries, "YTD");
-    assert_eq!(ytd.total_income, dec!(400));
+    assert_eq!(ytd.total_income, dec!(100));
+    assert_eq!(ytd.monthly_average, dec!(16.67));
     assert_eq!(ytd.yoy_growth, Some(dec!(0)));
+    assert_eq!(
+        ytd.by_month,
+        HashMap::from([("2026-03".to_string(), dec!(100))])
+    );
+
+    let all = summary(&summaries, "ALL");
+    assert_eq!(all.total_income, dec!(300));
+    assert_eq!(all.monthly_average, dec!(10));
+    assert_eq!(all.by_month.len(), 3);
+    assert_eq!(all.by_type["DIVIDEND"], dec!(300));
+    assert_eq!(all.by_asset["SAP"].income, dec!(300));
+    assert_eq!(all.by_currency["USD"], dec!(300));
+    assert_eq!(all.by_account["acc"].total, dec!(300));
+
+    // Last year's own December income is in the past, so it still counts.
+    assert_eq!(summary(&summaries, "LAST_YEAR").total_income, dec!(200));
+}
+
+#[test]
+fn income_counts_from_its_day_in_the_users_timezone() {
+    // 20:00 UTC on 15 June 2026 is 16 June in Tokyo.
+    let payment = [("2026-06-15T20:00:00Z", dec!(100))];
+    let total = |now: &str| {
+        let summaries = summaries_at(now, "Asia/Tokyo", &payment);
+        ["ALL", "YTD"].map(|period| summary(&summaries, period).total_income)
+    };
+    // 23:59 on 15 June in Tokyo, then midnight.
+    assert_eq!(total("2026-06-15T14:59:00Z"), [dec!(0), dec!(0)]);
+    // From midnight it counts for the whole day, even before its time of day.
+    assert_eq!(total("2026-06-15T15:00:00Z"), [dec!(100), dec!(100)]);
+}
+
+#[test]
+fn income_dated_after_today_does_not_report_a_missing_exchange_rate() {
+    let _clock = clock::freeze(Utc.with_ymd_and_hms(2026, 6, 15, 12, 0, 0).unwrap());
+    let fx_service = FxService::new(Arc::new(InMemoryFxRepository::new(Vec::new())));
+    fx_service.initialize().unwrap();
+    let summaries = IncomeService::new(
+        Arc::new(fx_service),
+        Arc::new(MockActivityRepository {
+            income: Mutex::new(vec![
+                income("2026-03-15", "DIVIDEND", "SAP", "USD", dec!(100), "acc"),
+                income("2026-12-15", "DIVIDEND", "VOD", "GBP", dec!(40), "acc"),
+            ]),
+            first_activity_date: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+        }),
+        Arc::new(RwLock::new("USD".to_string())),
+    )
+    .get_income_summary(None)
+    .unwrap();
+
+    for period in ["ALL", "YTD"] {
+        let summary = summary(&summaries, period);
+        assert!(summary.unconverted_currencies.is_empty(), "{period}");
+        assert!(!summary.by_currency.contains_key("GBP"), "{period}");
+    }
 }

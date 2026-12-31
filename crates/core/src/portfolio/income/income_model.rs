@@ -25,6 +25,8 @@ pub struct IncomeByAccount {
     pub total: Decimal,
 }
 
+/// Income received in a period, through today: income dated later is left out
+/// of every field until its day.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IncomeSummary {
@@ -41,8 +43,8 @@ pub struct IncomeSummary {
     pub total_income: Decimal,
     pub currency: String,
     pub monthly_average: Decimal,
-    /// Growth over the year before, as a ratio. `YTD` compares income through
-    /// today with last year's through the same month and day. `None` when that
+    /// Growth over the year before, as a ratio. `YTD` compares with last
+    /// year's income through the same month and day. `None` when that
     /// part of the year before has no converted income.
     pub yoy_growth: Option<Decimal>,
     /// Currencies with income but no exchange rate to `currency`, in this

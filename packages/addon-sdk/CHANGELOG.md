@@ -22,6 +22,8 @@ and this project adheres to
 - `IncomeSummary.yoyGrowth` for `YTD` compares income through today with last
   year's through the same day, instead of with the whole of last year. It is
   `null` when last year had no converted income by that day.
+- `portfolio.getIncomeSummary()` leaves income dated after today out of every
+  period, in totals, averages and breakdowns, until its day.
 
 ## [3.14.1] - 2026-12-22
 
