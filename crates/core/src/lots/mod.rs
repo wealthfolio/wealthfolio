@@ -86,6 +86,16 @@ pub trait LotRepositoryTrait: Send + Sync {
     /// and filter in memory using the `open_date` / `close_date` fields.
     async fn get_all_lots_for_account(&self, account_id: &str) -> Result<Vec<LotRecord>>;
 
+    /// Returns every lot row (open and closed) across multiple accounts.
+    /// Storage reads in one batched query; the default falls back per account.
+    async fn get_all_lots_for_accounts(&self, account_ids: &[String]) -> Result<Vec<LotRecord>> {
+        let mut lots = Vec::new();
+        for account_id in account_ids {
+            lots.extend(self.get_all_lots_for_account(account_id).await?);
+        }
+        Ok(lots)
+    }
+
     /// Returns every lot row (open and closed) for the given asset across all accounts.
     async fn get_lots_for_asset(&self, asset_id: &str) -> Result<Vec<LotRecord>>;
 
@@ -122,6 +132,19 @@ pub trait LotRepositoryTrait: Send + Sync {
     /// Returns deterministic disposal slices for an account.
     async fn get_lot_disposals_for_account(&self, _account_id: &str) -> Result<Vec<LotDisposal>> {
         Ok(Vec::new())
+    }
+
+    /// Returns deterministic disposal slices across multiple accounts.
+    /// Storage reads in one batched query; the default falls back per account.
+    async fn get_lot_disposals_for_accounts(
+        &self,
+        account_ids: &[String],
+    ) -> Result<Vec<LotDisposal>> {
+        let mut disposals = Vec::new();
+        for account_id in account_ids {
+            disposals.extend(self.get_lot_disposals_for_account(account_id).await?);
+        }
+        Ok(disposals)
     }
 
     /// Returns deterministic disposal slices for accounts inside the performance period.

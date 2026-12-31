@@ -390,13 +390,14 @@ impl HoldingsService {
         let ids = account_ids.to_vec();
         let scope_id = scope_id.to_string();
         blocking(move || {
+            let history_index = super::holdings_accounting::HistoryIndex::new(&read);
             let mut holdings = Vec::new();
             for id in &ids {
                 let rows = scope
                     .holdings
                     .extract_if(.., |holding| holding.account_id == *id)
                     .collect();
-                match service.finish_read(&read, &converter, id, rows) {
+                match service.finish_read(&read, &history_index, &converter, id, rows) {
                     Ok(rows) => holdings.extend(rows),
                     Err(_) => scope.incomplete_accounts.push(IncompleteHoldingsAccount {
                         account_id: id.clone(),
@@ -433,6 +434,23 @@ impl HoldingsService {
                 scope.holdings.retain(|holding| {
                     holding.holding_type == HoldingType::Cash && holding.local_currency == currency
                 });
+            }
+            // Fetch classifications once across the final unique instruments
+            // instead of repeating taxonomy queries per account.
+            let instrument_ids: Vec<String> = scope
+                .holdings
+                .iter()
+                .filter_map(|h| h.instrument.as_ref().map(|i| i.id.clone()))
+                .collect();
+            if !instrument_ids.is_empty() {
+                let classifications = service
+                    .classification_service
+                    .get_classifications_batch(&instrument_ids);
+                for holding in &mut scope.holdings {
+                    if let Some(instrument) = &mut holding.instrument {
+                        instrument.classifications = classifications.get(&instrument.id).cloned();
+                    }
+                }
             }
             Ok(scope)
         })
@@ -502,25 +520,16 @@ impl HoldingsService {
     fn finish_read(
         &self,
         read: &HoldingsRead,
+        history_index: &super::holdings_accounting::HistoryIndex<'_>,
         converter: &CurrencyConverter,
         account_id: &str,
         mut holdings: Vec<Holding>,
     ) -> Result<Vec<Holding>> {
-        apply_history(read, converter, account_id, &mut holdings)?;
+        apply_history(read, history_index, converter, account_id, &mut holdings)?;
         for holding in &mut holdings {
             normalize_holding_currency(holding);
         }
         apply_portfolio_weights(account_id, &mut holdings);
-        let ids: Vec<String> = holdings
-            .iter()
-            .filter_map(|h| h.instrument.as_ref().map(|i| i.id.clone()))
-            .collect();
-        let classifications = self.classification_service.get_classifications_batch(&ids);
-        for holding in &mut holdings {
-            if let Some(instrument) = &mut holding.instrument {
-                instrument.classifications = classifications.get(&instrument.id).cloned();
-            }
-        }
         Ok(holdings)
     }
 

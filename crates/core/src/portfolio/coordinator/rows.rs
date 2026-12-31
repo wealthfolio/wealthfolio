@@ -26,8 +26,23 @@ fn date(raw: &str) -> Option<NaiveDate> {
 }
 
 fn flow_source(source: ExternalFlowSource) -> FlowSource {
-    serde_json::from_value(serde_json::Value::String(source.as_str().to_string()))
-        .unwrap_or(FlowSource::Unknown)
+    match source {
+        ExternalFlowSource::NoFlow => FlowSource::NoFlow,
+        ExternalFlowSource::Unknown | ExternalFlowSource::ActivityDerived => FlowSource::Unknown,
+        ExternalFlowSource::CashAmount => FlowSource::CashAmount,
+        ExternalFlowSource::QuoteDerivedMarketValue => FlowSource::QuoteDerivedMarketValue,
+        ExternalFlowSource::CostBasisFallback => FlowSource::CostBasisFallback,
+        ExternalFlowSource::RemovedLotBasisFallback => FlowSource::RemovedLotBasisFallback,
+        ExternalFlowSource::LegacyActivityAmountFallback => {
+            FlowSource::LegacyActivityAmountFallback
+        }
+        ExternalFlowSource::UnknownBoundaryTransfer => FlowSource::UnknownBoundaryTransfer,
+        ExternalFlowSource::UnpricedHoldingsTransition => FlowSource::UnpricedHoldingsTransition,
+        ExternalFlowSource::StoredGross => FlowSource::StoredGross,
+        ExternalFlowSource::NetContributionFallback => FlowSource::NetContributionFallback,
+        ExternalFlowSource::Mixed => FlowSource::Mixed,
+        ExternalFlowSource::MixedExact => FlowSource::MixedExact,
+    }
 }
 
 fn value_status(status: ValuationStatus) -> ValueStatus {
@@ -230,4 +245,19 @@ pub fn account_series(
         };
     }
     Ok(series)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flow_source_mapping_matches_serialized_names() {
+        for source in ExternalFlowSource::ALL {
+            let expected: FlowSource =
+                serde_json::from_value(serde_json::Value::String(source.as_str().to_string()))
+                    .unwrap_or(FlowSource::Unknown);
+            assert_eq!(flow_source(source), expected);
+        }
+    }
 }

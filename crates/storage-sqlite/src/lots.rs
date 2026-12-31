@@ -340,6 +340,25 @@ impl LotRepositoryTrait for LotsRepository {
         Ok(rows.into_iter().map(LotRecord::from).collect())
     }
 
+    async fn get_all_lots_for_accounts(&self, account_ids: &[String]) -> Result<Vec<LotRecord>> {
+        use crate::schema::lots::dsl;
+
+        if account_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut conn = get_connection(&self.pool)?;
+        let mut rows = Vec::new();
+        for chunk in chunk_for_sqlite(account_ids) {
+            let chunk_rows: Vec<LotRecordDB> = dsl::lots
+                .filter(dsl::account_id.eq_any(chunk))
+                .load(&mut conn)
+                .map_err(StorageError::from)?;
+            rows.extend(chunk_rows.into_iter().map(LotRecord::from));
+        }
+        Ok(rows)
+    }
+
     async fn get_lots_for_asset(&self, asset_id: &str) -> Result<Vec<LotRecord>> {
         use crate::schema::lots::dsl;
 
@@ -481,6 +500,33 @@ impl LotRepositoryTrait for LotsRepository {
             .map_err(StorageError::from)?;
 
         Ok(rows.into_iter().map(LotDisposal::from).collect())
+    }
+
+    async fn get_lot_disposals_for_accounts(
+        &self,
+        account_ids: &[String],
+    ) -> Result<Vec<LotDisposal>> {
+        use crate::schema::lot_disposals::dsl;
+
+        if account_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut conn = get_connection(&self.pool)?;
+        let mut rows = Vec::new();
+        for chunk in chunk_for_sqlite(account_ids) {
+            let chunk_rows: Vec<LotDisposalDB> = dsl::lot_disposals
+                .filter(dsl::account_id.eq_any(chunk))
+                .order((
+                    dsl::disposal_date.asc(),
+                    dsl::disposal_activity_id.asc(),
+                    dsl::id.asc(),
+                ))
+                .load(&mut conn)
+                .map_err(StorageError::from)?;
+            rows.extend(chunk_rows.into_iter().map(LotDisposal::from));
+        }
+        Ok(rows)
     }
 
     async fn get_lot_disposals_for_accounts_in_date_range(
@@ -1802,5 +1848,89 @@ mod tests {
         assert_eq!(rows[0].quantity, Decimal::from(3));
         assert_eq!(rows[0].unit_cost, Decimal::from(25));
         assert_eq!(rows[0].cost_basis, Decimal::from(75));
+    }
+
+    #[tokio::test]
+    async fn batched_lot_and_disposal_reads_match_single_account_reads() {
+        let (repo, pool, _dir) = setup().await;
+        insert_account(&pool, "acc1");
+        insert_account(&pool, "acc2");
+        insert_asset(&pool, "AAPL");
+        insert_activity(&pool, "sell-1");
+        insert_activity(&pool, "sell-2");
+
+        repo.replace_lots_for_account("acc1", &[make_lot_record("lot-1", "acc1", "AAPL", "10")])
+            .await
+            .unwrap();
+        repo.replace_lots_for_account("acc2", &[make_lot_record("lot-2", "acc2", "AAPL", "20")])
+            .await
+            .unwrap();
+        repo.sync_lot_disposals_for_account(
+            "acc1",
+            &[],
+            &[make_lot_disposal(
+                "disp-1",
+                "acc1",
+                "lot-1",
+                "sell-1",
+                "2026-01-15",
+            )],
+            true,
+        )
+        .await
+        .unwrap();
+        repo.sync_lot_disposals_for_account(
+            "acc2",
+            &[],
+            &[make_lot_disposal(
+                "disp-2",
+                "acc2",
+                "lot-2",
+                "sell-2",
+                "2026-02-15",
+            )],
+            true,
+        )
+        .await
+        .unwrap();
+
+        let ids = vec!["acc1".to_string(), "acc2".to_string()];
+        let mut batched_lots: Vec<_> = repo
+            .get_all_lots_for_accounts(&ids)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|lot| (lot.id, lot.account_id, lot.asset_id, lot.remaining_quantity))
+            .collect();
+        let mut single_lots: Vec<_> = repo
+            .get_all_lots_for_account("acc1")
+            .await
+            .unwrap()
+            .into_iter()
+            .chain(repo.get_all_lots_for_account("acc2").await.unwrap())
+            .map(|lot| (lot.id, lot.account_id, lot.asset_id, lot.remaining_quantity))
+            .collect();
+        batched_lots.sort();
+        single_lots.sort();
+        assert_eq!(batched_lots, single_lots);
+
+        let mut batched_disposals: Vec<_> = repo
+            .get_lot_disposals_for_accounts(&ids)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|d| (d.id, d.account_id, d.disposal_date, d.realized_pnl))
+            .collect();
+        let mut single_disposals: Vec<_> = repo
+            .get_lot_disposals_for_account("acc1")
+            .await
+            .unwrap()
+            .into_iter()
+            .chain(repo.get_lot_disposals_for_account("acc2").await.unwrap())
+            .map(|d| (d.id, d.account_id, d.disposal_date, d.realized_pnl))
+            .collect();
+        batched_disposals.sort();
+        single_disposals.sort();
+        assert_eq!(batched_disposals, single_disposals);
     }
 }

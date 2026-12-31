@@ -11,7 +11,6 @@ use crate::schema::{
 use wealthfolio_core::accounts::Account;
 use wealthfolio_core::activities::Activity;
 use wealthfolio_core::portfolio::holdings::HoldingsRead;
-use wealthfolio_core::portfolio::snapshot::AccountStateSnapshot;
 
 pub(super) fn read(
     conn: &mut SqliteConnection,
@@ -82,24 +81,17 @@ pub(super) fn read(
             if let Some(row) = row {
                 // Older repository readers tolerate invalid JSON. A financial
                 // current view must never certify that as an empty account.
-                if serde_json::from_str::<
-                    HashMap<String, wealthfolio_core::portfolio::snapshot::Position>,
-                >(&row.positions)
-                .is_err()
-                    || serde_json::from_str::<HashMap<String, rust_decimal::Decimal>>(
-                        &row.cash_balances,
-                    )
-                    .is_err()
-                {
-                    unavailable_accounts.insert(account.id.clone());
-                } else {
-                    match AccountStateSnapshot::try_from(row) {
-                        Ok(snapshot) if !wealthfolio_core::portfolio::snapshot::snapshot_date_requires_remediation(snapshot.snapshot_date, day) => {
-                            snapshots.insert(account.id.clone(), snapshot);
-                        }
-                        Ok(_) | Err(_) => {
-                            unavailable_accounts.insert(account.id.clone());
-                        }
+                match row.try_into_strict() {
+                    Ok(snapshot)
+                        if !wealthfolio_core::portfolio::snapshot::snapshot_date_requires_remediation(
+                            snapshot.snapshot_date,
+                            day,
+                        ) =>
+                    {
+                        snapshots.insert(account.id.clone(), snapshot);
+                    }
+                    Ok(_) | Err(_) => {
+                        unavailable_accounts.insert(account.id.clone());
                     }
                 }
             }

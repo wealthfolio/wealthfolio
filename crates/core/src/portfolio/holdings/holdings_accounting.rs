@@ -211,21 +211,62 @@ pub(super) fn income_from_activities<'a>(
     result
 }
 
+/// Pre-indexed read-path history so multi-account holdings reads avoid
+/// rescanning every activity and disposal for every account and holding.
+pub(super) struct HistoryIndex<'a> {
+    rejected: HashSet<String>,
+    activities_by_account: HashMap<&'a str, Vec<&'a Activity>>,
+    disposals_by_account_asset: HashMap<(&'a str, &'a str), Vec<&'a crate::lots::LotDisposal>>,
+}
+
+impl<'a> HistoryIndex<'a> {
+    pub(super) fn new(read: &'a HoldingsRead) -> Self {
+        let rejected: HashSet<String> = read
+            .issues
+            .iter()
+            .filter(|i| i.kind == crate::portfolio::projection::ActivityIssueKind::Rejected)
+            .map(|i| i.activity_id.clone())
+            .collect();
+        let mut activities_by_account: HashMap<&'a str, Vec<&'a Activity>> = HashMap::new();
+        for activity in &read.activities {
+            activities_by_account
+                .entry(activity.account_id.as_str())
+                .or_default()
+                .push(activity);
+        }
+        let mut disposals_by_account_asset: HashMap<
+            (&'a str, &'a str),
+            Vec<&'a crate::lots::LotDisposal>,
+        > = HashMap::new();
+        for disposal in &read.disposals {
+            disposals_by_account_asset
+                .entry((disposal.account_id.as_str(), disposal.asset_id.as_str()))
+                .or_default()
+                .push(disposal);
+        }
+        Self {
+            rejected,
+            activities_by_account,
+            disposals_by_account_asset,
+        }
+    }
+}
+
 /// Current position basis is already supplied by the snapshot. This function
 /// supplies only recorded realized history and income, from the captured read.
 pub(super) fn apply_history(
     read: &HoldingsRead,
+    index: &HistoryIndex<'_>,
     converter: &CurrencyConverter,
     account_id: &str,
     holdings: &mut [Holding],
 ) -> crate::Result<()> {
     let timezone = parse_user_timezone_or_default(&read.timezone);
-    let rejected: HashSet<String> = read
-        .issues
-        .iter()
-        .filter(|i| i.kind == crate::portfolio::projection::ActivityIssueKind::Rejected)
-        .map(|i| i.activity_id.clone())
-        .collect();
+    let account_activities = index
+        .activities_by_account
+        .get(account_id)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let currencies: HashMap<String, String> = holdings
         .iter()
         .filter_map(|h| {
@@ -239,23 +280,21 @@ pub(super) fn apply_history(
         .map(|h| h.base_currency.as_str())
         .unwrap_or(&read.base_currency);
     let incomes = income_from_activities(
-        read.activities
-            .iter()
-            .filter(|a| a.account_id == account_id),
-        &rejected,
+        account_activities.iter().copied(),
+        &index.rejected,
         &currencies,
         base,
         |amount, from, to, day| translate(converter, amount, from, to, day),
         timezone,
         read.day,
     );
-    let trades: HashSet<&str> = read
-        .activities
+    let trades: HashSet<&str> = account_activities
         .iter()
-        .filter(|a| a.account_id == account_id && realizes(a))
+        .copied()
+        .filter(|a| realizes(a))
         .filter(|a| {
             activity_date_in_tz(a.activity_date, timezone) <= read.day
-                && !rejected.contains(a.id.as_str())
+                && !index.rejected.contains(a.id.as_str())
         })
         .map(|a| a.id.as_str())
         .collect();
@@ -275,11 +314,16 @@ pub(super) fn apply_history(
         let mut disposed = MonetaryValue::zero();
         let mut gross_disposed = MonetaryValue::zero();
         let mut has_disposals = false;
-        for disposal in read.disposals.iter().filter(|d| {
-            d.account_id == account_id
-                && d.asset_id == asset_id
-                && trades.contains(d.disposal_activity_id.as_str())
-        }) {
+        let asset_disposals = index
+            .disposals_by_account_asset
+            .get(&(account_id, asset_id))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for disposal in asset_disposals
+            .iter()
+            .copied()
+            .filter(|d| trades.contains(d.disposal_activity_id.as_str()))
+        {
             has_disposals = true;
             let local_profit = disposal.realized_pnl.parse().ok();
             let local_cost = disposal.cost_basis.parse().ok();

@@ -6,7 +6,7 @@
 //! rows by date. Transaction windows covering inception include the opening
 //! day's attribution; later windows count from their first stored day's close.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -77,6 +77,7 @@ pub struct MeasureInputs<'a> {
     pub risk_free: RiskFreeRate,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum PoolChange {
     Buy { units: Decimal, charge: Decimal },
     Split(Decimal),
@@ -568,6 +569,244 @@ pub fn measure_scope(
         seed,
     );
     Ok(result)
+}
+
+/// Measure several scopes against shared inputs while partitioning events,
+/// pairs, lots, and disposals by each scope's transfer-partner closure so
+/// attribution does not rescan unrelated accounts on every scope.
+pub fn measure_scopes(
+    inputs: &MeasureInputs<'_>,
+    scopes: &[(String, Vec<AccountId>)],
+    window: Window,
+    profile: MeasureProfile,
+    include_series: bool,
+) -> Vec<(String, Result<PerformanceResult, EngineError>)> {
+    if scopes.len() <= 1 {
+        return scopes
+            .iter()
+            .map(|(id, scope)| {
+                (
+                    id.clone(),
+                    measure_scope(inputs, id, scope, window, profile, include_series),
+                )
+            })
+            .collect();
+    }
+
+    let mut events_by_account: HashMap<&AccountId, Vec<usize>> = HashMap::new();
+    let mut partners: HashMap<&AccountId, Vec<&AccountId>> = HashMap::new();
+    for (idx, event) in inputs.effects.events.iter().enumerate() {
+        events_by_account
+            .entry(&event.account)
+            .or_default()
+            .push(idx);
+        if let Boundary::Internal { counterparty } = &event.boundary {
+            partners
+                .entry(&event.account)
+                .or_default()
+                .push(counterparty);
+            partners
+                .entry(counterparty)
+                .or_default()
+                .push(&event.account);
+        }
+    }
+
+    let mut pairs_by_account: HashMap<&AccountId, Vec<usize>> = HashMap::new();
+    for (idx, pair) in inputs.effects.pairs.iter().enumerate() {
+        pairs_by_account
+            .entry(&pair.out_account)
+            .or_default()
+            .push(idx);
+        if pair.in_account != pair.out_account {
+            pairs_by_account
+                .entry(&pair.in_account)
+                .or_default()
+                .push(idx);
+            partners
+                .entry(&pair.out_account)
+                .or_default()
+                .push(&pair.in_account);
+            partners
+                .entry(&pair.in_account)
+                .or_default()
+                .push(&pair.out_account);
+        }
+    }
+
+    let mut lots_by_account: HashMap<&AccountId, Vec<usize>> = HashMap::new();
+    for (idx, lot) in inputs.lots.iter().enumerate() {
+        lots_by_account.entry(&lot.account).or_default().push(idx);
+    }
+
+    let mut disposals_by_account: HashMap<&AccountId, Vec<usize>> = HashMap::new();
+    for (idx, disposal) in inputs.disposals.iter().enumerate() {
+        disposals_by_account
+            .entry(&disposal.account)
+            .or_default()
+            .push(idx);
+    }
+
+    let mut pools_by_account: HashMap<&AccountId, Vec<&AssetId>> = HashMap::new();
+    for (account, asset) in inputs.pools.keys() {
+        pools_by_account.entry(account).or_default().push(asset);
+    }
+
+    let total_accounts = inputs.effects.accounts.len();
+    let mut out = Vec::with_capacity(scopes.len());
+
+    for (scope_id, scope) in scopes {
+        let mut closure: HashSet<&AccountId> = HashSet::with_capacity(scope.len());
+        let mut queue: VecDeque<&AccountId> = VecDeque::with_capacity(scope.len());
+        for account in scope {
+            if closure.insert(account) {
+                queue.push_back(account);
+            }
+        }
+        while let Some(account) = queue.pop_front() {
+            if let Some(neighbors) = partners.get(account) {
+                for &neighbor in neighbors {
+                    if closure.insert(neighbor) {
+                        queue.push_back(neighbor);
+                    }
+                }
+            }
+        }
+
+        if closure.len() >= total_accounts {
+            out.push((
+                scope_id.clone(),
+                measure_scope(inputs, scope_id, scope, window, profile, include_series),
+            ));
+            continue;
+        }
+
+        let event_indices = collect_sorted_indices(&closure, &events_by_account);
+        let pair_indices = collect_sorted_indices(&closure, &pairs_by_account);
+        let lot_indices = collect_sorted_indices(&closure, &lots_by_account);
+        let disposal_indices = collect_sorted_indices(&closure, &disposals_by_account);
+
+        let scoped_events: Vec<EventEffect> = event_indices
+            .into_iter()
+            .map(|i| inputs.effects.events[i].clone())
+            .collect();
+        let scoped_pairs: Vec<PairEffect> = pair_indices
+            .into_iter()
+            .map(|i| inputs.effects.pairs[i].clone())
+            .collect();
+        let scoped_lots: Vec<LotRecord> = lot_indices
+            .into_iter()
+            .map(|i| inputs.lots[i].clone())
+            .collect();
+        let scoped_disposals: Vec<LotDisposal> = disposal_indices
+            .into_iter()
+            .map(|i| inputs.disposals[i].clone())
+            .collect();
+
+        let scoped_accounts: BTreeMap<AccountId, AccountProfile> = closure
+            .iter()
+            .filter_map(|&account| {
+                inputs
+                    .effects
+                    .accounts
+                    .get(account)
+                    .map(|p| (account.clone(), p.clone()))
+            })
+            .collect();
+        let scoped_cash_fx = inputs.cash_fx.as_ref().map(|cash_fx| {
+            closure
+                .iter()
+                .filter_map(|&account| {
+                    cash_fx
+                        .get(account)
+                        .map(|rows| (account.clone(), rows.clone()))
+                })
+                .collect()
+        });
+        let scoped_lot_splits: BTreeMap<AccountId, Vec<(EventId, crate::SplitEvent)>> = closure
+            .iter()
+            .filter_map(|&account| {
+                inputs
+                    .lot_splits
+                    .get(account)
+                    .map(|rows| (account.clone(), rows.clone()))
+            })
+            .collect();
+        let mut scoped_pools = BTreeMap::new();
+        for &account in &closure {
+            if let Some(assets) = pools_by_account.get(account) {
+                for &asset in assets {
+                    let key = (account.clone(), asset.clone());
+                    if let Some(changes) = inputs.pools.get(&key) {
+                        scoped_pools.insert(key, changes.clone());
+                    }
+                }
+            }
+        }
+        let mut scoped_transfer_fx = BTreeMap::new();
+        let mut scoped_settlements = BTreeMap::new();
+        for event in &scoped_events {
+            if let Some(&rate) = inputs.transfer_fx.get(&event.id) {
+                scoped_transfer_fx.insert(event.id.clone(), rate);
+            }
+            if let Some(&settlement) = inputs.settlements.get(&event.id) {
+                scoped_settlements.insert(event.id.clone(), settlement);
+            }
+        }
+        for disposal in &scoped_disposals {
+            if let Some(&settlement) = inputs.settlements.get(&disposal.event) {
+                scoped_settlements.insert(disposal.event.clone(), settlement);
+            }
+        }
+
+        let scoped_inputs = MeasureInputs {
+            effects: Effects {
+                base_currency: inputs.effects.base_currency.clone(),
+                range: inputs.effects.range,
+                accounts: scoped_accounts,
+                events: scoped_events,
+                pairs: scoped_pairs,
+            },
+            cash_fx: scoped_cash_fx,
+            series: inputs.series,
+            lots: &scoped_lots,
+            disposals: &scoped_disposals,
+            transfer_fx: scoped_transfer_fx,
+            settlements: scoped_settlements,
+            lot_splits: scoped_lot_splits,
+            pools: scoped_pools,
+            risk_free: inputs.risk_free,
+        };
+
+        out.push((
+            scope_id.clone(),
+            measure_scope(
+                &scoped_inputs,
+                scope_id,
+                scope,
+                window,
+                profile,
+                include_series,
+            ),
+        ));
+    }
+
+    out
+}
+
+fn collect_sorted_indices(
+    accounts: &HashSet<&AccountId>,
+    by_account: &HashMap<&AccountId, Vec<usize>>,
+) -> Vec<usize> {
+    let mut indices = Vec::new();
+    for &account in accounts {
+        if let Some(list) = by_account.get(account) {
+            indices.extend_from_slice(list);
+        }
+    }
+    indices.sort_unstable();
+    indices.dedup();
+    indices
 }
 
 fn scope_seed(
