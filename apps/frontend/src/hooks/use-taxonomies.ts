@@ -165,6 +165,9 @@ export function useUpdateCategory() {
     mutationFn: (category: TaxonomyCategory) => updateCategory(category),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: QueryKeys.taxonomy(variables.taxonomyId) });
+      // Allocations carry each category's name and colour, rolled up to its
+      // top-level ancestor, so a rename or a move changes them.
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.PORTFOLIO_ALLOCATIONS] });
       invalidateActivityTaxonomyCaches(queryClient, variables.taxonomyId);
       invalidateAllocationTargetDriftCaches(queryClient, variables.taxonomyId);
     },

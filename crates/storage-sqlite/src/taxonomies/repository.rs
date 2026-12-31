@@ -119,48 +119,51 @@ fn check_expected_category(
     Ok(())
 }
 
-fn validate_transaction_category_tree(
+/// Refuses a parent outside the category's taxonomy, or one that would make a
+/// cycle, in every taxonomy. Transaction categories also refuse a merged-away
+/// identity and a duplicate key.
+fn validate_category_tree(
     conn: &mut SqliteConnection,
     taxonomy_id: &str,
     category_id: &str,
     key: &str,
     parent_id: Option<&str>,
 ) -> Result<()> {
-    if !TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&taxonomy_id) {
-        return Ok(());
-    }
-    if super::sync::category_merge_redirects(conn)?
-        .iter()
-        .any(|r| r.taxonomy_id == taxonomy_id && r.source_id == category_id)
-    {
-        return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
-            "A merged category identity cannot be restored; create a new category instead".into(),
-        )
-        .into());
-    }
-    // Legacy imports may contain duplicate keys. Cosmetic edits must not force
-    // an unrelated cleanup; only creation or a changed key can add a collision.
-    let stored_key = taxonomy_categories::table
-        .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
-        .filter(taxonomy_categories::id.eq(category_id))
-        .select(taxonomy_categories::key)
-        .first::<String>(conn)
-        .optional()
-        .map_err(StorageError::from)?;
-    if stored_key.as_deref() != Some(key) {
-        let duplicate = diesel::select(diesel::dsl::exists(
-            taxonomy_categories::table
-                .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
-                .filter(taxonomy_categories::key.eq(key))
-                .filter(taxonomy_categories::id.ne(category_id)),
-        ))
-        .get_result::<bool>(conn)
-        .map_err(StorageError::from)?;
-        if duplicate {
-            return Err(wealthfolio_core::errors::DatabaseError::UniqueViolation(
-                "A category with this key already exists in the taxonomy".into(),
+    if TRANSACTION_CATEGORY_TAXONOMY_IDS.contains(&taxonomy_id) {
+        if super::sync::category_merge_redirects(conn)?
+            .iter()
+            .any(|r| r.taxonomy_id == taxonomy_id && r.source_id == category_id)
+        {
+            return Err(wealthfolio_core::errors::ValidationError::InvalidInput(
+                "A merged category identity cannot be restored; create a new category instead"
+                    .into(),
             )
             .into());
+        }
+        // Legacy imports may contain duplicate keys. Cosmetic edits must not force
+        // an unrelated cleanup; only creation or a changed key can add a collision.
+        let stored_key = taxonomy_categories::table
+            .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
+            .filter(taxonomy_categories::id.eq(category_id))
+            .select(taxonomy_categories::key)
+            .first::<String>(conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        if stored_key.as_deref() != Some(key) {
+            let duplicate = diesel::select(diesel::dsl::exists(
+                taxonomy_categories::table
+                    .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
+                    .filter(taxonomy_categories::key.eq(key))
+                    .filter(taxonomy_categories::id.ne(category_id)),
+            ))
+            .get_result::<bool>(conn)
+            .map_err(StorageError::from)?;
+            if duplicate {
+                return Err(wealthfolio_core::errors::DatabaseError::UniqueViolation(
+                    "A category with this key already exists in the taxonomy".into(),
+                )
+                .into());
+            }
         }
     }
     let mut visited = std::collections::HashSet::from([category_id.to_string()]);
@@ -205,7 +208,7 @@ impl TaxonomyRepository {
         self.writer
             .exec_projected(move |conn, projection| -> Result<Category> {
                 check_expected_category(conn, &taxonomy_id, &id, expected.as_ref())?;
-                validate_transaction_category_tree(
+                validate_category_tree(
                     conn,
                     &taxonomy_id,
                     &id,
@@ -484,7 +487,7 @@ impl TaxonomyRepositoryTrait for TaxonomyRepository {
                 let taxonomy_id = category.taxonomy_id.clone();
                 let mut db: NewCategoryDB = category.into();
                 db.id = Some(db.id.unwrap_or_else(|| Uuid::new_v4().to_string()));
-                validate_transaction_category_tree(
+                validate_category_tree(
                     conn,
                     &taxonomy_id,
                     db.id.as_deref().expect("category ID assigned above"),
@@ -835,6 +838,41 @@ mod tests {
             .get_category(&updated.taxonomy_id, &updated.id)
             .expect("get category")
             .expect("category exists");
+        assert_eq!(stored.parent_id, None);
+    }
+
+    #[tokio::test]
+    async fn update_category_refuses_a_cycle_in_an_asset_taxonomy() {
+        let (repo, _dir) = setup_repo();
+        let new = |key: &str, parent_id: Option<String>| NewCategory {
+            taxonomy_id: "custom_groups".to_string(),
+            parent_id,
+            name: key.to_string(),
+            key: key.to_string(),
+            color: "#808080".to_string(),
+            ..Default::default()
+        };
+        let metals = repo.create_category(new("metals", None)).await.unwrap();
+        let gold = repo
+            .create_category(new("gold", Some(metals.id.clone())))
+            .await
+            .unwrap();
+
+        let result = repo
+            .update_category(Category {
+                parent_id: Some(gold.id.clone()),
+                ..metals.clone()
+            })
+            .await;
+
+        assert!(
+            result.is_err(),
+            "moving a category under its own child must fail"
+        );
+        let stored = repo
+            .get_category(&metals.taxonomy_id, &metals.id)
+            .unwrap()
+            .unwrap();
         assert_eq!(stored.parent_id, None);
     }
 }
