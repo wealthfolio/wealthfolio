@@ -28,6 +28,7 @@ import {
   InternalTransferPairResponse,
 } from "@/lib/types";
 import { chargeLinesForCopy } from "@/lib/activity-charges";
+import { calculateConvertedAmount } from "@/lib/activity-final-amount";
 import { isSecuritiesTransfer } from "@/lib/activity-utils";
 import { ActivityType, InstrumentType } from "@/lib/constants";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -136,6 +137,8 @@ export function useActivityMutations(
         isExternal: _isExternal,
         direction: _direction,
         toAccountId: _toAccountId,
+        includeCashDeposit,
+        accountCurrency,
         sourceAmount: _sourceAmount,
         destinationAmount: _destinationAmount,
         sourceCurrency: _sourceCurrency,
@@ -161,6 +164,8 @@ export function useActivityMutations(
         isExternal?: boolean;
         direction?: string;
         toAccountId?: string;
+        includeCashDeposit?: boolean;
+        accountCurrency?: string;
         sourceAmount?: number;
         destinationAmount?: number;
         sourceCurrency?: string;
@@ -196,6 +201,37 @@ export function useActivityMutations(
         // Serialize metadata object to JSON string for backend
         metadata: metadata ? JSON.stringify(metadata) : undefined,
       };
+
+      if (includeCashDeposit && createPayload.activityType === ActivityType.BUY) {
+        const buy = await createActivity(createPayload);
+        // Saved after the buy to deposit exactly what the backend priced it at.
+        try {
+          // A buy with an FX rate takes its cash from the account currency.
+          const converted =
+            Number(buy.fxRate) > 0 && !!accountCurrency && buy.currency !== accountCurrency;
+          await createActivity({
+            accountId: buy.accountId,
+            activityType: ActivityType.DEPOSIT,
+            activityDate: createPayload.activityDate,
+            amount: converted
+              ? calculateConvertedAmount(String(buy.amount), String(buy.fxRate))
+              : buy.amount,
+            currency: converted ? accountCurrency : buy.currency,
+            fxRate: converted ? undefined : createPayload.fxRate,
+            // Buys with equal totals would otherwise make duplicate deposits.
+            idempotencyKey: `funded-buy-deposit:${buy.id}`,
+            comment: `Cash deposit for ${assetId ?? "buy"} purchase`,
+          });
+        } catch (error) {
+          // The buy is saved, so failing the mutation would invite a second one.
+          logger.error(`Error adding cash deposit: ${String(error)}`);
+          toast.error(i18n.t("activity:form.cash_deposit_failed"), {
+            description: String(error),
+          });
+        }
+        return buy;
+      }
+
       // Backend handles quote creation for MANUAL pricing mode
       return await createActivity(createPayload);
     },

@@ -33,6 +33,25 @@ vi.mock("@/hooks/use-holdings", () => ({
   useHoldings: holdingsHook.useHoldings,
 }));
 
+vi.mock("@wealthfolio/ui/components/ui/checkbox", () => ({
+  Checkbox: ({
+    id,
+    checked,
+    onCheckedChange,
+  }: {
+    id: string;
+    checked?: boolean;
+    onCheckedChange?: (checked: boolean) => void;
+  }) => (
+    <input
+      id={id}
+      type="checkbox"
+      checked={checked}
+      onChange={(event) => onCheckedChange?.(event.target.checked)}
+    />
+  ),
+}));
+
 // Mock the fields components
 vi.mock("../fields", async () => {
   const { useFormContext } =
@@ -455,6 +474,56 @@ describe("BuyForm", () => {
       expect(screen.getByTestId("input-fee")).toBeInTheDocument();
       // Amount is now calculated and displayed as text, not as an input field
       expect(screen.getByTestId("textarea-comment")).toBeInTheDocument();
+    });
+
+    it("submits the cash deposit choice with the account currency", async () => {
+      const user = userEvent.setup();
+      render(
+        <BuyForm
+          accounts={mockAccounts}
+          onSubmit={mockOnSubmit}
+          defaultValues={{
+            accountId: mockAccounts[0].value,
+            assetId: "AAPL",
+            quantity: 1,
+            unitPrice: 10,
+          }}
+        />,
+      );
+
+      await user.click(screen.getByLabelText("Include cash deposit"));
+      await user.click(screen.getByRole("button", { name: /add buy/i }));
+
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalled());
+      expect(mockOnSubmit.mock.calls[0][0]).toMatchObject({
+        includeCashDeposit: true,
+        accountCurrency: mockAccounts[0].currency,
+      });
+    });
+
+    it("ticks the checkbox belonging to the clicked label when two forms are open", async () => {
+      const user = userEvent.setup();
+      render(
+        <>
+          <BuyForm accounts={mockAccounts} onSubmit={mockOnSubmit} />
+          <BuyForm accounts={mockAccounts} onSubmit={mockOnSubmit} />
+        </>,
+      );
+
+      await user.click(screen.getAllByText("Include cash deposit")[1]);
+
+      const [first, second] = screen.getAllByRole("checkbox", { name: "Include cash deposit" });
+      expect(first).not.toBeChecked();
+      expect(second).toBeChecked();
+    });
+
+    it("offers the cash deposit option only for a new buy", () => {
+      const { unmount } = render(<BuyForm accounts={mockAccounts} onSubmit={mockOnSubmit} />);
+      expect(screen.getByLabelText("Include cash deposit")).toBeInTheDocument();
+      unmount();
+
+      render(<BuyForm accounts={mockAccounts} onSubmit={mockOnSubmit} isEditing />);
+      expect(screen.queryByLabelText("Include cash deposit")).not.toBeInTheDocument();
     });
 
     it("renders submit button with correct text for new buy", () => {

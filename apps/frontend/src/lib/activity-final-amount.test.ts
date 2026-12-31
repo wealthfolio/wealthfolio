@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  calculateConvertedAmount,
   calculateIncomeFinalAmount,
   calculateIncomeGrossAmount,
   calculateIncomeReceivedAmount,
@@ -284,5 +285,24 @@ describe("income amount before tax", () => {
     expect(calculateIncomeReceivedAmount({ grossAmount: undefined, tax: 15 })).toBeUndefined();
     expect(calculateIncomeReceivedAmount({ grossAmount: null, tax: 15 })).toBeUndefined();
     expect(calculateIncomeGrossAmount({ receivedAmount: "", tax: 15 })).toBeUndefined();
+  });
+});
+
+describe("calculateConvertedAmount", () => {
+  it("preserves exact positive products", () => {
+    expect(calculateConvertedAmount("100.01", "1.35")).toBe("135.0135");
+    expect(calculateConvertedAmount("1.00000001", "1.35")).toBe("1.3500000135");
+    expect(calculateConvertedAmount("100", "2")).toBe("200");
+  });
+
+  it("places the negative sign before leading zeros and at zero scale", () => {
+    expect(calculateConvertedAmount("-0.5", "0.01")).toBe("-0.005");
+    expect(calculateConvertedAmount("-0.12", "1")).toBe("-0.12");
+    expect(calculateConvertedAmount("-10", "2")).toBe("-20");
+  });
+
+  it("handles double negatives and negative zero", () => {
+    expect(calculateConvertedAmount("-0.5", "-0.01")).toBe("0.005");
+    expect(calculateConvertedAmount("-0", "1.35")).toBe("0.00");
   });
 });
