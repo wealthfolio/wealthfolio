@@ -45,7 +45,6 @@ import {
   isIncomeActiveAtAge,
   modeLabel,
   projectedAnnualExpenseNominalAtAge,
-  projectedAnnualIncomeNominalAtAge,
   resolveCoverageAnnualNominalValues,
   resolveFundedProgress,
   resolvePortfolioDrawRate,
@@ -217,6 +216,7 @@ export default function DashboardPage({
   const currency = plan.currency;
   const [chartValueMode, setChartValueMode] = useState<ChartValueMode>("real");
   const [coverageView, setCoverageView] = useState<CoverageView>("at-retirement");
+  const [selectedAge, setSelectedAge] = useState<number | null>(null);
   const [reviewGoalId, setReviewGoalId] = useState<string | null>(null);
   const [showGoalMilestones, setShowGoalMilestones] = useState(true);
   const sidebarKey = useMemo(
@@ -275,21 +275,36 @@ export default function DashboardPage({
     chartValueMode === "nominal" ? portfolioNow * inflationFactorToGoal : portfolioNow;
 
   const fireAgeForBudget = retirementStartAge ?? plan.personal.targetRetirementAge;
+  // The year the coverage card shows: a retirement year picked on the card or the chart,
+  // else the first. A picked year is shown as core settled it.
+  const retirementYears = useMemo(
+    () => (retirementOverview?.trajectory ?? []).filter((pt) => pt.phase === "fire"),
+    [retirementOverview?.trajectory],
+  );
+  const selectedYear =
+    selectedAge === null ? undefined : retirementYears.find((pt) => pt.age === selectedAge);
+  const coverageAge = selectedYear?.age ?? fireAgeForBudget;
+  const selectCoverageAge = (age: number) => setSelectedAge(age === fireAgeForBudget ? null : age);
+  const coverageYearIndex = retirementYears.findIndex((pt) => pt.age === coverageAge);
   const coverageExpenseItems = useMemo(() => expenseItems(plan.expenses), [plan.expenses]);
   const coverageIncomeStreams = plan.incomeStreams;
 
   // Budget from backend DTO
   const budget = retirementOverview?.budgetBreakdown;
   const totalBudget = budget?.totalMonthlyBudget ?? 0;
-  const budgetStreams = budget?.incomeStreams ?? [];
+  const budgetStreams = selectedYear
+    ? (selectedYear.incomeByStream ?? []).map((payment) => ({
+        streamId: payment.streamId,
+        label: plan.incomeStreams.find((s) => s.id === payment.streamId)?.label ?? "",
+        monthlyAmount: payment.amount / 12,
+      }))
+    : (budget?.incomeStreams ?? []);
   const effectiveTaxRate = budget?.effectiveTaxRate ?? 0;
   const fallbackMonthlyIncome = budgetStreams.reduce(
     (sum, stream) => sum + stream.monthlyAmount,
     0,
   );
-  const coverageSnapshot = retirementOverview?.trajectory?.find(
-    (pt) => pt.age === fireAgeForBudget,
-  );
+  const coverageSnapshot = retirementOverview?.trajectory?.find((pt) => pt.age === coverageAge);
   // A one-time amount landing in that year is listed on its own row. The card then
   // shows the recurring budget instead of the year's totals, which include it. A year
   // that is not paid in full keeps the engine's figures, so the gap stays visible.
@@ -297,14 +312,15 @@ export default function DashboardPage({
   // recurring only for a year paid in full, the whole year otherwise.
   const oneTimeInSnapshotYear =
     coverageExpenseItems.some(
-      (item) => isOneTime(item) && isExpenseActiveAtAge(item, fireAgeForBudget),
+      (item) => isOneTime(item) && isExpenseActiveAtAge(item, coverageAge),
     ) ||
     coverageIncomeStreams.some(
       (stream) =>
         isOneTime({ startAge: stream.startAge, endAge: incomeEndAge(stream) }) &&
-        isIncomeActiveAtAge(stream, fireAgeForBudget),
+        isIncomeActiveAtAge(stream, coverageAge),
     );
   const restateCoverageYear =
+    !selectedYear &&
     oneTimeInSnapshotYear &&
     coverageSnapshot?.phase === "fire" &&
     !((coverageSnapshot.annualShortfall ?? 0) > 0);
@@ -321,21 +337,15 @@ export default function DashboardPage({
     fallbackMonthlyIncome,
     effectiveTaxRate,
   });
-  const coverageAnnualSpendingToday = toTodayValueAtAge(
-    coverageAnnualSpendingNominal,
-    fireAgeForBudget,
-  );
-  const coverageAnnualIncomeToday = toTodayValueAtAge(
-    coverageAnnualIncomeNominal,
-    fireAgeForBudget,
-  );
+  const coverageAnnualSpendingToday = toTodayValueAtAge(coverageAnnualSpendingNominal, coverageAge);
+  const coverageAnnualIncomeToday = toTodayValueAtAge(coverageAnnualIncomeNominal, coverageAge);
   const coverageAnnualPortfolioGapToday = toTodayValueAtAge(
     coverageAnnualPortfolioGapNominal,
-    fireAgeForBudget,
+    coverageAge,
   );
   const coverageAnnualEstimatedTaxesToday = toTodayValueAtAge(
     coverageAnnualEstimatedTaxesNominal,
-    fireAgeForBudget,
+    coverageAge,
   );
   const coverageAnnualSpending =
     chartValueMode === "nominal" ? coverageAnnualSpendingNominal : coverageAnnualSpendingToday;
@@ -380,7 +390,7 @@ export default function DashboardPage({
   const coverageShortfallAnnual =
     chartValueMode === "nominal"
       ? coverageUnfundedNominal
-      : toTodayValueAtAge(coverageUnfundedNominal, fireAgeForBudget);
+      : toTodayValueAtAge(coverageUnfundedNominal, coverageAge);
   const coveragePortfolioAppliedMonthly = coveragePortfolioAppliedAnnual / 12;
   const coverageShortfallMonthly = coverageShortfallAnnual / 12;
   const coverageIncomePct =
@@ -409,7 +419,7 @@ export default function DashboardPage({
   });
   const nextIncomeStartAge =
     coverageIncomeStreams
-      .filter((stream) => stream.startAge > fireAgeForBudget)
+      .filter((stream) => stream.startAge > coverageAge)
       .reduce<number | null>(
         (earliest, stream) =>
           earliest === null ? stream.startAge : Math.min(earliest, stream.startAge),
@@ -447,12 +457,10 @@ export default function DashboardPage({
       retirementOverview.trajectory,
       plan.personal.targetRetirementAge,
     );
-    // A plan that never gets to retire keeps paying into its funds until they start.
-    const workStopsAge = retirementOverview.retirementStartAge ?? plan.personal.planningHorizonAge;
     return retirementOverview.trajectory
       .filter((pt) => pt.age >= coverageStartAge && pt.age <= plan.personal.planningHorizonAge)
       .map((pt) => {
-        const year = coverageChartYear(plan, pt, workStopsAge);
+        const year = coverageChartYear(plan, pt);
         return {
           label: t("goals:dashboard.age_label", { age: pt.age }),
           age: pt.age,
@@ -1278,7 +1286,7 @@ export default function DashboardPage({
                   <p className="text-muted-foreground max-w-4xl text-sm leading-relaxed">
                     {coverageView === "at-retirement" ? (
                       <>
-                        {t("goals:dashboard.coverage.snapshot_prefix", { age: fireAgeForBudget })}{" "}
+                        {t("goals:dashboard.coverage.snapshot_prefix", { age: coverageAge })}{" "}
                         <span className="text-foreground tabular-nums">
                           {t("goals:dashboard.coverage.amount_per_mo", {
                             amount: formatting.formatCompactAmount(
@@ -1319,7 +1327,12 @@ export default function DashboardPage({
                 value={coverageView}
                 onValueChange={setCoverageView}
                 items={[
-                  { value: "at-retirement", label: t("goals:dashboard.coverage.at_retirement") },
+                  {
+                    value: "at-retirement",
+                    label: selectedYear
+                      ? t("goals:dashboard.coverage.at_age", { age: coverageAge })
+                      : t("goals:dashboard.coverage.at_retirement"),
+                  },
                   { value: "over-time", label: t("goals:dashboard.coverage.over_time") },
                 ]}
                 size="xs"
@@ -1330,14 +1343,44 @@ export default function DashboardPage({
             <CardContent className="space-y-3.5">
               {coverageView === "at-retirement" ? (
                 <>
-                  <div className="text-foreground/90 text-sm">
-                    {t("goals:dashboard.coverage.at_age_dash", { age: fireAgeForBudget })}{" "}
-                    <span className="text-foreground font-semibold tabular-nums">
-                      {t("goals:dashboard.coverage.amount_per_mo", {
-                        amount: formatting.formatCompactAmount(coverageSpendingMonthly, currency),
-                      })}
-                    </span>{" "}
-                    {t("goals:dashboard.coverage.planned_spending")}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="text-foreground/90 text-sm">
+                      {t("goals:dashboard.coverage.at_age_dash", { age: coverageAge })}{" "}
+                      <span className="text-foreground font-semibold tabular-nums">
+                        {t("goals:dashboard.coverage.amount_per_mo", {
+                          amount: formatting.formatCompactAmount(coverageSpendingMonthly, currency),
+                        })}
+                      </span>{" "}
+                      {t("goals:dashboard.coverage.planned_spending")}
+                    </div>
+                    {retirementYears.length > 1 && coverageYearIndex >= 0 && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          className="h-7 w-7"
+                          aria-label={t("goals:dashboard.coverage.previous_year")}
+                          disabled={coverageYearIndex === 0}
+                          onClick={() =>
+                            selectCoverageAge(retirementYears[coverageYearIndex - 1].age)
+                          }
+                        >
+                          <Icons.ChevronLeft className="h-3.5 w-3.5 rtl:rotate-180" />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          className="h-7 w-7"
+                          aria-label={t("goals:dashboard.coverage.next_year")}
+                          disabled={coverageYearIndex === retirementYears.length - 1}
+                          onClick={() =>
+                            selectCoverageAge(retirementYears[coverageYearIndex + 1].age)
+                          }
+                        >
+                          <Icons.ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
+                        </Button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Split bar — income streams + portfolio + shortfall */}
@@ -1423,7 +1466,7 @@ export default function DashboardPage({
                     {budgetStreams.length === 0 && nextIncomeStartAge !== null && (
                       <span>
                         {t("goals:dashboard.coverage.no_income_active", {
-                          age: fireAgeForBudget,
+                          age: coverageAge,
                           nextAge: nextIncomeStartAge,
                         })}
                       </span>
@@ -1438,22 +1481,24 @@ export default function DashboardPage({
                       </div>
                       <div className="divide-border divide-y">
                         {coverageExpenseItems.map((r) => {
-                          const isActive = isExpenseActiveAtAge(r, fireAgeForBudget);
+                          const isActive = isExpenseActiveAtAge(r, coverageAge);
                           const monthlyAmount = isActive
                             ? scaleForModeAtAge(
                                 projectedAnnualExpenseNominalAtAge(
                                   { ...plan, expenses: { items: [r] } },
-                                  fireAgeForBudget,
+                                  coverageAge,
                                 ) / 12,
-                                fireAgeForBudget,
+                                coverageAge,
                               )
                             : r.monthlyAmount;
                           const status = coverageTimingLabel(
                             isActive,
                             r.startAge,
                             r.endAge,
-                            fireAgeForBudget,
+                            coverageAge,
                             countsWhileSaving(r, plan.personal.currentAge),
+                            t,
+                            fireAgeForBudget,
                           );
                           return (
                             <div
@@ -1497,7 +1542,7 @@ export default function DashboardPage({
                           </div>
                         )}
                         {coverageIncomeStreams.map((s, i) => {
-                          const isActive = isIncomeActiveAtAge(s, fireAgeForBudget);
+                          const isActive = isIncomeActiveAtAge(s, coverageAge);
                           const matchedBudgetStream = budgetStreams.find(
                             (stream) => stream.streamId === s.id,
                           );
@@ -1507,30 +1552,27 @@ export default function DashboardPage({
                           });
                           const monthlyAmount =
                             isActive && matchedBudgetStream
-                              ? scaleForModeAtAge(
-                                  matchedBudgetStream.monthlyAmount,
-                                  fireAgeForBudget,
-                                )
+                              ? scaleForModeAtAge(matchedBudgetStream.monthlyAmount, coverageAge)
                               : isActive && once
-                                ? // Not part of the recurring budget, so its year is worked out here.
+                                ? // Not part of the recurring budget: what the year's row lists for it.
                                   scaleForModeAtAge(
-                                    projectedAnnualIncomeNominalAtAge(
-                                      { ...plan, incomeStreams: [s] },
-                                      fireAgeForBudget,
-                                      fireAgeForBudget,
-                                    ) / 12,
-                                    fireAgeForBudget,
+                                    (coverageSnapshot?.incomeByStream?.find(
+                                      (payment) => payment.streamId === s.id,
+                                    )?.amount ?? 0) / 12,
+                                    coverageAge,
                                   )
                                 : incomeStreamMonthlyAmount(plan, s);
                           const status = coverageTimingLabel(
                             isActive,
                             s.startAge,
                             incomeEndAge(s),
-                            fireAgeForBudget,
+                            coverageAge,
                             countsWhileSaving(
                               { ...s, endAge: incomeEndAge(s) },
                               plan.personal.currentAge,
                             ),
+                            t,
+                            fireAgeForBudget,
                           );
 
                           return (
@@ -1583,7 +1625,7 @@ export default function DashboardPage({
                           <div className="border-border mt-2 flex items-center justify-between gap-3 border-t pt-2">
                             <div className="text-muted-foreground text-2xs font-semibold tracking-[0.14em] uppercase">
                               {t("goals:dashboard.coverage.funding_at_age", {
-                                age: fireAgeForBudget,
+                                age: coverageAge,
                               })}
                             </div>
                             {coveragePortfolioDrawRate != null && (
@@ -1725,6 +1767,12 @@ export default function DashboardPage({
                     valueMode={chartValueMode}
                     fireAgeForBudget={fireAgeForBudget}
                     referenceLabelPrefix={L.prefix}
+                    onSelectAge={(age) => {
+                      // Only a retirement year has a settlement to show.
+                      if (!retirementYears.some((pt) => pt.age === age)) return;
+                      selectCoverageAge(age);
+                      setCoverageView("at-retirement");
+                    }}
                   />
                 </div>
               ) : (

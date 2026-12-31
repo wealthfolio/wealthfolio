@@ -1876,3 +1876,122 @@ fn calculations_do_not_disturb_each_other() {
             .to_bits()
     );
 }
+
+// ─── 4.1 What each stream paid, year by year ─────────────────────────────────
+
+fn paid(projection: &FireProjection, age: u32) -> Vec<(&str, f64)> {
+    year(projection, age)
+        .income_by_stream
+        .iter()
+        .map(|payment| (payment.stream_id.as_str(), payment.amount))
+        .collect()
+}
+
+/// B1's plan, a job until 65 and a pension from 67. Each year names the stream that
+/// paid and its amount; 65 and 66, with neither, name nothing.
+#[test]
+fn each_year_lists_what_each_stream_paid() {
+    let mut plan = flat_plan(60, 60, 68);
+    plan.income_streams = vec![
+        income("job", 60, Some(65), 1_000.0),
+        income("pension", 67, None, 1_000.0),
+    ];
+    let projection =
+        project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Traditional, AS_OF);
+    for age in 60..=68 {
+        let expected = match age {
+            60..=64 => vec![("job", 12_000.0)],
+            67.. => vec![("pension", 12_000.0)],
+            _ => vec![],
+        };
+        assert_eq!(paid(&projection, age), expected, "at {age}");
+    }
+}
+
+/// A fund of 30,000 in drawdown pays 12,000 a year from 65: twice in full, then the
+/// 6,000 it has left, then nothing. The pension beside it pays in full every year, and
+/// a one-time 5,000 lands at 66. Every year's list adds up to the year's income.
+#[test]
+fn a_fund_running_out_is_listed_at_what_it_still_paid() {
+    let mut plan = flat_plan(65, 65, 69);
+    plan.income_streams = vec![
+        serde_json::from_value(serde_json::json!({
+            "id": "fund", "label": "Fund", "streamType": "dc", "startAge": 65,
+            "adjustForInflation": false, "currentValue": 30_000.0, "monthlyContribution": 0.0,
+            "accumulationReturn": 0.0, "payoutRate": 0.4, "payoutMode": "drawdown",
+            "postPayoutReturn": 0.0
+        }))
+        .unwrap(),
+        income("pension", 65, None, 500.0),
+        income("gift", 66, Some(67), 5_000.0 / 12.0),
+    ];
+    let projection =
+        project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Traditional, AS_OF);
+    let fund = [12_000.0, 12_000.0, 6_000.0, 0.0, 0.0];
+    for (age, fund_paid) in (65..=69).zip(fund) {
+        let mut expected = vec![("fund", fund_paid), ("pension", 6_000.0)];
+        if age == 66 {
+            expected.push(("gift", 5_000.0));
+        }
+        let listed = paid(&projection, age);
+        assert_eq!(listed.len(), expected.len(), "at {age}");
+        for ((id, amount), (expected_id, expected_amount)) in listed.iter().zip(&expected) {
+            assert_eq!(id, expected_id, "at {age}");
+            assert_money(*amount, *expected_amount, &format!("{id} at {age}"));
+        }
+        let total: f64 = listed.iter().map(|(_, amount)| amount).sum();
+        assert_eq!(total, year(&projection, age).annual_income, "at {age}");
+    }
+}
+
+/// A plan waiting to be funded, with nothing saved and a pension from 62. The years
+/// it is still saving count no income, as before, and each still names what the
+/// pension pays that year: it is what retiring then would bring. A confirmed receipt
+/// at 61 is both named and counted.
+#[test]
+fn a_saving_year_names_income_it_does_not_count() {
+    let mut plan = flat_plan(60, 60, 64);
+    plan.expenses.items = vec![spending(2_000.0, None, None)];
+    plan.income_streams = vec![
+        income("pension", 62, None, 1_000.0),
+        confirmed_receipt("sale", 3_000.0, 61),
+    ];
+    let projection = project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(projection.retirement_start_age, None);
+    assert_eq!(paid(&projection, 60), vec![]);
+    assert_eq!(paid(&projection, 61), vec![("sale", 3_000.0)]);
+    assert_eq!(year(&projection, 61).annual_income, 3_000.0);
+    for age in 62..=64 {
+        assert_eq!(
+            paid(&projection, age),
+            vec![("pension", 12_000.0)],
+            "at {age}"
+        );
+        assert_eq!(year(&projection, age).annual_income, 0.0, "at {age}");
+    }
+}
+
+/// A fund paid as an annuity from 67, with 1,000 a month going in from 64. The plan
+/// never gets to retire, so the fund is paid into until it starts: three years, 36,000,
+/// and 5% of that a year from 67. A saving year names it though it counts none of it.
+#[test]
+fn a_fund_starting_while_still_saving_is_paid_into_until_it_starts() {
+    let mut plan = flat_plan(64, 65, 69);
+    plan.income_streams = vec![serde_json::from_value(serde_json::json!({
+        "id": "fund", "label": "Fund", "streamType": "dc", "startAge": 67,
+        "adjustForInflation": false, "currentValue": 0.0, "monthlyContribution": 1_000.0,
+        "accumulationReturn": 0.0, "payoutRate": 0.05, "payoutMode": "annuity"
+    }))
+    .unwrap()];
+    let projection = project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(projection.retirement_start_age, None);
+    for age in 64..=66 {
+        assert_eq!(paid(&projection, age), vec![], "at {age}");
+    }
+    for age in 67..=69 {
+        let listed = paid(&projection, age);
+        assert_eq!(listed.len(), 1, "at {age}");
+        assert_money(listed[0].1, 1_800.0, &format!("fund at {age}"));
+        assert_eq!(year(&projection, age).annual_income, 0.0, "at {age}");
+    }
+}

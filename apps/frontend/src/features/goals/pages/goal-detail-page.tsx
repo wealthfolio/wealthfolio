@@ -154,7 +154,11 @@ export default function GoalDetailPage() {
     goal?.summaryCurrentValue == null
       ? null
       : isRetirement && plan && retirementOverview
-        ? { kind: "retirement", trajectory: retirementOverview.trajectory }
+        ? {
+            kind: "retirement",
+            trajectory: retirementOverview.trajectory,
+            incomeStreams: retirementPlan.incomeStreams,
+          }
         : isSaveUp && saveUpOverview
           ? { kind: "save_up", trajectory: saveUpOverview.trajectory }
           : null;

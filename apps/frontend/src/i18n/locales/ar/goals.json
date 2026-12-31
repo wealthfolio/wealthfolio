@@ -80,6 +80,9 @@
       "age_range": "العمر {{start}} ← {{end}}",
       "amount_per_mo": "{{amount}} شهريًا",
       "at_age_dash": "في عمر {{age}} —",
+      "at_age": "في عمر {{age}}",
+      "previous_year": "السنة السابقة",
+      "next_year": "السنة التالية",
       "at_retirement": "عند التقاعد",
       "chart_details_aria": "تفاصيل مخطط التغطية"
     },

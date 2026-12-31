@@ -155,6 +155,7 @@ export function RetirementCoverageChart({
   valueMode,
   fireAgeForBudget,
   referenceLabelPrefix,
+  onSelectAge,
 }: {
   data: CoverageProjectionPoint[];
   ticks: number[];
@@ -162,11 +163,20 @@ export function RetirementCoverageChart({
   valueMode: ChartValueMode;
   fireAgeForBudget: number;
   referenceLabelPrefix: string;
+  /** Called with the age of the year that was clicked or tapped. */
+  onSelectAge?: (age: number) => void;
 }) {
   const formatting = usePrivateAmountFormatting();
   return (
     <ResponsiveContainer width="100%" height={280}>
-      <AreaChart data={data} margin={{ top: 16, right: 28, left: 0, bottom: 0 }}>
+      <AreaChart
+        data={data}
+        margin={{ top: 16, right: 28, left: 0, bottom: 0 }}
+        className={onSelectAge ? "cursor-pointer" : undefined}
+        onClick={({ activeLabel }) => {
+          if (activeLabel !== undefined) onSelectAge?.(Number(activeLabel));
+        }}
+      >
         <defs>
           <linearGradient id="coverageIncome" x1="0" y1="0" x2="0" y2="1">
             <stop offset="5%" stopColor={COVERAGE_COLORS.income} stopOpacity={0.38} />

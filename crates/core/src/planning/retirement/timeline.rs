@@ -157,6 +157,11 @@ impl<'a> Timeline<'a> {
         self.buckets.total()
     }
 
+    /// The return a fund in drawdown earns on what it has left, unless it sets its own.
+    pub(crate) fn post_payout_return(&self) -> f64 {
+        self.post_payout_return
+    }
+
     pub(crate) fn funds(&self) -> &DrawdownLedger {
         &self.funds
     }
