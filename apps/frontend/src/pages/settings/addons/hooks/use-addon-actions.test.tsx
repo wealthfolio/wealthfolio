@@ -165,6 +165,22 @@ describe("useAddonActions install from file", () => {
     await act(async () => onApprove?.([]));
     expect(mocks.installAddon).toHaveBeenCalledExactlyOnceWith(zip, true, []);
   });
+
+  it("can pick a file again after the picker is cancelled", async () => {
+    const openPicker = vi.spyOn(HTMLInputElement.prototype, "click").mockReturnValue(undefined);
+    const { result } = renderHook(() => useAddonActions(), { wrapper: createWrapper() });
+
+    act(() => void result.current.handleLoadAddon());
+    expect(openPicker).toHaveBeenCalledOnce();
+    expect(result.current.isLoading).toBe(true);
+    const input = document.querySelector("input[type=file]");
+    act(() => void input?.dispatchEvent(new Event("cancel")));
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(input).not.toBeInTheDocument();
+    expect(mocks.extractAddon).not.toHaveBeenCalled();
+    openPicker.mockRestore();
+  });
 });
 
 describe("useAddonActions uninstall", () => {
