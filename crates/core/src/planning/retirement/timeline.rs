@@ -529,6 +529,42 @@ mod tests {
     }
 
     #[test]
+    fn an_annuity_counts_price_rises_from_its_first_payment() {
+        // 500 a month from a fund already paying, a year before retirement.
+        let mut p = plan(65, 66, 90);
+        p.income_streams = vec![stream(serde_json::json!({
+            "id": "annuity", "label": "Annuity", "streamType": "dc", "startAge": 65,
+            "adjustForInflation": true, "monthlyAmount": 500.0, "payoutMode": "annuity"
+        }))];
+        let payouts = payouts_at(&p, 66);
+        assert_eq!(payouts["annuity"], 500.0);
+        let mut timeline = Timeline::from_today(&p, 100_000.0);
+
+        // Prices have doubled by the saving year. It pays towards no spending, but it
+        // is where the annuity starts counting.
+        let saving = timeline.step(
+            YearDraw {
+                annual_return: 0.0,
+                cumulative_inflation: Some(2.0),
+            },
+            Some(&payouts),
+        );
+        assert_eq!(saving.income, 0.0);
+
+        // A quarter more by the first retirement year: 6,000 becomes 7,500, not the
+        // 6,000 of an annuity that only started counting now.
+        timeline.retire();
+        let retired = timeline.step(
+            YearDraw {
+                annual_return: 0.0,
+                cumulative_inflation: Some(2.5),
+            },
+            Some(&payouts),
+        );
+        assert_eq!(retired.income, 7_500.0);
+    }
+
+    #[test]
     fn retiring_splits_the_balance_by_the_plans_mix() {
         let mut p = plan(64, 65, 90);
         p.tax = mix(75_000.0, 25_000.0, 0.4);
