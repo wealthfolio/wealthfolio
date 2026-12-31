@@ -3,6 +3,9 @@
 //! Unless a case says otherwise: 12,000 a year of spending, no growth, inflation, fees,
 //! taxes or saving. The expected figures come from the arithmetic in each comment, not
 //! from running the planner.
+//!
+//! The last test is of another kind: it checks that the calculations give each other
+//! the same answers, whatever those are.
 
 use super::*;
 use crate::planning::retirement::withdrawal::compute_gross_withdrawal;
@@ -584,21 +587,106 @@ fn b3_open_ended_income_pays_to_the_last_age() {
     assert!(rows.iter().all(|row| row.annual_shortfall == Some(0.0)));
 }
 
-/// Asking for a target between two projections changes neither, a seeded simulation
-/// repeats, and the crash path with no crash is the projection's retirement years.
+/// With nothing random in a plan, every simulated path is the projection: the same
+/// opening balances, the same retirement age and the same first unpaid year.
+///
+/// One working year saving 12,000, then two 12,000 bills. Starting with nothing, the
+/// 12,000 saved pays the first bill only. Starting with 6,000 pays half the second.
+/// Starting with 12,000 pays both.
+///
+/// A plan that waits to be funded needs 24,000 at 65 or 12,000 at 66. It has 12,000,
+/// 18,000 or 24,000 at 65, so only the last retires then; the others have 24,000 and
+/// 30,000 at 66, retire with one bill left, and pay it.
+#[test]
+fn a_simulated_path_with_nothing_random_is_the_projection() {
+    let mut plan = flat_plan(64, 65, 66);
+    plan.investment.monthly_contribution = 1_000.0;
+
+    for (opening, first_unpaid_on_time, funded_at) in [
+        (0.0, Some(66), 66),
+        (6_000.0, Some(66), 66),
+        (12_000.0, None, 65),
+    ] {
+        for mode in BOTH_MODES {
+            let projection = project_retirement_with_mode(&plan, opening, mode, AS_OF);
+            let rows = &projection.year_by_year;
+            let first_unpaid = rows
+                .iter()
+                .find(|row| row.annual_shortfall.is_some_and(is_material_shortfall))
+                .map(|row| row.age);
+            match mode {
+                RetirementTimingMode::Traditional => {
+                    assert_eq!(projection.retirement_start_age, Some(65));
+                    assert_eq!(first_unpaid, first_unpaid_on_time, "{opening}");
+                    // Retiring on time ends the wait: only 24,000 at 65 was funded.
+                    assert_eq!(projection.fire_age, (funded_at == 65).then_some(65));
+                }
+                RetirementTimingMode::Fire => {
+                    assert_eq!(projection.retirement_start_age, Some(funded_at));
+                    assert_eq!(first_unpaid, None, "{opening}");
+                    assert_eq!(projection.fire_age, Some(funded_at), "{opening}");
+                }
+            }
+
+            let paths = simulate_paths(&plan, opening, 8, mode, 7);
+            assert_eq!(paths.len(), 8);
+            for path in &paths {
+                let case = format!("{opening} {mode:?}");
+                assert_eq!(path.retired_at, projection.retirement_start_age, "{case}");
+                assert_eq!(path.first_unpaid_age, first_unpaid, "{case}");
+                assert_eq!(path.first_funded_age, projection.fire_age, "{case}");
+                assert_eq!(path.openings.len(), rows.len(), "{case}");
+                for (opening_balance, row) in path.openings.iter().zip(rows) {
+                    assert_eq!(
+                        opening_balance.to_bits(),
+                        row.portfolio_value.to_bits(),
+                        "{case}"
+                    );
+                }
+                assert_eq!(
+                    path.close.to_bits(),
+                    rows.last().unwrap().portfolio_end_value.to_bits(),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+/// A projection works out what retiring would need at each saving age as it goes,
+/// while a fund is being drawn down. Having those answers already changes nothing, and
+/// each is the answer asked for on its own. A seeded simulation repeats, and the crash
+/// path with no crash is the projection's retirement years.
 #[test]
 fn calculations_do_not_disturb_each_other() {
     let mut plan = audit_plan();
     plan.personal.current_age = 55;
     plan.investment.monthly_contribution = 1_500.0;
     plan.investment.annual_volatility = 0.12;
+    plan.income_streams = vec![serde_json::from_value(serde_json::json!({
+        "id": "fund",
+        "label": "Fund",
+        "streamType": "dc",
+        "startAge": 60,
+        "adjustForInflation": true,
+        "currentValue": 80_000.0,
+        "monthlyContribution": 200.0,
+        "payoutRate": 0.08,
+        "payoutMode": "drawdown"
+    }))
+    .unwrap()];
     let mode = RetirementTimingMode::Traditional;
 
-    let before = project_retirement_with_mode(&plan, 400_000.0, mode, AS_OF);
-    let target = compute_required_capital(&plan, 65);
-    let after = project_retirement_with_mode(&plan, 400_000.0, mode, AS_OF);
+    let mut targets = RequiredCapitalCache::new();
+    let before = project_retirement_with_mode_cached(&plan, 400_000.0, mode, &mut targets, AS_OF);
+    // One for each age from 55 to 65, each worked out between two years of the plan.
+    assert_eq!(targets.len(), 11);
+    let after = project_retirement_with_mode_cached(&plan, 400_000.0, mode, &mut targets, AS_OF);
     assert_eq!(format!("{before:?}"), format!("{after:?}"));
-    assert_eq!(target, compute_required_capital(&plan, 65));
+    for (age, target) in &targets {
+        assert_eq!(*target, compute_required_capital(&plan, *age), "{age}");
+    }
+    assert_eq!(before.income_stream_exhaustion.len(), 1);
 
     let first = run_monte_carlo_with_mode_and_seed(&plan, 400_000.0, 64, mode, Some(7));
     let second = run_monte_carlo_with_mode_and_seed(&plan, 400_000.0, 64, mode, Some(7));
