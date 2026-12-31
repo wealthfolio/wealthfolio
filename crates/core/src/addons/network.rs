@@ -1,6 +1,6 @@
 use std::{
-    collections::BTreeMap,
-    net::{IpAddr, SocketAddr},
+    collections::{BTreeMap, HashSet},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     time::Duration,
 };
 
@@ -20,6 +20,51 @@ const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 const MAX_RESPONSE_BODY_BYTES: usize = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT_SECS: u64 = 10;
 const MAX_REQUEST_TIMEOUT_SECS: u64 = 120;
+
+/// Operator setting listing hostnames whose addon requests may reach private-range
+/// addresses. Read once at startup by the server and desktop runtimes.
+pub const ADDON_NETWORK_PRIVATE_HOSTS_ENV: &str = "WF_ADDON_NETWORK_PRIVATE_HOSTS";
+
+/// Parses the comma-separated private-host allowlist into exact, normalised hostnames.
+///
+/// Entries are normalised like manifest `allowedHosts`. IP literals and wildcards are
+/// dropped: the exemption is granted to a name the operator trusts, never to an address
+/// or a pattern.
+pub fn parse_addon_network_private_hosts(raw: &str) -> HashSet<String> {
+    let mut hosts = HashSet::new();
+    for entry in raw.split(',') {
+        let host = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() {
+            continue;
+        }
+        // A port, user or path would be dropped by the URL parse below and
+        // widen the exemption to the whole host, so such an entry is ignored.
+        // (IPv6 literals contain ':' too; they are ignored either way.)
+        // Inner whitespace too: the URL parse would drop a tab or newline and
+        // join what's around it into another name.
+        if host.contains([':', '/', '@', '?', '#', '\\']) || host.chars().any(char::is_whitespace) {
+            // The entry itself stays out of the log: it may hold a credential.
+            log::warn!("Ignoring an {ADDON_NETWORK_PRIVATE_HOSTS_ENV} entry: only exact hostnames are supported");
+            continue;
+        }
+        // Requests are matched on the URL's host, which is the punycode form of
+        // an internationalised name, so the entry is stored in that form too.
+        // IDNA maps separators such as '。' to '.', so trailing dots go after it.
+        let host = Url::parse(&format!("https://{host}/"))
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or(host)
+            .trim_end_matches('.')
+            .to_string();
+        if host.is_empty() || parse_ip_host(&host).is_ok() || host.contains('*') {
+            // The entry itself stays out of the log: it may hold a credential.
+            log::warn!("Ignoring an {ADDON_NETWORK_PRIVATE_HOSTS_ENV} entry: only exact hostnames are supported");
+            continue;
+        }
+        hosts.insert(host);
+    }
+    hosts
+}
 
 fn validate_addon_runtime_id(addon_id: &str) -> Result<(), String> {
     validate_addon_id(&addon_id.to_ascii_lowercase())
@@ -59,6 +104,7 @@ pub struct AddonNetworkResponse {
 pub async fn perform_addon_network_request(
     addon_id: &str,
     allowed_hosts: &[String],
+    private_hosts: &HashSet<String>,
     request: AddonNetworkRequest,
 ) -> Result<AddonNetworkResponse, String> {
     validate_addon_runtime_id(addon_id)?;
@@ -68,7 +114,7 @@ pub async fn perform_addon_network_request(
         .host_str()
         .ok_or_else(|| "Addon network URL must include a host".to_string())?
         .to_string();
-    let resolved_addresses = resolve_public_addresses(&url).await?;
+    let resolved_addresses = resolve_allowed_addresses(&url, private_hosts).await?;
     let method = validate_method(request.method.as_deref().unwrap_or("GET"))?;
     let body = request.body.unwrap_or_default();
     if body.len() > MAX_REQUEST_BODY_BYTES {
@@ -170,10 +216,71 @@ fn addon_network_client_builder(
     resolved_addresses: &[SocketAddr],
     timeout_secs: u64,
 ) -> reqwest::ClientBuilder {
-    wealthfolio_http::client_builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(timeout_secs))
-        .resolve_to_addrs(host, resolved_addresses)
+    route_to_checked_addresses(
+        wealthfolio_http::client_builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(timeout_secs)),
+        host,
+        resolved_addresses,
+    )
+}
+
+/// Pins `host` to the checked answers. Private answers bypass any proxy the
+/// builder has, system or explicit, so nothing re-resolves the name.
+fn route_to_checked_addresses(
+    builder: reqwest::ClientBuilder,
+    host: &str,
+    resolved_addresses: &[SocketAddr],
+) -> reqwest::ClientBuilder {
+    apply_route(builder, host, route_for(resolved_addresses))
+}
+
+fn apply_route(
+    builder: reqwest::ClientBuilder,
+    host: &str,
+    route: Route,
+) -> reqwest::ClientBuilder {
+    match route {
+        Route::Direct(pinned) => builder.resolve_to_addrs(host, &pinned).no_proxy(),
+        Route::Proxied(pinned) => builder.resolve_to_addrs(host, &pinned),
+    }
+}
+
+/// How a request reaches its checked answers, and the addresses the name is
+/// pinned to.
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+    /// No proxy; only the private answers.
+    Direct(Vec<SocketAddr>),
+    /// Through any configured proxy; all the (public) answers.
+    Proxied(Vec<SocketAddr>),
+}
+
+fn route_for(resolved_addresses: &[SocketAddr]) -> Route {
+    if connects_directly(resolved_addresses) {
+        Route::Direct(direct_addresses(resolved_addresses))
+    } else {
+        Route::Proxied(resolved_addresses.to_vec())
+    }
+}
+
+/// The addresses a direct connection may use: only the checked private ones,
+/// so a mixed answer can't take a public destination around the proxy.
+fn direct_addresses(resolved_addresses: &[SocketAddr]) -> Vec<SocketAddr> {
+    resolved_addresses
+        .iter()
+        .copied()
+        .filter(|address| is_private_range_ip(address.ip()))
+        .collect()
+}
+
+/// A request a listed private host was let through for goes straight to the
+/// checked address: a proxy would resolve the name itself and could connect to
+/// any address, so the private-range exemption would no longer be enforced.
+fn connects_directly(resolved_addresses: &[SocketAddr]) -> bool {
+    resolved_addresses
+        .iter()
+        .any(|address| is_private_range_ip(address.ip()))
 }
 
 fn resolve_request_timeout_secs(timeout_secs: Option<u64>) -> Result<u64, String> {
@@ -195,9 +302,11 @@ fn validate_url(url: &str, allowed_hosts: &[String]) -> Result<Url, String> {
         return Err("Addon network URLs cannot include credentials".to_string());
     }
 
+    // A fully qualified name's trailing dot names the same host.
     let host = parsed
         .host_str()
         .ok_or_else(|| "Addon network URL must include a host".to_string())?
+        .trim_end_matches('.')
         .to_ascii_lowercase();
 
     if is_blocked_host(&host) {
@@ -231,10 +340,37 @@ fn validate_method(method: &str) -> Result<Method, String> {
 fn host_matches_allowed(host: &str, allowed: &str) -> bool {
     let allowed = allowed.trim().trim_end_matches('.').to_ascii_lowercase();
     if let Some(suffix) = allowed.strip_prefix("*.") {
-        host.ends_with(&format!(".{suffix}")) && host != suffix
+        request_form_of_host(suffix)
+            .is_some_and(|suffix| host.ends_with(&format!(".{suffix}")) && host != suffix)
     } else {
-        host == allowed
+        request_form_of_host(&allowed).is_some_and(|allowed| host == allowed)
     }
+}
+
+/// A declared host as a request URL carries it: an internationalised name in
+/// its punycode form, without a trailing dot. `None` when the declaration is
+/// more than a host (a user, port, path, query or fragment), whose parse would
+/// keep only part of it: `trusted.example@other.example` must not approve
+/// `other.example`.
+fn request_form_of_host(name: &str) -> Option<String> {
+    // Checked on the text, before the parse: it drops a default port
+    // (`api.example:443`). A ':' only belongs inside a bracketed IPv6 literal.
+    let ipv6_literal = name.starts_with('[') && name.ends_with(']');
+    if name.contains(['@', '/', '?', '#', '\\'])
+        || name.chars().any(char::is_whitespace)
+        || (name.contains(':') && !ipv6_literal)
+    {
+        return None;
+    }
+    let url = Url::parse(&format!("https://{name}/")).ok()?;
+    let host_only = url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none();
+    let host = url.host_str()?.trim_end_matches('.');
+    (host_only && !host.is_empty()).then(|| host.to_string())
 }
 
 fn is_blocked_host(host: &str) -> bool {
@@ -258,26 +394,105 @@ fn parse_ip_host(host: &str) -> Result<IpAddr, std::net::AddrParseError> {
 }
 
 fn is_blocked_ip(ip: IpAddr) -> bool {
+    is_always_blocked_ip(ip) || is_private_range_ip(ip)
+}
+
+/// Addresses no addon request may reach, even for an operator-listed private host.
+fn is_always_blocked_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
-            ip.is_private()
-                || ip.is_loopback()
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback()
                 || ip.is_link_local()
                 || ip.is_broadcast()
                 || ip.is_documentation()
                 || ip.is_unspecified()
                 || ip.octets() == [169, 254, 169, 254]
+                // Alibaba Cloud's metadata endpoint, inside the shared address
+                // space a listed private host may reach.
+                || ip.octets() == [100, 100, 100, 200]
+                // "This network" (0.0.0.0/8), benchmarking (198.18.0.0/15) and
+                // reserved (240.0.0.0/4): never a service an addon should reach.
+                || a == 0
+                || (a == 198 && (b & 0xfe) == 18)
+                || a >= 240
         }
-        IpAddr::V6(ip) => {
-            ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_unique_local()
-                || ip.is_unicast_link_local()
-        }
+        // An IPv6 form that carries an IPv4 address reaches the IPv4 host, so it
+        // gets the IPv4 rules.
+        IpAddr::V6(ip) => match embedded_ipv4(ip) {
+            Some(v4) => is_always_blocked_ip(IpAddr::V4(v4)),
+            None => {
+                ip.is_loopback()
+                    || ip.is_unspecified()
+                    || ip.is_unicast_link_local()
+                    || is_ipv6_documentation(ip)
+                    // AWS's IPv6 instance metadata endpoint sits inside the
+                    // unique-local range a listed private host may reach.
+                    || ip == Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254)
+            }
+        },
     }
 }
 
+/// 2001:db8::/32 (RFC 3849) and 3fff::/20 (RFC 9637); `Ipv6Addr::is_documentation`
+/// is not stable.
+fn is_ipv6_documentation(ip: Ipv6Addr) -> bool {
+    let segments = ip.segments();
+    (segments[0] == 0x2001 && segments[1] == 0x0db8)
+        || (segments[0] == 0x3fff && segments[1] & 0xf000 == 0)
+}
+
+/// The IPv4 address an IPv6 form delivers to: IPv4-mapped (`::ffff:0:0/96`),
+/// IPv4-compatible (`::/96`, deprecated), NAT64's well-known prefix
+/// (`64:ff9b::/96`) and 6to4 (`2002::/16`).
+fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return Some(v4);
+    }
+    let s = ip.segments();
+    let from = |high: u16, low: u16| {
+        Ipv4Addr::new((high >> 8) as u8, high as u8, (low >> 8) as u8, low as u8)
+    };
+    let compatible = s[..6] == [0; 6] && !ip.is_loopback() && !ip.is_unspecified();
+    let nat64 = s[0] == 0x64 && s[1] == 0xff9b && s[2..6] == [0; 4];
+    // SIIT's IPv4-translated form, `::ffff:0:a.b.c.d`.
+    let translated = s[..4] == [0; 4] && s[4] == 0xffff && s[5] == 0;
+    if compatible || nat64 || translated {
+        Some(from(s[6], s[7]))
+    } else if s[0] == 0x2002 {
+        Some(from(s[1], s[2]))
+    } else {
+        None
+    }
+}
+
+/// LAN ranges, reachable only through hosts listed in `WF_ADDON_NETWORK_PRIVATE_HOSTS`:
+/// RFC 1918, shared address space (100.64.0.0/10, used by carrier NAT and
+/// overlay VPNs), IPv6 unique-local and the deprecated site-local `fec0::/10`.
+fn is_private_range_ip(ip: IpAddr) -> bool {
+    let private_v4 = |ip: Ipv4Addr| {
+        let [a, b, ..] = ip.octets();
+        ip.is_private() || (a == 100 && (b & 0xc0) == 64)
+    };
+    match ip {
+        IpAddr::V4(ip) => private_v4(ip),
+        IpAddr::V6(ip) => match embedded_ipv4(ip) {
+            Some(v4) => private_v4(v4),
+            None => ip.is_unique_local() || (ip.segments()[0] & 0xffc0) == 0xfec0,
+        },
+    }
+}
+
+/// Resolves a host with no private-host exemption, for callers outside the addon
+/// network settings (public price feeds).
 pub(crate) async fn resolve_public_addresses(url: &Url) -> Result<Vec<SocketAddr>, String> {
+    resolve_allowed_addresses(url, &HashSet::new()).await
+}
+
+async fn resolve_allowed_addresses(
+    url: &Url,
+    private_hosts: &HashSet<String>,
+) -> Result<Vec<SocketAddr>, String> {
     let host = url
         .host_str()
         .ok_or_else(|| "Addon network URL must include a host".to_string())?;
@@ -296,9 +511,20 @@ pub(crate) async fn resolve_public_addresses(url: &Url) -> Result<Vec<SocketAddr
         .await
         .map_err(|_| "Addon network host could not be resolved".to_string())?;
 
+    // The exemption follows the requested name, never the resolved address.
+    let private_host_allowed =
+        private_hosts.contains(&host.trim_end_matches('.').to_ascii_lowercase());
+    check_resolved_addresses(addresses, private_host_allowed)
+}
+
+fn check_resolved_addresses(
+    addresses: impl IntoIterator<Item = SocketAddr>,
+    private_host_allowed: bool,
+) -> Result<Vec<SocketAddr>, String> {
     let mut resolved = Vec::new();
     for address in addresses {
-        if is_blocked_ip(address.ip()) {
+        let ip = address.ip();
+        if is_always_blocked_ip(ip) || (!private_host_allowed && is_private_range_ip(ip)) {
             return Err("Addon network host resolves to a private address".to_string());
         }
         resolved.push(address);
@@ -417,6 +643,7 @@ mod tests {
             perform_addon_network_request(
                 "example-addon",
                 &["api.example.invalid".into()],
+                &HashSet::new(),
                 request
             )
             .await
@@ -518,6 +745,438 @@ mod tests {
         assert!(is_blocked_ip("fd00::1".parse().unwrap()));
         assert!(!is_blocked_ip("8.8.8.8".parse().unwrap()));
         assert!(!is_blocked_ip("2606:4700:4700::1111".parse().unwrap()));
+    }
+
+    fn answers(ips: &[&str]) -> Vec<SocketAddr> {
+        ips.iter()
+            .map(|ip| SocketAddr::new(ip.parse().unwrap(), 443))
+            .collect()
+    }
+
+    fn private_request(url: &str) -> AddonNetworkRequest {
+        serde_json::from_value(serde_json::json!({ "url": url })).unwrap()
+    }
+
+    #[test]
+    fn splits_blocked_addresses_into_always_and_private_ranges() {
+        for ip in [
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.10",
+            "fd00::1",
+            "::ffff:192.168.1.10",
+            "100.64.0.1",
+            "100.127.255.254",
+            "fec0::1",
+            "64:ff9b::a00:1",
+            "2002:c0a8:10a::",
+            "::ffff:0:a00:1",
+        ] {
+            let ip = ip.parse().unwrap();
+            assert!(is_private_range_ip(ip) && !is_always_blocked_ip(ip), "{ip}");
+        }
+        for ip in [
+            "127.0.0.1",
+            "169.254.169.254",
+            "169.254.1.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "192.0.2.1",
+            "::1",
+            "::",
+            "fe80::1",
+            "2001:db8::1",
+            "3fff::1",
+            "3fff:fff::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+            "0.1.2.3",
+            "198.18.0.1",
+            "198.19.255.254",
+            "240.0.0.1",
+            // IPv6 forms that deliver to a blocked IPv4 address.
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "2002:7f00:1::",
+            "::7f00:1",
+            "::ffff:0:7f00:1",
+        ] {
+            let ip = ip.parse().unwrap();
+            assert!(is_always_blocked_ip(ip) && !is_private_range_ip(ip), "{ip}");
+        }
+        // Unique-local, but a metadata endpoint: blocked even for a listed host.
+        assert!(is_always_blocked_ip("fd00:ec2::254".parse().unwrap()));
+        // In the shared address space, but Alibaba Cloud's metadata endpoint.
+        assert!(is_always_blocked_ip("100.100.100.200".parse().unwrap()));
+        assert!(check_resolved_addresses(answers(&["100.100.100.200"]), true).is_err());
+        for ip in [
+            "8.8.8.8",
+            "2606:4700:4700::1111",
+            "3fff:1000::1",
+            "100.128.0.1",
+            "198.20.0.1",
+            "64:ff9b::808:808",
+        ] {
+            let ip = ip.parse().unwrap();
+            assert!(
+                !is_always_blocked_ip(ip) && !is_private_range_ip(ip),
+                "{ip}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unlisted_host_resolving_to_private_address() {
+        assert_eq!(
+            check_resolved_addresses(answers(&["192.168.10.200"]), false).unwrap_err(),
+            "Addon network host resolves to a private address"
+        );
+        assert!(check_resolved_addresses(answers(&["8.8.8.8"]), false).is_ok());
+    }
+
+    #[test]
+    fn allows_listed_host_resolving_to_private_ranges() {
+        for ip in ["192.168.10.200", "10.1.2.3", "172.16.0.5", "fd00::1"] {
+            assert_eq!(
+                check_resolved_addresses(answers(&[ip]), true).unwrap(),
+                answers(&[ip])
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_listed_host_resolving_to_always_blocked_addresses() {
+        for ip in [
+            "127.0.0.1",
+            "::1",
+            "169.254.169.254",
+            "fe80::1",
+            "fd00:ec2::254",
+        ] {
+            assert_eq!(
+                check_resolved_addresses(answers(&[ip]), true).unwrap_err(),
+                "Addon network host resolves to a private address"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_listed_host_with_mixed_private_and_loopback_answers() {
+        assert!(check_resolved_addresses(answers(&["192.168.10.200", "127.0.0.1"]), true).is_err());
+        assert!(check_resolved_addresses(answers(&["127.0.0.1", "192.168.10.200"]), true).is_err());
+    }
+
+    #[test]
+    fn parses_private_hosts_like_allowed_hosts() {
+        let hosts = parse_addon_network_private_hosts(
+            " Bank-Broker.Home.Example. ,, other.lan.example ,192.168.1.10,[fd00::1],fd00::2,*.lan.example",
+        );
+        assert_eq!(
+            hosts,
+            HashSet::from([
+                "bank-broker.home.example".to_string(),
+                "other.lan.example".to_string(),
+            ])
+        );
+        assert!(parse_addon_network_private_hosts("").is_empty());
+        assert!(parse_addon_network_private_hosts(" , ").is_empty());
+    }
+
+    #[test]
+    fn approves_hosts_in_the_form_requests_carry() {
+        let allowed = vec![
+            "Bücher.Example".to_string(),
+            "*.wörter.example".to_string(),
+            "api.example.com".to_string(),
+        ];
+        for url in [
+            "https://bücher.example/books",
+            "https://a.wörter.example/",
+            // A fully qualified name with its trailing dot is the same host.
+            "https://api.example.com./v1",
+        ] {
+            assert!(validate_url(url, &allowed).is_ok(), "{url}");
+        }
+        assert!(validate_url("https://wörter.example/", &allowed).is_err());
+        assert!(validate_url("https://other.example/", &allowed).is_err());
+        // A declaration with URL parts approves nothing, not the part a URL
+        // parse would keep.
+        let with_parts = vec![
+            "trusted.example@other.example".to_string(),
+            "*.trusted.example@other.example".to_string(),
+            "api.example:8443".to_string(),
+            // The default port, which a URL parse drops.
+            "api.example:443".to_string(),
+            "api.example/v1".to_string(),
+            "api.example?x".to_string(),
+            "api.example#x".to_string(),
+        ];
+        for url in [
+            "https://other.example/",
+            "https://a.other.example/",
+            "https://api.example/",
+        ] {
+            assert!(validate_url(url, &with_parts).is_err(), "{url}");
+        }
+        // The trailing dot doesn't get around the local-name block either.
+        assert!(validate_url("https://localhost./", &["localhost".to_string()]).is_err());
+    }
+
+    #[test]
+    fn ignores_private_host_entries_with_url_parts() {
+        let hosts = parse_addon_network_private_hosts(
+            "broker.lan.example:8443,user@broker.lan.example,broker.lan.example/api,ok.lan.example",
+        );
+        assert_eq!(hosts, HashSet::from(["ok.lan.example".to_string()]));
+    }
+
+    #[test]
+    fn ignores_private_host_entries_with_inner_whitespace() {
+        // Surrounding whitespace is trimmed; inside a name it would be dropped
+        // by the URL parse, joining the parts into another host.
+        let hosts = parse_addon_network_private_hosts(
+            "broker.\nlan.example,broker.\tlan.example,broker.\rlan.example, ok.lan.example \n",
+        );
+        assert_eq!(hosts, HashSet::from(["ok.lan.example".to_string()]));
+    }
+
+    #[test]
+    fn strips_a_trailing_separator_left_by_idna() {
+        assert_eq!(
+            parse_addon_network_private_hosts("Bücher.Example。"),
+            HashSet::from(["xn--bcher-kva.example".to_string()])
+        );
+    }
+
+    #[test]
+    fn stores_internationalised_private_hosts_as_the_request_host() {
+        let hosts = parse_addon_network_private_hosts("Bücher.Example");
+        let request = Url::parse("https://bücher.example/api").unwrap();
+        assert_eq!(hosts, HashSet::from(["xn--bcher-kva.example".to_string()]));
+        assert!(hosts.contains(request.host_str().unwrap()));
+    }
+
+    #[test]
+    fn listed_private_answers_bypass_the_proxy() {
+        assert!(connects_directly(&answers(&["192.168.10.200"])));
+        assert!(connects_directly(&answers(&["8.8.8.8", "fd00::1"])));
+        assert!(!connects_directly(&answers(&["8.8.8.8"])));
+        // A mixed answer connects directly only to its private addresses.
+        assert_eq!(
+            direct_addresses(&answers(&["8.8.8.8", "192.168.10.200", "fd00::1"])),
+            answers(&["192.168.10.200", "fd00::1"])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_direct_route_connects_to_its_pinned_address_and_skips_the_proxy() {
+        let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = target.local_addr().unwrap().port();
+        // The name has no DNS record: only the pin can take the request there.
+        let client = apply_route(
+            reqwest::Client::builder()
+                .proxy(
+                    reqwest::Proxy::all(format!("http://{}", proxy.local_addr().unwrap())).unwrap(),
+                )
+                .timeout(Duration::from_secs(5)),
+            "broker.lan.example",
+            Route::Direct(vec![target.local_addr().unwrap()]),
+        )
+        .build()
+        .unwrap();
+        let request = tokio::spawn(async move {
+            let _ = client
+                .get(format!("http://broker.lan.example:{port}/"))
+                .send()
+                .await;
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), target.accept())
+                .await
+                .is_ok()
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), proxy.accept())
+                .await
+                .is_err()
+        );
+        request.abort();
+
+        // Proxied, the same pin goes through the proxy instead.
+        let client = apply_route(
+            reqwest::Client::builder()
+                .proxy(
+                    reqwest::Proxy::all(format!("http://{}", proxy.local_addr().unwrap())).unwrap(),
+                )
+                .timeout(Duration::from_secs(5)),
+            "broker.lan.example",
+            Route::Proxied(vec![target.local_addr().unwrap()]),
+        )
+        .build()
+        .unwrap();
+        let request = tokio::spawn(async move {
+            let _ = client
+                .get(format!("http://broker.lan.example:{port}/"))
+                .send()
+                .await;
+        });
+        assert!(tokio::time::timeout(Duration::from_secs(5), proxy.accept())
+            .await
+            .is_ok());
+        request.abort();
+    }
+
+    #[tokio::test]
+    async fn a_configured_proxy_gets_public_answers_but_never_private_ones() {
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+        // The proxy is configured before routing, as a system proxy would be.
+        let client = |checked: Vec<SocketAddr>| {
+            route_to_checked_addresses(
+                reqwest::Client::builder()
+                    .proxy(reqwest::Proxy::all(&proxy_url).unwrap())
+                    .timeout(Duration::from_millis(300)),
+                "broker.lan.example",
+                &checked,
+            )
+            .build()
+            .unwrap()
+        };
+
+        // A private answer is dialled directly (unreachable here); the proxy
+        // never sees a connection.
+        let _ = client(answers(&["10.255.255.1"]))
+            .get("https://broker.lan.example/")
+            .send()
+            .await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), proxy.accept())
+                .await
+                .is_err()
+        );
+
+        // So is a mixed answer, and only to its private address: neither the
+        // proxy nor the public address is used.
+        let _ = client(answers(&["203.0.113.10", "10.255.255.1"]))
+            .get("https://broker.lan.example/")
+            .send()
+            .await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), proxy.accept())
+                .await
+                .is_err()
+        );
+        // The other answer of a mixed pair is never dialled: a loopback
+        // listener stands in for it (routing only tells private from not).
+        let decoy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let decoy_addr = decoy.local_addr().unwrap();
+        let mixed = vec![
+            decoy_addr,
+            SocketAddr::new("10.255.255.1".parse().unwrap(), decoy_addr.port()),
+        ];
+        let _ = client(mixed)
+            .get(format!("http://broker.lan.example:{}/", decoy_addr.port()))
+            .send()
+            .await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), decoy.accept())
+                .await
+                .is_err()
+        );
+        // The route the client was built with: proxy off, the name pinned to
+        // the private answer alone; an all-public answer keeps every address.
+        assert_eq!(
+            route_for(&answers(&["203.0.113.10", "10.255.255.1"])),
+            Route::Direct(answers(&["10.255.255.1"]))
+        );
+        assert_eq!(
+            route_for(&answers(&["203.0.113.10", "203.0.113.11"])),
+            Route::Proxied(answers(&["203.0.113.10", "203.0.113.11"]))
+        );
+
+        // A public answer keeps the proxy.
+        let public = client(answers(&["203.0.113.10"]));
+        let request = tokio::spawn(async move {
+            let _ = public.get("https://broker.lan.example/").send().await;
+        });
+        assert!(tokio::time::timeout(Duration::from_secs(5), proxy.accept())
+            .await
+            .is_ok());
+        request.abort();
+    }
+
+    #[tokio::test]
+    async fn ignores_ip_literals_in_private_hosts() {
+        let private_hosts = parse_addon_network_private_hosts("192.168.1.10");
+        let url = Url::parse("https://192.168.1.10/health").unwrap();
+        assert_eq!(
+            resolve_allowed_addresses(&url, &private_hosts)
+                .await
+                .unwrap_err(),
+            "Addon network host resolves to a private address"
+        );
+        assert_eq!(
+            perform_addon_network_request(
+                "example-addon",
+                &["192.168.1.10".into()],
+                &private_hosts,
+                private_request("https://192.168.1.10/health"),
+            )
+            .await
+            .unwrap_err(),
+            "Addon network host is not allowed"
+        );
+    }
+
+    #[tokio::test]
+    async fn listed_private_host_still_requires_approval_and_https() {
+        let private_hosts = parse_addon_network_private_hosts("bank-broker.home.example");
+        assert_eq!(
+            perform_addon_network_request(
+                "example-addon",
+                &["api.example.com".into()],
+                &private_hosts,
+                private_request("https://bank-broker.home.example/health"),
+            )
+            .await
+            .unwrap_err(),
+            format!("{ADDON_HOST_NOT_APPROVED}: Addon network host 'bank-broker.home.example' is not approved")
+        );
+        assert_eq!(
+            perform_addon_network_request(
+                "example-addon",
+                &["bank-broker.home.example".into()],
+                &private_hosts,
+                private_request("http://bank-broker.home.example/health"),
+            )
+            .await
+            .unwrap_err(),
+            "Addon network requests must use HTTPS"
+        );
+    }
+
+    #[test]
+    fn unset_or_empty_private_hosts_block_every_private_address() {
+        for raw in [None, Some(""), Some("  ")] {
+            let private_hosts = raw
+                .map(parse_addon_network_private_hosts)
+                .unwrap_or_default();
+            assert!(private_hosts.is_empty());
+            for ip in [
+                "192.168.10.200",
+                "10.1.2.3",
+                "172.16.0.5",
+                "fd00::1",
+                "127.0.0.1",
+            ] {
+                let ip: IpAddr = ip.parse().unwrap();
+                assert_eq!(
+                    check_resolved_addresses(answers(&[&ip.to_string()]), false).is_err(),
+                    is_blocked_ip(ip)
+                );
+            }
+        }
     }
 
     #[test]
