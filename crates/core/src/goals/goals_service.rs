@@ -3,7 +3,8 @@ use crate::errors::{Error, Result};
 use crate::goals::goals_model::{
     AccountValuationMap, ApplyRetirementProposal, Goal, GoalFundingRule, GoalFundingRuleInput,
     GoalPlan, GoalSummariesUpdated, GoalSummaryUpdate, GoalUpdate, NewGoal,
-    PreparedRetirementSimulationInput, RetirementComparison, RetirementProposal, SaveGoalPlan,
+    PreparedRetirementSimulationInput, RetirementComparison, RetirementProposal,
+    RetirementProposalPlans, SaveGoalPlan,
 };
 use crate::goals::goals_traits::{GoalRepositoryTrait, GoalServiceTrait};
 use crate::planning::retirement::{
@@ -1395,6 +1396,21 @@ impl<T: GoalRepositoryTrait + Send + Sync> GoalServiceTrait for GoalService<T> {
             saved: overview(&prepared.plan)?,
             proposal: overview(&proposed)?,
             plan_version: prepared.plan_version,
+        })
+    }
+
+    async fn prepare_retirement_proposal_plans(
+        &self,
+        goal_id: &str,
+        proposal: &RetirementProposal,
+        valuation_map: &AccountValuationMap,
+    ) -> Result<RetirementProposalPlans> {
+        let prepared = self.prepare_retirement_input(goal_id, valuation_map, self.today())?;
+        Ok(RetirementProposalPlans {
+            proposal: plan_with_proposal(&prepared.plan, proposal)?,
+            saved: prepared.plan,
+            current_portfolio: prepared.current_portfolio,
+            planner_mode: prepared.planner_mode,
         })
     }
 
@@ -2875,6 +2891,45 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stored(&repo), before);
+    }
+
+    #[tokio::test]
+    async fn a_simulation_of_a_proposal_runs_on_the_plans_the_comparison_shows() {
+        let (_repo, service, valuations) = compared_goal(&valid_retirement_plan()).await;
+        let proposal = two_years_later();
+        let comparison = service
+            .compare_retirement_proposal("fire", &proposal, &valuations)
+            .await
+            .unwrap();
+        let plans = service
+            .prepare_retirement_proposal_plans("fire", &proposal, &valuations)
+            .await
+            .unwrap();
+
+        assert_eq!(plans.current_portfolio, comparison.saved.portfolio_now);
+        assert_eq!(plans.planner_mode, RetirementTimingMode::Traditional);
+        assert_eq!(plans.saved.personal.target_retirement_age, 55);
+        assert_eq!(plans.proposal.personal.target_retirement_age, 57);
+        assert_eq!(plans.proposal.investment.monthly_contribution, 1_500.0);
+
+        // Both sides meet the same markets, path for path.
+        let risk = plans.market_risk(50);
+        assert_eq!((risk.saved.paths, risk.proposal.paths), (50, 50));
+        let path = plans.market_path(3);
+        assert_eq!(path.saved.len(), path.proposal.len());
+        for (saved, proposal) in path.saved.iter().zip(&path.proposal) {
+            assert_eq!(saved.age, proposal.age);
+            assert_eq!(saved.annual_inflation, proposal.annual_inflation);
+        }
+
+        // Nothing changed: no path differs.
+        let unchanged = service
+            .prepare_retirement_proposal_plans("fire", &RetirementProposal::default(), &valuations)
+            .await
+            .unwrap()
+            .market_risk(50);
+        assert_eq!(unchanged.changed, 0);
+        assert_eq!(unchanged.saved, unchanged.proposal);
     }
 
     fn two_years_later() -> RetirementProposal {

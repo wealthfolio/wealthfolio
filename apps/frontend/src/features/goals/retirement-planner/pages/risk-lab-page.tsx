@@ -118,16 +118,6 @@ function severityRank(severity: StressSeverity) {
   return severity === "high" ? 3 : severity === "medium" ? 2 : 1;
 }
 
-function stableSeed(parts: unknown[]) {
-  const input = JSON.stringify(parts);
-  let hash = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
 function errorMessage(t: TFunction, error: unknown) {
   if (!error) return null;
   if (error instanceof Error) return error.message;
@@ -2079,15 +2069,9 @@ function useRiskLabQueries({
       taxBuckets,
       monteCarloSims,
     ],
-    queryFn: () =>
-      runRetirementMonteCarlo(
-        plan,
-        portfolioNow,
-        monteCarloSims,
-        plannerMode,
-        goalId,
-        stableSeed([planKey, portfolioNow, plannerMode, goalId, monteCarloSims]),
-      ),
+    // No seed of its own: every plan runs on the same market paths, so these figures
+    // are the saved side of a proposal's market test.
+    queryFn: () => runRetirementMonteCarlo(plan, portfolioNow, monteCarloSims, plannerMode, goalId),
     enabled: canRunRiskLab,
     staleTime: 5 * 60 * 1000,
   });

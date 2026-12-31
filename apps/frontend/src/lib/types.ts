@@ -3144,6 +3144,47 @@ export interface ApplyRetirementProposal {
   taxBucketBalances: RetirementOverview["taxBucketBalances"];
 }
 
+/** How a plan comes out across a set of market paths. The counts are paths. */
+export interface MarketRiskSummary {
+  paths: number;
+  onTime: number;
+  delayed: number;
+  neverStarted: number;
+  paidInFull: number;
+  withUnpaid: number;
+  medianFirstUnpaidAge?: number | null;
+  medianUnpaidYears?: number | null;
+  medianUnpaidToday?: number | null;
+  unpaidPath?: number | null;
+  closeToday: { p10: number; p25: number; p50: number; p75: number; p90: number };
+}
+
+/** A saved plan and a proposal on the same market paths. */
+export interface PairedMarketRisk {
+  saved: MarketRiskSummary;
+  proposal: MarketRiskSummary;
+  gained: number;
+  lost: number;
+  changed: number;
+}
+
+/** One year of one market path, in today's money at the path's own prices. */
+export interface MarketPathYear {
+  age: number;
+  retired: boolean;
+  annualReturn: number;
+  annualInflation: number;
+  openingToday: number;
+  plannedSpendingToday: number;
+  unpaidToday: number;
+  closeToday: number;
+}
+
+export interface PairedMarketPath {
+  saved: MarketPathYear[];
+  proposal: MarketPathYear[];
+}
+
 export interface RetirementComparison {
   saved: RetirementOverview;
   proposal: RetirementOverview;

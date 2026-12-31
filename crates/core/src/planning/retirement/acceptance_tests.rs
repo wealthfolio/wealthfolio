@@ -2140,3 +2140,226 @@ fn a_spending_quote_is_given_only_where_one_exists() {
         );
     }
 }
+
+// ─── 4.6 · Two plans on the same market paths ────────────────────────────────
+
+/// One path with every year written out, and the years it went through.
+fn path_with_years(
+    plan: &RetirementPlan,
+    portfolio: f64,
+    mode: RetirementTimingMode,
+    years: &[(f64, f64)],
+) -> (SimulatedPath, Vec<MarketPathYear>) {
+    let mut draws = years.iter().copied();
+    let mut rows = Vec::new();
+    let path = simulate_path_years(
+        plan,
+        portfolio,
+        mode,
+        &payouts_by_age(plan),
+        |_, _| draws.next().expect("a draw for every year"),
+        |year| rows.push(year),
+    );
+    (path, rows)
+}
+
+/// B6: 100 held, retiring next year whatever happens, with one 100 bill that year.
+fn b6_plan() -> RetirementPlan {
+    let mut plan = flat_plan(64, 65, 65);
+    plan.expenses.items = vec![spending(100.0 / 12.0, None, None)];
+    plan
+}
+
+/// B6. Three paths, the year before retirement returning -20%, 0% and +20%. Two pay
+/// the bill. They close with 0, 0 and 20, and the one gap is 20.
+#[test]
+fn b6_three_paths_two_pay_the_bill_and_one_is_20_short() {
+    let plan = b6_plan();
+    let mode = RetirementTimingMode::Traditional;
+    let (paths, years): (Vec<_>, Vec<_>) = [-0.2, 0.0, 0.2]
+        .iter()
+        .map(|year_before| path_with_years(&plan, 100.0, mode, &[(*year_before, 0.0), (0.0, 0.0)]))
+        .unzip();
+
+    let closes: Vec<f64> = paths.iter().map(|path| path.close_today).collect();
+    assert_eq!(closes, vec![0.0, 0.0, 20.0]);
+    let risk = pair_market_paths(&paths, 65, &paths, 65);
+    let summary = &risk.saved;
+    assert_eq!(
+        (summary.paths, summary.paid_in_full, summary.with_unpaid),
+        (3, 2, 1)
+    );
+    assert_eq!(
+        (summary.on_time, summary.delayed, summary.never_started),
+        (3, 0, 0)
+    );
+    assert_eq!(summary.median_first_unpaid_age, Some(65));
+    assert_eq!(summary.median_unpaid_years, Some(1));
+    assert!((summary.median_unpaid_today.unwrap() - 20.0).abs() < 1e-9);
+    assert_eq!(summary.unpaid_path, Some(0));
+    assert_eq!(summary.close_today.p50, 0.0);
+    assert_eq!(summary.close_today.p90, 20.0);
+
+    // The losing path, year by year: 100 becomes 80, the bill is 100, 20 goes unpaid.
+    let lost = &years[0];
+    assert_eq!(lost.len(), 2);
+    assert_eq!((lost[0].age, lost[0].retired), (64, false));
+    assert_eq!(
+        (lost[0].opening_today, lost[0].annual_return),
+        (100.0, -0.2)
+    );
+    assert!((lost[0].close_today - 80.0).abs() < 1e-9);
+    assert_eq!((lost[1].age, lost[1].retired), (65, true));
+    assert!((lost[1].opening_today - 80.0).abs() < 1e-9);
+    assert!((lost[1].planned_spending_today - 100.0).abs() < 1e-9);
+    assert!((lost[1].unpaid_today - 20.0).abs() < 1e-9);
+    assert_eq!(lost[1].close_today, paths[0].close_today);
+
+    // A plan set against itself differs on no path.
+    assert_eq!((risk.gained, risk.lost, risk.changed), (0, 0, 0));
+    assert_eq!(risk.saved, risk.proposal);
+}
+
+/// A plan with markets that move, so paths differ: 30 years of saving, 30 of spending.
+fn moving_plan() -> RetirementPlan {
+    let mut plan = flat_plan(35, 65, 95);
+    plan.expenses.items = vec![indexed_spending(48_000.0)];
+    plan.investment.pre_retirement_annual_return = 0.06;
+    plan.investment.retirement_annual_return = 0.04;
+    plan.investment.annual_volatility = 0.15;
+    plan.investment.inflation_rate = 0.02;
+    plan.investment.monthly_contribution = 1_200.0;
+    plan
+}
+
+/// Every plan meets the same markets. Path `k` draws the same returns and inflation
+/// whatever the plan is called, however many paths run and on however many threads,
+/// and the path a simulation counted is the one a replay shows.
+#[test]
+fn market_paths_are_the_same_for_every_plan_and_run() {
+    let plan = moving_plan();
+    let portfolio = 150_000.0;
+    for mode in [
+        RetirementTimingMode::Fire,
+        RetirementTimingMode::Traditional,
+    ] {
+        let outcome = |path: &SimulatedPath| {
+            (
+                path.retired_at,
+                path.first_unpaid(),
+                path.unpaid_years,
+                path.unpaid_today.to_bits(),
+                path.close_today.to_bits(),
+            )
+        };
+        let run = |plan: &RetirementPlan, n: u32| -> Vec<_> {
+            simulate_paths(plan, portfolio, n, mode, MARKET_PATH_SEED)
+                .iter()
+                .map(outcome)
+                .collect()
+        };
+        let base = run(&plan, 200);
+        // The paths are not all alike, or the checks below would say nothing.
+        assert!(base.iter().any(|path| path != &base[0]), "{mode:?}");
+
+        // More paths: the first 200 are the same paths.
+        assert_eq!(run(&plan, 500)[..200], base[..], "{mode:?}");
+        // One thread.
+        let single = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap()
+            .install(|| run(&plan, 200));
+        assert_eq!(single, base, "{mode:?}");
+        // Another name on a row is the same plan.
+        let mut renamed = plan.clone();
+        renamed.expenses.items[0].label = Some("Everything".into());
+        assert_eq!(run(&renamed, 200), base, "{mode:?}");
+
+        // A different plan draws the same returns and inflation, year by year.
+        let mut later = plan.clone();
+        later.personal.target_retirement_age = 67;
+        later.investment.monthly_contribution = 2_000.0;
+        for path in [0, 7, 199] {
+            let draws = |plan: &RetirementPlan| -> Vec<_> {
+                replay_market_path(plan, portfolio, mode, path)
+                    .iter()
+                    // The return is the shock on that year's mean, which a later
+                    // retirement moves. Inflation has one mean for both.
+                    .map(|year| year.annual_inflation.to_bits())
+                    .collect()
+            };
+            assert_eq!(draws(&plan), draws(&later), "{mode:?} {path}");
+
+            // The replay is the path that was counted.
+            let years = replay_market_path(&plan, portfolio, mode, path);
+            let counted = &base[path as usize];
+            let unpaid: f64 = years.iter().map(|year| year.unpaid_today).sum();
+            assert_eq!(
+                years.iter().find(|year| year.retired).map(|year| year.age),
+                counted.0
+            );
+            assert_eq!(unpaid.to_bits(), counted.3, "{mode:?} {path}");
+            assert_eq!(
+                years.last().unwrap().close_today.to_bits(),
+                counted.4,
+                "{mode:?} {path}"
+            );
+        }
+
+        // The paired run's saved side is the simulation's own answer, and a plan set
+        // against itself differs on no path.
+        let risk = compare_market_paths(&plan, &plan, portfolio, 200, mode);
+        let alone = run_monte_carlo_with_mode_and_seed(&plan, portfolio, 200, mode, None);
+        assert_eq!(
+            risk.saved.paid_in_full as f64 / 200.0,
+            alone.success_rate,
+            "{mode:?}"
+        );
+        assert_eq!(
+            (risk.gained, risk.lost, risk.changed),
+            (0, 0, 0),
+            "{mode:?}"
+        );
+        assert_eq!(risk.saved, risk.proposal, "{mode:?}");
+        assert_eq!(
+            risk.saved.on_time + risk.saved.delayed + risk.saved.never_started,
+            200,
+            "{mode:?}"
+        );
+
+        // Saving more and retiring later, on the same markets. Every path that
+        // changes sides is counted once.
+        let risk = compare_market_paths(&plan, &later, portfolio, 200, mode);
+        assert!(risk.gained > 0, "{mode:?}");
+        assert_eq!(
+            risk.proposal.paid_in_full + risk.lost,
+            risk.saved.paid_in_full + risk.gained,
+            "{mode:?}"
+        );
+        assert!(risk.changed >= risk.gained + risk.lost, "{mode:?}");
+        // Retiring at a set age, more money on the same markets loses no path. A plan
+        // that retires once funded can lose some: the extra saving lets a path start
+        // sooner than it otherwise would, on markets that then turn.
+        if matches!(mode, RetirementTimingMode::Traditional) {
+            assert_eq!(risk.lost, 0);
+        }
+    }
+}
+
+/// Each path is brought back to today's money at its own prices before the paths are
+/// ranked. Two paths close with the same 100: where prices doubled it is worth 50.
+#[test]
+fn a_close_is_ranked_in_its_own_paths_money() {
+    let mut plan = flat_plan(64, 65, 65);
+    plan.expenses.items = vec![];
+    let mode = RetirementTimingMode::Traditional;
+    let (steady, _) = path_with_years(&plan, 100.0, mode, &[(0.0, 0.0), (0.0, 0.0)]);
+    let (dearer, _) = path_with_years(&plan, 100.0, mode, &[(0.0, 1.0), (0.0, 0.0)]);
+    assert_eq!((steady.close, dearer.close), (100.0, 100.0));
+    assert_eq!((steady.close_today, dearer.close_today), (100.0, 50.0));
+    let paths = [steady, dearer];
+    let summary = pair_market_paths(&paths, 65, &paths, 65).saved;
+    assert_eq!(summary.close_today.p10, 50.0);
+    assert_eq!(summary.close_today.p90, 100.0);
+}

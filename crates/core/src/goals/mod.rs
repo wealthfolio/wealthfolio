@@ -8,8 +8,9 @@ mod goals_traits;
 
 pub use goals_model::{
     AccountValuationMap, ApplyRetirementProposal, Goal, GoalFundingRule, GoalFundingRuleInput,
-    GoalPlan, GoalSummariesUpdated, GoalSummaryUpdate, GoalUpdate, NewGoal,
-    PreparedRetirementSimulationInput, RetirementComparison, RetirementProposal, SaveGoalPlan,
+    GoalPlan, GoalSummariesUpdated, GoalSummaryUpdate, GoalUpdate, NewGoal, PairedMarketPath,
+    PreparedRetirementSimulationInput, RetirementComparison, RetirementProposal,
+    RetirementProposalPlans, SaveGoalPlan,
 };
 pub use goals_service::{
     summary_refresh_error_kind, validate_retirement_plan, GoalService, GoalValuationServices,
