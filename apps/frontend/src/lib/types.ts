@@ -3164,7 +3164,6 @@ export interface PairedMarketRisk {
   proposal: MarketRiskSummary;
   gained: number;
   lost: number;
-  changed: number;
 }
 
 /** One year of one market path, in today's money at the path's own prices. */

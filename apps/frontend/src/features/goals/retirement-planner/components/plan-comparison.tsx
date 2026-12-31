@@ -123,6 +123,11 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
   const [applyRefusal, setApplyRefusal] = useState<"plan_changed" | "apply_failed" | null>(null);
   const { applyProposalMutation } = useGoalPlanMutations(goalId);
   const current = { ...saved, ...levers };
+  // The limit follows the saved plan, so the amount shown is the one compared and saved.
+  current.monthlySpending = Math.min(
+    current.monthlySpending,
+    saved.monthlySpending * MAX_SPENDING_FACTOR,
+  );
   const proposal = useMemo(
     () => (levers ? proposalFromLevers(plan, { ...savedLevers(plan), ...levers }) : {}),
     [levers, plan],
@@ -132,7 +137,12 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
   // drag asks once.
   const asked = useDebouncedValue(proposal, 250);
   const settled = asked === proposal;
-  const quotes = comparisonQuotes(plan, overview);
+  // An amount that cannot be read is not offered, or reviewed, while balances are hidden.
+  const quotes = comparisonQuotes(plan, overview).filter(
+    (quote) => !isBalanceHidden || quote.kind === "retire_at",
+  );
+  const hiddenAmountChange =
+    isBalanceHidden && ("monthlyContribution" in proposal || "recurringSpendingFactor" in proposal);
   const planKey = useMemo(() => JSON.stringify(plan), [plan]);
 
   const comparison = useQuery({
@@ -205,6 +215,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
     settled &&
     !comparison.isPlaceholderData &&
     !comparison.isFetching &&
+    !comparison.isError &&
     (planVersion === undefined || result.planVersion === planVersion)
       ? result
       : undefined;
@@ -281,12 +292,14 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
       ? { from: savedSide.retirementStartAge, to: proposalSide.retirementStartAge }
       : undefined;
   // What the proposal's later retirement leaves out that the saved plan counts.
-  const newlyUncounted = result
-    ? uncountedOneTimeLabels(plan, result.proposal.retirementStartAge ?? null).filter(
-        (label) =>
-          !uncountedOneTimeLabels(plan, result.saved.retirementStartAge ?? null).includes(label),
-      )
-    : [];
+  const newlyUncounted =
+    result?.saved.retirementStartAge != null
+      ? uncountedOneTimeLabels(
+          plan,
+          result.proposal.retirementStartAge ?? null,
+          result.saved.retirementStartAge,
+        )
+      : [];
 
   const sides = [
     { key: "saved", label: t("goals:comparison.saved_plan"), data: savedSide },
@@ -439,7 +452,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
             <Button
               size="sm"
               onClick={() => setReviewing(reviewed ?? null)}
-              disabled={!reviewed || applyProposalMutation.isPending}
+              disabled={!reviewed || applyProposalMutation.isPending || hiddenAmountChange}
             >
               {applyProposalMutation.isPending
                 ? t("goals:comparison.applying")

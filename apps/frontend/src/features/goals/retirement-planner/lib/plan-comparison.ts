@@ -195,7 +195,12 @@ export function comparisonQuotes(plan: RetirementPlan, overview: QuoteSource | u
  * One-time amounts a plan leaves out: dated before its retirement starts and never
  * confirmed as counted while saving.
  */
-export function uncountedOneTimeLabels(plan: RetirementPlan, retirementStartAge: number | null) {
+export function uncountedOneTimeLabels(
+  plan: RetirementPlan,
+  retirementStartAge: number | null,
+  /** Only those dated from this age on. */
+  fromAge = plan.personal.currentAge,
+) {
   const { currentAge } = plan.personal;
   const items = [
     ...expenseItems(plan.expenses),
@@ -206,7 +211,7 @@ export function uncountedOneTimeLabels(plan: RetirementPlan, retirementStartAge:
       (item) =>
         isOneTime(item) &&
         item.startAge !== undefined &&
-        item.startAge >= currentAge &&
+        item.startAge >= Math.max(currentAge, fromAge) &&
         item.startAge < (retirementStartAge ?? Infinity) &&
         !countsWhileSaving(item, currentAge),
     )

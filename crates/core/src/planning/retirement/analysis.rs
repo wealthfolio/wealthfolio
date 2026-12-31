@@ -306,13 +306,6 @@ pub(super) fn pair_market_paths(
         proposal: summarize_market_paths(proposal, proposal_goal_age),
         gained: count(|(saved, proposal)| !saved.paid_in_full() && proposal.paid_in_full()),
         lost: count(|(saved, proposal)| saved.paid_in_full() && !proposal.paid_in_full()),
-        changed: count(|(saved, proposal)| {
-            saved.retired_at != proposal.retired_at
-                || saved.first_unpaid() != proposal.first_unpaid()
-                || saved.unpaid_years != proposal.unpaid_years
-                || saved.unpaid_today != proposal.unpaid_today
-                || saved.close_today != proposal.close_today
-        }),
     }
 }
 

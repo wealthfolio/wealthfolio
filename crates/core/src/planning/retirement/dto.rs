@@ -156,8 +156,6 @@ pub struct PairedMarketRisk {
     /// Paths the proposal pays in full and the saved plan does not, and the reverse.
     pub gained: u32,
     pub lost: u32,
-    /// Paths that come out differently in any way counted here.
-    pub changed: u32,
 }
 
 /// One year of one market path. Amounts are in today's money at the path's own prices.

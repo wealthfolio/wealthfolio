@@ -338,6 +338,64 @@ describe("PlanComparison", () => {
     }
   });
 
+  it("offers and reviews no change of an amount while balances are hidden", async () => {
+    adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(65, null)));
+    const quoted = {
+      ...saved,
+      requiredCapitalReachable: true,
+      suggestedGoalAgeIfUnchanged: 68,
+      requiredAdditionalMonthlyContribution: 412.345,
+      sustainableMonthlySpending: 2_700,
+    } as RetirementOverview;
+    try {
+      const { show } = renderPage({ overview: quoted });
+      fireEvent.click(screen.getByRole("button", { name: /^Save .* more a month$/ }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Review and apply" })).toBeEnabled(),
+      );
+
+      // Balances are hidden with a contribution change open: it cannot be read, so
+      // it cannot be reviewed, and only the age is still offered.
+      privacy.hidden = true;
+      show({ overview: quoted });
+      expect(screen.getByRole("button", { name: "Review and apply" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Retire at 68" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: /more a month$/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Spend / })).toBeNull();
+    } finally {
+      privacy.hidden = false;
+    }
+  });
+
+  it("caps a spending change at the limit of the plan as it is now", async () => {
+    adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(65, 70)));
+    const { show } = renderPage({ planVersion: 3 });
+    const field = screen.getByRole("textbox", { name: "Recurring spending" });
+    fireEvent.focus(field);
+    fireEvent.change(field, { target: { value: "24000" } });
+    fireEvent.blur(field);
+    await waitFor(() =>
+      expect(adapters.compareRetirementProposal).toHaveBeenLastCalledWith("goal", {
+        recurringSpendingFactor: 8,
+      }),
+    );
+
+    // Another device halves the saved spending: ten times that is now 15,000.
+    show({
+      planVersion: 4,
+      plan: {
+        ...plan,
+        expenses: { items: [{ ...plan.expenses.items[0], monthlyAmount: 1_500 }] },
+      },
+    });
+    await waitFor(() =>
+      expect(adapters.compareRetirementProposal).toHaveBeenLastCalledWith("goal", {
+        recurringSpendingFactor: 10,
+      }),
+    );
+    expect(screen.getByRole("textbox", { name: "Recurring spending" })).toHaveValue("15,000");
+  });
+
   describe("applying a proposal", () => {
     const review = async () => {
       adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(67, 78)));
@@ -465,6 +523,18 @@ describe("PlanComparison", () => {
       expect(adapters.applyRetirementProposal).toHaveBeenCalledTimes(1);
     });
 
+    it("offers no apply on the refused comparison when working it out again fails", async () => {
+      adapters.applyRetirementProposal.mockRejectedValue(new BackendError("GOAL_PLAN_CHANGED"));
+      const dialog = await review();
+      adapters.compareRetirementProposal.mockRejectedValue(new Error("offline"));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply to plan" }));
+
+      expect(
+        await screen.findByText("The comparison could not be worked out. Try again."),
+      ).toBeVisible();
+      expect(screen.getByRole("button", { name: "Review and apply" })).toBeDisabled();
+    });
+
     it("keeps the proposal for another try when the save fails", async () => {
       adapters.applyRetirementProposal
         .mockRejectedValueOnce(new Error("disk full"))
@@ -507,7 +577,6 @@ describe("PlanComparison", () => {
       proposal: summary(4_000, 41),
       gained: 1_000,
       lost: 0,
-      changed: 4_800,
     };
     const year = (age: number, unpaidToday: number, annualReturn = -0.2) => ({
       age,
