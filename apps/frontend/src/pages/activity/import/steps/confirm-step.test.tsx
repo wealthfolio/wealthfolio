@@ -102,6 +102,35 @@ describe("ConfirmStep", () => {
     expect(screen.queryByText(/will still be imported/)).toBeNull();
   });
 
+  it("counts only the rows the import adds on wider screens too", () => {
+    isPhone.value = false;
+    const rows = [
+      draft(0),
+      draft(1, { status: "duplicate" }),
+      draft(2, { status: "duplicate", forceImport: true }),
+      draft(3, { status: "warning" }),
+    ];
+    const context = useImportContext() as { state: object };
+    const withRows = (draftActivities: DraftActivity[]) =>
+      useImportContext.mockReturnValue({
+        ...context,
+        state: { ...context.state, draftActivities },
+      });
+    withRows(rows);
+    const { unmount } = render(<ConfirmStep />);
+
+    expect(screen.getByText("To Import").parentElement).toHaveTextContent("To Import3");
+    expect(screen.getByText("Skipped").parentElement).toHaveTextContent("Skipped1");
+    expect(screen.getByRole("button", { name: "Import 3 Activities" })).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("3 activities ready to import");
+    expect(screen.getByText("Duplicates").parentElement).toHaveTextContent("Duplicates1");
+    unmount();
+
+    withRows([draft(0, { status: "duplicate" })]);
+    render(<ConfirmStep />);
+    expect(screen.getByRole("button", { name: "Import 0 Activities" })).toBeDisabled();
+  });
+
   it("ends on the result once the write is done, wherever Back left the wizard", () => {
     const dispatch = vi.fn();
     useImportContext.mockReturnValue({ ...useImportContext(), dispatch });
