@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getAccounts, listImportTemplates, saveImportTemplate } from "@/adapters";
 import { ImportFormat } from "@/lib/constants";
-import type { ImportTemplateData } from "@/lib/types";
+import type { Account, ImportTemplateData } from "@/lib/types";
 import {
   ImportProvider,
   setMapping,
@@ -46,6 +46,18 @@ vi.mock("../components/template-picker", () => ({
 
 const originalCrypto = globalThis.crypto;
 const existingId = "legacy-user-template";
+const account: Account = {
+  id: "account-1",
+  name: "Brokerage",
+  accountType: "SECURITIES",
+  currency: "USD",
+  isDefault: false,
+  isActive: true,
+  isArchived: false,
+  trackingMode: "TRANSACTIONS",
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+};
 const noAccountMappings: Record<string, string> = {};
 interface SeedFile {
   headers: string[];
@@ -231,6 +243,7 @@ describe("template accounts", () => {
       fieldMappings: { [ImportFormat.DATE]: "Date", [ImportFormat.ACCOUNT]: "Portfolio" },
       accountMappings: {},
     };
+    vi.mocked(getAccounts).mockResolvedValue([account]);
     vi.mocked(listImportTemplates).mockResolvedValue([template]);
     const user = renderMapping(undefined, undefined, {
       headers: ["Date", "Portfolio"],

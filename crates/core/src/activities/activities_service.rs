@@ -4435,11 +4435,11 @@ impl ActivityService {
     /// or its variants already matched, are skipped, and each stored row
     /// matches at most one row, the first in file order (`rows` must be in
     /// file order). A row with a source record ID is identified by it alone.
-    fn find_possible_duplicates(
+    async fn find_possible_duplicates(
         &self,
         rows: &[(usize, &ActivityImport)],
         default_account_id: &str,
-        claimed: &HashSet<&str>,
+        claimed: HashSet<String>,
     ) -> Result<Vec<usize>> {
         let mut assets: HashMap<String, Option<Asset>> = HashMap::new();
         let mut keyed: Vec<(usize, String)> = Vec::new();
@@ -4487,27 +4487,30 @@ impl ActivityService {
 
         // Keys hash the UTC day, so read whole ones.
         let day_start = |date: &DateTime<Utc>| date.date_naive().and_time(NaiveTime::MIN).and_utc();
-        let stored = self
-            .activity_repository
-            .get_activities_by_account_ids_in_date_range(
-                &account_ids.into_iter().collect::<Vec<_>>(),
-                day_start(first),
-                day_start(last) + Duration::days(1),
-            )?;
-        let mut available: HashMap<String, usize> = HashMap::new();
-        for mut activity in stored {
-            if activity.status == ActivityStatus::Void || claimed.contains(activity.id.as_str()) {
-                continue;
+        let (start, end) = (day_start(first), day_start(last) + Duration::days(1));
+        let account_ids: Vec<String> = account_ids.into_iter().collect();
+        let repository = self.activity_repository.clone();
+        // A file of years reads the account's whole history.
+        let mut available = crate::portfolio::coordinator::blocking(move || {
+            let mut available: HashMap<String, usize> = HashMap::new();
+            for mut activity in
+                repository.get_activities_by_account_ids_in_date_range(&account_ids, start, end)?
+            {
+                if activity.status == ActivityStatus::Void || claimed.contains(&activity.id) {
+                    continue;
+                }
+                activity.description = None;
+                activity.notes = None;
+                activity.source_record_id = None;
+                activity.quantity = activity.quantity.filter(|value| !value.is_zero());
+                activity.unit_price = activity.unit_price.filter(|value| !value.is_zero());
+                *available
+                    .entry(compute_activity_idempotency_key(&activity, None))
+                    .or_default() += 1;
             }
-            activity.description = None;
-            activity.notes = None;
-            activity.source_record_id = None;
-            activity.quantity = activity.quantity.filter(|value| !value.is_zero());
-            activity.unit_price = activity.unit_price.filter(|value| !value.is_zero());
-            *available
-                .entry(compute_activity_idempotency_key(&activity, None))
-                .or_default() += 1;
-        }
+            Ok(available)
+        })
+        .await?;
 
         Ok(keyed
             .into_iter()
@@ -7401,12 +7404,18 @@ impl ActivityService {
                         && activity.duplicate_of_line_number.is_none()
                 })
                 .collect();
-            let claimed: HashSet<&str> = existing
+            let claimed: HashSet<String> = existing
                 .values()
                 .chain(inexact_duplicates.values())
-                .map(String::as_str)
+                .cloned()
                 .collect();
-            self.find_possible_duplicates(&unmatched, &account_id, &claimed)?
+            // Only advice: a failed read must not make the rows invalid.
+            self.find_possible_duplicates(&unmatched, &account_id, claimed)
+                .await
+                .unwrap_or_else(|error| {
+                    warn!("Import check could not look for possible duplicates: {error}");
+                    Vec::new()
+                })
         };
         for position in possible_duplicates {
             Self::add_activity_warning(

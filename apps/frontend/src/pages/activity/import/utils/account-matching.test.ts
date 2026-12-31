@@ -158,4 +158,15 @@ describe("assignCsvAccounts", () => {
     });
     expect(assignCsvAccounts(["WK1"], accounts, {}, "")).toEqual({});
   });
+
+  it("keeps an earlier choice saved in lower case, as the import reads it", () => {
+    expect(assignCsvAccounts(["WK1"], accounts, { wk1: "acc-1" }, "acc-2")).toEqual({
+      wk1: "acc-1",
+      WK1: "acc-1",
+    });
+  });
+
+  it("assigns nothing until the accounts have loaded, when a match could still win", () => {
+    expect(assignCsvAccounts(["Retirement"], [], {}, "acc-1")).toEqual({});
+  });
 });
