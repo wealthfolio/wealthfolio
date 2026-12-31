@@ -92,6 +92,22 @@ describe("useValuationSeries", () => {
     ]);
   });
 
+  it.each([
+    ["complete", 110],
+    ["partialUnpriced", undefined],
+  ] as const)("gives an end value only when the last day is valued (%s)", async (status, value) => {
+    mocks.getHistoricalValuations.mockResolvedValue([
+      row("2026-06-01", 100, "complete"),
+      row("2026-06-02", 105, "complete"),
+      row("2026-06-03", 110, status),
+    ]);
+
+    const { series, endValues } = await loadSeries([account("a")], JUNE);
+
+    expect(endValues.get("a")).toBe(value);
+    expect(series[0].returns.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("asks for each account and portfolio, never for a benchmark", async () => {
     mocks.getHistoricalValuations.mockResolvedValue([row("2026-06-01", 1)]);
     const portfolio: TrackedItem = {

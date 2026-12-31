@@ -103,7 +103,8 @@
     "holdings_not_mwr": "L'MWR non è disponibile su tutta la storia di un conto per posizioni, perché versamenti e prelievi non sono registrati.",
     "no_data": "I dati di performance non sono disponibili per questa selezione.",
     "no_overlap": "Nessuna data del grafico coincide con l'elemento selezionato.",
-    "no_valuations": "Nessuna valutazione completa disponibile per questa selezione e questo periodo."
+    "no_valuations": "Nessuna valutazione completa disponibile per questa selezione e questo periodo.",
+    "few_valuations": "In questo periodo non ci sono abbastanza valutazioni complete per disegnare una linea."
   },
   "comparison_notice": {
     "not_enough_overlap": "Questi elementi selezionati non hanno abbastanza date del grafico in comune con il grafico attivo.",

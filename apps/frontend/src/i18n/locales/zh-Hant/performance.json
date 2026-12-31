@@ -103,7 +103,8 @@
     "holdings_not_mwr": "以持倉追蹤的帳戶不記錄存入與提領，因此無法計算其完整歷史的 MWR。",
     "no_data": "目前所選項目沒有可用的績效資料。",
     "no_overlap": "圖表日期與所選項目沒有重疊。",
-    "no_valuations": "目前所選項目在此期間沒有完整的估值。"
+    "no_valuations": "目前所選項目在此期間沒有完整的估值。",
+    "few_valuations": "此期間內完整的估值不足，無法繪製線條。"
   },
   "comparison_notice": {
     "not_enough_overlap": "所選項目與目前圖表的日期重疊不足。",

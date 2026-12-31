@@ -50,6 +50,15 @@ export function useValuationSeries({
         const { id, name } = accountItems[index];
         return returns.length > 0 ? [{ id, name, type: "account", returns }] : [];
       }),
+      // Only from a complete last day: an earlier value would pass for the current one.
+      endValues: new Map(
+        queries.flatMap((query, index): [string, number][] => {
+          const last = query.data?.at(-1);
+          return last && isValuationComplete(last.valueStatus)
+            ? [[accountItems[index].id, Number(last.totalValueBase)]]
+            : [];
+        }),
+      ),
       currency: queries.find((query) => query.data?.length)?.data?.[0].baseCurrency,
       isLoading: queries.some((query) => query.isLoading),
       errorMessages: queries.flatMap((query) => (query.error ? [query.error.message] : [])),

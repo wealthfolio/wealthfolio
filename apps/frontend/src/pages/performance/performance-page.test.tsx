@@ -2636,6 +2636,43 @@ describe("PerformancePage chart cards", () => {
       expect(within(table).queryByText("+10.00%")).toBeNull();
     });
 
+    it.each([false, true])(
+      "doesn't pass an earlier value off as the current one (phone: %s)",
+      async (mobile) => {
+        mocks.mobile = mobile;
+        mocks.getHistoricalValuations.mockImplementation((filter: AccountScope) =>
+          Promise.resolve(
+            filter.type === "account" && filter.accountId === "a"
+              ? [...valuationRows.a.slice(0, 2), row("2026-02-15", 900, "partialUnpriced")]
+              : valuationRows.b,
+          ),
+        );
+        renderPage();
+        const card = within(await valuationCard());
+
+        expect(await card.findByText("$700.00")).toBeInTheDocument();
+        expect(card.queryByText("$1,500.00")).toBeNull();
+        expect(card.queryByText("$900.00")).toBeNull();
+        // Its line is still drawn, up to its last complete day.
+        expect(card.queryByText(/not plotted/)).toBeNull();
+      },
+    );
+
+    it("says when there are too few values for a line, and still lists them", async () => {
+      const oneValue = [row("2026-01-01", 900, "partialUnpriced"), row("2026-01-15", 1000)];
+      mocks.getHistoricalValuations.mockResolvedValue(oneValue);
+      renderPage();
+      const card = within(await valuationCard());
+
+      expect(
+        (await card.findAllByText(/aren't enough complete valuations/)).length,
+      ).toBeGreaterThan(0);
+      expect(card.queryByText(/No complete valuations/)).toBeNull();
+      expect(card.queryByText(/overlapping/)).toBeNull();
+      const table = card.getByRole("table", { name: "Compared series" });
+      expect(within(table).getAllByText("$1,000.00")).toHaveLength(2);
+    });
+
     it("keeps its values when moved into the first place", async () => {
       renderPage();
       await valuationCard();

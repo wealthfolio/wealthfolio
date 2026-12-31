@@ -103,7 +103,8 @@
     "holdings_not_mwr": "Der MWR ist über die gesamte Historie eines Bestandskontos nicht verfügbar, da Ein- und Auszahlungen nicht erfasst werden.",
     "no_data": "Für diese Auswahl sind keine Performancedaten verfügbar.",
     "no_overlap": "Keine überlappenden Diagrammdaten mit dem ausgewählten Element.",
-    "no_valuations": "Für diese Auswahl und diesen Zeitraum sind keine vollständigen Bewertungen verfügbar."
+    "no_valuations": "Für diese Auswahl und diesen Zeitraum sind keine vollständigen Bewertungen verfügbar.",
+    "few_valuations": "In diesem Zeitraum gibt es nicht genügend vollständige Bewertungen, um eine Linie darzustellen."
   },
   "comparison_notice": {
     "not_enough_overlap": "Diese ausgewählten Elemente haben nicht genügend überlappende Diagrammdaten mit dem aktiven Diagramm.",

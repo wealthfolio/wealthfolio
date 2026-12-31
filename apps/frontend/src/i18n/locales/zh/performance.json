@@ -103,7 +103,8 @@
     "holdings_not_mwr": "按持仓跟踪的账户不记录存入和取出，因此无法计算其完整历史的 MWR。",
     "no_data": "此选择项无可用的表现数据。",
     "no_overlap": "与所选项目无重叠的图表日期。",
-    "no_valuations": "此选择项在该期间没有完整的估值。"
+    "no_valuations": "此选择项在该期间没有完整的估值。",
+    "few_valuations": "该期间内完整的估值不足，无法绘制线条。"
   },
   "comparison_notice": {
     "not_enough_overlap": "这些所选项目与当前图表没有足够重叠的图表日期。",

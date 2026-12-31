@@ -77,6 +77,7 @@ import {
   performanceItemLabel,
   riskValue,
   valuationExclusion,
+  valuationNoticeMessage,
   type ChartExclusion,
   type ChartExclusionKind,
   type StripHelpItem,
@@ -1086,7 +1087,8 @@ export function usePerformanceChartCard({
   const dateFormatting = useDateFormatting();
   const { t } = useTranslation();
   const { isBalanceHidden } = useBalancePrivacy();
-  // A phone renders every Insights tab, so a valuation card loads once it is near the screen.
+  // Phones also render the tabs beside the open one, so a valuation card further down
+  // the page waits until it is near the screen.
   const [isNear, setIsNear] = useState(false);
   const nearRef = useIntersectionObserver(() => setIsNear(true), {
     enabled: isValuation && !isNear,
@@ -1183,8 +1185,9 @@ export function usePerformanceChartCard({
       activeChartAnchorId ?? null,
     ).map((item) => ({ ...item, name: performanceItemLabel(item, t) }));
   }, [activeChartAnchorId, isValuation, performanceData, selectedChartMetric, t, valuation.series]);
-  const endValues = useMemo(
-    () => new Map(valuation.series.map((line) => [line.id, line.returns.at(-1)!.value])),
+  const { endValues } = valuation;
+  const valueCounts = useMemo(
+    () => new Map(valuation.series.map((line) => [line.id, line.returns.length])),
     [valuation.series],
   );
 
@@ -1193,11 +1196,11 @@ export function usePerformanceChartCard({
   const emptyChartReason = useMemo(() => {
     const anchor = performanceData?.find((item) => item?.id === activeChartAnchorId);
     if (!anchor) return null;
-    if (isValuation) return t("performance:exclusion.no_valuations");
+    if (isValuation) return valuationExclusion(valueCounts.get(anchor.id) ?? 0, t).message;
     return presentedReturn(anchor, returnView)
       ? t("performance:empty.no_curve")
       : returnReasonText(anchor, returnView, t);
-  }, [activeChartAnchorId, isValuation, performanceData, returnView, t]);
+  }, [activeChartAnchorId, isValuation, performanceData, returnView, t, valueCounts]);
 
   const chartColorMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -1231,7 +1234,7 @@ export function usePerformanceChartCard({
         const exclusion: ChartExclusion | undefined = isPlotted
           ? undefined
           : isValuation
-            ? valuationExclusion(endValues.has(item.id), t)
+            ? valuationExclusion(valueCounts.get(item.id) ?? 0, t)
             : isAnchor && result && presentedReturn(result, returnView)
               ? { kind: "noCurve", message: t("performance:empty.no_curve") }
               : chartExclusion(result, selectedChartMetric, t);
@@ -1246,7 +1249,6 @@ export function usePerformanceChartCard({
   }, [
     activeChartAnchorId,
     chartData,
-    endValues,
     hasErrors,
     isLoadingPerformance,
     isValuation,
@@ -1255,6 +1257,7 @@ export function usePerformanceChartCard({
     selectedChartMetric,
     selectedItems,
     t,
+    valueCounts,
   ]);
 
   const notPlottedItems = useMemo(
@@ -1268,10 +1271,7 @@ export function usePerformanceChartCard({
       .filter((kind): kind is ChartExclusionKind => Boolean(kind));
     return {
       count: notPlottedItems.length,
-      message:
-        isValuation && kinds.includes("missingData")
-          ? t("performance:exclusion.no_valuations")
-          : comparisonNoticeMessage(kinds, t),
+      message: isValuation ? valuationNoticeMessage(kinds, t) : comparisonNoticeMessage(kinds, t),
     };
   }, [isValuation, itemPlotStateById, notPlottedItems, t]);
 
@@ -1420,14 +1420,23 @@ export function usePerformanceChartCard({
   // The active line's end and its Return tile come from different fields of the
   // result and can disagree. Label it only when the two agree.
   const endLabelMatchesReturn = useMemo(() => {
-    if (isValuation) return visibleChartData[0]?.id === activeChartAnchorId;
+    if (isValuation) {
+      const activeId = visibleChartData[0]?.id;
+      return activeId === activeChartAnchorId && endValues.has(activeId);
+    }
     const returns = visibleChartData[0]?.returns;
     const lastValue = returns?.[returns.length - 1]?.value;
     const tileValue = selectedItemData?.selectedMetricValue;
     return (
       lastValue != null && tileValue != null && Math.abs(Number(lastValue) - tileValue) < 0.00005
     );
-  }, [activeChartAnchorId, isValuation, selectedItemData?.selectedMetricValue, visibleChartData]);
+  }, [
+    activeChartAnchorId,
+    endValues,
+    isValuation,
+    selectedItemData?.selectedMetricValue,
+    visibleChartData,
+  ]);
 
   // Values on the scrubbed date come from the drawn lines, each counted from its own start.
   const scrubValues = useMemo(() => {
