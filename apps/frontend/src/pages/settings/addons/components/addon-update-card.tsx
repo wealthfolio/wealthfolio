@@ -276,10 +276,7 @@ export function AddonUpdateCard({
 
         {updateInfo.releaseUrl && (
           <p className="text-warning-subtle-foreground mt-2 text-sm">
-            {t("settings:addon_update_not_reviewed")}{" "}
-            {t("settings:addon_update_install_by_hand", {
-              action: t("settings:addons_install_from_file"),
-            })}
+            {t("settings:addon_update_install_by_hand")} {t("settings:addon_update_not_reviewed")}
           </p>
         )}
 
