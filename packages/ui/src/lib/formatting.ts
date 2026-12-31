@@ -117,6 +117,40 @@ export function percentNumberFormat(
   };
 }
 
+const NUMBER_FORMAT_CACHE_LIMIT = 200;
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
+const localeNumberingSystems = new Map<string, string>();
+
+export function getCachedNumberFormat(
+  locale: string,
+  options?: Intl.NumberFormatOptions,
+): Intl.NumberFormat {
+  let key = locale;
+  if (options) {
+    const entries = Object.keys(options)
+      .sort()
+      .map((name) => `${name}=${String(options[name as keyof Intl.NumberFormatOptions])}`);
+    key = `${locale}|${entries.join("&")}`;
+  }
+  const cached = numberFormatCache.get(key);
+  if (cached) return cached;
+  if (numberFormatCache.size >= NUMBER_FORMAT_CACHE_LIMIT) {
+    const oldestKey = numberFormatCache.keys().next().value;
+    if (oldestKey !== undefined) numberFormatCache.delete(oldestKey);
+  }
+  const formatter = new Intl.NumberFormat(locale, options);
+  numberFormatCache.set(key, formatter);
+  return formatter;
+}
+
+function getLocaleNumberingSystem(locale: string): string {
+  const cached = localeNumberingSystems.get(locale);
+  if (cached) return cached;
+  const numberingSystem = getCachedNumberFormat(locale).resolvedOptions().numberingSystem;
+  localeNumberingSystems.set(locale, numberingSystem);
+  return numberingSystem;
+}
+
 /**
  * Whether NumberFlow can draw a figure, given the text Intl writes for it. It can't
  * draw scientific notation, leaves out digits that aren't 0-9 (ar-EG), and lays its
@@ -130,7 +164,7 @@ export function canAnimateNumber(
   return (
     format.notation !== "scientific" &&
     format.notation !== "engineering" &&
-    new Intl.NumberFormat(locale).resolvedOptions().numberingSystem === "latn" &&
+    getLocaleNumberingSystem(locale) === "latn" &&
     !/\p{Script=Arabic}/u.test(text)
   );
 }

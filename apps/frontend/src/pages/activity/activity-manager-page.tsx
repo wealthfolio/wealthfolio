@@ -52,8 +52,13 @@ const ActivityManagerPage = () => {
   const assetIdParam = searchParams.get("assetId");
   const redirectTo = searchParams.get("redirect-to");
 
-  const { data: accounts = [], isLoading: isAccountsLoading } = useQuery<Account[], Error>({
-    queryKey: [QueryKeys.ACCOUNTS],
+  const {
+    data: accounts = [],
+    isLoading: isAccountsLoading,
+    isFetching: isAccountsFetching,
+    isError: isAccountsError,
+  } = useQuery<Account[], Error>({
+    queryKey: [QueryKeys.ACCOUNTS, false],
     queryFn: () => getAccounts(),
   });
 
@@ -120,12 +125,14 @@ const ActivityManagerPage = () => {
     if (
       !needsSellAccount ||
       isAccountsLoading ||
+      isAccountsFetching ||
       isAssetHoldingsPending ||
       isAssetHoldingsFetching ||
       isAssetHoldingsUpdating
     )
       return;
     const owners =
+      isAccountsError ||
       isAssetHoldingsError ||
       !assetHoldingsScope ||
       assetHoldingsScope.incompleteAccounts.length > 0
@@ -146,6 +153,8 @@ const ActivityManagerPage = () => {
   }, [
     needsSellAccount,
     isAccountsLoading,
+    isAccountsFetching,
+    isAccountsError,
     isAssetHoldingsPending,
     isAssetHoldingsFetching,
     isAssetHoldingsUpdating,

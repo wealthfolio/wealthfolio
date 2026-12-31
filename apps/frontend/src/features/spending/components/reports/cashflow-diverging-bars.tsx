@@ -16,6 +16,8 @@ import {
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { PrivacyAmount, Skeleton, useAmountFormatting } from "@wealthfolio/ui";
 
+const noVerticalGridPoints = () => [];
+
 /** Generic cashflow datum — caller supplies one per bucket (month, week, or day). */
 export interface CashflowPoint {
   label: string;
@@ -95,6 +97,7 @@ export function CashflowDivergingBars({ points, currency, isLoading }: CashflowD
             stroke="var(--border)"
             strokeOpacity={0.4}
             vertical={false}
+            verticalCoordinatesGenerator={noVerticalGridPoints}
           />
           <XAxis
             dataKey="label"

@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   platform: { isIOS: true, isTauri: true },
   isMobileViewport: true,
   isHoldingsLoading: false,
+  holdingsOptions: [] as ({ enabled?: boolean } | undefined)[],
   updatePortfolio: vi.fn(),
 }));
 
@@ -32,16 +33,19 @@ vi.mock("@/hooks/use-accounts", () => ({
   }),
 }));
 vi.mock("@/hooks/use-holdings", () => ({
-  useEveryAccountHoldings: () => ({
-    holdings: [
-      {
-        id: "h-1",
-        holdingType: "SECURITY",
-        instrument: { id: "AAPL", symbol: "AAPL", name: "Apple" },
-      },
-    ],
-    isLoading: state.isHoldingsLoading,
-  }),
+  useEveryAccountHoldings: (options?: { enabled?: boolean }) => {
+    state.holdingsOptions.push(options);
+    return {
+      holdings: [
+        {
+          id: "h-1",
+          holdingType: "SECURITY",
+          instrument: { id: "AAPL", symbol: "AAPL", name: "Apple" },
+        },
+      ],
+      isLoading: state.isHoldingsLoading,
+    };
+  },
 }));
 vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: false, toggleBalanceVisibility: vi.fn() }),
@@ -111,6 +115,7 @@ beforeEach(() => {
   state.platform = { isIOS: true, isTauri: true };
   state.isMobileViewport = true;
   state.isHoldingsLoading = false;
+  state.holdingsOptions = [];
   localStorage.clear();
   vi.clearAllMocks();
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -242,6 +247,15 @@ describe("AppLauncher outside the iOS app", () => {
     pressShortcut();
     expect(await screen.findByRole("dialog", { name: "Quick launch" })).toBeInTheDocument();
     expect(nativeNavigation.presentations).toBe(0);
+  });
+
+  it("defers loading holdings until the launcher opens", async () => {
+    renderLauncher({ isPhoneLayout: false });
+    expect(state.holdingsOptions).toEqual([{ enabled: false }]);
+
+    pressShortcut();
+    expect(await screen.findByRole("dialog", { name: "Quick launch" })).toBeInTheDocument();
+    expect(state.holdingsOptions.at(-1)).toEqual({ enabled: true });
   });
 });
 

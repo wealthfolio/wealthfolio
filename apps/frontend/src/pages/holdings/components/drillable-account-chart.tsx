@@ -54,7 +54,7 @@ export function DrillableAccountChart({
   const { path, drillDown, navigateTo, isAtRoot } = useDrillDownState();
 
   const { data: allAccounts = [], isLoading: isLoadingAccounts } = useQuery<Account[], Error>({
-    queryKey: [QueryKeys.ACCOUNTS],
+    queryKey: [QueryKeys.ACCOUNTS, false],
     queryFn: () => getAccounts(),
   });
 

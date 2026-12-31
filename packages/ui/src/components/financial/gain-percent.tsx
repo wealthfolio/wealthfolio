@@ -7,6 +7,7 @@ import {
   type PercentFormatOptions,
 } from "../../lib/formatting";
 import { useLocalizationSettings, useNumberFormatting } from "../formatting-provider";
+import { useNumberFlow } from "./number-flow-loader";
 
 type GainPercentVariant = "text" | "badge";
 
@@ -56,13 +57,7 @@ function AnimatedNumber({
   format: Intl.NumberFormatOptions;
   fallback: string;
 }) {
-  const [NumberFlow, setNumberFlow] = React.useState<typeof import("@number-flow/react").default | null>(null);
-
-  React.useEffect(() => {
-    import("@number-flow/react").then((module) => {
-      setNumberFlow(module.default);
-    });
-  }, []);
+  const NumberFlow = useNumberFlow();
 
   if (!NumberFlow || !canAnimateNumber(locale, format, fallback)) {
     return <span>{fallback}</span>;

@@ -71,7 +71,8 @@ export function useHoldings(accountFilter: AccountScope, options: UseHoldingsOpt
  * Holdings of every account, also those left out of Investments: for a security's own
  * page and searches, which `{ type: "all" }` would answer for the Investments totals.
  */
-export function useEveryAccountHoldings(options: { includeClosed?: boolean } = {}) {
+export function useEveryAccountHoldings(options: UseHoldingsOptions = {}) {
+  const isEnabled = options.enabled ?? true;
   const { accounts, isLoading: isLoadingAccounts } = useAccounts({
     filterActive: false,
     accountPurpose: AccountPurpose.HOLDINGS,
@@ -83,8 +84,8 @@ export function useEveryAccountHoldings(options: { includeClosed?: boolean } = {
         : { type: "all" },
     [accounts],
   );
-  const query = useHoldings(scope, { ...options, enabled: !isLoadingAccounts });
-  return { ...query, isLoading: isLoadingAccounts || query.isLoading };
+  const query = useHoldings(scope, { ...options, enabled: isEnabled && !isLoadingAccounts });
+  return { ...query, isLoading: isEnabled && (isLoadingAccounts || query.isLoading) };
 }
 
 export function useHoldingsWithClosedProbe(

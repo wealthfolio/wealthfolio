@@ -2,10 +2,11 @@ import * as React from "react";
 import type { Format } from "@number-flow/react";
 import { useBalancePrivacy } from "../../hooks/use-balance-privacy";
 import { getQuoteUnitCurrency } from "../../lib/currencies";
-import { canAnimateNumber } from "../../lib/formatting";
+import { canAnimateNumber, getCachedNumberFormat } from "../../lib/formatting";
 import { cn } from "../../lib/utils";
 import { useAmountFormatting } from "../formatting-provider";
 import { IntlNumberText } from "./intl-number-text";
+import { useNumberFlow } from "./number-flow-loader";
 
 const isValidCurrencyCode = (code: string) => /^[A-Za-z]{3}$/.test(code);
 
@@ -45,14 +46,7 @@ export function GainAmount({
   const available = value != null && Number.isFinite(value);
   const displayValue = available ? normalizeDisplayAmount(value, fractionDigits) : 0;
 
-  // Dynamic import for NumberFlow to avoid SSR issues
-  const [NumberFlow, setNumberFlow] = React.useState<typeof import("@number-flow/react").default | null>(null);
-
-  React.useEffect(() => {
-    import("@number-flow/react").then((module) => {
-      setNumberFlow(module.default);
-    });
-  }, []);
+  const NumberFlow = useNumberFlow();
 
   if (!available) {
     return (
@@ -70,7 +64,7 @@ export function GainAmount({
     maximumFractionDigits: fractionDigits,
     signDisplay: showSign ? "exceptZero" : "never",
   };
-  const text = new Intl.NumberFormat(locale, formatOptions).format(displayValue);
+  const text = getCachedNumberFormat(locale, formatOptions).format(displayValue);
   const suffix = displayCurrency && quoteUnit ? quoteUnit.symbol : "";
 
   return (

@@ -53,6 +53,8 @@ import type {
 
 import { SimulationPercentage } from "../components/simulation-percentage";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
+
+const noVerticalGridPoints = () => [];
 import { usePrivateAmountFormatting } from "../hooks/use-private-amount-formatting";
 
 type PlannerMode = "fire" | "traditional";
@@ -880,7 +882,11 @@ function MonteCarloFanChart({
   return (
     <ResponsiveContainer width="100%" height={300}>
       <AreaChart data={chartData} margin={{ top: 18, right: 28, left: 0, bottom: 0 }}>
-        <CartesianGrid vertical={false} stroke="var(--border)" />
+        <CartesianGrid
+          vertical={false}
+          verticalCoordinatesGenerator={noVerticalGridPoints}
+          stroke="var(--border)"
+        />
         <XAxis
           dataKey="age"
           axisLine={false}
@@ -1722,6 +1728,7 @@ function SorrChart({
       <LineChart data={data} margin={{ top: 12, right: 18, left: 18, bottom: 10 }}>
         <CartesianGrid
           vertical={false}
+          verticalCoordinatesGenerator={noVerticalGridPoints}
           stroke="var(--border)"
           strokeDasharray="3 3"
           opacity={0.55}

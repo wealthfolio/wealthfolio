@@ -27,6 +27,8 @@ import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Area, Bar, BarChart, CartesianGrid, ComposedChart, XAxis, YAxis } from "recharts";
 
+const noVerticalGridPoints = () => [];
+
 // Round a raw step up to a "nice" value (1, 2, 2.5, 5, 10 × 10ⁿ).
 function niceStep(rawStep: number): number {
   if (rawStep <= 0) return 0;
@@ -275,7 +277,12 @@ export const IncomeHistoryChart: React.FC<IncomeHistoryChartProps> = ({
                 bottom: 4,
               }}
             >
-              <CartesianGrid vertical={false} strokeDasharray="3 3" opacity={0.3} />
+              <CartesianGrid
+                vertical={false}
+                verticalCoordinatesGenerator={noVerticalGridPoints}
+                strokeDasharray="3 3"
+                opacity={0.3}
+              />
               <XAxis {...xAxisProps} />
               <YAxis {...yAxisProps} />
               <ChartTooltip
@@ -354,7 +361,12 @@ export const IncomeHistoryChart: React.FC<IncomeHistoryChartProps> = ({
                 bottom: 4,
               }}
             >
-              <CartesianGrid vertical={false} strokeDasharray="3 3" opacity={0.3} />
+              <CartesianGrid
+                vertical={false}
+                verticalCoordinatesGenerator={noVerticalGridPoints}
+                strokeDasharray="3 3"
+                opacity={0.3}
+              />
               <XAxis {...xAxisProps} />
               <YAxis yAxisId="left" {...yAxisProps} />
               <YAxis

@@ -178,7 +178,7 @@ it.each([0, 5 * 60 * 1000])(
   "waits for fresh ownership with cached holdings and staleTime=%s",
   async (staleTime) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
-    client.setQueryData([QueryKeys.ACCOUNTS], [spendingAccount, cryptoAccount]);
+    client.setQueryData([QueryKeys.ACCOUNTS, false], [spendingAccount, cryptoAccount]);
     client.setQueryData(
       [QueryKeys.ASSET_HOLDINGS, "asset-btc", "scope"],
       owned({ accountId: spendingAccount.id, quantity: 1 }),
@@ -216,6 +216,59 @@ it("does not use cached ownership when its refresh fails", async () => {
   await waitFor(() => expect(mocks.rendered.at(-1)?.defaultValues.accountId).toBe(""));
 });
 
+it("waits for an in-flight accounts refresh before choosing the sell account", async () => {
+  const secondCryptoAccount = { ...cryptoAccount, id: "acc-crypto-2", name: "Cold Wallet" };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData([QueryKeys.ACCOUNTS, false], [cryptoAccount]);
+  let resolveAccounts: (accounts: (typeof cryptoAccount)[]) => void = () => {};
+  mocks.getAccounts.mockReturnValue(
+    new Promise((resolve) => {
+      resolveAccounts = resolve;
+    }),
+  );
+  let resolveHoldings: (scope: ReturnType<typeof owned>) => void = () => {};
+  mocks.getAssetHoldingsScope.mockReturnValue(
+    new Promise((resolve) => {
+      resolveHoldings = resolve;
+    }),
+  );
+  renderManager("/activities/manage?type=SELL&assetId=asset-btc", client);
+  await waitFor(() => expect(mocks.getAssetHoldingsScope).toHaveBeenCalledTimes(1));
+
+  await act(async () => {
+    resolveHoldings(
+      owned(
+        { accountId: cryptoAccount.id, quantity: 1 },
+        { accountId: secondCryptoAccount.id, quantity: 1 },
+      ),
+    );
+  });
+  await waitFor(() => {
+    const queryState = client.getQueryState([QueryKeys.ASSET_HOLDINGS, "asset-btc", "scope"]);
+    expect(queryState?.status).toBe("success");
+    expect(queryState?.fetchStatus).toBe("idle");
+  });
+  expect(mocks.rendered).toHaveLength(0);
+
+  await act(async () => {
+    resolveAccounts([cryptoAccount, secondCryptoAccount]);
+  });
+  await waitFor(() => expect(mocks.rendered.at(-1)?.accounts).toHaveLength(2));
+  expect(mocks.rendered.at(-1)?.defaultValues.accountId).toBe("");
+});
+
+it("does not select from stale cached accounts when the accounts refresh fails", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData([QueryKeys.ACCOUNTS, false], [cryptoAccount]);
+  mocks.getAccounts.mockRejectedValue(new Error("Accounts refresh failed"));
+  mocks.getAssetHoldingsScope.mockResolvedValue(
+    owned({ accountId: cryptoAccount.id, quantity: 1 }),
+  );
+  renderManager("/activities/manage?type=SELL&assetId=asset-btc", client);
+  await waitFor(() => expect(mocks.getAccounts).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.rendered.at(-1)?.defaultValues.accountId).toBe(""));
+});
+
 it("does not change the form's account default when holdings refresh during entry", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   mocks.getAccounts.mockResolvedValue([spendingAccount, cryptoAccount]);
@@ -238,7 +291,7 @@ it("does not change the form's account default when holdings refresh during entr
 it("waits for an account that is still recalculating before choosing the owner", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // Accounts are usually loaded long before Sell opens.
-  client.setQueryData([QueryKeys.ACCOUNTS], [spendingAccount, cryptoAccount]);
+  client.setQueryData([QueryKeys.ACCOUNTS, false], [spendingAccount, cryptoAccount]);
   mocks.getAccounts.mockResolvedValue([spendingAccount, cryptoAccount]);
   mocks.getAssetHoldingsScope.mockResolvedValue({
     holdings: [],

@@ -17,6 +17,8 @@ import { PrivacyAmount, Skeleton, useAmountFormatting } from "@wealthfolio/ui";
 
 import type { MonthBucket } from "../../types/report";
 
+const noVerticalGridPoints = () => [];
+
 interface CashflowAreaChartProps {
   months: MonthBucket[];
   currency: string;
@@ -71,6 +73,7 @@ export function CashflowAreaChart({ months, currency, isLoading }: CashflowAreaC
             stroke="var(--border)"
             strokeOpacity={0.4}
             vertical={false}
+            verticalCoordinatesGenerator={noVerticalGridPoints}
           />
           <XAxis
             dataKey="label"

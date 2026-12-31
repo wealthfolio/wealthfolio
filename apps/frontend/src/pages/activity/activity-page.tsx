@@ -388,7 +388,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
   );
 
   const { data: accounts = [] } = useQuery<Account[], Error>({
-    queryKey: [QueryKeys.ACCOUNTS],
+    queryKey: [QueryKeys.ACCOUNTS, false],
     queryFn: () => getAccounts(),
   });
   const isDatagridView = viewMode === "datagrid";

@@ -8,7 +8,7 @@ import { sumAmounts } from "@/lib/monetary-value";
 
 export function usePortfolioData(accountIds?: string[]) {
   const accountsQuery = useQuery({
-    queryKey: [QueryKeys.ACCOUNTS],
+    queryKey: [QueryKeys.ACCOUNTS, false],
     queryFn: () => getAccounts(),
     staleTime: 10 * 60 * 1000,
   });
