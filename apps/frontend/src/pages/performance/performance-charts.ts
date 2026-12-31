@@ -7,8 +7,11 @@ export const MAX_PERFORMANCE_CHARTS = 5;
 /** The first chart keeps the page's original saved selection. */
 export const PRIMARY_CHART_ID = "primary";
 
-/** A comparison chart, or one account's or portfolio's monthly returns or realized gains. */
-export type PerformanceCardKind = "comparison" | "monthly" | "realized";
+/**
+ * A comparison of returns or of account values, or one account's or portfolio's monthly
+ * returns or realized gains.
+ */
+export type PerformanceCardKind = "comparison" | "valuation" | "monthly" | "realized";
 
 /** The kinds that show one account or portfolio. */
 export function isSingleItemKind(kind: PerformanceCardKind | undefined): boolean {
@@ -46,7 +49,7 @@ export function addPerformanceChart(
   if (charts.length >= MAX_PERFORMANCE_CHARTS || items.length === 0) return charts;
   const single = isSingleItemKind(kind);
   const card = { id, items: single ? items.slice(0, 1) : items, selectedItemId: null };
-  return [...charts, single ? { ...card, kind } : card];
+  return [...charts, kind === "comparison" ? card : { ...card, kind }];
 }
 
 export function duplicatePerformanceChart(

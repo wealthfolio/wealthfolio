@@ -102,7 +102,8 @@
   "exclusion": {
     "holdings_not_mwr": "보유 종목으로 관리하는 계좌는 입출금을 기록하지 않으므로 전체 기간의 MWR을 사용할 수 없습니다.",
     "no_data": "이 선택 항목에 대한 수익률 데이터가 없습니다.",
-    "no_overlap": "선택한 항목과 겹치는 차트 날짜가 없습니다."
+    "no_overlap": "선택한 항목과 겹치는 차트 날짜가 없습니다.",
+    "no_valuations": "이 선택 항목과 기간에 대한 완전한 평가 데이터가 없습니다."
   },
   "comparison_notice": {
     "not_enough_overlap": "선택한 항목이 현재 차트와 겹치는 날짜가 충분하지 않습니다.",
@@ -305,6 +306,8 @@
     "remove": "차트 삭제",
     "no_results": "계좌나 벤치마크를 찾을 수 없습니다.",
     "kind_comparison": "비교 차트",
+    "kind_valuation": "평가액 차트",
+    "valuation_description": "표시할 계좌와 포트폴리오를 선택하세요.",
     "search_accounts": "계좌 검색...",
     "choose_account": "계좌 또는 포트폴리오 선택",
     "change_account": "계좌 변경, 현재 {{name}}",

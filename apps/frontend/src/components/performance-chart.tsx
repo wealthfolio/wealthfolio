@@ -67,11 +67,16 @@ export interface PerformanceChartSeries {
   type?: "account" | "symbol";
 }
 
+export interface PerformanceChartAmounts {
+  currency: string;
+  isHidden: boolean;
+}
+
 interface PerformanceChartProps {
   /** The first series is the active one: filled, drawn strongest, labelled at its end. */
   data: PerformanceChartSeries[];
   /** Reads the values as amounts in this currency instead of percentages. */
-  amounts?: { currency: string; isHidden: boolean };
+  amounts?: PerformanceChartAmounts;
   /** Phone layout: fewer ticks, smaller text, no end label. */
   compact?: boolean;
   /** Label the active line's last value. Off when it would disagree with the page's figure. */

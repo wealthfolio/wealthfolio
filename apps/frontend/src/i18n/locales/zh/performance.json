@@ -102,7 +102,8 @@
   "exclusion": {
     "holdings_not_mwr": "按持仓跟踪的账户不记录存入和取出，因此无法计算其完整历史的 MWR。",
     "no_data": "此选择项无可用的表现数据。",
-    "no_overlap": "与所选项目无重叠的图表日期。"
+    "no_overlap": "与所选项目无重叠的图表日期。",
+    "no_valuations": "此选择项在该期间没有完整的估值。"
   },
   "comparison_notice": {
     "not_enough_overlap": "这些所选项目与当前图表没有足够重叠的图表日期。",
@@ -305,6 +306,8 @@
     "remove": "移除图表",
     "no_results": "未找到账户或基准。",
     "kind_comparison": "对比图表",
+    "kind_valuation": "估值图表",
+    "valuation_description": "勾选要显示的账户和投资组合。",
     "search_accounts": "搜索账户...",
     "choose_account": "选择账户或投资组合",
     "change_account": "更改账户，当前为 {{name}}",

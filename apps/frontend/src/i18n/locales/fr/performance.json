@@ -102,7 +102,8 @@
   "exclusion": {
     "holdings_not_mwr": "Le MWR n'est pas disponible sur tout l'historique d'un compte suivi par positions, car les dépôts et retraits n'y sont pas suivis.",
     "no_data": "Les données de performance ne sont pas disponibles pour cette sélection.",
-    "no_overlap": "Aucune date de graphique commune avec l'élément sélectionné."
+    "no_overlap": "Aucune date de graphique commune avec l'élément sélectionné.",
+    "no_valuations": "Aucune valorisation complète n'est disponible pour cette sélection et cette période."
   },
   "comparison_notice": {
     "not_enough_overlap": "Ces éléments sélectionnés n'ont pas suffisamment de dates de graphique communes avec le graphique actif.",
@@ -307,6 +308,8 @@
     "remove": "Retirer le graphique",
     "no_results": "Aucun compte ni indice de référence trouvé.",
     "kind_comparison": "Graphique comparatif",
+    "kind_valuation": "Graphique de valorisation",
+    "valuation_description": "Cochez les comptes et les portefeuilles à inclure.",
     "search_accounts": "Rechercher des comptes...",
     "choose_account": "Choisissez un compte ou un portefeuille",
     "change_account": "Changer de compte, actuellement {{name}}",

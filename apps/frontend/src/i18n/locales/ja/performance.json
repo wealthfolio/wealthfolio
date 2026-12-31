@@ -102,7 +102,8 @@
   "exclusion": {
     "holdings_not_mwr": "保有銘柄で管理する口座では入出金を記録しないため、全期間のMWRは利用できません。",
     "no_data": "この選択ではパフォーマンスデータを利用できません。",
-    "no_overlap": "選択した項目と重なるチャートの日付がありません。"
+    "no_overlap": "選択した項目と重なるチャートの日付がありません。",
+    "no_valuations": "この選択と期間には、完全な評価額がありません。"
   },
   "comparison_notice": {
     "not_enough_overlap": "選択した項目は、表示中のチャートと重なる日付が十分にありません。",
@@ -305,6 +306,8 @@
     "remove": "グラフを削除",
     "no_results": "口座やベンチマークが見つかりません。",
     "kind_comparison": "比較グラフ",
+    "kind_valuation": "評価額グラフ",
+    "valuation_description": "表示する口座とポートフォリオを選択してください。",
     "search_accounts": "口座を検索...",
     "choose_account": "口座またはポートフォリオを選択",
     "change_account": "口座を変更（現在: {{name}}）",

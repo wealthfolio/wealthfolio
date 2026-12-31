@@ -102,7 +102,8 @@
   "exclusion": {
     "holdings_not_mwr": "MWR isn't available over a holdings account's full history because deposits and withdrawals aren't tracked.",
     "no_data": "Performance data is not available for this selection.",
-    "no_overlap": "No overlapping chart dates with the selected item."
+    "no_overlap": "No overlapping chart dates with the selected item.",
+    "no_valuations": "No complete valuations are available for this selection and period."
   },
   "comparison_notice": {
     "not_enough_overlap": "These selected items do not have enough overlapping chart dates with the active chart.",
@@ -305,6 +306,8 @@
     "remove": "Remove chart",
     "no_results": "No accounts or benchmarks found.",
     "kind_comparison": "Comparison chart",
+    "kind_valuation": "Valuation chart",
+    "valuation_description": "Tick the accounts and portfolios to include.",
     "search_accounts": "Search accounts...",
     "choose_account": "Choose an account or portfolio",
     "change_account": "Change account, now {{name}}",

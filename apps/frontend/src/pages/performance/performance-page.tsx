@@ -468,6 +468,7 @@ function ComparisonChart({
     ...options,
     items: chart.items,
     selectedItemId: chart.selectedItemId,
+    isValuation: chart.kind === "valuation",
   });
   // A new Date each render: only a different day is passed on.
   const allTimeFromTime = card.allTimeFrom?.getTime();

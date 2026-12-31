@@ -123,6 +123,13 @@ export function chartExclusion(
   };
 }
 
+/** Why an account has no line of values: none in the period, or none on the shown dates. */
+export function valuationExclusion(hasValues: boolean, t: TFunction): ChartExclusion {
+  return hasValues
+    ? { kind: "dateOverlap", message: t("performance:exclusion.no_overlap") }
+    : { kind: "missingData", message: t("performance:exclusion.no_valuations") };
+}
+
 export function comparisonNoticeMessage(kinds: ChartExclusionKind[], t: TFunction): string {
   if (kinds.includes("missingData")) {
     return t("performance:comparison_notice.missing_return");
