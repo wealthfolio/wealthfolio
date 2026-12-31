@@ -892,14 +892,17 @@ fn unlink_transfer_pair_tx(
 }
 
 /// Unlinks a restored transfer leg whose counterpart could not come back,
-/// because its account or asset is gone. It still says it moved money between
-/// the user's own accounts, with nothing on the other side. A leg the provider
-/// grouped says no such thing, and keeps the group the next sync would send.
+/// because its account or asset is gone. It still claims to have moved money
+/// between the user's own accounts, with nothing on the other side. It is left as
+/// unlinking the pair by hand leaves it, which a sync does not undo.
 fn unlink_lone_transfer_leg_tx(conn: &mut SqliteConnection, leg: ActivityDB) -> Result<ActivityDB> {
     let Some(group_id) = leg.source_group_id.as_deref() else {
         return Ok(leg);
     };
-    if Activity::from(leg.clone()).explicit_external_transfer() != Some(false) {
+    if !matches!(
+        effective_activity_type(&leg),
+        ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
+    ) {
         return Ok(leg);
     }
     let group_size: i64 = activities::table
@@ -914,6 +917,7 @@ fn unlink_lone_transfer_leg_tx(conn: &mut SqliteConnection, leg: ActivityDB) -> 
         .set((
             activities::source_group_id.eq(None::<String>),
             activities::metadata.eq(set_transfer_flow_external(leg.metadata, true)),
+            activities::is_user_modified.eq(1),
             activities::updated_at.eq(chrono::Utc::now().to_rfc3339()),
         ))
         .get_result::<ActivityDB>(conn)
@@ -9803,7 +9807,51 @@ mod tests {
             .into_iter()
             .map(|row| row.value.split(' ').next().unwrap_or_default().to_string())
             .collect();
-        assert_eq!(kinds, vec!["assignment", "payee", "split"]);
+        // One split alone would be 60 of the 100, so neither is back.
+        assert_eq!(kinds, vec!["assignment", "payee"]);
+    }
+
+    #[tokio::test]
+    async fn restoring_a_row_follows_a_category_merged_since() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-sync");
+        synced_expense(&repo).await;
+        add_spending_data(&mut conn);
+        repo.delete_activity("expense-1".to_string())
+            .await
+            .expect("delete");
+        crate::taxonomies::sync::save_category_merge_redirects(
+            &mut conn,
+            &[crate::taxonomies::sync::CategoryMergeRedirect {
+                taxonomy_id: "spending_categories".to_string(),
+                source_id: "cat_food".to_string(),
+                destination_id: "cat_transport".to_string(),
+                budget_origins: Vec::new(),
+            }],
+        )
+        .expect("record the merge");
+        diesel::sql_query("DELETE FROM taxonomy_categories WHERE id = 'cat_food'")
+            .execute(&mut conn)
+            .expect("a merge removes the category");
+
+        restore_everything(&repo).await;
+        let assigned: String = activity_taxonomy_assignments::table
+            .select(activity_taxonomy_assignments::category_id)
+            .first(&mut conn)
+            .expect("assignment");
+        assert_eq!(assigned, "cat_transport");
+        let splits: Vec<(String, String)> = spending_activity_splits::table
+            .select((
+                spending_activity_splits::category_id,
+                spending_activity_splits::amount,
+            ))
+            .order(spending_activity_splits::sort_order)
+            .load(&mut conn)
+            .expect("splits");
+        let split = |amount: &str| ("cat_transport".to_string(), amount.to_string());
+        assert_eq!(splits, [split("60"), split("40")]);
     }
 
     #[tokio::test]
@@ -9865,21 +9913,28 @@ mod tests {
             .is_empty());
     }
 
+    /// A row as the provider sends it, in a group of the provider's if given one.
+    fn grouped_row(
+        id: &str,
+        account: &str,
+        activity_type: &str,
+        group: Option<&str>,
+    ) -> ActivityUpsert {
+        let mut row = broker_upsert(id, account, Some(id), Some(id), Decimal::from(100));
+        row.activity_type = activity_type.to_string();
+        row.quantity = None;
+        row.unit_price = None;
+        row.source_group_id = group.map(str::to_string);
+        row
+    }
+
     /// Two synced transfers in different accounts. `linked` by the user, or else
     /// grouped by the provider; then deleted together.
     async fn deleted_transfer(repo: &ActivityRepository, linked: bool) {
-        let group = (!linked).then(|| "provider-group".to_string());
-        let leg = |id: &str, account: &str, activity_type: &str| {
-            let mut row = broker_upsert(id, account, Some(id), Some(id), Decimal::from(100));
-            row.activity_type = activity_type.to_string();
-            row.quantity = None;
-            row.unit_price = None;
-            row.source_group_id = group.clone();
-            row
-        };
+        let group = (!linked).then_some("provider-group");
         repo.bulk_upsert(vec![
-            leg("out-1", "acc-out", "TRANSFER_OUT"),
-            leg("in-1", "acc-in", "TRANSFER_IN"),
+            grouped_row("out-1", "acc-out", "TRANSFER_OUT", group),
+            grouped_row("in-1", "acc-in", "TRANSFER_IN", group),
         ])
         .await
         .expect("first sync");
@@ -9894,25 +9949,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_linked_leg_restored_without_its_counterpart_is_unlinked() {
-        let (pool, writer, _dir) = setup_db();
-        let repo = ActivityRepository::new(pool.clone(), writer);
-        let mut conn = get_connection(&pool).expect("conn");
-        insert_account(&mut conn, "acc-out");
-        insert_account(&mut conn, "acc-in");
-        deleted_transfer(&repo, true).await;
-        diesel::sql_query("DELETE FROM accounts WHERE id = 'acc-in'")
-            .execute(&mut conn)
-            .expect("delete the counterpart's account");
+    async fn a_transfer_leg_restored_without_its_counterpart_is_unlinked() {
+        // Linked by the user, and grouped by the provider.
+        for linked in [true, false] {
+            let (pool, writer, _dir) = setup_db();
+            let repo = ActivityRepository::new(pool.clone(), writer);
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "acc-out");
+            insert_account(&mut conn, "acc-in");
+            deleted_transfer(&repo, linked).await;
+            diesel::sql_query("DELETE FROM accounts WHERE id = 'acc-in'")
+                .execute(&mut conn)
+                .expect("delete the counterpart's account");
 
-        let restored = restore_everything(&repo).await;
-        assert_eq!(restored.len(), 1);
-        for leg in [
-            &restored[0],
-            &repo.get_activity("out-1").expect("stored leg"),
-        ] {
-            assert_eq!(leg.source_group_id, None);
-            assert_eq!(leg.explicit_external_transfer(), Some(true));
+            let restored = restore_everything(&repo).await;
+            assert_eq!(restored.len(), 1);
+            // The provider still groups it, and a later sync says so again.
+            let mut again = grouped_row("out-1", "acc-out", "TRANSFER_OUT", Some("provider-group"));
+            again.metadata = Some(r#"{"flow":{"is_external":false}}"#.to_string());
+            repo.bulk_upsert(vec![again]).await.expect("next sync");
+            for leg in [
+                &restored[0],
+                &repo.get_activity("out-1").expect("stored leg"),
+            ] {
+                assert_eq!(leg.source_group_id, None);
+                assert_eq!(leg.explicit_external_transfer(), Some(true));
+            }
         }
     }
 
@@ -9935,24 +9997,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_leg_the_provider_grouped_keeps_its_group_when_restored_alone() {
+    async fn a_grouped_row_that_is_no_transfer_is_restored_unchanged() {
         let (pool, writer, _dir) = setup_db();
         let repo = ActivityRepository::new(pool.clone(), writer);
         let mut conn = get_connection(&pool).expect("conn");
-        insert_account(&mut conn, "acc-out");
-        insert_account(&mut conn, "acc-in");
-        deleted_transfer(&repo, false).await;
-        diesel::sql_query("DELETE FROM accounts WHERE id = 'acc-in'")
-            .execute(&mut conn)
-            .expect("delete the counterpart's account");
+        insert_account(&mut conn, "acc-sync");
+        let mut credit = grouped_row("credit-1", "acc-sync", "CREDIT", Some("provider-group"));
+        credit.metadata = Some(r#"{"flow":{"is_external":false}}"#.to_string());
+        repo.bulk_upsert(vec![credit]).await.expect("first sync");
+        repo.delete_activity("credit-1".to_string())
+            .await
+            .expect("delete");
 
         let restored = restore_everything(&repo).await;
-        assert_eq!(restored.len(), 1);
         assert_eq!(
             restored[0].source_group_id.as_deref(),
             Some("provider-group")
         );
-        assert_eq!(restored[0].explicit_external_transfer(), None);
+        assert_eq!(restored[0].explicit_external_transfer(), Some(false));
+        assert!(!restored[0].is_user_modified);
     }
 
     fn described_deposit(id: &str, description: Option<&str>) -> NewActivity {

@@ -27,7 +27,9 @@ use crate::schema::{
 use crate::spending::activity_assignments::ActivityTaxonomyAssignmentDB;
 use crate::spending::activity_events::ActivityEventDB;
 use crate::spending::activity_splits::ActivitySplitDB;
+use crate::spending::category_merge::redirected_category;
 use crate::spending::payees::ActivityPayeeDB;
+use crate::taxonomies::sync::{category_merge_redirects, CategoryMergeRedirect};
 
 /// A recorded deletion, carrying the row that was removed so the suppression
 /// list can describe it and a restore can put it back unchanged.
@@ -90,25 +92,29 @@ impl SpendingSnapshot {
             && self.payee.is_none()
     }
 
-    /// Puts the rows back, leaving out any whose category or event is gone:
-    /// deleting that would have removed them from a row still there. No other
+    /// Puts the rows back, under the category theirs was merged into since and
+    /// without one whose category or event is gone. The splits add up to the
+    /// row's amount, so they come back all together or not at all. No other
     /// device is told, because the delete was not sent to one either.
-    fn restore_tx(&self, conn: &mut SqliteConnection) -> Result<()> {
-        for row in &self.assignments {
-            if category_exists_tx(conn, &row.taxonomy_id, &row.category_id)? {
+    fn restore_tx(mut self, conn: &mut SqliteConnection) -> Result<()> {
+        let merges = category_merge_redirects(conn)?;
+        for row in &mut self.assignments {
+            if follow_category_tx(conn, &merges, &row.taxonomy_id, &mut row.category_id)? {
                 diesel::insert_or_ignore_into(activity_taxonomy_assignments::table)
-                    .values(row)
+                    .values(&*row)
                     .execute(conn)
                     .map_err(StorageError::from)?;
             }
         }
-        for row in &self.splits {
-            if category_exists_tx(conn, &row.taxonomy_id, &row.category_id)? {
-                diesel::insert_or_ignore_into(spending_activity_splits::table)
-                    .values(row)
-                    .execute(conn)
-                    .map_err(StorageError::from)?;
-            }
+        let mut all_there = true;
+        for row in &mut self.splits {
+            all_there &= follow_category_tx(conn, &merges, &row.taxonomy_id, &mut row.category_id)?;
+        }
+        if all_there {
+            diesel::insert_or_ignore_into(spending_activity_splits::table)
+                .values(&self.splits)
+                .execute(conn)
+                .map_err(StorageError::from)?;
         }
         if let Some(row) = &self.event {
             let event_exists: bool = diesel::select(diesel::dsl::exists(
@@ -134,15 +140,19 @@ impl SpendingSnapshot {
     }
 }
 
-fn category_exists_tx(
+/// Moves a recorded category on to the one it was merged into, if it was.
+/// Returns whether that one is still there.
+fn follow_category_tx(
     conn: &mut SqliteConnection,
+    merges: &[CategoryMergeRedirect],
     taxonomy_id: &str,
-    category_id: &str,
+    category_id: &mut String,
 ) -> Result<bool> {
+    *category_id = redirected_category(merges, taxonomy_id, category_id)?.to_string();
     diesel::select(diesel::dsl::exists(
         taxonomy_categories::table
             .filter(taxonomy_categories::taxonomy_id.eq(taxonomy_id))
-            .filter(taxonomy_categories::id.eq(category_id)),
+            .filter(taxonomy_categories::id.eq(&*category_id)),
     ))
     .get_result(conn)
     .map_err(StorageError::from)
@@ -412,7 +422,8 @@ pub(crate) fn expand_to_source_groups_tx(
 ///
 /// Returns `None` when the snapshot's asset has since been deleted. The snapshot
 /// cannot go back without it, but with the tombstone gone the next sync imports
-/// the record again and resolves its asset afresh.
+/// the record again and resolves its asset afresh. What was recorded about it in
+/// Spending is lost then.
 pub(crate) fn restore_activity_deletion_tx(
     conn: &mut SqliteConnection,
     deletion_id: &str,
