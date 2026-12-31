@@ -571,18 +571,13 @@ export function DeviceSyncSection() {
     if (restoreOperation) {
       restoreVisibility.hide(restoreOperation.operationId);
     }
-    const isInitialBootstrap =
-      status.engineStatus?.bootstrapRequired !== false ||
-      restoreOperation?.phase === "awaiting_source_confirmation";
-    if (isInitialBootstrap) {
+    // Only revert portfolio sync back to off when this attempt was started for
+    // first-time setup. Stale-cursor recovery and unknown/missing status preserve
+    // the user's prior sync choice and checkpoint.
+    if (restoreOperation?.reason === "first_setup") {
       void actions.setPortfolioSyncEnabled.mutateAsync(false).catch(() => {});
     }
-  }, [
-    actions.setPortfolioSyncEnabled,
-    restoreOperation,
-    restoreVisibility,
-    status.engineStatus?.bootstrapRequired,
-  ]);
+  }, [actions.setPortfolioSyncEnabled, restoreOperation, restoreVisibility]);
 
   const hideRestore = () => {
     if (restoreOperation) restoreVisibility.hide(restoreOperation.operationId);

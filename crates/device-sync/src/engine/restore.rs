@@ -98,6 +98,17 @@ pub struct RestoreSnapshotRef {
     pub is_empty: Option<bool>,
 }
 
+/// Why a restore operation was started. Preserved across retries so cancellation
+/// can restore the prior sync preference without disabling an established device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreReason {
+    /// First-time Device Sync setup enabled sync for this attempt.
+    FirstSetup,
+    /// Established or legacy synced device recovering a stale cursor or reset stream.
+    Recovery,
+}
+
 /// Authoritative state of the profile's restore operation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,6 +117,9 @@ pub struct RestoreOperation {
     /// Increases with every change so observers can drop stale updates.
     pub revision: u64,
     pub phase: RestorePhase,
+    /// Whether this operation started as first-time setup or recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<RestoreReason>,
     pub snapshot: Option<RestoreSnapshotRef>,
     pub error: Option<RestoreError>,
     /// The restore transaction committed.
@@ -144,6 +158,14 @@ pub enum StartRestore {
     Pairing,
 }
 
+/// Outcome of attempting to replace local synced tables from a snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplaceLocalOutcome {
+    Replaced,
+    /// Local portfolio data changed after consent/inspection; nothing was cleared.
+    LocalDataChanged,
+}
+
 /// A validated snapshot image ready to replace local synced tables.
 pub struct RestoreFile<'a> {
     pub path: &'a Path,
@@ -152,6 +174,8 @@ pub struct RestoreFile<'a> {
     pub device_id: String,
     pub key_version: Option<i32>,
     pub portfolio_generation: Option<i32>,
+    /// Local portfolio revision captured before consent or automatic replacement.
+    pub expected_local_revision: Option<String>,
 }
 
 /// Platform services used by the restore owner. Implementations map each call
@@ -171,6 +195,11 @@ pub trait RestorePorts: CredentialStore + SyncTransport + Send + Sync + 'static 
         snapshot_id: &str,
     ) -> Result<Option<(SnapshotDownloadHeaders, Vec<u8>)>, TransportError>;
     fn needs_bootstrap(&self, device_id: &str) -> Result<bool, String>;
+    /// Whether this device is recovering an established/legacy sync stream rather
+    /// than performing first-time Device Sync setup.
+    fn is_recovery_restore(&self, _device_id: &str) -> Result<bool, String> {
+        Ok(false)
+    }
     fn last_cycle_status(&self) -> Result<Option<String>, String>;
     fn local_cursor(&self) -> Result<i64, String> {
         Ok(0)
@@ -182,6 +211,13 @@ pub trait RestorePorts: CredentialStore + SyncTransport + Send + Sync + 'static 
     async fn clear_freshness_gate(&self, device_id: &str);
     /// Rows in the synced tables that a replacement would overwrite.
     fn local_rows(&self) -> Result<i64, String>;
+    /// Atomically captures `(local_rows, local_revision)` off the async worker
+    /// for receiver protection and pre-replacement staleness checks inside the
+    /// writer transaction.
+    async fn local_restore_guard(&self) -> Result<(i64, String), String> {
+        let rows = self.local_rows()?;
+        Ok((rows, format!("rows:{rows}")))
+    }
     /// Total rows in local synced tables (including broker-imported data) to detect
     /// whether this device has an empty portfolio before offering it as initial source.
     fn local_portfolio_rows(&self) -> Result<i64, String> {
@@ -226,7 +262,10 @@ pub trait RestorePorts: CredentialStore + SyncTransport + Send + Sync + 'static 
     fn scratch_dir(&self) -> Result<PathBuf, String>;
     async fn backup_before_restore(&self) -> Result<(), String>;
     /// Replaces the synced tables in one writer transaction.
-    async fn replace_local_data(&self, snapshot: RestoreFile<'_>) -> Result<(), String>;
+    async fn replace_local_data(
+        &self,
+        snapshot: RestoreFile<'_>,
+    ) -> Result<ReplaceLocalOutcome, String>;
     /// Keep the background engine running. After a replacement, first pull the
     /// events that follow the restored snapshot.
     async fn resume_sync(&self, restored: bool) -> Result<(), String>;
@@ -257,6 +296,7 @@ impl std::fmt::Debug for RestoreSlot {
 struct RestoreEntry {
     operation: RestoreOperation,
     prepared: Option<Arc<PreparedSnapshot>>,
+    expected_local_revision: Option<String>,
     pending_empty_stream_generation: Option<Option<i32>>,
     device_id: Option<String>,
     key_version: Option<i32>,
@@ -400,11 +440,19 @@ impl DeviceSyncRuntimeState {
             .and_then(|identity| identity.device_id)
             .ok_or_else(|| "No sync identity configured. Please enable sync first.".to_string())?;
         let needs_bootstrap = ports.needs_bootstrap(&device_id)?;
+        let last_cycle_status = ports.last_cycle_status()?;
         let required = needs_bootstrap
             || matches!(
-                ports.last_cycle_status()?.as_deref(),
+                last_cycle_status.as_deref(),
                 Some("wait_snapshot" | "stale_cursor")
             );
+        let reason = if ports.is_recovery_restore(&device_id)?
+            || last_cycle_status.as_deref() == Some("stale_cursor")
+        {
+            RestoreReason::Recovery
+        } else {
+            RestoreReason::FirstSetup
+        };
 
         let operation = {
             let mut slot = self.restore_slot()?;
@@ -437,14 +485,15 @@ impl DeviceSyncRuntimeState {
                 operation_id: uuid::Uuid::new_v4().to_string(),
                 revision,
                 phase: RestorePhase::Transferring,
+                reason: Some(reason),
                 snapshot: None,
                 error: None,
                 replaced: false,
                 local_is_empty: None,
             };
             info!(
-                "[DeviceSync] Restore {} started ({:?})",
-                operation.operation_id, request
+                "[DeviceSync] Restore {} started ({:?}, reason={:?})",
+                operation.operation_id, request, reason
             );
             // The previous attempt has not started replacing data; stop its work
             // so it cannot download or report after it was superseded.
@@ -457,6 +506,7 @@ impl DeviceSyncRuntimeState {
             slot.entry = Some(RestoreEntry {
                 operation: operation.clone(),
                 prepared: None,
+                expected_local_revision: None,
                 pending_empty_stream_generation: None,
                 device_id: None,
                 key_version: None,
@@ -527,11 +577,34 @@ impl DeviceSyncRuntimeState {
     }
 
     /// Retries the failed step. Replacement always needs fresh approval.
-    pub fn retry_restore<P: RestorePorts>(
+    pub async fn retry_restore<P: RestorePorts>(
         self: &Arc<Self>,
         ports: Arc<P>,
         operation_id: &str,
     ) -> Result<RestoreOperation, String> {
+        let needs_local_guard = {
+            let slot = self.restore_slot()?;
+            let entry = slot
+                .entry
+                .as_ref()
+                .filter(|entry| entry.operation.operation_id == operation_id)
+                .ok_or_else(|| STALE_OPERATION.to_string())?;
+            if entry.operation.phase != RestorePhase::Failed {
+                return Ok(entry.operation.clone());
+            }
+            matches!(
+                entry.operation.error.as_ref().map(|error| error.retry),
+                Some(RestoreRetry::Consent)
+            ) && entry.prepared.is_some()
+        };
+
+        // Run the SQLite guard outside the RestoreSlot mutex and async worker.
+        let fresh_guard = if needs_local_guard {
+            Some(ports.local_restore_guard().await?)
+        } else {
+            None
+        };
+
         let mut slot = self.restore_slot()?;
         let entry = slot
             .entry
@@ -544,19 +617,27 @@ impl DeviceSyncRuntimeState {
         let retry = entry.operation.error.as_ref().map(|error| error.retry);
         // Spawned under the lock, so the task observes the new phase first.
         let (phase, task) = match retry {
-            // The downloaded copy is still here; only the approval must be new.
+            // The downloaded copy is still here; capture a fresh local guard so
+            // approval covers the current local state.
             Some(RestoreRetry::Consent) if entry.prepared.is_some() => {
-                if ports.local_rows()? > 0 {
+                let Some((local_rows, local_revision)) = fresh_guard else {
+                    return Err(STALE_OPERATION.to_string());
+                };
+                entry.expected_local_revision = Some(local_revision);
+                if local_rows > 0 {
                     (RestorePhase::AwaitingConsent, None)
                 } else {
                     let task = self.spawn_replace(&ports, operation_id, ReplaceStart::NoLocalData);
                     (RestorePhase::Replacing, Some(task))
                 }
             }
-            Some(RestoreRetry::Transfer | RestoreRetry::Consent) => (
-                RestorePhase::Transferring,
-                Some(self.spawn_transfer(&ports, operation_id)),
-            ),
+            Some(RestoreRetry::Transfer | RestoreRetry::Consent) => {
+                entry.expected_local_revision = None;
+                (
+                    RestorePhase::Transferring,
+                    Some(self.spawn_transfer(&ports, operation_id)),
+                )
+            }
             _ => return Ok(entry.operation.clone()),
         };
         entry.operation.phase = phase.clone();
@@ -686,7 +767,7 @@ impl DeviceSyncRuntimeState {
                         .finish_without_replacement(&*ports, &operation_id)
                         .await
                 }
-                Err(error) => runtime.record(&*ports, &operation_id, error),
+                Err(error) => runtime.record(&*ports, &operation_id, error).await,
             }
         })
     }
@@ -715,7 +796,7 @@ impl DeviceSyncRuntimeState {
     ) {
         let session = match open_session(&**ports).await {
             Ok(session) => session,
-            Err(error) => return self.record(&**ports, operation_id, error.into()),
+            Err(error) => return self.record(&**ports, operation_id, error.into()).await,
         };
 
         // Re-check Cloud immediately before uploading so two devices activating
@@ -778,7 +859,7 @@ impl DeviceSyncRuntimeState {
                         }
                         self.after_transfer(ports, operation_id).await;
                     }
-                    Err(error) => self.record(&**ports, operation_id, error.into()),
+                    Err(error) => self.record(&**ports, operation_id, error.into()).await,
                 }
                 return;
             }
@@ -796,23 +877,25 @@ impl DeviceSyncRuntimeState {
                     .await;
                 return;
             }
-            Err(error) => return self.record(&**ports, operation_id, error.into()),
+            Err(error) => return self.record(&**ports, operation_id, error.into()).await,
         };
 
         let exported_max_outbox_rowid =
             match ports.upload_initial_snapshot(portfolio_generation).await {
                 Ok(max_rowid) => max_rowid,
                 Err(message) => {
-                    return self.record(
-                        &**ports,
-                        operation_id,
-                        failure(
-                            RestoreErrorCode::TransferFailed,
-                            RestoreRetry::Transfer,
-                            message,
+                    return self
+                        .record(
+                            &**ports,
+                            operation_id,
+                            failure(
+                                RestoreErrorCode::TransferFailed,
+                                RestoreRetry::Transfer,
+                                message,
+                            )
+                            .into(),
                         )
-                        .into(),
-                    );
+                        .await;
                 }
             };
 
@@ -826,16 +909,18 @@ impl DeviceSyncRuntimeState {
             )
             .await
         {
-            return self.record(
-                &**ports,
-                operation_id,
-                failure(
-                    RestoreErrorCode::RestoreFailed,
-                    RestoreRetry::Transfer,
-                    message,
+            return self
+                .record(
+                    &**ports,
+                    operation_id,
+                    failure(
+                        RestoreErrorCode::RestoreFailed,
+                        RestoreRetry::Transfer,
+                        message,
+                    )
+                    .into(),
                 )
-                .into(),
-            );
+                .await;
         }
 
         ports.clear_freshness_gate(&session.device_id).await;
@@ -983,30 +1068,35 @@ impl DeviceSyncRuntimeState {
     }
 
     async fn after_transfer<P: RestorePorts>(&self, ports: &Arc<P>, operation_id: &str) {
-        let local_rows = match ports.local_rows() {
-            Ok(local_rows) => local_rows,
+        let (local_rows, local_revision) = match ports.local_restore_guard().await {
+            Ok(guard) => guard,
             Err(message) => {
-                return self.record(
-                    &**ports,
-                    operation_id,
-                    failure(
-                        RestoreErrorCode::RestoreFailed,
-                        RestoreRetry::Consent,
-                        message,
+                return self
+                    .record(
+                        &**ports,
+                        operation_id,
+                        failure(
+                            RestoreErrorCode::RestoreFailed,
+                            RestoreRetry::Consent,
+                            message,
+                        )
+                        .into(),
                     )
-                    .into(),
-                )
+                    .await;
             }
         };
         if local_rows > 0 {
             self.update(&**ports, operation_id, |entry| {
+                entry.expected_local_revision = Some(local_revision);
                 entry.operation.phase = RestorePhase::AwaitingConsent;
                 entry.task = None;
             });
             return;
         }
-        // An empty profile has nothing to lose, so it needs no approval.
+        // An empty profile has nothing to lose, so it needs no approval; keep the
+        // captured revision so any intervening write still forces consent.
         self.update(&**ports, operation_id, |entry| {
+            entry.expected_local_revision = Some(local_revision);
             entry.operation.phase = RestorePhase::Replacing;
         });
         self.replace_then_finish(&**ports, operation_id, ReplaceStart::NoLocalData)
@@ -1040,7 +1130,7 @@ impl DeviceSyncRuntimeState {
         start: ReplaceStart,
     ) {
         if let Err(error) = self.replace(ports, operation_id, start).await {
-            return self.record(ports, operation_id, error);
+            return self.record(ports, operation_id, error).await;
         }
         // The data is in place and syncing. Recalculating the portfolio is the
         // app's usual follow-up to new data, with its own progress and errors.
@@ -1063,10 +1153,11 @@ impl DeviceSyncRuntimeState {
         operation_id: &str,
         start: ReplaceStart,
     ) -> Result<(), StepError> {
-        let (prepared, device_id, key_version) = self
+        let (prepared, expected_local_revision, device_id, key_version) = self
             .with_entry(operation_id, |entry| {
                 (
                     entry.prepared.clone(),
+                    entry.expected_local_revision.clone(),
                     entry.device_id.clone(),
                     entry.key_version,
                 )
@@ -1079,6 +1170,9 @@ impl DeviceSyncRuntimeState {
                 "The downloaded data is no longer available.",
             )
             .into());
+        };
+        let Some(expected_local_revision) = expected_local_revision else {
+            return Err(StepError::NeedsConsent);
         };
         // The downloaded copy belongs to the identity it was validated with.
         let identity = ports
@@ -1102,14 +1196,15 @@ impl DeviceSyncRuntimeState {
             // Consent was skipped for an empty profile; recheck right before
             // replacing, in case data was added while the snapshot downloaded.
             ReplaceStart::NoLocalData => {
-                let local_rows = ports.local_rows().map_err(|message| {
-                    failure(
-                        RestoreErrorCode::RestoreFailed,
-                        RestoreRetry::Consent,
-                        message,
-                    )
-                })?;
-                if local_rows > 0 {
+                let (local_rows, current_revision) =
+                    ports.local_restore_guard().await.map_err(|message| {
+                        failure(
+                            RestoreErrorCode::RestoreFailed,
+                            RestoreRetry::Consent,
+                            message,
+                        )
+                    })?;
+                if local_rows > 0 || current_revision != expected_local_revision {
                     return Err(StepError::NeedsConsent);
                 }
             }
@@ -1142,23 +1237,29 @@ impl DeviceSyncRuntimeState {
                 device_id: device_id.clone(),
                 key_version,
                 portfolio_generation: prepared.portfolio_generation,
+                expected_local_revision: Some(expected_local_revision),
             })
             .await;
         drop(_cycle);
         drop(image);
-        if let Err(message) = result {
-            return Err(failure(
-                RestoreErrorCode::RestoreFailed,
-                RestoreRetry::Consent,
-                message,
-            )
-            .into());
+        match result {
+            Ok(ReplaceLocalOutcome::Replaced) => {}
+            Ok(ReplaceLocalOutcome::LocalDataChanged) => return Err(StepError::NeedsConsent),
+            Err(message) => {
+                return Err(failure(
+                    RestoreErrorCode::RestoreFailed,
+                    RestoreRetry::Consent,
+                    message,
+                )
+                .into());
+            }
         }
 
         ports.clear_freshness_gate(&device_id).await;
         self.update(ports, operation_id, |entry| {
             entry.operation.replaced = true;
             entry.prepared = None;
+            entry.expected_local_revision = None;
         })
         .ok_or(StepError::Stale)?;
         if let Err(error) = ports.resume_sync(true).await {
@@ -1170,42 +1271,60 @@ impl DeviceSyncRuntimeState {
         Ok(())
     }
 
-    fn record<P: RestorePorts>(&self, ports: &P, operation_id: &str, error: StepError) {
+    async fn record<P: RestorePorts>(&self, ports: &P, operation_id: &str, error: StepError) {
         match error {
             StepError::Stale => {}
             StepError::NeedsConsent => {
                 info!(
-                    "[DeviceSync] Restore {} found new local data; asking for consent",
+                    "[DeviceSync] Restore {} detected local data changes; requesting fresh consent",
                     operation_id
                 );
-                self.update(ports, operation_id, |entry| {
-                    entry.operation.phase = RestorePhase::AwaitingConsent;
-                    entry.task = None;
-                });
-            }
-            StepError::Failed(failure) => {
-                warn!(
-                    "[DeviceSync] Restore {} failed (code={:?}, retry={:?})",
-                    operation_id, failure.code, failure.retry
-                );
-                debug!(
-                    "[DeviceSync] Restore {} failure detail: {}",
-                    operation_id, failure.message
-                );
-                self.update(ports, operation_id, |entry| {
-                    if failure.retry == RestoreRetry::NewAttempt {
-                        entry.prepared = None;
+                match ports.local_restore_guard().await {
+                    Ok((_local_rows, fresh_revision)) => {
+                        self.update(ports, operation_id, |entry| {
+                            entry.expected_local_revision = Some(fresh_revision);
+                            entry.operation.phase = RestorePhase::AwaitingConsent;
+                            entry.task = None;
+                        });
                     }
-                    entry.operation.phase = RestorePhase::Failed;
-                    entry.operation.error = Some(RestoreError {
-                        code: failure.code,
-                        message: failure.message,
-                        retry: failure.retry,
-                    });
-                    entry.task = None;
-                });
+                    Err(message) => {
+                        self.record_failure(
+                            ports,
+                            operation_id,
+                            failure(
+                                RestoreErrorCode::RestoreFailed,
+                                RestoreRetry::Consent,
+                                message,
+                            ),
+                        );
+                    }
+                }
             }
+            StepError::Failed(failure) => self.record_failure(ports, operation_id, failure),
         }
+    }
+
+    fn record_failure<P: RestorePorts>(&self, ports: &P, operation_id: &str, failure: Failure) {
+        warn!(
+            "[DeviceSync] Restore {} failed (code={:?}, retry={:?})",
+            operation_id, failure.code, failure.retry
+        );
+        debug!(
+            "[DeviceSync] Restore {} failure detail: {}",
+            operation_id, failure.message
+        );
+        self.update(ports, operation_id, |entry| {
+            if failure.retry == RestoreRetry::NewAttempt {
+                entry.prepared = None;
+            }
+            entry.operation.phase = RestorePhase::Failed;
+            entry.operation.error = Some(RestoreError {
+                code: failure.code,
+                message: failure.message,
+                retry: failure.retry,
+            });
+            entry.task = None;
+        });
     }
 
     // ─── Slot access ─────────────────────────────────────────────────────

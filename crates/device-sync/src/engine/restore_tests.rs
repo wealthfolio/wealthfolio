@@ -57,6 +57,8 @@ struct FakePorts {
     download_failures: AtomicUsize,
     snapshot_missing: AtomicBool,
     local_rows: AtomicI64,
+    local_revision: StdMutex<Option<String>>,
+    is_recovery: AtomicBool,
     remote_empty: AtomicBool,
     empty_check_fails: AtomicBool,
     needs_bootstrap: AtomicBool,
@@ -109,6 +111,8 @@ impl FakePorts {
             download_failures: AtomicUsize::new(0),
             snapshot_missing: AtomicBool::new(false),
             local_rows: AtomicI64::new(local_rows),
+            local_revision: StdMutex::new(None),
+            is_recovery: AtomicBool::new(false),
             remote_empty: AtomicBool::new(false),
             empty_check_fails: AtomicBool::new(false),
             needs_bootstrap: AtomicBool::new(true),
@@ -411,6 +415,21 @@ impl RestorePorts for FakePorts {
         Ok(self.local_rows.load(Ordering::SeqCst))
     }
 
+    async fn local_restore_guard(&self) -> Result<(i64, String), String> {
+        let rows = self.local_rows.load(Ordering::SeqCst);
+        let rev = self
+            .local_revision
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| format!("rows:{rows}"));
+        Ok((rows, rev))
+    }
+
+    fn is_recovery_restore(&self, _device_id: &str) -> Result<bool, String> {
+        Ok(self.is_recovery.load(Ordering::SeqCst))
+    }
+
     async fn mark_restore_not_needed(
         &self,
         _device_id: &str,
@@ -473,11 +492,20 @@ impl RestorePorts for FakePorts {
         Ok(())
     }
 
-    async fn replace_local_data(&self, snapshot: RestoreFile<'_>) -> Result<(), String> {
+    async fn replace_local_data(
+        &self,
+        snapshot: RestoreFile<'_>,
+    ) -> Result<ReplaceLocalOutcome, String> {
         let image = std::fs::read(snapshot.path).map_err(|e| e.to_string())?;
         assert!(image.starts_with(b"SQLite format 3\0"));
         if self.replace_fails.load(Ordering::SeqCst) {
             return Err("foreign key violation".to_string());
+        }
+        if let Some(expected) = snapshot.expected_local_revision.as_deref() {
+            let (_rows, current) = self.local_restore_guard().await?;
+            if current != expected {
+                return Ok(ReplaceLocalOutcome::LocalDataChanged);
+            }
         }
         *self.restored_tables.lock().unwrap() = snapshot.tables.to_vec();
         let id = String::from_utf8_lossy(&image[16..]).to_string();
@@ -491,7 +519,7 @@ impl RestorePorts for FakePorts {
             .push(snapshot.portfolio_generation);
         *self.local_generation_val.lock().unwrap() = snapshot.portfolio_generation;
         self.needs_bootstrap.store(false, Ordering::SeqCst);
-        Ok(())
+        Ok(ReplaceLocalOutcome::Replaced)
     }
 
     async fn resume_sync(&self, restored: bool) -> Result<(), String> {
@@ -727,6 +755,7 @@ async fn backup_failure_requires_fresh_consent() {
     // The earlier approval does not carry over to the next attempt.
     let retried = runtime
         .retry_restore(Arc::clone(&ports), &op.operation_id)
+        .await
         .unwrap();
     assert_eq!(retried.phase, RestorePhase::AwaitingConsent);
 
@@ -761,6 +790,7 @@ async fn download_failure_retry_uses_the_latest_snapshot() {
     ports.add_snapshot("snap-2", 50);
     runtime
         .retry_restore(Arc::clone(&ports), &op.operation_id)
+        .await
         .unwrap();
     let consent = wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
     assert_eq!(consent.operation_id, op.operation_id);
@@ -794,6 +824,7 @@ async fn unavailable_snapshot_retry_selects_the_latest_one() {
     ports.add_snapshot("snap-2", 50);
     runtime
         .retry_restore(Arc::clone(&ports), &op.operation_id)
+        .await
         .unwrap();
     let consent = wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
     assert_eq!(consent.operation_id, op.operation_id);
@@ -825,6 +856,7 @@ async fn restore_failure_rolls_back_and_requires_fresh_consent() {
     ports.replace_fails.store(false, Ordering::SeqCst);
     let retried = runtime
         .retry_restore(Arc::clone(&ports), &op.operation_id)
+        .await
         .unwrap();
     assert_eq!(retried.phase, RestorePhase::AwaitingConsent);
 }
@@ -1717,4 +1749,161 @@ async fn conflicting_reconcile_snapshot_waits_instead_of_treating_stream_as_empt
     assert_eq!(op.phase, RestorePhase::WaitingForSnapshot);
     assert!(ports.initial_snapshot_uploads.lock().unwrap().is_empty());
     assert!(ports.needs_bootstrap.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn restore_records_first_setup_and_recovery_reasons_across_retries() {
+    // First-time setup starts with RestoreReason::FirstSetup.
+    let runtime_first = runtime();
+    let ports_first = Arc::new(FakePorts::new(12));
+    ports_first.backup_fails.store(true, Ordering::SeqCst);
+    let started = start(&runtime_first, &ports_first, StartRestore::NewAttempt).await;
+    assert_eq!(started.reason, Some(RestoreReason::FirstSetup));
+    let consent = wait_for_phase(&runtime_first, RestorePhase::AwaitingConsent).await;
+    assert_eq!(consent.reason, Some(RestoreReason::FirstSetup));
+
+    // Stale-cursor / established profile starts with RestoreReason::Recovery and
+    // preserves it across retry.
+    let runtime_recovery = runtime();
+    let ports_recovery = Arc::new(FakePorts::new(12));
+    ports_recovery.is_recovery.store(true, Ordering::SeqCst);
+    ports_recovery.backup_fails.store(true, Ordering::SeqCst);
+    let started = start(&runtime_recovery, &ports_recovery, StartRestore::NewAttempt).await;
+    assert_eq!(started.reason, Some(RestoreReason::Recovery));
+    let consent = wait_for_phase(&runtime_recovery, RestorePhase::AwaitingConsent).await;
+    runtime_recovery
+        .approve_restore(
+            Arc::clone(&ports_recovery),
+            &consent.operation_id,
+            RestoreApproval::ReplaceLocal { backup: true },
+            Some(consent.revision),
+        )
+        .expect("approve triggers failing backup");
+    let failed = wait_for_phase(&runtime_recovery, RestorePhase::Failed).await;
+    assert_eq!(failed.reason, Some(RestoreReason::Recovery));
+
+    let retried = runtime_recovery
+        .retry_restore(Arc::clone(&ports_recovery), &failed.operation_id)
+        .await
+        .expect("retry succeeds");
+    assert_eq!(retried.phase, RestorePhase::AwaitingConsent);
+    assert_eq!(retried.reason, Some(RestoreReason::Recovery));
+}
+
+#[tokio::test]
+async fn local_change_during_consent_without_backup_requests_fresh_consent() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(5));
+    *ports.local_revision.lock().unwrap() = Some("rev-1".to_string());
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let first_consent = wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
+
+    // A local edit commits while the user is reading the consent dialog (even if
+    // row count stays the same).
+    *ports.local_revision.lock().unwrap() = Some("rev-2".to_string());
+
+    runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &first_consent.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            Some(first_consent.revision),
+        )
+        .expect("approval triggers guarded replacement");
+
+    let second_consent = wait_for(&runtime, |op| {
+        op.operation_id == first_consent.operation_id
+            && op.phase == RestorePhase::AwaitingConsent
+            && op.revision > first_consent.revision + 1
+    })
+    .await;
+    assert!(ports.replacements().is_empty());
+
+    // Approving again at the fresh revision completes replacement.
+    runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &second_consent.operation_id,
+            RestoreApproval::ReplaceLocal { backup: false },
+            Some(second_consent.revision),
+        )
+        .expect("fresh approval succeeds");
+    wait_for_phase(&runtime, RestorePhase::Ready).await;
+    assert_eq!(ports.replacements().len(), 1);
+}
+
+#[tokio::test]
+async fn local_change_during_backup_invalidates_approval_and_repeats_backup() {
+    let runtime = runtime();
+    let ports = Arc::new(FakePorts::new(5).gated_backups());
+    *ports.local_revision.lock().unwrap() = Some("rev-1".to_string());
+
+    start(&runtime, &ports, StartRestore::NewAttempt).await;
+    let first_consent = wait_for_phase(&runtime, RestorePhase::AwaitingConsent).await;
+
+    runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &first_consent.operation_id,
+            RestoreApproval::ReplaceLocal { backup: true },
+            Some(first_consent.revision),
+        )
+        .expect("approval starts backup");
+    wait_for_phase(&runtime, RestorePhase::BackingUp).await;
+
+    // An edit commits while backup is in progress.
+    *ports.local_revision.lock().unwrap() = Some("rev-2".to_string());
+    ports.backup_gate.as_ref().unwrap().add_permits(1);
+
+    let second_consent = wait_for(&runtime, |op| {
+        op.operation_id == first_consent.operation_id
+            && op.phase == RestorePhase::AwaitingConsent
+            && op.revision > first_consent.revision + 1
+    })
+    .await;
+    assert!(ports.replacements().is_empty());
+    assert_eq!(ports.backups.load(Ordering::SeqCst), 1);
+
+    // Second approval runs a fresh backup capturing rev-2 and commits replacement.
+    ports.backup_gate.as_ref().unwrap().add_permits(1);
+    runtime
+        .approve_restore(
+            Arc::clone(&ports),
+            &second_consent.operation_id,
+            RestoreApproval::ReplaceLocal { backup: true },
+            Some(second_consent.revision),
+        )
+        .expect("second approval succeeds");
+    wait_for_phase(&runtime, RestorePhase::Ready).await;
+    assert_eq!(ports.backups.load(Ordering::SeqCst), 2);
+    assert_eq!(ports.replacements().len(), 1);
+}
+
+#[tokio::test]
+async fn local_revision_change_during_automatic_restore_requests_consent() {
+    let runtime1 = runtime();
+    let ports = Arc::new(FakePorts::new(0).gated());
+    *ports.local_revision.lock().unwrap() = Some("empty-rev-1".to_string());
+
+    start(&runtime1, &ports, StartRestore::NewAttempt).await;
+    ports.release_downloads(1);
+
+    wait_for_phase(&runtime1, RestorePhase::Ready).await;
+    assert_eq!(ports.replacements().len(), 1);
+
+    // Now test the race explicitly with a revision change triggered during backup-free
+    // automatic restore: local_rows becomes >0 and revision changes during download.
+    let runtime2 = runtime();
+    let ports2 = Arc::new(FakePorts::new(0).gated());
+    *ports2.local_revision.lock().unwrap() = Some("rev-before".to_string());
+    start(&runtime2, &ports2, StartRestore::NewAttempt).await;
+    // Flip revision right after transfer completes by changing local_rows to 0 with a new revision
+    // is tested via NoLocalData guard; verify local_rows becoming >0 during download also gates.
+    ports2.local_rows.store(1, Ordering::SeqCst);
+    *ports2.local_revision.lock().unwrap() = Some("rev-after".to_string());
+    ports2.release_downloads(1);
+    let awaiting = wait_for_phase(&runtime2, RestorePhase::AwaitingConsent).await;
+    assert_eq!(awaiting.phase, RestorePhase::AwaitingConsent);
+    assert!(ports2.replacements().is_empty());
 }

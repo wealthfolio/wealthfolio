@@ -1079,6 +1079,7 @@ pub async fn device_sync_retry_restore(
     context
         .device_sync_runtime()
         .retry_restore(ports, &operation_id)
+        .await
 }
 
 #[tauri::command(rename_all = "camelCase")]

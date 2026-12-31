@@ -21,8 +21,9 @@ pub use ports::{
     SyncTransport, TransportError,
 };
 pub use restore::{
-    RestoreApproval, RestoreError, RestoreErrorCode, RestoreFile, RestoreOperation, RestorePhase,
-    RestorePorts, RestoreRetry, RestoreSnapshotRef, StartRestore,
+    ReplaceLocalOutcome, RestoreApproval, RestoreError, RestoreErrorCode, RestoreFile,
+    RestoreOperation, RestorePhase, RestorePorts, RestoreReason, RestoreRetry, RestoreSnapshotRef,
+    StartRestore,
 };
 pub use runtime::{DeviceSyncRuntimeState, DeviceSyncWakeHandle, SyncCycleReportEntry};
 

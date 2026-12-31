@@ -56,6 +56,7 @@ interface SyncActionsMock {
   resetTrustDestructive?: MutationMock;
   clearSyncData?: MutationMock;
   enableSync?: MutationMock;
+  setPortfolioSyncEnabled?: MutationMock;
 }
 
 // The section uses the real restore controller; only transport is mocked.
@@ -1396,6 +1397,82 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
       within(resetSection).getByText(/Can't access any of your trusted devices/i),
     ).toBeInTheDocument();
     expect(within(resetSection).queryByText(/No trusted device is available/i)).toBeNull();
+  });
+
+  it("turns portfolio sync back off when cancelling a first-setup restore", async () => {
+    const setPortfolioSyncEnabled = {
+      mutateAsync: vi.fn().mockResolvedValue(undefined),
+      isPending: false,
+      error: null,
+    };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ setPortfolioSyncEnabled }));
+    const op = restoreOp({
+      operationId: "op-cancel-first-setup",
+      phase: "awaiting_consent",
+      reason: "first_setup",
+    });
+    adapterMocks.getDeviceSyncRestore.mockResolvedValue(op);
+    adapterMocks.cancelDeviceSyncRestore.mockResolvedValue({ ...op, phase: "cancelled" });
+    hookMocks.useSyncStatus.mockReturnValue(readyStatus());
+
+    renderWithQueryClient(<DeviceSyncSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel setup" }));
+
+    await waitFor(() => expect(setPortfolioSyncEnabled.mutateAsync).toHaveBeenCalledWith(false));
+  });
+
+  it("preserves portfolio sync when cancelling a stale-cursor recovery restore", async () => {
+    const setPortfolioSyncEnabled = {
+      mutateAsync: vi.fn().mockResolvedValue(undefined),
+      isPending: false,
+      error: null,
+    };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ setPortfolioSyncEnabled }));
+    const op = restoreOp({
+      operationId: "op-cancel-recovery",
+      phase: "awaiting_consent",
+      reason: "recovery",
+    });
+    adapterMocks.getDeviceSyncRestore.mockResolvedValue(op);
+    adapterMocks.cancelDeviceSyncRestore.mockResolvedValue({ ...op, phase: "cancelled" });
+    hookMocks.useSyncStatus.mockReturnValue(readyStatus());
+
+    renderWithQueryClient(<DeviceSyncSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel setup" }));
+
+    await waitFor(() =>
+      expect(adapterMocks.cancelDeviceSyncRestore).toHaveBeenCalledWith("op-cancel-recovery"),
+    );
+    expect(setPortfolioSyncEnabled.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("preserves portfolio sync when cancelling a restore with unknown reason", async () => {
+    const setPortfolioSyncEnabled = {
+      mutateAsync: vi.fn().mockResolvedValue(undefined),
+      isPending: false,
+      error: null,
+    };
+    hookMocks.useSyncActions.mockReturnValue(createActions({ setPortfolioSyncEnabled }));
+    const op = restoreOp({
+      operationId: "op-cancel-unknown",
+      phase: "awaiting_consent",
+      reason: undefined,
+    });
+    adapterMocks.getDeviceSyncRestore.mockResolvedValue(op);
+    adapterMocks.cancelDeviceSyncRestore.mockResolvedValue({ ...op, phase: "cancelled" });
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: null,
+      }),
+    );
+
+    renderWithQueryClient(<DeviceSyncSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel setup" }));
+
+    await waitFor(() =>
+      expect(adapterMocks.cancelDeviceSyncRestore).toHaveBeenCalledWith("op-cancel-unknown"),
+    );
+    expect(setPortfolioSyncEnabled.mutateAsync).not.toHaveBeenCalled();
   });
 });
 
