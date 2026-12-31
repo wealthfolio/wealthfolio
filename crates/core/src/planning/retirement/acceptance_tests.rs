@@ -587,6 +587,83 @@ fn b3_open_ended_income_pays_to_the_last_age() {
     assert!(rows.iter().all(|row| row.annual_shortfall == Some(0.0)));
 }
 
+/// C2. The same total in another mix is another plan. 10,000 and one 8,000 bill, with
+/// deferred money taxed at 40%. Half taxable pays 5,000 and then 3,000 after tax. All
+/// deferred pays 6,000 and leaves 2,000, and would need 8,000 / 0.6 = 13,333.33.
+#[test]
+fn c2_the_same_total_in_another_mix_pays_a_different_amount() {
+    let with_mix = |taxable: f64, deferred: f64| {
+        let mut plan = flat_plan(65, 65, 66);
+        plan.expenses.items = vec![spending(8_000.0 / 12.0, Some(65), Some(66))];
+        plan.tax = tax(
+            0.0,
+            0.4,
+            TaxBucketBalances {
+                taxable,
+                tax_deferred: deferred,
+                tax_free: 0.0,
+            },
+        );
+        plan
+    };
+
+    for (plan, short_by, needed) in [
+        (with_mix(1.0, 1.0), 0.0, 10_000.0),
+        (with_mix(0.0, 1.0), 2_000.0, 13_333.33),
+    ] {
+        let pays = short_by == 0.0;
+        let on_time = compute_retirement_overview(&plan, 10_000.0, "traditional", AS_OF);
+        assert_eq!(on_time.funded_at_goal_age, pays);
+        assert_money(on_time.required_capital_at_goal_age, needed, "needed");
+        assert_money(on_time.shortfall_at_goal_age, needed - 10_000.0, "gap");
+        assert_eq!(on_time.spending_shortfall_age, (!pays).then_some(65));
+        let row = &on_time.trajectory[0];
+        assert_money(row.annual_shortfall.unwrap(), short_by, "unpaid");
+        assert_money(row.funded_expenses.unwrap(), 8_000.0 - short_by, "paid");
+
+        // Waiting to be funded: the plan that cannot pay the bill sits it out.
+        let waiting = compute_retirement_overview(&plan, 10_000.0, "fire", AS_OF);
+        assert_eq!(
+            waiting.retirement_start_age,
+            Some(if pays { 65 } else { 66 })
+        );
+
+        let simulated = simulate(&plan, 10_000.0, RetirementTimingMode::Traditional);
+        assert_eq!(simulated.success_rate == 1.0, pays);
+        assert_eq!(simulated.success_rate == 0.0, !pays);
+        assert_eq!(run_sorr(&plan, 10_000.0, 65)[0].survived, pays);
+    }
+}
+
+/// C2. Two 8,000 bills and 20,000. Half taxable pays both and retires at 65. All
+/// deferred is 12,000 after tax: not enough for two, enough for the one left at 66.
+#[test]
+fn c2_a_plan_waiting_to_be_funded_starts_when_its_own_mix_pays() {
+    let mut plan = flat_plan(65, 65, 66);
+    plan.expenses.items = vec![spending(8_000.0 / 12.0, None, None)];
+    let mut starts = Vec::new();
+    for (taxable, deferred) in [(1.0, 1.0), (0.0, 1.0)] {
+        plan.tax = tax(
+            0.0,
+            0.4,
+            TaxBucketBalances {
+                taxable,
+                tax_deferred: deferred,
+                tax_free: 0.0,
+            },
+        );
+        let projection =
+            project_retirement_with_mode(&plan, 20_000.0, RetirementTimingMode::Fire, AS_OF);
+        assert_eq!(projection.fire_age, projection.retirement_start_age);
+        assert!(projection
+            .year_by_year
+            .iter()
+            .all(|row| !row.annual_shortfall.is_some_and(is_material_shortfall)));
+        starts.push(projection.retirement_start_age);
+    }
+    assert_eq!(starts, vec![Some(65), Some(66)]);
+}
+
 /// With nothing random in a plan, every simulated path is the projection: the same
 /// opening balances, the same retirement age and the same first unpaid year.
 ///
@@ -655,14 +732,24 @@ fn a_simulated_path_with_nothing_random_is_the_projection() {
 
 /// A projection works out what retiring would need at each saving age as it goes,
 /// while a fund is being drawn down. Having those answers already changes nothing, and
-/// each is the answer asked for on its own. A seeded simulation repeats, and the crash
-/// path with no crash is the projection's retirement years.
+/// each is the answer for the opening the projection had at that age. A seeded
+/// simulation repeats, and the crash path with no crash is the projection's retirement
+/// years.
 #[test]
 fn calculations_do_not_disturb_each_other() {
     let mut plan = audit_plan();
     plan.personal.current_age = 55;
     plan.investment.monthly_contribution = 1_500.0;
     plan.investment.annual_volatility = 0.12;
+    plan.tax = tax(
+        0.15,
+        0.3,
+        TaxBucketBalances {
+            taxable: 7_000.50,
+            tax_deferred: 8_000.06,
+            tax_free: 12_072.83,
+        },
+    );
     plan.income_streams = vec![serde_json::from_value(serde_json::json!({
         "id": "fund",
         "label": "Fund",
@@ -683,8 +770,13 @@ fn calculations_do_not_disturb_each_other() {
     assert_eq!(targets.len(), 11);
     let after = project_retirement_with_mode_cached(&plan, 400_000.0, mode, &mut targets, AS_OF);
     assert_eq!(format!("{before:?}"), format!("{after:?}"));
+    // Saving keeps the plan's mix, so each is the plan-and-age amount to the cent.
     for (age, target) in &targets {
-        assert_eq!(*target, compute_required_capital(&plan, *age), "{age}");
+        assert_money(
+            target.unwrap(),
+            compute_required_capital(&plan, *age).unwrap(),
+            &format!("needed at {age}"),
+        );
     }
     assert_eq!(before.income_stream_exhaustion.len(), 1);
 
@@ -692,8 +784,17 @@ fn calculations_do_not_disturb_each_other() {
     let second = run_monte_carlo_with_mode_and_seed(&plan, 400_000.0, 64, mode, Some(7));
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
 
-    let at_start = year(&before, 65).portfolio_value;
-    let steady = &run_sorr(&plan, at_start, 65)[0];
+    // From the opening the projection retires on: its balances by tax bucket and
+    // its fund, part drawn.
+    let (replayed, opening) = project_to_retirement_opening(
+        &plan,
+        400_000.0,
+        mode,
+        &mut RequiredCapitalCache::new(),
+        AS_OF,
+    );
+    assert_eq!(format!("{before:?}"), format!("{replayed:?}"));
+    let steady = &crash_scenarios(&plan, &opening.unwrap())[0];
     let retirement_years: Vec<&YearlySnapshot> = before
         .year_by_year
         .iter()

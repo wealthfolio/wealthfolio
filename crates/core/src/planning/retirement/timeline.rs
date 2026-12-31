@@ -53,6 +53,11 @@ pub(crate) struct YearRow {
 
 /// A plan's money as one path carries it from year to year: the portfolio by tax bucket
 /// and the funds being drawn down.
+///
+/// Between two years it is an opening: the balances a year starts with, before funds
+/// due that year are handed over and before any return, deposit or bill. A copy of an
+/// opening is another future from the same point.
+#[derive(Clone)]
 pub(crate) struct Timeline<'a> {
     plan: &'a RetirementPlan,
     age: u32,
@@ -153,13 +158,39 @@ impl<'a> Timeline<'a> {
     }
 
     /// Retirement begins with the year about to be settled. The caller decides when.
-    ///
-    /// The balance is split again by the plan's mix, which is how the required amount
-    /// is worked out, so both do the same sums from here on. The mix does not change
-    /// while saving.
+    /// The balances and the funds carry over as they are.
     pub(crate) fn retire(&mut self) {
         self.retired_at = Some(self.age);
-        self.buckets = initial_withdrawal_buckets(&self.plan.tax, self.buckets.total());
+    }
+
+    /// This opening with other funds in place of its own.
+    pub(crate) fn with_funds(&self, funds: DrawdownLedger) -> Self {
+        Self {
+            plan: self.plan,
+            age: self.age,
+            years_from_now: self.years_from_now,
+            retired_at: self.retired_at,
+            buckets: self.buckets,
+            funds,
+            accumulation_return: self.accumulation_return,
+            post_payout_return: self.post_payout_return,
+            contribution_growth: self.contribution_growth,
+        }
+    }
+
+    /// This opening holding `total` instead, in the same proportions, to ask what it
+    /// would need. With nothing in it there are no proportions to keep, so the plan's
+    /// mix stands in.
+    pub(crate) fn with_total(&self, total: f64) -> Self {
+        let buckets = if self.buckets.total() > 0.0 {
+            self.buckets.scale_to_total(total)
+        } else {
+            initial_withdrawal_buckets(&self.plan.tax, total)
+        };
+        Self {
+            buckets,
+            ..self.clone()
+        }
     }
 
     /// Hand over every fund whose payouts are due by this year, at the balance saving
@@ -304,6 +335,9 @@ impl<'a> Timeline<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::planning::retirement::engine::{
+        opening_funds_retirement, required_capital_at_opening,
+    };
     use crate::planning::retirement::*;
 
     const STEADY: YearDraw = YearDraw {
@@ -576,20 +610,167 @@ mod tests {
     }
 
     #[test]
-    fn retiring_splits_the_balance_by_the_plans_mix() {
+    fn retiring_carries_the_balances_as_they_are() {
         let mut p = plan(64, 65, 90);
         p.tax = mix(75_000.0, 25_000.0, 0.4);
         let mut timeline = Timeline::from_today(&p, 40_000.0);
         timeline.step(STEADY, None);
         assert_eq!(timeline.retired_at(), None);
-        // Saving keeps the mix, so move the money to see it split again.
+        // Not the plan's three to one.
         timeline.buckets.taxable = 40_000.0;
         timeline.buckets.tax_deferred = 0.0;
 
         timeline.retire();
         assert_eq!(timeline.retired_at(), Some(65));
-        assert_eq!(timeline.buckets.taxable, 30_000.0);
-        assert_eq!(timeline.buckets.tax_deferred, 10_000.0);
+        assert_eq!(timeline.buckets.taxable, 40_000.0);
+        assert_eq!(timeline.buckets.tax_deferred, 0.0);
+    }
+
+    #[test]
+    fn another_total_keeps_an_openings_proportions() {
+        let mut p = plan(65, 65, 90);
+        p.tax = mix(75_000.0, 25_000.0, 0.4);
+        let mut opening = Timeline::from_today(&p, 40_000.0);
+        opening.buckets.taxable = 10_000.0;
+        opening.buckets.tax_deferred = 30_000.0;
+
+        let doubled = opening.with_total(80_000.0);
+        assert_eq!(doubled.buckets.taxable, 20_000.0);
+        assert_eq!(doubled.buckets.tax_deferred, 60_000.0);
+        assert_eq!((doubled.age(), doubled.retired_at()), (65, None));
+
+        // With nothing in it there are no proportions, so the plan's mix stands in.
+        let empty = Timeline::from_today(&p, 0.0);
+        let filled = empty.with_total(40_000.0);
+        assert_eq!(filled.buckets.taxable, 30_000.0);
+        assert_eq!(filled.buckets.tax_deferred, 10_000.0);
+    }
+
+    /// One 12,000 bill at 65, with deferred money taxed at 40%.
+    fn one_bill_plan() -> RetirementPlan {
+        let mut p = plan(65, 65, 65);
+        p.tax = mix(7_500.0, 7_500.0, 0.4);
+        p
+    }
+
+    fn pays(p: &RetirementPlan, opening: &Timeline) -> bool {
+        opening_funds_retirement(p, opening, &payouts_at(p, opening.age()))
+    }
+
+    #[test]
+    fn an_opening_is_judged_on_the_buckets_it_holds() {
+        let p = one_bill_plan();
+
+        // Half taxable: 7,500, and 7,500 deferred that is 4,500 after tax.
+        let halves = Timeline::from_today(&p, 15_000.0);
+        assert!(pays(&p, &halves));
+        assert_money(
+            required_capital_at_opening(&p, &halves).unwrap(),
+            15_000.0,
+            "halves",
+        );
+
+        // The same 15,000, all deferred, is 9,000 after tax. It needs 20,000.
+        let mut deferred = Timeline::from_today(&p, 15_000.0);
+        deferred.buckets.taxable = 0.0;
+        deferred.buckets.tax_deferred = 15_000.0;
+        assert!(!pays(&p, &deferred));
+        assert_money(
+            required_capital_at_opening(&p, &deferred).unwrap(),
+            20_000.0,
+            "deferred",
+        );
+        // Asking leaves the opening alone, and retiring on it anyway is 3,000 short.
+        assert_eq!(deferred.buckets.tax_deferred, 15_000.0);
+        assert_eq!(deferred.retired_at(), None);
+        deferred.retire();
+        let row = deferred.step(STEADY, Some(&no_payouts()));
+        assert_eq!(row.unpaid, 3_000.0);
+    }
+
+    #[test]
+    fn past_the_last_age_there_is_nothing_left_to_pay() {
+        // A plan whose only age is 70 is still projected through 71.
+        let p = plan(70, 70, 70);
+        let mut opening = Timeline::from_today(&p, 0.0);
+        opening.step(STEADY, None);
+        assert_eq!(opening.age(), 71);
+        assert!(pays(&p, &opening));
+        assert_eq!(required_capital_at_opening(&p, &opening), Some(0.0));
+    }
+
+    /// The amount an opening needs is the least that pays, and holding it is the same
+    /// verdict as paying every year, however the money is spread.
+    #[test]
+    fn what_an_opening_needs_is_the_least_that_pays() {
+        let mut p = plan(60, 60, 90);
+        p.investment.retirement_annual_return = 0.03;
+        p.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.15,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: Some(0.1),
+            early_withdrawal_penalty_age: Some(65),
+            ..mix(50_000.0, 30_000.0, 0.3).unwrap()
+        });
+
+        let mut checked = 0;
+        for (taxable, deferred, free) in [
+            (1.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (0.0, 0.0, 1.0),
+            (0.5, 0.3, 0.2),
+            (0.07, 0.9, 0.03),
+        ] {
+            for held in [1_000.0, 150_000.0, 260_000.0, 400_000.0, 5_000_000.0] {
+                let mut opening = Timeline::from_today(&p, held);
+                opening.buckets = TaxBucketBalances {
+                    taxable: held * taxable,
+                    tax_deferred: held * deferred,
+                    tax_free: held * free,
+                };
+                let needed = required_capital_at_opening(&p, &opening).unwrap();
+                let case = format!("{taxable}/{deferred}/{free} holding {held}, needs {needed}");
+
+                assert_eq!(opening.total() >= needed, pays(&p, &opening), "{case}");
+                assert!(needed > 100_000.0 && needed < 1_000_000.0, "{case}");
+                assert!(pays(&p, &opening.with_total(needed)), "{case}");
+                assert!(!pays(&p, &opening.with_total(needed.next_down())), "{case}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 25);
+    }
+
+    /// Two years of 4,800, taxable and tax-free money taxed at 5%, and deferred money
+    /// free of tax but charged 10% before 66. All taxable needs 4,800 / 0.95 twice.
+    /// All deferred needs 4,800 / 0.9 and then 4,800. Half of each needs less than
+    /// either: the taxable half pays most of the first year, the deferred half covers
+    /// the rest of it at the penalty and all of the second year at none.
+    #[test]
+    fn a_mix_can_need_less_than_any_single_bucket() {
+        let mut p = plan(65, 65, 66);
+        p.expenses.items[0].monthly_amount = 400.0;
+        p.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.05,
+            tax_free_withdrawal_rate: 0.05,
+            early_withdrawal_penalty_rate: Some(0.1),
+            early_withdrawal_penalty_age: Some(66),
+            ..mix(1.0, 1.0, 0.0).unwrap()
+        });
+        let needs = |taxable: f64, deferred: f64, free: f64| {
+            let mut opening = Timeline::from_today(&p, 10_000.0);
+            opening.buckets = TaxBucketBalances {
+                taxable: 10_000.0 * taxable,
+                tax_deferred: 10_000.0 * deferred,
+                tax_free: 10_000.0 * free,
+            };
+            required_capital_at_opening(&p, &opening).unwrap()
+        };
+
+        assert_money(needs(1.0, 0.0, 0.0), 10_105.26, "taxable");
+        assert_money(needs(0.0, 0.0, 1.0), 10_105.26, "tax-free");
+        assert_money(needs(0.0, 1.0, 0.0), 10_133.33, "deferred");
+        assert_money(needs(0.5, 0.5, 0.0), 9_859.46, "half and half");
     }
 
     /// A 100,000 fund paying 12,000 a year from 65, in a plan that retires at 70.
