@@ -244,7 +244,7 @@
   },
   "upgrade": {
     "title": "升級以同步券商帳戶",
-    "description": "連線你的券商帳戶以自動同步投資組合。",
+    "description": "連結您的券商帳戶，自動匯入持股與交易紀錄。",
     "button": "升級"
   },
   "privacy": {
@@ -366,7 +366,7 @@
     "reauthConfirmMessage": "您將登出並立即重新登入以完成安全升級。您的本機投資組合不會受到影響。",
     "signInAgain": "重新登入",
     "trustNeededTitle": "信任此裝置以使用券商連線",
-    "trustNeededDescription": "設定裝置信任即可管理並同步券商連線。除非您主動開啟，否則裝置同步將保持關閉。",
+    "trustNeededDescription": "您的券商連線受裝置授權加密保護。信任此裝置即可在此檢視並同步。",
     "setUpTrust": "設定裝置信任",
     "settingUpTrust": "正在設定...",
     "trustSetUpSuccess": "已為券商連線設定裝置信任",

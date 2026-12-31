@@ -242,22 +242,28 @@ export function BrokerReadinessBanner({
   }
 
   if (message === "set_up_trust") {
+    // Only show "Security upgrade required" copy for genuine v1 -> v2 mandatory migrations
+    // (launchPrompt === "required"). Existing v2 users signing in on a new device have nothing
+    // to upgrade and should see evergreen device-trust copy instead.
+    const isMandatoryV1Migration = mandatory && uiState.launchPrompt === "required";
     return (
       <Alert
         role="status"
         variant="default"
-        className={mandatory ? warningSurfaceClass : mutedSurfaceClass}
-        data-testid={mandatory ? "broker-trust-mandatory-banner" : "broker-trust-soft-banner"}
+        className={isMandatoryV1Migration ? warningSurfaceClass : mutedSurfaceClass}
+        data-testid={
+          isMandatoryV1Migration ? "broker-trust-mandatory-banner" : "broker-trust-soft-banner"
+        }
       >
         <Icons.ShieldAlert className="h-4 w-4" aria-hidden="true" />
         <AlertTitle>
-          {mandatory
+          {isMandatoryV1Migration
             ? t("connect:security.mandatoryTitle")
             : t("connect:security.trustNeededTitle")}
         </AlertTitle>
         <AlertDescription className="mt-1 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <span>
-            {mandatory
+            {isMandatoryV1Migration
               ? t("connect:security.mandatoryDescription")
               : t("connect:security.trustNeededDescription")}
           </span>

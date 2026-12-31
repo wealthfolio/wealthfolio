@@ -11,7 +11,7 @@
     "cardDescription": "Sincronizza i tuoi dati in modo sicuro su tutti i tuoi dispositivi.",
     "connectToSync": "Collega questo dispositivo per sincronizzare",
     "keepInSync": "Mantieni sincronizzati i tuoi dispositivi",
-    "foundOtherDevices": "Sono stati trovati altri dispositivi connessi al tuo account. Continua per collegare questo dispositivo.",
+    "foundOtherDevices": "Sono stati trovati altri dispositivi attendibili sul tuo account. Collega questo dispositivo per accedere a broker, backup cloud e Device Sync.",
     "encryptedInfo": "I tuoi dati sono crittografati end-to-end. Solo i tuoi dispositivi possono leggerli.",
     "morePreview": "+{{count}} altri",
     "settingUp": "Configurazione in corso...",
@@ -19,7 +19,10 @@
     "enableDeviceSync": "Attiva la sincronizzazione dei dispositivi",
     "morePreview_one": "+{{count}} altro",
     "morePreview_many": "+{{count}} altri",
-    "morePreview_other": "+{{count}} altri"
+    "morePreview_other": "+{{count}} altri",
+    "trustThisDeviceTitle": "Autorizza questo dispositivo",
+    "trustThisDeviceDescription": "Configura la crittografia end-to-end su questo dispositivo per connessioni broker, backup cloud e Device Sync facoltativo.",
+    "trustThisDevice": "Autorizza questo dispositivo"
   },
   "status": {
     "syncError": "Errore di sincronizzazione",
@@ -47,7 +50,7 @@
     "daysAgo_one": "{{count}} g fa",
     "daysAgo_many": "{{count}} g fa",
     "daysAgo_other": "{{count}} g fa",
-    "portfolioSyncOff": "La sincronizzazione del portafoglio è disattivata"
+    "portfolioSyncOff": "Device Sync è disattivato"
   },
   "engine": {
     "pauseSync": "Metti in pausa la sincronizzazione",
@@ -56,7 +59,7 @@
     "backgroundPaused": "Sincronizzazione in background messa in pausa",
     "backgroundResumed": "Sincronizzazione in background ripresa",
     "updateFailed": "Impossibile aggiornare la sincronizzazione in background",
-    "turnOnPortfolioSync": "Attiva sincronizzazione portafoglio",
+    "turnOnPortfolioSync": "Attiva Device Sync",
     "turnOffPortfolioSync": "Disattiva sincronizzazione dispositivi",
     "portfolioSyncTurnedOn": "Sincronizzazione dispositivi attivata",
     "portfolioSyncTurnedOff": "Sincronizzazione dispositivi disattivata"
@@ -214,7 +217,7 @@
     "deviceTrusted": "Dispositivo attendibile",
     "trustOnlyClaimerDescription": "Questo dispositivo è attendibile per la sincronizzazione broker e i backup cloud. La sincronizzazione dispositivi è disattivata qui.",
     "setUpDeviceSync": "Configura sincronizzazione dispositivi",
-    "keepPortfolioSyncOff": "Mantieni disattivata la sincronizzazione del portafoglio"
+    "keepPortfolioSyncOff": "Mantieni Device Sync disattivato"
   },
   "restore": {
     "dialogTitle": "Completa la configurazione di questo dispositivo",
@@ -292,7 +295,7 @@
       "description": "Usa il portafoglio su questo dispositivo per inizializzare la sincronizzazione, oppure configurala da un altro dispositivo che contiene già il tuo portafoglio.",
       "confirm": "Usa questo portafoglio",
       "emptyTitle": "Questo dispositivo non ha dati del portafoglio",
-      "emptyDescription": "Attiva prima la sincronizzazione del portafoglio dal dispositivo che contiene il tuo portafoglio. Continua qui solo se desideri iniziare con un portafoglio vuoto.",
+      "emptyDescription": "Attiva prima Device Sync dal dispositivo che contiene il tuo portafoglio. Continua qui solo se vuoi iniziare con un portafoglio vuoto.",
       "confirmEmpty": "Usa questo portafoglio vuoto"
     }
   },
@@ -350,7 +353,7 @@
     "errorDescription": "Wealthfolio non è riuscito a sincronizzare ora. Continuerà a riprovare automaticamente.",
     "clockSkew": "L'orologio del dispositivo non è sincronizzato",
     "clockSkewDescription": "La data e l'ora del dispositivo differiscono di oltre 5 minuti. Attiva data e ora automatiche nelle impostazioni di sistema, poi riprova.",
-    "portfolioSyncOffDescription": "Questo dispositivo è attendibile per la sincronizzazione broker e i backup cloud. Attiva la sincronizzazione del portafoglio per mantenere i dati sincronizzati tra i dispositivi."
+    "portfolioSyncOffDescription": "Questo dispositivo è autorizzato per la sincronizzazione broker e i backup cloud. Attiva Device Sync per mantenere i dati sincronizzati tra i dispositivi."
   },
   "unresolved": {
     "retrying": "Nuovo tentativo…",
@@ -408,7 +411,7 @@
     "recoverableFailedTitle": "Impossibile ripristinare l'affidabilità del dispositivo",
     "destructiveTitle": "Ripristina affidabilità e disconnetti i broker",
     "destructiveDescription": "Nessun dispositivo autorizzato disponibile. Il ripristino disconnette i broker ed elimina i dati di sincronizzazione cloud mantenendo intatti i portafogli locali.",
-    "registeredFallbackDescription": "Non riesci ad accedere a nessuno dei tuoi dispositivi autorizzati? Il ripristino disconnette i broker ed elimina i dati di sincronizzazione cloud mantenendo intatti i portafogli locali.",
+    "registeredFallbackDescription": "Il ripristino dell'attendibilità scollega le connessioni broker e cancella i dati di sincronizzazione cloud, mantenendo intatti i portafogli locali.",
     "destructiveButton": "Ripristina affidabilità e disconnetti i broker",
     "destructiveConfirmTitle": "Ripristinare l'affidabilità e disconnettere tutti i broker?",
     "destructiveConfirmDescription": "Il ripristino della fiducia disconnetterà le connessioni broker ed eliminerà la cronologia e gli snapshot di sincronizzazione cloud. I tuoi portafogli locali restano intatti. Potrai riconnettere i broker al termine e riavviare la sincronizzazione da un dispositivo con il tuo portafoglio completo.",
@@ -417,7 +420,8 @@
     "destructiveFailedTitle": "Impossibile ripristinare l'affidabilità del dispositivo",
     "recentAuthRequired": "Accedi di nuovo (entro gli ultimi 10 minuti) per confermare questo ripristino di sicurezza.",
     "resetting": "Ripristino...",
-    "clearsCloudSync": "I tuoi portafogli locali restano intatti, ma la cronologia e gli snapshot di sincronizzazione cloud vengono eliminati. La sincronizzazione dispositivi dovrà ripartire da un dispositivo con il tuo portafoglio completo."
+    "clearsCloudSync": "I tuoi portafogli locali restano intatti, ma la cronologia e gli snapshot di sincronizzazione cloud vengono eliminati. La sincronizzazione dispositivi dovrà ripartire da un dispositivo con il tuo portafoglio completo.",
+    "registeredDisclosureHeading": "Non puoi accedere a nessuno dei tuoi dispositivi attendibili?"
   },
   "pairAgain": {
     "description": "Scollegheremo questo dispositivo, poi lo ricollegherai con un codice da un altro dispositivo attendibile. Nessun dato locale viene sostituito. La sincronizzazione dispositivi resta disattivata finché non la riattivi.",

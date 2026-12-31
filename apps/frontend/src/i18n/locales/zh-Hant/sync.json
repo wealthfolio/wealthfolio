@@ -11,14 +11,17 @@
     "cardDescription": "在你的所有裝置之間安全地同步資料。",
     "connectToSync": "連線此裝置以同步",
     "keepInSync": "讓你的裝置保持同步",
-    "foundOtherDevices": "帳戶中有其他已連線裝置。請繼續連線此裝置。",
+    "foundOtherDevices": "您的帳戶中已有其他受信任的裝置。連線此裝置即可存取券商連線、雲端備份與裝置同步。",
     "encryptedInfo": "你的資料採用端對端加密，只有你的裝置能夠讀取。",
     "morePreview": "另有 {{count}} 個",
     "settingUp": "正在設定…",
     "connectThisDevice": "連線此裝置",
     "enableDeviceSync": "啟用裝置同步",
     "morePreview_other": "另有 {{count}} 個",
-    "morePreview_one": "另有 {{count}} 個"
+    "morePreview_one": "另有 {{count}} 個",
+    "trustThisDeviceTitle": "信任此裝置",
+    "trustThisDeviceDescription": "在此裝置上設定端對端加密，用於券商連線、雲端備份與選用的裝置同步。",
+    "trustThisDevice": "信任此裝置"
   },
   "status": {
     "syncError": "同步錯誤",
@@ -43,7 +46,7 @@
     "minutesAgo_one": "{{count}} 分鐘前",
     "hoursAgo_one": "{{count}} 小時前",
     "daysAgo_one": "{{count}} 天前",
-    "portfolioSyncOff": "投資組合同步已關閉"
+    "portfolioSyncOff": "裝置同步已關閉"
   },
   "engine": {
     "pauseSync": "暫停同步",
@@ -52,7 +55,7 @@
     "backgroundPaused": "背景同步已暫停",
     "backgroundResumed": "背景同步已繼續",
     "updateFailed": "更新背景同步失敗",
-    "turnOnPortfolioSync": "開啟投資組合同步",
+    "turnOnPortfolioSync": "開啟裝置同步",
     "turnOffPortfolioSync": "關閉裝置同步",
     "portfolioSyncTurnedOn": "已開啟裝置同步",
     "portfolioSyncTurnedOff": "已關閉裝置同步"
@@ -209,7 +212,7 @@
     "deviceTrusted": "裝置已受信任",
     "trustOnlyClaimerDescription": "此裝置現已受信任，可用於券商同步與雲端備份。此裝置目前已關閉裝置同步。",
     "setUpDeviceSync": "設定裝置同步",
-    "keepPortfolioSyncOff": "保持投資組合同步關閉"
+    "keepPortfolioSyncOff": "保持裝置同步關閉"
   },
   "restore": {
     "dialogTitle": "完成此裝置的設定",
@@ -286,7 +289,7 @@
       "description": "使用此裝置上的投資組合初始化裝置同步，或在已包含投資組合的另一台裝置上進行設定。",
       "confirm": "使用此投資組合",
       "emptyTitle": "此裝置沒有投資組合資料",
-      "emptyDescription": "請先在包含您投資組合的裝置上開啟投資組合同步。僅在您希望從空投資組合開始時才在此繼續。",
+      "emptyDescription": "請先在包含您投資組合的裝置上開啟裝置同步。僅當您想從空的投資組合開始時才在此繼續。",
       "confirmEmpty": "使用此空投資組合"
     }
   },
@@ -343,7 +346,7 @@
     "errorDescription": "Wealthfolio 目前無法同步，系統將自動持續重試。",
     "clockSkew": "裝置時鐘不同步",
     "clockSkewDescription": "您的裝置日期與時間偏差超過 5 分鐘。請在系統設定中開啟自動設定日期與時間，然後再試一次。",
-    "portfolioSyncOffDescription": "此裝置已受信任，可用於券商同步與雲端備份。開啟投資組合同步以在多台裝置間保持資料同步。"
+    "portfolioSyncOffDescription": "此裝置已受信任用於券商同步與雲端備份。開啟裝置同步即可在各裝置間同步資料。"
   },
   "unresolved": {
     "retrying": "正在重試…",
@@ -401,7 +404,7 @@
     "recoverableFailedTitle": "重設裝置信任失敗",
     "destructiveTitle": "重設信任並中斷券商",
     "destructiveDescription": "沒有可用的受信任裝置。重設信任會中斷券商連線並清除雲端同步資料，同時保持本機投資組合完整。",
-    "registeredFallbackDescription": "無法存取您的任何受信任裝置？重設信任會中斷券商連線並清除雲端同步資料，同時保持本機投資組合完整。",
+    "registeredFallbackDescription": "重設信任會中斷您的券商連線並清除雲端同步資料，本機投資組合將保持不變。",
     "destructiveButton": "重設信任並中斷券商",
     "destructiveConfirmTitle": "重設信任並中斷所有券商？",
     "destructiveConfirmDescription": "重設信任將中斷您的券商連線，並清除雲端同步歷史與快照。您的本機投資組合保持不變。中斷完成後可重新連線券商，並從包含完整投資組合的裝置重新開啟裝置同步。",
@@ -410,7 +413,8 @@
     "destructiveFailedTitle": "重設裝置信任失敗",
     "recentAuthRequired": "請重新登入（最近 10 分鐘內）以確認此安全重設。",
     "resetting": "正在重設...",
-    "clearsCloudSync": "您的本機投資組合保持不變，但雲端同步歷史與快照會被清除。裝置同步需要從包含完整投資組合的裝置重新初始化。"
+    "clearsCloudSync": "您的本機投資組合保持不變，但雲端同步歷史與快照會被清除。裝置同步需要從包含完整投資組合的裝置重新初始化。",
+    "registeredDisclosureHeading": "無法存取任何受信任的裝置？"
   },
   "pairAgain": {
     "description": "我們會中斷此裝置的連線，然後您使用另一部受信任裝置上的代碼重新連接。本機資料不會被取代。裝置同步將保持關閉，直到您重新開啟。",

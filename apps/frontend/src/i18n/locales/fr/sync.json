@@ -11,7 +11,7 @@
     "cardDescription": "Synchronisez vos données en toute sécurité sur tous vos appareils.",
     "connectToSync": "Connectez cet appareil pour synchroniser",
     "keepInSync": "Gardez vos appareils synchronisés",
-    "foundOtherDevices": "D'autres appareils connectés ont été trouvés sur votre compte. Continuez pour connecter cet appareil.",
+    "foundOtherDevices": "D'autres appareils de confiance ont été trouvés sur votre compte. Connectez cet appareil pour accéder aux courtiers, aux sauvegardes et à la synchronisation.",
     "encryptedInfo": "Vos données sont chiffrées de bout en bout. Seuls vos appareils peuvent les lire.",
     "morePreview": "+{{count}} de plus",
     "settingUp": "Configuration...",
@@ -19,7 +19,10 @@
     "enableDeviceSync": "Activer la synchronisation",
     "morePreview_one": "+{{count}} de plus",
     "morePreview_other": "+{{count}} de plus",
-    "morePreview_many": "+{{count}} de plus"
+    "morePreview_many": "+{{count}} de plus",
+    "trustThisDeviceTitle": "Faire confiance à cet appareil",
+    "trustThisDeviceDescription": "Configurez le chiffrement de bout en bout sur cet appareil pour vos courtiers, sauvegardes cloud et la synchronisation entre appareils.",
+    "trustThisDevice": "Faire confiance à cet appareil"
   },
   "status": {
     "syncError": "Erreur de synchronisation",
@@ -47,7 +50,7 @@
     "daysAgo_one": "il y a {{count}} j",
     "daysAgo_other": "il y a {{count}} j",
     "daysAgo_many": "il y a {{count}} j",
-    "portfolioSyncOff": "La synchronisation du portefeuille est désactivée"
+    "portfolioSyncOff": "La synchronisation entre appareils est désactivée"
   },
   "engine": {
     "pauseSync": "Suspendre la synchronisation",
@@ -56,7 +59,7 @@
     "backgroundPaused": "Synchronisation en arrière-plan suspendue",
     "backgroundResumed": "Synchronisation en arrière-plan reprise",
     "updateFailed": "Échec de la mise à jour de la synchronisation en arrière-plan",
-    "turnOnPortfolioSync": "Activer la synchronisation du portefeuille",
+    "turnOnPortfolioSync": "Activer Device Sync",
     "turnOffPortfolioSync": "Désactiver la synchronisation d'appareils",
     "portfolioSyncTurnedOn": "Synchronisation d'appareils activée",
     "portfolioSyncTurnedOff": "Synchronisation d'appareils désactivée"
@@ -214,7 +217,7 @@
     "deviceTrusted": "Appareil approuvé",
     "trustOnlyClaimerDescription": "Cet appareil est approuvé pour la synchronisation des courtiers et les sauvegardes cloud. La synchronisation d'appareils est désactivée ici.",
     "setUpDeviceSync": "Configurer la synchronisation d'appareils",
-    "keepPortfolioSyncOff": "Laisser la synchronisation du portefeuille désactivée"
+    "keepPortfolioSyncOff": "Laisser Device Sync désactivé"
   },
   "restore": {
     "dialogTitle": "Terminer la configuration de cet appareil",
@@ -292,7 +295,7 @@
       "description": "Utilisez le portefeuille de cet appareil pour initialiser la synchronisation, ou configurez-la depuis un autre appareil contenant déjà votre portefeuille.",
       "confirm": "Utiliser ce portefeuille",
       "emptyTitle": "Cet appareil n'a aucune donnée de portefeuille",
-      "emptyDescription": "Activez d'abord la synchronisation du portefeuille depuis l'appareil qui contient votre portefeuille. Ne continuez ici que si vous souhaitez démarrer avec un portefeuille vide.",
+      "emptyDescription": "Activez Device Sync d'abord depuis l'appareil qui contient votre portefeuille. Ne continuez ici que si vous souhaitez démarrer avec un portefeuille vide.",
       "confirmEmpty": "Utiliser ce portefeuille vide"
     }
   },
@@ -350,7 +353,7 @@
     "errorDescription": "Wealthfolio n'a pas pu se synchroniser pour le moment. Il réessaiera automatiquement.",
     "clockSkew": "L'horloge de l'appareil est désynchronisée",
     "clockSkewDescription": "La date et l'heure de votre appareil ont plus de 5 minutes d'écart. Activez le réglage automatique dans les paramètres système, puis réessayez.",
-    "portfolioSyncOffDescription": "Cet appareil est approuvé pour la synchronisation des courtiers et les sauvegardes cloud. Activez la synchronisation du portefeuille pour garder vos données à jour sur tous vos appareils."
+    "portfolioSyncOffDescription": "Cet appareil est approuvé pour les connexions courtier et les sauvegardes cloud. Activez Device Sync pour synchroniser vos données entre vos appareils."
   },
   "unresolved": {
     "retrying": "Nouvelle tentative…",
@@ -408,7 +411,7 @@
     "recoverableFailedTitle": "Échec de la réinitialisation de la confiance",
     "destructiveTitle": "Réinitialiser la confiance et déconnecter les courtiers",
     "destructiveDescription": "Aucun appareil approuvé n'est disponible. La réinitialisation déconnecte vos courtiers et efface les données de synchronisation cloud tout en conservant vos portefeuilles locaux.",
-    "registeredFallbackDescription": "Vous n'avez accès à aucun de vos appareils approuvés ? La réinitialisation déconnecte vos courtiers et efface les données de synchronisation cloud tout en conservant vos portefeuilles locaux.",
+    "registeredFallbackDescription": "La réinitialisation de la confiance déconnecte vos courtiers et efface les données de synchronisation cloud tout en conservant vos portefeuilles locaux intacts.",
     "destructiveButton": "Réinitialiser et déconnecter les courtiers",
     "destructiveConfirmTitle": "Réinitialiser la confiance et déconnecter tous les courtiers ?",
     "destructiveConfirmDescription": "La réinitialisation de la confiance déconnectera vos connexions courtier et effacera l'historique ainsi que les instantanés de synchronisation cloud. Vos portefeuilles locaux restent intacts. Vous pourrez reconnecter vos courtiers après confirmation et relancer la synchronisation depuis un appareil contenant votre portefeuille complet.",
@@ -417,7 +420,8 @@
     "destructiveFailedTitle": "Échec de la réinitialisation de la confiance",
     "recentAuthRequired": "Reconnectez-vous (moins de 10 minutes) pour confirmer cette réinitialisation de sécurité.",
     "resetting": "Réinitialisation...",
-    "clearsCloudSync": "Vos portefeuilles locaux restent intacts, mais l'historique et les instantanés de synchronisation cloud sont effacés. La synchronisation d'appareils devra être réinitialisée depuis un appareil contenant votre portefeuille complet."
+    "clearsCloudSync": "Vos portefeuilles locaux restent intacts, mais l'historique et les instantanés de synchronisation cloud sont effacés. La synchronisation d'appareils devra être réinitialisée depuis un appareil contenant votre portefeuille complet.",
+    "registeredDisclosureHeading": "Vous n'avez accès à aucun de vos appareils de confiance ?"
   },
   "pairAgain": {
     "description": "Nous déconnecterons cet appareil, puis vous le reconnecterez avec un code provenant d'un autre appareil de confiance. Aucune donnée locale n'est remplacée. La synchronisation reste désactivée jusqu'à ce que vous la réactiviez.",

@@ -27,6 +27,9 @@ import { Spinner } from "@wealthfolio/ui";
 // Web (self-hosted) uses email OTP only since we can't register all possible redirect URLs
 type Provider = "google" | "email";
 
+const NETWORK_ERROR_PATTERN =
+  /failed to fetch|load failed|networkerror|network request failed|err_network|econnrefused|fetch failed|the internet connection appears to be offline/i;
+
 export function LoginForm() {
   const { t } = useTranslation();
   const { signInWithOAuth, signInWithMagicLink, verifyOtp, error, clearError, isLoading } =
@@ -126,6 +129,7 @@ export function LoginForm() {
     }
 
     setLocalError(null);
+    setSuccessMessage(null);
     clearError();
     setLoadingProvider("email");
 
@@ -150,6 +154,7 @@ export function LoginForm() {
 
   const handleResendCode = async () => {
     setLocalError(null);
+    setSuccessMessage(null);
     clearError();
     setLoadingProvider("email");
 
@@ -175,7 +180,11 @@ export function LoginForm() {
   };
 
   const rawError = localError ?? error;
-  const displayError = rawError ? profileAwareErrorMessage(rawError, t) : rawError;
+  const displayError = rawError
+    ? NETWORK_ERROR_PATTERN.test(rawError)
+      ? t("auth:connect.errors.networkError")
+      : profileAwareErrorMessage(rawError, t)
+    : rawError;
 
   return (
     <div className="space-y-6">

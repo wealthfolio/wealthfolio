@@ -242,7 +242,7 @@
   },
   "upgrade": {
     "title": "업그레이드하여 증권사 계좌 동기화",
-    "description": "증권사 계좌를 연결하여 포트폴리오를 자동으로 동기화하세요.",
+    "description": "증권 계좌를 연결해 보유 종목과 거래 내역을 자동으로 가져오세요.",
     "button": "업그레이드"
   },
   "privacy": {
@@ -364,7 +364,7 @@
     "reauthConfirmMessage": "보안 업그레이드를 완료하기 위해 로그아웃 후 다시 로그인합니다. 로컬 포트폴리오는 영향을 받지 않습니다.",
     "signInAgain": "다시 로그인",
     "trustNeededTitle": "증권사 연결을 위해 이 기기 신뢰",
-    "trustNeededDescription": "증권사 연결을 관리하고 동기화하려면 기기 신뢰를 설정하세요. 기기 동기화는 직접 켜지 않는 한 꺼진 상태로 유지됩니다.",
+    "trustNeededDescription": "증권사 연결은 기기 인증 암호화로 보호됩니다. 이 기기를 신뢰하여 여기에서 확인하고 동기화하세요.",
     "setUpTrust": "기기 신뢰 설정",
     "settingUpTrust": "설정 중...",
     "trustSetUpSuccess": "증권사 연결용 기기 신뢰가 설정되었습니다",

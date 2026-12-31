@@ -1088,7 +1088,15 @@ export function ConnectedView() {
                 uiState={brokerUi}
                 onRetryReadiness={() => void brokerReadinessQuery.refetch()}
                 isRetryingReadiness={brokerReadinessQuery.isFetching}
-                onSetUpDeviceTrust={() => void handleSetUpDeviceTrust()}
+                // Avoid stacking a duplicate setup CTA below the Trusted Devices card when this
+                // device is not yet trusted; keep the action when the device is already trusted
+                // and only needs its signing key bound (or when Trusted Devices is not rendered).
+                onSetUpDeviceTrust={
+                  !hasSubscription ||
+                  (brokerStatus?.device?.trusted && !brokerStatus.device.signing_key_bound)
+                    ? () => void handleSetUpDeviceTrust()
+                    : undefined
+                }
                 isSettingUpTrust={isSettingUpTrust}
                 onRequestReauth={handleSignOut}
                 isRequestingReauth={isSigningOut}

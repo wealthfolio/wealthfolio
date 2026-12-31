@@ -266,7 +266,7 @@
   },
   "upgrade": {
     "title": "Mejora para sincronizar cuentas de corredores",
-    "description": "Conecta tus cuentas de corredores para sincronizar tu cartera automáticamente.",
+    "description": "Conecta tus cuentas de corretaje para importar posiciones y transacciones automáticamente.",
     "button": "Mejorar"
   },
   "privacy": {
@@ -389,7 +389,7 @@
     "reauthConfirmMessage": "Cerrarás sesión y volverás a iniciarla para completar la mejora de seguridad. Tu cartera local permanece intacta.",
     "signInAgain": "Iniciar sesión de nuevo",
     "trustNeededTitle": "Confiar en este dispositivo para conexiones de bróker",
-    "trustNeededDescription": "Configura la confianza del dispositivo para gestionar y sincronizar tus brókers. La sincronización de dispositivos sigue desactivada salvo que la actives.",
+    "trustNeededDescription": "Tus conexiones de bróker usan cifrado autorizado por dispositivo. Confía en este dispositivo para verlas y sincronizarlas aquí.",
     "setUpTrust": "Configurar confianza",
     "settingUpTrust": "Configurando...",
     "trustSetUpSuccess": "Confianza del dispositivo configurada para brókers",

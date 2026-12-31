@@ -11,14 +11,17 @@
     "cardDescription": "Synchronisieren Sie Ihre Daten sicher über alle Ihre Geräte.",
     "connectToSync": "Dieses Gerät zum Synchronisieren verbinden",
     "keepInSync": "Halten Sie Ihre Geräte synchron",
-    "foundOtherDevices": "Andere verbundene Geräte wurden in Ihrem Konto gefunden. Fahren Sie fort, um dieses Gerät zu verbinden.",
+    "foundOtherDevices": "Auf deinem Konto wurden andere vertrauenswürdige Geräte gefunden. Verbinde dieses Gerät für Broker-Verbindungen, Cloud-Backups und Gerätesynchronisierung.",
     "encryptedInfo": "Ihre Daten sind Ende-zu-Ende-verschlüsselt. Nur Ihre Geräte können sie lesen.",
     "morePreview": "+{{count}} weitere",
     "settingUp": "Wird eingerichtet...",
     "connectThisDevice": "Dieses Gerät verbinden",
     "enableDeviceSync": "Gerätesynchronisierung aktivieren",
     "morePreview_one": "+{{count}} weitere",
-    "morePreview_other": "+{{count}} weitere"
+    "morePreview_other": "+{{count}} weitere",
+    "trustThisDeviceTitle": "Diesem Gerät vertrauen",
+    "trustThisDeviceDescription": "Richte Ende-zu-Ende-Verschlüsselung auf diesem Gerät für Broker-Verbindungen, Cloud-Backups und optionale Gerätesynchronisierung ein.",
+    "trustThisDevice": "Diesem Gerät vertrauen"
   },
   "status": {
     "syncError": "Synchronisierungsfehler",
@@ -43,7 +46,7 @@
     "hoursAgo_other": "vor {{count}} Std.",
     "daysAgo_one": "vor {{count}} T.",
     "daysAgo_other": "vor {{count}} T.",
-    "portfolioSyncOff": "Portfolio-Synchronisierung ist aus"
+    "portfolioSyncOff": "Gerätesynchronisierung ist aus"
   },
   "engine": {
     "pauseSync": "Synchronisierung pausieren",
@@ -52,7 +55,7 @@
     "backgroundPaused": "Hintergrundsynchronisierung pausiert",
     "backgroundResumed": "Hintergrundsynchronisierung fortgesetzt",
     "updateFailed": "Aktualisierung der Hintergrundsynchronisierung fehlgeschlagen",
-    "turnOnPortfolioSync": "Portfolio-Sync einschalten",
+    "turnOnPortfolioSync": "Gerätesynchronisierung aktivieren",
     "turnOffPortfolioSync": "Gerätesynchronisierung ausschalten",
     "portfolioSyncTurnedOn": "Gerätesynchronisierung eingeschaltet",
     "portfolioSyncTurnedOff": "Gerätesynchronisierung ausgeschaltet"
@@ -209,7 +212,7 @@
     "deviceTrusted": "Gerät vertrauenswürdig",
     "trustOnlyClaimerDescription": "Dieses Gerät ist für Broker-Sync und Cloud-Backups vertrauenswürdig. Die Gerätesynchronisierung ist auf diesem Gerät aus.",
     "setUpDeviceSync": "Gerätesynchronisierung einrichten",
-    "keepPortfolioSyncOff": "Portfolio-Sync ausgeschaltet lassen"
+    "keepPortfolioSyncOff": "Gerätesynchronisierung aus lassen"
   },
   "restore": {
     "dialogTitle": "Einrichtung dieses Geräts abschließen",
@@ -286,7 +289,7 @@
       "description": "Verwende das Portfolio auf diesem Gerät zum Starten der Gerätesynchronisierung oder richte sie auf einem anderen Gerät ein, das dein Portfolio bereits enthält.",
       "confirm": "Dieses Portfolio verwenden",
       "emptyTitle": "Dieses Gerät enthält keine Portfoliodaten",
-      "emptyDescription": "Aktiviere die Portfolio-Synchronisierung zuerst auf dem Gerät mit deinem Portfolio. Fahre hier nur fort, wenn du mit einem leeren Portfolio starten möchtest.",
+      "emptyDescription": "Aktiviere die Gerätesynchronisierung zuerst auf dem Gerät mit deinem Portfolio. Fahre hier nur fort, wenn du mit einem leeren Portfolio starten möchtest.",
       "confirmEmpty": "Dieses leere Portfolio verwenden"
     }
   },
@@ -343,7 +346,7 @@
     "errorDescription": "Wealthfolio konnte gerade nicht synchronisieren. Es wird automatisch weiter versucht.",
     "clockSkew": "Geräteuhr ist nicht synchron",
     "clockSkewDescription": "Datum und Uhrzeit dieses Geräts weichen um mehr als 5 Minuten ab. Aktiviere die automatische Zeit in den Systemeinstellungen und versuche es erneut.",
-    "portfolioSyncOffDescription": "Dieses Gerät ist für Broker-Sync und Cloud-Backups vertrauenswürdig. Schalte die Portfolio-Synchronisierung ein, um deine Daten geräteübergreifend synchron zu halten."
+    "portfolioSyncOffDescription": "Dieses Gerät ist für Broker-Sync und Cloud-Backups vertrauenswürdig. Aktiviere die Gerätesynchronisierung, um deine Daten geräteübergreifend synchron zu halten."
   },
   "unresolved": {
     "retrying": "Wird erneut versucht…",
@@ -401,7 +404,7 @@
     "recoverableFailedTitle": "Gerätevertrauen konnte nicht zurückgesetzt werden",
     "destructiveTitle": "Vertrauen zurücksetzen & Broker trennen",
     "destructiveDescription": "Kein vertrauenswürdiges Gerät verfügbar. Beim Zurücksetzen werden deine Broker-Verbindungen getrennt und Cloud-Synchronisierungsdaten gelöscht, während lokale Portfolios erhalten bleiben.",
-    "registeredFallbackDescription": "Kein Zugriff auf deine vertrauenswürdigen Geräte? Beim Zurücksetzen werden deine Broker-Verbindungen getrennt und Cloud-Synchronisierungsdaten gelöscht, während lokale Portfolios erhalten bleiben.",
+    "registeredFallbackDescription": "Das Zurücksetzen des Vertrauens trennt deine Broker-Verbindungen und löscht Cloud-Sync-Daten, während lokale Portfolios erhalten bleiben.",
     "destructiveButton": "Vertrauen zurücksetzen & Broker trennen",
     "destructiveConfirmTitle": "Vertrauen zurücksetzen und alle Broker trennen?",
     "destructiveConfirmDescription": "Das Zurücksetzen der Vertrauensstellung trennt deine Broker-Verbindungen und löscht Cloud-Synchronisierungsverlauf und Schnappschüsse. Deine lokalen Portfolios bleiben erhalten. Nach Abschluss kannst du Broker neu verbinden und die Gerätesynchronisierung von einem Gerät mit deinem vollständigen Portfolio neu starten.",
@@ -410,7 +413,8 @@
     "destructiveFailedTitle": "Gerätevertrauen konnte nicht zurückgesetzt werden",
     "recentAuthRequired": "Melde dich erneut an (innerhalb der letzten 10 Minuten), um diese Sicherheitsrücksetzung zu bestätigen.",
     "resetting": "Wird zurückgesetzt...",
-    "clearsCloudSync": "Deine lokalen Portfolios bleiben erhalten, aber Cloud-Synchronisierungsverlauf und Schnappschüsse werden gelöscht. Die Gerätesynchronisierung muss von einem Gerät mit deinem vollständigen Portfolio neu gestartet werden."
+    "clearsCloudSync": "Deine lokalen Portfolios bleiben erhalten, aber Cloud-Synchronisierungsverlauf und Schnappschüsse werden gelöscht. Die Gerätesynchronisierung muss von einem Gerät mit deinem vollständigen Portfolio neu gestartet werden.",
+    "registeredDisclosureHeading": "Kein Zugriff auf eines deiner vertrauenswürdigen Geräte?"
   },
   "pairAgain": {
     "description": "Dieses Gerät wird getrennt. Danach verbinden Sie es mit einem Code von einem anderen vertrauenswürdigen Gerät erneut. Lokale Daten werden nicht ersetzt. Die Gerätesynchronisierung bleibt aus, bis Sie sie wieder einschalten.",

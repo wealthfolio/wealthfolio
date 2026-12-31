@@ -1306,6 +1306,18 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
     renderWithQueryClient(<DeviceSyncSection />);
 
     const resetSection = await screen.findByTestId("registered-destructive-reset");
+    // Collapsed by default when other trusted devices are listed.
+    expect(
+      within(resetSection).queryByRole("button", {
+        name: /Reset trust & disconnect brokerages/i,
+      }),
+    ).toBeNull();
+    fireEvent.click(
+      within(resetSection).getByRole("button", {
+        name: /Can't access any of your trusted devices/i,
+      }),
+    );
+
     const triggerButton = within(resetSection).getByRole("button", {
       name: /Reset trust & disconnect brokerages/i,
     });
@@ -1393,8 +1405,14 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
     renderWithQueryClient(<DeviceSyncSection />);
 
     const resetSection = await screen.findByTestId("registered-destructive-reset");
+    const disclosureButton = within(resetSection).getByRole("button", {
+      name: /Can't access any of your trusted devices/i,
+    });
+    expect(disclosureButton).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(disclosureButton);
+    expect(disclosureButton).toHaveAttribute("aria-expanded", "true");
     expect(
-      within(resetSection).getByText(/Can't access any of your trusted devices/i),
+      within(resetSection).getByText(/Resetting trust disconnects your brokerage connections/i),
     ).toBeInTheDocument();
     expect(within(resetSection).queryByText(/No trusted device is available/i)).toBeNull();
   });

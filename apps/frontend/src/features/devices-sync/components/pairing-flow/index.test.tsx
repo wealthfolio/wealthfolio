@@ -130,7 +130,7 @@ describe("Device setup wizards", () => {
     expect(screen.getByText("Device trusted")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Set up Device Sync" }));
     expect(onPrimaryCompletion).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Keep portfolio sync off" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep Device Sync off" }));
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 

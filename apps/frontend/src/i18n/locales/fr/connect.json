@@ -266,7 +266,7 @@
   },
   "upgrade": {
     "title": "Passez à un forfait supérieur pour synchroniser vos comptes de courtier",
-    "description": "Connectez vos comptes de courtier pour une synchronisation automatique de votre portefeuille.",
+    "description": "Connectez vos comptes de courtage pour importer automatiquement vos positions et transactions.",
     "button": "Mettre à niveau"
   },
   "privacy": {
@@ -389,7 +389,7 @@
     "reauthConfirmMessage": "Vous allez vous déconnecter puis vous reconnecter pour terminer la mise à niveau de sécurité. Votre portefeuille local reste intact.",
     "signInAgain": "Se reconnecter",
     "trustNeededTitle": "Approuver cet appareil pour les connexions courtier",
-    "trustNeededDescription": "Configurez la confiance de cet appareil pour gérer et synchroniser vos courtiers. La synchronisation d'appareils reste désactivée tant que vous ne l'activez pas.",
+    "trustNeededDescription": "Vos connexions de courtage utilisent un chiffrement autorisé par appareil. Faites confiance à cet appareil pour les consulter et les synchroniser ici.",
     "setUpTrust": "Configurer la confiance",
     "settingUpTrust": "Configuration...",
     "trustSetUpSuccess": "Appareil approuvé pour les connexions courtier",

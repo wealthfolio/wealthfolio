@@ -265,7 +265,7 @@ describe("RestoreOperationView", () => {
 
     expect(screen.getByText("This device has no portfolio data")).toBeInTheDocument();
     expect(
-      screen.getByText(/Turn on portfolio sync from the device that has your portfolio first/i),
+      screen.getByText(/Turn on Device Sync from the device that has your portfolio first/i),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
