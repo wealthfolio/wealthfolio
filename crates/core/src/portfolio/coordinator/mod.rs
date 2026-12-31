@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use wealthfolio_portfolio_engine as engine;
 
 use crate::assets::{AssetKind, QuoteMode};
+use crate::child_span;
 use crate::errors::{Error, Result};
 use crate::fx::FxServiceTrait;
 use crate::lots::LotRepositoryTrait;
@@ -33,6 +34,10 @@ use crate::portfolio::snapshot::{
     reconcile_quote_sync_from_latest_account_snapshots, SnapshotServiceTrait,
 };
 use crate::quotes::{MarketSyncMode, ScheduledPass, SyncMode, SyncResult, DEFAULT_HISTORY_DAYS};
+use crate::trace::{
+    tracing::{debug_span, Instrument, Span},
+    TRACE_TARGET,
+};
 use crate::utils::time_utils::{parse_user_timezone_or_default, user_today};
 
 #[cfg(test)]
@@ -241,8 +246,22 @@ impl PortfolioCoordinator {
         request: PortfolioJobRequest,
         observer: &dyn JobObserver,
     ) -> Result<PortfolioJobReport> {
-        let _job = self.job.lock().await;
-        self.run_locked(&request, observer).await
+        let span = debug_span!(
+            target: TRACE_TARGET,
+            "portfolio.job",
+            market_sync = request.market_sync.requires_sync(),
+            full = request.force_full,
+        );
+        async {
+            let _job = self
+                .job
+                .lock()
+                .instrument(child_span!("portfolio.job.queue"))
+                .await;
+            self.run_locked(&request, observer).await
+        }
+        .instrument(span)
+        .await
     }
 
     /// `run_job` with retry and backoff for in-process failures (storage or
@@ -301,12 +320,20 @@ impl PortfolioCoordinator {
         }
         let mut report = PortfolioJobReport::default();
         if request.market_sync.requires_sync() {
-            report.market_sync = Some(self.market_sync(&request.market_sync, observer).await);
+            report.market_sync = Some(
+                self.market_sync(&request.market_sync, observer)
+                    .instrument(child_span!("portfolio.market_sync"))
+                    .await,
+            );
         }
         if !matches!(request.market_sync, MarketSyncMode::Scheduled(_)) {
             observer.update_started();
         }
-        match self.execute(request).await {
+        match self
+            .execute(request)
+            .instrument(child_span!("portfolio.rebuild"))
+            .await
+        {
             Ok((account_ids, plans, failures)) => {
                 report.account_ids = account_ids;
                 report.plans = plans;
@@ -714,11 +741,14 @@ impl PortfolioCoordinator {
 pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    tokio::task::spawn_blocking(work).await.unwrap_or_else(|_| {
-        Err(Error::Unexpected(
-            "Portfolio calculation stopped unexpectedly".to_string(),
-        ))
-    })
+    let span = Span::current();
+    tokio::task::spawn_blocking(move || span.in_scope(work))
+        .await
+        .unwrap_or_else(|_| {
+            Err(Error::Unexpected(
+                "Portfolio calculation stopped unexpectedly".to_string(),
+            ))
+        })
 }
 
 impl PortfolioCoordinator {

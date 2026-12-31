@@ -82,6 +82,7 @@ rmcp = { version = "3.9", default-features = false, features = ["server", "trans
 
 # Logging
 log = "0.4"
+tracing = "0.1"
 
 # Crypto
 zeroize = "1"

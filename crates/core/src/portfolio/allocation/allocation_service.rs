@@ -8,9 +8,11 @@ use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 
 use crate::accounts::AccountServiceTrait;
+use crate::child_span;
 use crate::errors::Result;
 use crate::portfolio::holdings::{Holding, HoldingSummary, HoldingType, HoldingsServiceTrait};
 use crate::taxonomies::{AssetTaxonomyAssignment, Category, TaxonomyServiceTrait};
+use crate::trace::tracing::Instrument;
 
 use super::{
     AllocationHoldings, CategoryAllocation, HoldingAllocationContribution, PortfolioAllocations,
@@ -1215,6 +1217,7 @@ impl AllocationServiceTrait for AllocationService {
             .get_holdings(account_id, base_currency)
             .await?;
         self.compute_allocations_from_holdings(&holdings, base_currency, &[account_id.to_string()])
+            .instrument(child_span!("allocations.compute"))
             .await
     }
 
@@ -1234,6 +1237,7 @@ impl AllocationServiceTrait for AllocationService {
             )
             .await?;
         self.compute_allocations_from_holdings(&holdings, base_currency, account_ids)
+            .instrument(child_span!("allocations.compute"))
             .await
     }
 

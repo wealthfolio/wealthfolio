@@ -438,6 +438,9 @@ All configuration is done via environment variables in `.env.web`.
   convert an existing database. See
   [database encryption](docs/self-host/README.md#database-encryption-optional).
 - `WF_LOG_FORMAT` - **Optional** log output format: `text` (default) or `json`
+- `OTEL_EXPORTER_OTLP_ENDPOINT` - **Optional** OpenTelemetry collector that you
+  run. Unset (default), the server sends no traces. See
+  [request tracing](docs/self-host/tracing.md)
 - AI Agent Access / MCP (optional) - exposes `/mcp` for external AI agents.
   Requires authentication when the server listens on a non-loopback address,
   even with `WF_AUTH_REQUIRED=false`.

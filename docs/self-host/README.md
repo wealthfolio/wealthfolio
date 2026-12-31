@@ -67,6 +67,9 @@ Use the [production timeout matrix](timeouts.md) to align server, client, and
 proxy limits. It includes an NGINX configuration generator using the shared
 policy.
 
+To see where slow requests spend their time, the server can send traces to an
+OpenTelemetry collector that you run. See [request tracing](tracing.md).
+
 ## OIDC providers using a private CA
 
 If your identity provider uses a private certificate authority (for example,

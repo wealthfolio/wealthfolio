@@ -31,6 +31,7 @@ num-traits = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
 log = { workspace = true }
+tracing = { workspace = true }
 reqwest = { workspace = true, features = ["cookies"] }
 
 # Sibling crates
