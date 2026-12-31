@@ -258,6 +258,11 @@
     "last_paid_age": "Último pagamento aos {{age}}",
     "before_retirement": "Antes da aposentadoria, não contado",
     "from_retirement_age": "A partir dos {{age}} anos. Só conta depois que a aposentadoria começa.",
+    "count_while_saving": "Contar antes da aposentadoria",
+    "count_while_saving_on_spending": "Pago com suas economias aos {{age}} anos, aposentado ou não, com imposto sobre o saque. Fica nessa idade mesmo que a aposentadoria mude. Desative se o aporte mensal ou outra meta já cobre esse valor.",
+    "count_while_saving_on_income": "Somado às suas economias aos {{age}} anos, aposentado ou não. Fica nessa idade mesmo que a aposentadoria mude. Desative se o aporte mensal já inclui esse valor.",
+    "count_while_saving_off": "Só conta se você já estiver aposentado aos {{age}} anos.",
+    "before_retirement_counted": "Antes da aposentadoria, contado",
     "warnings": {
       "high_inflation": "Premissa de inflação alta. As necessidades de gastos de longo prazo tornam-se mais sensíveis a esta taxa.",
       "high_fee": "Premissa de taxas altas. O peso das taxas reduz significativamente o retorno a longo prazo.",
@@ -549,6 +554,8 @@
       "inflation_desc": "A premissa de inflação aumenta os gastos e a renda indexada ao longo do tempo. Cada item pode usar sua própria taxa.",
       "returns_title": "Retornos, taxas e volatilidade",
       "returns_desc": "O retorno antes da aposentadoria impulsiona o acúmulo. O retorno durante a aposentadoria impulsiona a fase de saque e o capital necessário. Informe ambos como taxas anuais compostas de longo prazo (CAGR): a taxa em que seu dinheiro realmente cresce a cada ano, não a média simples dos retornos anuais. As taxas de investimento anuais são subtraídas de ambos. A volatilidade é usada apenas nas verificações de trajetórias de mercado: valores mais altos produzem um leque de resultados mais amplo.",
+      "one_time_title": "Valores únicos antes da aposentadoria",
+      "one_time_desc": "Uma despesa ou receita única tem idade fixa. Com “Contar antes da aposentadoria” ativado, ela conta nessa idade mesmo que você ainda esteja poupando: a despesa é paga com suas economias, com imposto sobre o saque, e a receita cobre primeiro as despesas daquele ano e depois é somada às suas economias. O valor é corrigido até a sua idade conforme a configuração de inflação do item. Deixe desativado se o aporte mensal ou outra meta já considera o valor, para não contar duas vezes. Valores únicos salvos antes desta opção continuam desativados até você ativar.",
       "horizon_title": "Idade do horizonte de planejamento",
       "horizon_desc": "A idade até a qual são modelados os gastos de aposentadoria e os resultados de E se. É uma premissa do período de planejamento, não uma previsão de longevidade."
     },

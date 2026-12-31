@@ -253,6 +253,11 @@
     "last_paid_age": "Last paid at age {{age}}",
     "before_retirement": "Before retirement, not counted",
     "from_retirement_age": "Age {{age}} or later. Counted only once retirement starts.",
+    "count_while_saving": "Count it before retirement",
+    "count_while_saving_on_spending": "Paid from your savings at age {{age}}, retired or not, with tax on the withdrawal. It stays at this age if retirement moves. Turn this off if your monthly contribution or another goal already covers it.",
+    "count_while_saving_on_income": "Added to your savings at age {{age}}, retired or not. It stays at this age if retirement moves. Turn this off if your monthly contribution already includes it.",
+    "count_while_saving_off": "Counted only if you have retired by age {{age}}.",
+    "before_retirement_counted": "Before retirement, counted",
     "warnings": {
       "high_inflation": "High inflation assumption. Long-range spending needs become more sensitive at this rate.",
       "high_fee": "High fee assumption. Fee drag materially reduces long-term returns.",
@@ -544,6 +549,8 @@
       "inflation_desc": "The inflation assumption increases spending and inflation-linked income over time. Individual spending and income items can use their own rates.",
       "returns_title": "Returns, fees, and volatility",
       "returns_desc": "Return before retirement drives accumulation. Return during retirement drives the withdrawal phase and required capital. Enter both as long-run compound annual rates (CAGR): the rate your money actually grows each year, not the simple average of yearly returns. Annual investment fees are subtracted from both. Volatility is used only in market-path checks — higher values produce a wider fan of outcomes.",
+      "one_time_title": "One-time amounts before retirement",
+      "one_time_desc": "A one-time bill or receipt has a fixed age. With “Count it before retirement” on, it is counted at that age even if you are still saving: a bill is paid from your savings, with tax on the withdrawal, and a receipt pays that year’s bills first and then adds to your savings. The amount is indexed up to its age by the item’s own inflation setting. Leave the switch off when your monthly contribution or another goal already allows for the amount, so it is not counted twice. One-time amounts saved before this option existed stay off until you turn it on.",
       "horizon_title": "Planning horizon age",
       "horizon_desc": "The age through which retirement spending and What If outcomes are modeled. This is an assumption about the planning period, not a prediction of lifespan."
     },

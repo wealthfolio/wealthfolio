@@ -7,6 +7,7 @@ import {
   planAccumulationReturn,
   coverageChartYear,
   coverageIncomeNominalAtPoint,
+  coverageTimingLabel,
   isIncomeActiveAtAge,
   projectedAnnualIncomeNominalAtAge,
   resolveCoverageAnnualNominalValues,
@@ -383,6 +384,20 @@ describe("retirement dashboard math", () => {
       shortfall: 1_000,
       taxes: 2_000,
     });
+  });
+
+  it("says whether an amount over before retirement was counted", () => {
+    const key = ((k: string) => k) as unknown as Parameters<typeof coverageTimingLabel>[5];
+    expect(coverageTimingLabel(true, 60, 61, 60, true, key)).toBeNull();
+    expect(coverageTimingLabel(false, 60, 61, 65, false, key)).toBe(
+      "goals:sidebar.before_retirement",
+    );
+    expect(coverageTimingLabel(false, 60, 61, 65, true, key)).toBe(
+      "goals:sidebar.before_retirement_counted",
+    );
+    expect(coverageTimingLabel(false, 70, 71, 65, true, key)).toBe(
+      "goals:dashboard.coverage.starts_at",
+    );
   });
 
   it("names a bill left unpaid before retirement, after a gap in retirement", () => {
