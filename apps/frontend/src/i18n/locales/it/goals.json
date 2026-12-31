@@ -259,8 +259,9 @@
     "before_retirement": "Prima della pensione, non conteggiato",
     "count_while_saving": "Conteggia prima della pensione",
     "count_while_saving_on_spending": "Pagato con i tuoi risparmi a {{age}} anni, che tu sia in pensione o no, con le imposte sul prelievo. Resta a questa età anche se la pensione si sposta. Disattivalo se il contributo mensile o un altro obiettivo lo copre già.",
-    "count_while_saving_on_income": "Aggiunto ai tuoi risparmi a {{age}} anni, che tu sia in pensione o no. Resta a questa età anche se la pensione si sposta. Disattivalo se il contributo mensile lo include già.",
+    "count_while_saving_on_income": "Conteggiato a {{age}} anni, che tu sia in pensione o no: paga prima le spese una tantum conteggiate in quell’anno e il resto si aggiunge ai tuoi risparmi. Resta a questa età anche se la pensione si sposta. Disattivalo se il contributo mensile lo include già.",
     "count_while_saving_off": "Conteggiato solo se a {{age}} anni sei già in pensione.",
+    "count_while_saving_past": "I {{age}} anni sono già passati, quindi questo importo non viene più conteggiato.",
     "before_retirement_counted": "Prima della pensione, conteggiato",
     "warnings": {
       "high_inflation": "Ipotesi di inflazione elevata. Le esigenze di spesa a lungo termine diventano più sensibili a questo tasso.",

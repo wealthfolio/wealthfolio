@@ -750,7 +750,7 @@ export default function DashboardPage({
                           <span className={`font-medium ${statusAccent} whitespace-nowrap`}>
                             {t("goals:dashboard.verdict.age", { age: savingShortfallAge })}
                           </span>
-                          <span className="text-muted-foreground font-sans text-[0.6em] font-normal italic">
+                          <span className="text-muted-foreground font-sans text-sm font-normal italic">
                             {" "}
                             {t("goals:dashboard.verdict.bill_unpaid_suffix")}
                           </span>
@@ -1022,8 +1022,8 @@ export default function DashboardPage({
                       above is about the age, which it does not change. */}
                   {!isTraditionalMode &&
                     heroGuidance &&
-                    !isFinanciallyIndependent &&
-                    (yearsFromDesired == null || readiness.problem === "bill-unpaid") && (
+                    (readiness.problem === "bill-unpaid" ||
+                      (!isFinanciallyIndependent && yearsFromDesired == null)) && (
                       <p
                         className={`mt-4 border-t pt-4 text-xs ${
                           heroHealth === "on_track"

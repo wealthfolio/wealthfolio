@@ -254,8 +254,9 @@
     "before_retirement": "Before retirement, not counted",
     "count_while_saving": "Count it before retirement",
     "count_while_saving_on_spending": "Paid from your savings at age {{age}}, retired or not, with tax on the withdrawal. It stays at this age if retirement moves. Turn this off if your monthly contribution or another goal already covers it.",
-    "count_while_saving_on_income": "Added to your savings at age {{age}}, retired or not. It stays at this age if retirement moves. Turn this off if your monthly contribution already includes it.",
+    "count_while_saving_on_income": "Counted at age {{age}}, retired or not: it pays that year’s counted one-time bills first, and the rest is added to your savings. It stays at this age if retirement moves. Turn this off if your monthly contribution already includes it.",
     "count_while_saving_off": "Counted only if you have retired by age {{age}}.",
+    "count_while_saving_past": "Age {{age}} has passed, so this amount is no longer counted.",
     "before_retirement_counted": "Before retirement, counted",
     "warnings": {
       "high_inflation": "High inflation assumption. Long-range spending needs become more sensitive at this rate.",

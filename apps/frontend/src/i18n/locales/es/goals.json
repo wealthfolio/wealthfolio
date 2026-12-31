@@ -259,8 +259,9 @@
     "before_retirement": "Antes de la jubilación, no se cuenta",
     "count_while_saving": "Contarlo antes de la jubilación",
     "count_while_saving_on_spending": "Se paga con tus ahorros a los {{age}} años, estés jubilado o no, con impuestos sobre la retirada. Se queda en esa edad aunque cambie la jubilación. Desactívalo si tu aportación mensual u otro objetivo ya lo cubre.",
-    "count_while_saving_on_income": "Se suma a tus ahorros a los {{age}} años, estés jubilado o no. Se queda en esa edad aunque cambie la jubilación. Desactívalo si tu aportación mensual ya lo incluye.",
+    "count_while_saving_on_income": "Cuenta a los {{age}} años, estés jubilado o no: primero paga los gastos únicos contados de ese año y el resto se suma a tus ahorros. Se queda en esa edad aunque cambie la jubilación. Desactívalo si tu aportación mensual ya lo incluye.",
     "count_while_saving_off": "Solo cuenta si ya te has jubilado a los {{age}} años.",
+    "count_while_saving_past": "Los {{age}} años ya han pasado, así que este importe ya no cuenta.",
     "before_retirement_counted": "Antes de la jubilación, se cuenta",
     "warnings": {
       "high_inflation": "Suposición de inflación alta. Las necesidades de gasto a largo plazo se vuelven más sensibles a esta tasa.",
