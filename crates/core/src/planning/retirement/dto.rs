@@ -620,7 +620,9 @@ fn solve_required_additional_monthly(
 
     let mut lo = 0.0_f64;
     let mut hi = (required_capital / 12.0).max(1.0);
-    for _ in 0..32 {
+    // Far enough for a bill of any size when retirement itself needs nothing and the
+    // search starts at 1.
+    for _ in 0..64 {
         if reaches_goal(hi) {
             break;
         }
@@ -647,7 +649,8 @@ fn solve_required_additional_monthly(
 }
 
 /// The first age a plan that goes on saving could retire at: the first year whose
-/// opening pays every year of a retirement begun there.
+/// opening pays every year of a retirement begun there. None once a saving year
+/// leaves a confirmed bill unpaid: no later age pays it.
 fn first_funded_age_while_saving(
     plan: &RetirementPlan,
     current_portfolio: f64,
@@ -661,7 +664,9 @@ fn first_funded_age_while_saving(
         if opening_funds_retirement(plan, &saving, payouts, None) {
             return Some(saving.age());
         }
-        save_a_year(plan, &mut saving, per_age_payouts);
+        if is_material_shortfall(save_a_year(plan, &mut saving, per_age_payouts).unpaid) {
+            return None;
+        }
     }
     None
 }

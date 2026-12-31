@@ -1617,6 +1617,66 @@ fn a_missed_saving_year_bill_is_reported_apart_from_retirement() {
     assert_eq!(read.saving_shortfall_age, None);
 }
 
+/// Saving 12,000 a year from nothing, with a 60,000 bill at 61 and 12,000 a year to
+/// pay from 65 to 75. Two years of saving hold 24,000 when the bill comes, so 36,000
+/// of it goes unpaid whatever age retirement starts at. No later age is suggested:
+/// working longer does not pay a bill already missed.
+#[test]
+fn no_later_age_is_suggested_past_a_bill_it_cannot_pay() {
+    let mut plan = flat_plan(60, 65, 75);
+    plan.investment.monthly_contribution = 1_000.0;
+    plan.expenses.items.push(confirmed_bill(60_000.0, 61));
+
+    for mode in BOTH_MODES {
+        let overview = compute_retirement_overview_with_mode(&plan, 0.0, mode, AS_OF);
+        assert_eq!(overview.saving_shortfall_age, Some(61), "{mode:?}");
+        assert!(!overview.funded_at_goal_age, "{mode:?}");
+        assert_eq!(overview.suggested_goal_age_if_unchanged, None, "{mode:?}");
+        // The age the projection itself retires at is still reported.
+        if matches!(mode, RetirementTimingMode::Fire) {
+            assert_eq!(overview.retirement_start_age, overview.fi_age, "{mode:?}");
+            assert!(overview.fi_age.is_some_and(|age| age > 65), "{mode:?}");
+        }
+
+        // A bill the saving does pay leaves a later age to suggest, and retiring
+        // then is funded with nothing missed on the way.
+        let mut payable = plan.clone();
+        payable.expenses.items[1] = confirmed_bill(20_000.0, 61);
+        let overview = compute_retirement_overview_with_mode(&payable, 0.0, mode, AS_OF);
+        assert_eq!(overview.saving_shortfall_age, None, "{mode:?}");
+        let suggested = overview.suggested_goal_age_if_unchanged.or(overview.fi_age);
+        let suggested = suggested.expect("an age the plan can retire at");
+        assert!(suggested > 65, "{mode:?}");
+        let mut later = payable.clone();
+        later.personal.target_retirement_age = suggested;
+        let later = compute_retirement_overview_with_mode(&later, 0.0, mode, AS_OF);
+        assert!(later.funded_at_goal_age, "{mode:?}");
+        assert_eq!(later.saving_shortfall_age, None, "{mode:?}");
+    }
+}
+
+/// A pension pays the spending, so retirement needs nothing, and a 100 billion bill
+/// falls due this year. The extra saving is searched from a small first amount, and
+/// has to get as far as the bill: 100 billion over twelve months.
+#[test]
+fn extra_saving_reaches_a_bill_far_above_what_retirement_needs() {
+    let mut plan = flat_plan(60, 65, 70);
+    plan.income_streams = vec![income("pension", 60, None, 1_000.0)];
+    plan.expenses.items.push(confirmed_bill(100e9, 60));
+
+    for mode in BOTH_MODES {
+        let overview = compute_retirement_overview_with_mode(&plan, 0.0, mode, AS_OF);
+        assert_eq!(overview.saving_shortfall_age, Some(60), "{mode:?}");
+        let extra = overview.required_additional_monthly_contribution;
+        assert!((extra - 100e9 / 12.0).abs() < 1.0, "{mode:?} {extra}");
+
+        let mut saving_more = plan.clone();
+        saving_more.investment.monthly_contribution += extra;
+        let fixed = compute_retirement_overview_with_mode(&saving_more, 0.0, mode, AS_OF);
+        assert_eq!(fixed.saving_shortfall_age, None, "{mode:?}");
+    }
+}
+
 /// With nothing random in a plan, every simulated path is the projection: the same
 /// opening balances, the same retirement age and the same first unpaid year.
 ///
