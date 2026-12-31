@@ -199,8 +199,10 @@ impl<'a> Timeline<'a> {
         } else {
             self.saving_year(draw, payouts)
         };
-        self.age += 1;
-        self.years_from_now += 1;
+        // Wrapping, as the loops this replaced never counted past their last age:
+        // after the highest possible age there is no next year to read these for.
+        self.age = self.age.wrapping_add(1);
+        self.years_from_now = self.years_from_now.wrapping_add(1);
         row
     }
 
@@ -562,6 +564,15 @@ mod tests {
             Some(&payouts),
         );
         assert_eq!(retired.income, 7_500.0);
+    }
+
+    #[test]
+    fn the_highest_age_can_be_the_last_year() {
+        let p = plan(u32::MAX - 1, u32::MAX, u32::MAX);
+        let payouts = no_payouts();
+        let mut timeline = Timeline::from_hypothetical_capital(&p, u32::MAX, 12_000.0, &payouts);
+        assert_eq!(timeline.step(STEADY, Some(&payouts)).close, 0.0);
+        assert!(compute_required_capital(&p, u32::MAX).is_some());
     }
 
     #[test]
