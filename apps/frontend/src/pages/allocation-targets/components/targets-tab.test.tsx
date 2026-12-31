@@ -45,10 +45,11 @@ const taxonomy = {
   name: "Asset classes",
   categories: [{ id: "equity", name: "Equity", parentId: null }],
 };
+const themes = { ...taxonomy, id: "themes", name: "Themes" };
 const weights = [{ categoryId: "equity", targetBps: 10000, isLocked: false }];
 
 vi.mock("@/hooks/use-taxonomies", () => ({
-  useTaxonomies: () => ({ data: [taxonomy] }),
+  useTaxonomies: () => ({ data: [taxonomy, themes] }),
   useTaxonomy: () => ({ data: taxonomy, isLoading: false }),
 }));
 vi.mock("@/hooks/use-accounts", () => ({
@@ -173,6 +174,31 @@ it("keeps an edited target as it was when its phone screen comes back", async ()
 
   expect(screen.getByPlaceholderText("Target name")).toHaveValue("Retirement mix");
   expect(screen.getByRole("button", { name: "Save target" })).toBeEnabled();
+});
+
+it("keeps a typed name for a new target when the allocation type changes", async () => {
+  const user = userEvent.setup();
+  render(
+    <FormattingProvider locale="en-US">
+      <TooltipProvider>
+        <TargetsTab
+          targets={[]}
+          selectedTargetId={null}
+          editorMode="create"
+          accountScope={{ type: "all" }}
+          onTargetChange={vi.fn()}
+        />
+      </TooltipProvider>
+    </FormattingProvider>,
+  );
+  const name = screen.getByPlaceholderText("Target name");
+  await user.click(screen.getByRole("button", { name: /^Themes/ }));
+  expect(name).toHaveValue("Themes target");
+
+  await user.clear(name);
+  await user.type(name, "Retirement mix");
+  await user.click(screen.getByRole("button", { name: /^Asset classes/i }));
+  expect(name).toHaveValue("Retirement mix");
 });
 
 it.each(["ltr", "rtl"] as const)(

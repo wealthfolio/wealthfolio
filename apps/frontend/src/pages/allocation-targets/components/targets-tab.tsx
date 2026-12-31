@@ -780,7 +780,6 @@ function TargetEditor({
       setWeights([]);
     }
     initializedGuidedWeightsKey.current = null;
-    if (!target) setNameTouched(false);
     markDirty();
   };
 
