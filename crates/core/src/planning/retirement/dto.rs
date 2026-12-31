@@ -17,6 +17,14 @@ use super::withdrawal::compute_gross_withdrawal;
 
 // ─── Output types ────────────────────────────────────────────────────────────
 
+/// What one income stream paid in one year, in that year's money.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamPayment {
+    pub stream_id: String,
+    pub amount: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YearlySnapshot {
@@ -40,6 +48,12 @@ pub struct YearlySnapshot {
     pub funded_expenses: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annual_shortfall: Option<f64>,
+    /// What each stream paying this year pays, in plan order. In retirement it adds
+    /// up to `annual_income`. Before retirement the plan counts only the funds in
+    /// drawdown and the confirmed receipts among these; the rest is income that
+    /// retiring this year would bring.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub income_by_stream: Vec<StreamPayment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -361,6 +375,9 @@ pub struct RetirementTrajectoryPoint {
     pub funded_expenses: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annual_shortfall: Option<f64>,
+    /// See `YearlySnapshot::income_by_stream`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub income_by_stream: Vec<StreamPayment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -591,6 +608,7 @@ fn build_trajectory(
                     0.0
                 }
             }),
+            income_by_stream: snap.income_by_stream.clone(),
         })
         .collect()
 }
@@ -1183,6 +1201,7 @@ mod tests {
             planned_expenses: Some(60_000.0),
             funded_expenses: Some(59_950.0),
             annual_shortfall: Some(0.0004),
+            income_by_stream: vec![],
         };
 
         assert!(!has_material_spending_shortfall(&snap));
@@ -1691,6 +1710,64 @@ mod tests {
             (overview.target_reconciliation.annual_income_nominal - 30_000.0).abs() < 1e-6,
             "the target uses the income the projection pays"
         );
+    }
+
+    /// The coverage card reads the first retirement year from the budget and any other
+    /// year from that year's own list, so the two must name the same streams at the same
+    /// amounts for the year they share.
+    #[test]
+    fn the_budget_and_the_first_retirement_year_list_the_same_stream_payments() {
+        let fund = |id: &str, start_age, payout_mode, value| RetirementIncomeStream {
+            applies_while_saving: None,
+            id: id.into(),
+            label: "Fund".into(),
+            stream_type: StreamKind::DefinedContribution,
+            start_age,
+            end_age: None,
+            adjust_for_inflation: true,
+            annual_growth_rate: None,
+            monthly_amount: None,
+            linked_account_id: None,
+            current_value: Some(value),
+            monthly_contribution: Some(200.0),
+            accumulation_return: None,
+            payout_rate: Some(0.1),
+            payout_mode,
+            post_payout_return: None,
+        };
+        let mut pension = fund("pension", 50, None, 0.0);
+        pension.stream_type = StreamKind::DefinedBenefit;
+        pension.monthly_amount = Some(1_500.0);
+        pension.monthly_contribution = None;
+        let mut plan = base_plan();
+        plan.income_streams = vec![
+            pension,
+            // Drawn on since 52, so part spent by the target age of 55.
+            fund("drawdown", 52, Some(PayoutMode::Drawdown), 80_000.0),
+            fund("annuity", 55, None, 120_000.0),
+            // Not paying yet: in neither list.
+            fund("later", 60, None, 50_000.0),
+        ];
+
+        for mode in ["traditional", "fire"] {
+            let overview = compute_retirement_overview(&plan, 5_000_000.0, mode, AS_OF);
+            let start = overview.retirement_start_age.expect("retires");
+            let year = overview.trajectory.iter().find(|p| p.age == start).unwrap();
+            let budget = &overview.budget_breakdown.income_streams;
+            assert_eq!(budget.len(), 3, "{mode}");
+            assert_eq!(year.income_by_stream.len(), 3, "{mode}");
+            for (line, paid) in budget.iter().zip(&year.income_by_stream) {
+                assert_eq!(line.stream_id, paid.stream_id, "{mode}");
+                assert!(paid.amount > 0.0, "{mode} {}", paid.stream_id);
+                assert!(
+                    (line.monthly_amount * 12.0 - paid.amount).abs() < 1e-6,
+                    "{mode} {}: {} a month against {} a year",
+                    paid.stream_id,
+                    line.monthly_amount,
+                    paid.amount
+                );
+            }
+        }
     }
 
     #[test]

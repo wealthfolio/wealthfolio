@@ -10,7 +10,7 @@ use super::timeline::{Timeline, YearDraw, YearRow};
 use crate::portfolio::fire::GlidepathSettings;
 
 // Re-export output types used by this module's public API
-use super::dto::{FireProjection, IncomeStreamExhaustion, YearlySnapshot};
+use super::dto::{FireProjection, IncomeStreamExhaustion, StreamPayment, YearlySnapshot};
 
 const MAX_REQUIRED_CAPITAL_DOUBLING_STEPS: usize = 128;
 const MAX_REQUIRED_CAPITAL_BISECTIONS: usize = 128;
@@ -460,6 +460,54 @@ pub(crate) fn one_time_income_at_age(
             )
         })
         .sum()
+}
+
+/// What each stream paying in the year `opening` is about to settle pays, in plan
+/// order: a fund in drawdown what its balance can still give, any other its scheduled
+/// amount.
+///
+/// Worked out on a copy of the funds, so the year itself settles as it always did.
+fn stream_payments_in_year(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+    payouts: Option<&HashMap<String, f64>>,
+) -> Vec<StreamPayment> {
+    let age = opening.age();
+    let paying = || plan.income_streams.iter().filter(|s| s.pays_at(age));
+    if paying().next().is_none() {
+        return Vec::new();
+    }
+    // A saving year has payouts only once a fund in drawdown is due. A fund paid as an
+    // annuity can be paying before that, at the figure its own start age fixed.
+    let resolved_here;
+    let payouts = match payouts {
+        Some(payouts) => payouts,
+        None => {
+            resolved_here = resolve_plan_dc_payouts(
+                &plan.income_streams,
+                plan.personal.current_age,
+                age,
+                plan_accumulation_return(plan),
+            );
+            &resolved_here
+        }
+    };
+    let mut funds = opening.funds().clone();
+    paying()
+        .map(|s| StreamPayment {
+            stream_id: s.id.clone(),
+            amount: stream_income_at_age(
+                s,
+                payouts,
+                &mut funds,
+                age,
+                opening.years_from_now(),
+                plan.investment.inflation_rate,
+                None,
+                opening.post_payout_return(),
+            ),
+        })
+        .collect()
 }
 
 /// What each stream already paying at `retirement_age` pays in that first year. A fund
@@ -1268,6 +1316,7 @@ pub(crate) fn project_to_retirement_opening<'a>(
                 .retired_at()
                 .unwrap_or(plan.personal.target_retirement_age),
         );
+        let income_by_stream = stream_payments_in_year(plan, &timeline, resolved_payouts.as_ref());
         // A saving year with a fund already paying still takes that payment out of
         // the fund, or the pot would be whole again at retirement.
         let row = timeline.step(
@@ -1299,6 +1348,7 @@ pub(crate) fn project_to_retirement_opening<'a>(
                     (row.paid_from_portfolio + row.income).min(row.planned_spending),
                 ),
                 annual_shortfall: Some(row.unpaid.max(0.0)),
+                income_by_stream,
             }
         } else if row.planned_spending > 0.0 || row.receipts > 0.0 {
             // A saving year in which a confirmed one-time amount was settled.
@@ -1321,6 +1371,7 @@ pub(crate) fn project_to_retirement_opening<'a>(
                     (row.paid_from_portfolio + row.receipts).min(row.planned_spending),
                 ),
                 annual_shortfall: Some(row.unpaid.max(0.0)),
+                income_by_stream,
             }
         } else {
             YearlySnapshot {
@@ -1339,6 +1390,7 @@ pub(crate) fn project_to_retirement_opening<'a>(
                 planned_expenses: None,
                 funded_expenses: None,
                 annual_shortfall: None,
+                income_by_stream,
             }
         });
 

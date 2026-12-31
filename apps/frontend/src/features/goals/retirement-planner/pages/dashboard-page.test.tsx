@@ -484,12 +484,29 @@ it("measures income against the spending shown when the card keeps a short year"
 
 it("shows a one-time receipt in the same money as a one-time bill", () => {
   const age = DEFAULT_RETIREMENT_PLAN.personal.targetRetirementAge;
+  // The year's row lists the receipt as core indexes it: 120,000 at 2% a year.
+  const saleThatYear = 120_000 * 1.02 ** (age - DEFAULT_RETIREMENT_PLAN.personal.currentAge);
   renderOverview(
     null,
     null,
     {
       retirementStartAge: age,
-      trajectory: [],
+      trajectory: [
+        {
+          age,
+          year: 2046,
+          phase: "fire",
+          portfolioStart: 0,
+          annualContribution: 0,
+          annualIncome: saleThatYear,
+          annualExpenses: 0,
+          netWithdrawalFromPortfolio: 0,
+          portfolioEnd: 0,
+          requiredCapital: null,
+          pensionAssets: 0,
+          incomeByStream: [{ streamId: "sale", amount: saleThatYear }],
+        },
+      ],
       budgetBreakdown: {
         totalMonthlyBudget: 4_000,
         monthlyPortfolioWithdrawal: 4_000,
@@ -760,4 +777,120 @@ it("treats zero counted shares as a valid projection", () => {
   renderOverview(null, null, { portfolioNow: 0 });
   expect(screen.getByText("Counted today")).toBeVisible();
   expect(screen.queryByText(/No portfolio data found/)).toBeNull();
+});
+
+describe("the year the coverage card shows", () => {
+  const year = (age: number, extra: Record<string, unknown> = {}) => ({
+    age,
+    year: 2_000 + age,
+    phase: "fire",
+    portfolioStart: 100_000,
+    portfolioEnd: 88_000,
+    annualContribution: 0,
+    annualIncome: 0,
+    annualExpenses: 12_000,
+    plannedExpenses: 12_000,
+    fundedExpenses: 12_000,
+    annualShortfall: 0,
+    netWithdrawalFromPortfolio: 12_000,
+    grossWithdrawal: 12_000,
+    annualTaxes: 0,
+    requiredCapital: null,
+    pensionAssets: 0,
+    ...extra,
+  });
+  const plan = {
+    ...DEFAULT_RETIREMENT_PLAN,
+    personal: {
+      ...DEFAULT_RETIREMENT_PLAN.personal,
+      currentAge: 60,
+      targetRetirementAge: 65,
+      planningHorizonAge: 67,
+    },
+    investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0 },
+    expenses: { items: [{ id: "living", label: "Living", monthlyAmount: 1_000 }] },
+    incomeStreams: [
+      {
+        id: "pension",
+        label: "Pension",
+        streamType: "db" as const,
+        startAge: 66,
+        adjustForInflation: false,
+        monthlyAmount: 500,
+      },
+    ],
+  };
+  const overview = {
+    retirementStartAge: 65,
+    trajectory: [
+      { ...year(64), phase: "accumulation" },
+      year(65),
+      // Core's own settlement of the year: the pension pays half, the portfolio a third,
+      // a sixth goes unpaid, and the withdrawal is taxed at nothing.
+      year(66, {
+        annualIncome: 6_000,
+        netWithdrawalFromPortfolio: 4_000,
+        grossWithdrawal: 4_000,
+        fundedExpenses: 10_000,
+        annualShortfall: 2_000,
+        incomeByStream: [{ streamId: "pension", amount: 6_000 }],
+      }),
+      year(67, { incomeByStream: [{ streamId: "pension", amount: 0 }] }),
+    ],
+    // The overview's estimate for the first year, at a blended 25%.
+    budgetBreakdown: {
+      totalMonthlyBudget: 1_000,
+      monthlyPortfolioWithdrawal: 1_000,
+      incomeStreams: [],
+      effectiveTaxRate: 0.25,
+    },
+  };
+  const row = (name: string) => screen.getByText(name).closest(".justify-between")!.textContent;
+  const step = (name: string) => screen.getByRole("button", { name });
+
+  it("starts at retirement and steps through the retirement years only", () => {
+    renderOverview(null, null, overview, plan);
+    expect(screen.getByText(/At age 65 —/)).toBeInTheDocument();
+    expect(step("Previous year")).toBeDisabled();
+
+    fireEvent.click(step("Next year"));
+    fireEvent.click(step("Next year"));
+    expect(screen.getByText(/At age 67 —/)).toBeInTheDocument();
+    expect(step("Next year")).toBeDisabled();
+    // The view is named for the year it shows once that is no longer the first.
+    expect(screen.getByRole("button", { name: "At age 67" })).toBeInTheDocument();
+
+    fireEvent.click(step("Previous year"));
+    fireEvent.click(step("Previous year"));
+    expect(screen.getByText(/At age 65 —/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "At retirement" })).toBeInTheDocument();
+  });
+
+  it("shows a picked year as core settled it: each stream, the draw, the gap and the tax", () => {
+    renderOverview(null, null, overview, plan);
+    expect(row("Pension")).toContain("Starts at 66");
+
+    fireEvent.click(step("Next year"));
+    expect(row("Pension")).toContain("$500/mo");
+    expect(row("Pension")).toContain("50%");
+    expect(row("Portfolio withdrawal")).toContain("$333/mo");
+    expect(row("Unfunded spending")).toContain("$167/mo");
+    expect(screen.getByText("Funding at age 66")).toBeInTheDocument();
+    // The year's own tax, nothing, not the first year's blended estimate.
+    expect(screen.queryByText("Withdrawal taxes")).not.toBeInTheDocument();
+
+    // A stream listed as paying nothing is shown at nothing, not at its entered amount.
+    fireEvent.click(step("Next year"));
+    expect(row("Pension")).toContain("$0");
+    expect(row("Pension")).not.toContain("$500");
+  });
+
+  it("has no year to step through when the plan never retires", () => {
+    renderOverview(null, null, {
+      ...overview,
+      retirementStartAge: null,
+      trajectory: [{ ...year(64), phase: "accumulation" }],
+    });
+    expect(screen.queryByRole("button", { name: "Next year" })).not.toBeInTheDocument();
+  });
 });

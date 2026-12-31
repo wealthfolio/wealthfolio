@@ -1,6 +1,7 @@
 import i18next, { type TFunction } from "i18next";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "./constants";
 import { activeExpenseItems, isOneTime, overBeforeRetirementLabel } from "./expense-items";
+import type { RetirementStreamPayment } from "@/lib/types";
 import type { RetirementIncomeStream, RetirementPlan } from "../types";
 
 export type PlannerMode = "fire" | "traditional";
@@ -95,62 +96,9 @@ function projectedDcMonthlyPayout(
   return ((fvLump + fvAnnuity) * payoutRate) / 12;
 }
 
-export function projectedAnnualIncomeNominalAtAge(
-  plan: RetirementPlan,
-  age: number,
-  retirementAge: number,
-) {
-  const yearsFromNow = Math.max(0, age - plan.personal.currentAge);
-
-  return plan.incomeStreams.reduce((sum, stream) => {
-    if (!isIncomeActiveAtAge(stream, age)) return sum;
-
-    // A fund's payout is a share of its balance at the start age, so it grows from there.
-    const growthYears =
-      stream.streamType === "dc"
-        ? Math.max(0, age - Math.max(stream.startAge, plan.personal.currentAge))
-        : yearsFromNow;
-
-    const baseMonthly =
-      stream.streamType === "dc"
-        ? projectedDcMonthlyPayout(
-            stream,
-            plan.personal.currentAge,
-            retirementAge,
-            planAccumulationReturn(plan),
-          )
-        : (stream.monthlyAmount ?? 0);
-    const annual = baseMonthly * 12;
-
-    if (stream.annualGrowthRate !== undefined) {
-      return sum + annual * Math.pow(1 + stream.annualGrowthRate, growthYears);
-    }
-    if (stream.adjustForInflation) {
-      return sum + annual * Math.pow(1 + plan.investment.inflationRate, growthYears);
-    }
-    return sum + annual;
-  }, 0);
-}
-
-/**
- * Income in one projected year, estimating what would be paid if retirement is delayed.
- * `retirementAge` is when work really stops: a fund is paid into until then or its start age.
- */
-export function coverageIncomeNominalAtPoint(
-  plan: RetirementPlan,
-  point: { age: number; phase: string; annualIncome: number },
-  retirementAge: number,
-) {
-  if (point.phase === "fire") return point.annualIncome;
-  // Until retirement the projection only records what really arrived: what drawdown
-  // funds paid, and a confirmed one-time receipt in its year.
-  const incomeStreams = plan.incomeStreams.filter(
-    (s) => !(s.streamType === "dc" && s.payoutMode === "drawdown") && s.appliesWhileSaving !== true,
-  );
-  return (
-    point.annualIncome +
-    projectedAnnualIncomeNominalAtAge({ ...plan, incomeStreams }, point.age, retirementAge)
-  );
+/** What the streams paying in a projected year pay between them, as core lists them. */
+export function streamIncomeAtPoint(point: { incomeByStream?: RetirementStreamPayment[] }) {
+  return (point.incomeByStream ?? []).reduce((sum, payment) => sum + payment.amount, 0);
 }
 
 export function incomeStreamMonthlyAmount(plan: RetirementPlan, stream: RetirementIncomeStream) {
@@ -197,13 +145,14 @@ export function coverageTimingLabel(
   age: number,
   countedWhileSaving = false,
   t: TFunction = i18next.t,
+  retirementAge = age,
 ) {
   if (isActive) return null;
   if (startAge !== undefined && age < startAge)
     return t("goals:dashboard.coverage.starts_at", { age: startAge });
-  // The snapshot is the year retirement starts, so an item already over is read only
-  // if it is a one-time amount the plan counts at its own age.
-  if (endAge !== undefined && age >= endAge)
+  // An item over before retirement started is read only if it is a one-time amount
+  // the plan counts at its own age. One that ended later is simply over.
+  if (endAge !== undefined && endAge <= retirementAge)
     return overBeforeRetirementLabel(countedWhileSaving, t);
   return t("goals:dashboard.coverage.not_active");
 }
@@ -217,6 +166,7 @@ interface CoverageChartSource {
   fundedExpenses?: number;
   annualShortfall?: number;
   annualTaxes?: number;
+  incomeByStream?: RetirementStreamPayment[];
 }
 
 /**
@@ -243,11 +193,7 @@ export function coverageChartStartAge(
  * one-time bill, the receipts that paid it and what was drawn for the rest. A bill a
  * waiting year left unpaid stays unpaid in its budget.
  */
-export function coverageChartYear(
-  plan: RetirementPlan,
-  point: CoverageChartSource,
-  workStopsAge: number,
-) {
+export function coverageChartYear(plan: RetirementPlan, point: CoverageChartSource) {
   const drawn = Math.max(0, point.netWithdrawalFromPortfolio);
   let planned: number;
   let incomeAvailable: number;
@@ -260,7 +206,7 @@ export function coverageChartYear(
     planned = projectedAnnualExpenseNominalAtAge(plan, point.age);
     // Income that retiring would bring did not pay a bill this year left unpaid.
     incomeAvailable = Math.min(
-      coverageIncomeNominalAtPoint(plan, point, workStopsAge),
+      streamIncomeAtPoint(point),
       planned - drawn - (point.annualShortfall ?? 0),
     );
   } else {

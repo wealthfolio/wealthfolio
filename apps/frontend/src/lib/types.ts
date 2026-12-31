@@ -3108,6 +3108,17 @@ export interface RetirementTrajectoryPoint {
   plannedExpenses?: number;
   fundedExpenses?: number;
   annualShortfall?: number;
+  /**
+   * What each stream paying this year pays, in plan order. In retirement it adds up
+   * to `annualIncome`. Before retirement the plan counts only funds in drawdown and
+   * confirmed receipts among these; the rest is what retiring that year would bring.
+   */
+  incomeByStream?: RetirementStreamPayment[];
+}
+
+export interface RetirementStreamPayment {
+  streamId: string;
+  amount: number;
 }
 
 export interface BudgetBreakdown {

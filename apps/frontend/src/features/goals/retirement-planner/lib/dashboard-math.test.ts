@@ -7,16 +7,20 @@ import {
   planAccumulationReturn,
   coverageChartStartAge,
   coverageChartYear,
-  coverageIncomeNominalAtPoint,
   coverageTimingLabel,
   isIncomeActiveAtAge,
-  projectedAnnualIncomeNominalAtAge,
+  incomeStreamMonthlyAmount,
   resolveCoverageAnnualNominalValues,
   resolveFundedProgress,
   resolvePortfolioDrawRate,
+  streamIncomeAtPoint,
 } from "./dashboard-math";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "./constants";
 import { DEFAULT_RETIREMENT_PLAN } from "./plan-adapter";
+
+/** A year of the first stream's payout, as the editor previews it for a draft. */
+const yearlyPayout = (plan: RetirementPlan) =>
+  incomeStreamMonthlyAmount(plan, plan.incomeStreams[0]) * 12;
 
 function planWithFund(stream: Partial<RetirementIncomeStream>): RetirementPlan {
   return {
@@ -199,17 +203,12 @@ describe("retirement dashboard math", () => {
     );
 
     const balanceAt65 = 120_000 * Math.pow(1 + net, 20);
-    expect(projectedAnnualIncomeNominalAtAge(plan, 65, 65)).toBeCloseTo(
-      balanceAt65 * DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
-      4,
-    );
+    expect(yearlyPayout(plan)).toBeCloseTo(balanceAt65 * DEFAULT_DC_PAYOUT_ESTIMATE_RATE, 4);
   });
 
   it("draws fund income at the stream's payout rate, defaulting to 3.5%/yr", () => {
-    expect(projectedAnnualIncomeNominalAtAge(planWithFund({}), 65, 65)).toBeCloseTo(4_200, 6);
-    expect(
-      projectedAnnualIncomeNominalAtAge(planWithFund({ payoutRate: 0.06 }), 65, 65),
-    ).toBeCloseTo(7_200, 6);
+    expect(yearlyPayout(planWithFund({}))).toBeCloseTo(4_200, 6);
+    expect(yearlyPayout(planWithFund({ payoutRate: 0.06 }))).toBeCloseTo(7_200, 6);
   });
 
   it("stops ordinary income at its end age and leaves a fund to its own rules", () => {
@@ -220,8 +219,8 @@ describe("retirement dashboard math", () => {
       monthlyAmount: 1_000,
       currentValue: undefined,
     });
-    expect(projectedAnnualIncomeNominalAtAge(job, 64, 60)).toBe(12_000);
-    expect(projectedAnnualIncomeNominalAtAge(job, 65, 60)).toBe(0);
+    expect(isIncomeActiveAtAge(job.incomeStreams[0], 64)).toBe(true);
+    expect(isIncomeActiveAtAge(job.incomeStreams[0], 65)).toBe(false);
 
     const fund = planWithFund({ endAge: 66 }).incomeStreams[0];
     expect(isIncomeActiveAtAge(fund, 70)).toBe(true);
@@ -333,7 +332,7 @@ describe("retirement dashboard math", () => {
     const saving = { phase: "accumulation", annualIncome: 0, netWithdrawalFromPortfolio: 0 };
 
     // A working year before the goal age with nothing confirmed: nothing to show.
-    expect(coverageChartYear(plan, { ...saving, age: 62 }, 90)).toEqual({
+    expect(coverageChartYear(plan, { ...saving, age: 62 })).toEqual({
       plannedSpending: 0,
       retirementIncome: 0,
       portfolioWithdrawal: 0,
@@ -342,20 +341,16 @@ describe("retirement dashboard math", () => {
     });
     // One that settled a 10,000 bill: 3,000 from a receipt, 6,000 drawn, 1,000 unpaid.
     expect(
-      coverageChartYear(
-        plan,
-        {
-          ...saving,
-          age: 62,
-          annualIncome: 3_000,
-          plannedExpenses: 10_000,
-          fundedExpenses: 9_000,
-          netWithdrawalFromPortfolio: 6_000,
-          annualShortfall: 1_000,
-          annualTaxes: 400,
-        },
-        90,
-      ),
+      coverageChartYear(plan, {
+        ...saving,
+        age: 62,
+        annualIncome: 3_000,
+        plannedExpenses: 10_000,
+        fundedExpenses: 9_000,
+        netWithdrawalFromPortfolio: 6_000,
+        annualShortfall: 1_000,
+        annualTaxes: 400,
+      }),
     ).toEqual({
       plannedSpending: 10_000,
       retirementIncome: 3_000,
@@ -366,19 +361,16 @@ describe("retirement dashboard math", () => {
     // Waiting to be funded at 66: the year's budget with the bill in it, against the
     // receipt that arrived and what was drawn for the bill. The receipt counts once.
     expect(
-      coverageChartYear(
-        plan,
-        {
-          ...saving,
-          age: 66,
-          annualIncome: 3_000,
-          plannedExpenses: 6_000,
-          fundedExpenses: 6_000,
-          netWithdrawalFromPortfolio: 3_000,
-          annualShortfall: 0,
-        },
-        90,
-      ),
+      coverageChartYear(plan, {
+        ...saving,
+        age: 66,
+        annualIncome: 3_000,
+        plannedExpenses: 6_000,
+        fundedExpenses: 6_000,
+        netWithdrawalFromPortfolio: 3_000,
+        annualShortfall: 0,
+        incomeByStream: [{ streamId: "sale", amount: 3_000 }],
+      }),
     ).toEqual({
       plannedSpending: 18_000,
       retirementIncome: 3_000,
@@ -404,11 +396,14 @@ describe("retirement dashboard math", () => {
       ],
     };
     expect(
-      coverageChartYear(
-        withPay,
-        { ...saving, age: 66, plannedExpenses: 6_000, fundedExpenses: 0, annualShortfall: 6_000 },
-        90,
-      ),
+      coverageChartYear(withPay, {
+        ...saving,
+        age: 66,
+        plannedExpenses: 6_000,
+        fundedExpenses: 0,
+        annualShortfall: 6_000,
+        incomeByStream: [{ streamId: "pay", amount: 30_000 }],
+      }),
     ).toEqual({
       plannedSpending: 18_000,
       retirementIncome: 12_000,
@@ -429,7 +424,6 @@ describe("retirement dashboard math", () => {
           netWithdrawalFromPortfolio: 6_000 - unpaid,
           annualShortfall: unpaid,
         },
-        90,
       );
       expect(year.plannedSpending).toBe(18_000);
       expect(year.portfolioWithdrawal).toBe(6_000 - unpaid);
@@ -437,19 +431,15 @@ describe("retirement dashboard math", () => {
     }
     // Retired: the engine's own year.
     expect(
-      coverageChartYear(
-        plan,
-        {
-          age: 66,
-          phase: "fire",
-          annualIncome: 3_000,
-          plannedExpenses: 18_000,
-          netWithdrawalFromPortfolio: 14_000,
-          annualShortfall: 1_000,
-          annualTaxes: 2_000,
-        },
-        66,
-      ),
+      coverageChartYear(plan, {
+        age: 66,
+        phase: "fire",
+        annualIncome: 3_000,
+        plannedExpenses: 18_000,
+        netWithdrawalFromPortfolio: 14_000,
+        annualShortfall: 1_000,
+        annualTaxes: 2_000,
+      }),
     ).toEqual({
       plannedSpending: 18_000,
       retirementIncome: 3_000,
@@ -470,6 +460,13 @@ describe("retirement dashboard math", () => {
     );
     expect(coverageTimingLabel(false, 70, 71, 65, true, key)).toBe(
       "goals:dashboard.coverage.starts_at",
+    );
+    // Shown at a later year: over in retirement is not "before retirement".
+    expect(coverageTimingLabel(false, 68, 69, 70, false, key, 65)).toBe(
+      "goals:dashboard.coverage.not_active",
+    );
+    expect(coverageTimingLabel(false, 60, 61, 70, true, key, 65)).toBe(
+      "goals:sidebar.before_retirement_counted",
     );
   });
 
@@ -507,69 +504,17 @@ describe("retirement dashboard math", () => {
     ).toMatchObject({ problem: "spending-gap" });
   });
 
-  it("counts what a drawdown fund really paid before a delayed retirement", () => {
-    const plan = planWithFund({ payoutMode: "drawdown", payoutRate: 0.1 });
-    plan.incomeStreams.push({
-      id: "db",
-      label: "Pension",
-      streamType: "db",
-      startAge: 65,
-      adjustForInflation: false,
-      monthlyAmount: 1_000,
-    });
-    const lastPayout = { age: 74, phase: "accumulation", annualIncome: 4_000 };
-    expect(coverageIncomeNominalAtPoint(plan, lastPayout, 65)).toBe(16_000);
-    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, annualIncome: 0 }, 65)).toBe(12_000);
-    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, phase: "fire" }, 65)).toBe(4_000);
+  it("adds up what core lists each stream as paying in a year", () => {
+    expect(streamIncomeAtPoint({})).toBe(0);
+    expect(
+      streamIncomeAtPoint({
+        incomeByStream: [
+          { streamId: "fund", amount: 4_000 },
+          { streamId: "db", amount: 12_000 },
+        ],
+      }),
+    ).toBe(16_000);
   });
-
-  it("keeps paying into a fund until a delayed retirement or its start age", () => {
-    const plan = planWithFund({
-      payoutMode: "annuity",
-      startAge: 67,
-      currentValue: 0,
-      monthlyContribution: 1_000,
-      payoutRate: 0.05,
-    });
-    plan.personal = { ...plan.personal, currentAge: 64, targetRetirementAge: 65 };
-    const waiting = { age: 67, phase: "accumulation", annualIncome: 0 };
-    // Retiring at 68, not at 65 as hoped: three years of saving before the fund pays.
-    expect(coverageIncomeNominalAtPoint(plan, waiting, 68)).toBeCloseTo(1_800, 6);
-    expect(coverageIncomeNominalAtPoint(plan, waiting, 65)).toBeCloseTo(600, 6);
-  });
-
-  it.each(["annuity", "drawdown"] as const)(
-    "grows a %s payout from its start age",
-    (payoutMode) => {
-      const indexed = planWithFund({
-        payoutMode,
-        payoutRate: 0.1,
-        adjustForInflation: true,
-      });
-      expect(projectedAnnualIncomeNominalAtAge(indexed, 65, 65)).toBeCloseTo(12_000, 6);
-      expect(projectedAnnualIncomeNominalAtAge(indexed, 66, 65)).toBeCloseTo(
-        12_000 * (1 + indexed.investment.inflationRate),
-        6,
-      );
-
-      const customGrowth = planWithFund({
-        payoutMode,
-        payoutRate: 0.1,
-        annualGrowthRate: 0.1,
-      });
-      expect(projectedAnnualIncomeNominalAtAge(customGrowth, 65, 65)).toBeCloseTo(12_000, 6);
-      expect(projectedAnnualIncomeNominalAtAge(customGrowth, 66, 65)).toBeCloseTo(13_200, 6);
-
-      const alreadyStarted = planWithFund({
-        startAge: 60,
-        payoutMode,
-        payoutRate: 0.1,
-        adjustForInflation: true,
-      });
-      alreadyStarted.personal.currentAge = 65;
-      expect(projectedAnnualIncomeNominalAtAge(alreadyStarted, 65, 65)).toBeCloseTo(12_000, 6);
-    },
-  );
 
   it("compounds contributions when a fund has a negative return", () => {
     const plan = planWithFund({
@@ -586,7 +531,7 @@ describe("retirement dashboard math", () => {
       balance = balance * 0.9 + annualContributionEndValue;
     }
 
-    expect(projectedAnnualIncomeNominalAtAge(plan, 65, 65)).toBeCloseTo(balance * 0.05, 6);
+    expect(yearlyPayout(plan)).toBeCloseTo(balance * 0.05, 6);
   });
 
   it("shows portfolio draw rate only when meaningful", () => {
