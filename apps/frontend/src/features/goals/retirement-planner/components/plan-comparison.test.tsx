@@ -9,6 +9,7 @@ import type {
   RetirementTrajectoryPoint,
 } from "@/lib/types";
 import { BackendError } from "@/lib/backend-error";
+import { QueryKeys } from "@/lib/query-keys";
 import { DEFAULT_RETIREMENT_PLAN } from "../lib/plan-adapter";
 import type { RetirementPlan } from "../types";
 import { PlanComparison } from "./plan-comparison";
@@ -328,16 +329,22 @@ describe("PlanComparison", () => {
     it("is not offered while the page shows another revision than the one compared", async () => {
       // The comparison below was worked out from revision 3.
       adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(67, 78)));
+      const invalidated = vi.spyOn(QueryClient.prototype, "invalidateQueries");
       renderComparison(2);
       setRetirementAge(67);
       await screen.findByText("The first spending gap moves from age 75 to 78.");
       expect(screen.getByRole("button", { name: "Review and apply" })).toBeDisabled();
+      // The page is told to read the stored plan again.
+      expect(invalidated).toHaveBeenCalledWith({ queryKey: QueryKeys.goalPlan("goal") });
+      invalidated.mockClear();
       cleanup();
 
       renderComparison(3);
       setRetirementAge(67);
       await screen.findByText("The first spending gap moves from age 75 to 78.");
       expect(screen.getByRole("button", { name: "Review and apply" })).toBeEnabled();
+      expect(invalidated).not.toHaveBeenCalled();
+      invalidated.mockRestore();
     });
 
     it("cannot be confirmed once the comparison it lists is out of date", async () => {

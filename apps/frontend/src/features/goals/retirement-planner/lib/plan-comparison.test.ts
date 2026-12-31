@@ -10,6 +10,7 @@ import {
   comparisonQuotes,
   comparisonStartAge,
   gapSummary,
+  MAX_SPENDING_FACTOR,
   proposalFromLevers,
   recurringMonthlySpending,
   savedLevers,
@@ -216,6 +217,21 @@ describe("the changes a comparison sends", () => {
     expect(proposalFromLevers(plan, { ...savedLevers, monthlySpending: 0 })).toEqual({
       recurringSpendingFactor: 0,
     });
+    // The most the input takes is ten times what is saved, which core accepts: at
+    // that amount, a cent under and above it. 1,638.54 is an amount whose tenfold,
+    // divided back, comes out a hair over ten.
+    const odd = {
+      ...plan,
+      expenses: { items: [{ id: "living", label: "Living", monthlyAmount: 1_638.54 }] },
+    };
+    const most = 1_638.54 * MAX_SPENDING_FACTOR;
+    expect(most / 1_638.54).toBeGreaterThan(MAX_SPENDING_FACTOR);
+    const factorAt = (monthlySpending: number) =>
+      proposalFromLevers(odd, { ...savedLevers, monthlySpending }).recurringSpendingFactor;
+    expect(factorAt(most)).toBe(10);
+    expect(factorAt(most - 0.01)).toBeLessThan(10);
+    expect(factorAt(most + 1_000)).toBe(10);
+
     // Nothing recurring to scale.
     const bare = { ...plan, expenses: { items: [] } };
     expect(proposalFromLevers(bare, { ...savedLevers, monthlySpending: 500 })).toEqual({});
