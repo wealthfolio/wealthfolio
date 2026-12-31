@@ -377,6 +377,8 @@ export type BackendRestoreApproval =
   | { kind: "replace_local"; backup: boolean }
   | { kind: "upload_local_source" };
 
+export type BackendRestoreReason = "first_setup" | "recovery";
+
 /**
  * The profile's single restore operation, owned by the backend runtime.
  * Pairing, recurring sync and manual retries all read and drive this state.
@@ -386,6 +388,8 @@ export interface BackendRestoreOperation {
   /** Increases with every change; newer state wins across tabs and windows. */
   revision: number;
   phase: BackendRestorePhase;
+  /** Whether this operation started as first-time setup or recovery. */
+  reason?: BackendRestoreReason | null;
   snapshot: {
     snapshotId: string;
     oplogSeq: number;

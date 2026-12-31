@@ -12,14 +12,14 @@ use crate::main_lib::AppState;
 use wealthfolio_core::events::DomainEvent;
 use wealthfolio_core::sync::{APP_SYNC_TABLES, SNAPSHOT_SCHEMA_VERSION};
 use wealthfolio_device_sync::engine::{
-    self, CredentialStore, OutboxStore, ReplayEvent, ReplayStore, RestoreFile, RestoreOperation,
-    RestorePorts, StartRestore, SyncIdentity, SyncTransport, TransportError,
+    self, CredentialStore, OutboxStore, ReplaceLocalOutcome, ReplayEvent, ReplayStore, RestoreFile,
+    RestoreOperation, RestorePorts, StartRestore, SyncIdentity, SyncTransport, TransportError,
 };
 use wealthfolio_device_sync::{
     DeviceSyncClient, ReconcileReadyStateResponse, SyncPullResponse, SyncPushRequest,
     SyncPushResponse, SyncState,
 };
-use wealthfolio_storage_sqlite::sync::SqliteSyncEngineDbPorts;
+use wealthfolio_storage_sqlite::sync::{SnapshotRestoreOutcome, SqliteSyncEngineDbPorts};
 
 fn transport_err_from_sync(e: wealthfolio_device_sync::DeviceSyncError) -> TransportError {
     TransportError {
@@ -1293,6 +1293,13 @@ impl RestorePorts for ServerEnginePorts {
             .map_err(|e| e.to_string())
     }
 
+    fn is_recovery_restore(&self, device_id: &str) -> Result<bool, String> {
+        self.state
+            .app_sync_repository
+            .is_recovery_restore(device_id)
+            .map_err(|e| e.to_string())
+    }
+
     fn last_cycle_status(&self) -> Result<Option<String>, String> {
         self.state
             .app_sync_repository
@@ -1354,6 +1361,19 @@ impl RestorePorts for ServerEnginePorts {
             .get_local_sync_overwrite_risk_summary()
             .map(|summary| summary.total_rows)
             .map_err(|e| e.to_string())
+    }
+
+    async fn local_restore_guard(&self) -> Result<(i64, String), String> {
+        let state = Arc::clone(&self.state);
+        tokio::task::spawn_blocking(move || {
+            state
+                .app_sync_repository
+                .get_local_restore_guard()
+                .map(|guard| (guard.local_rows, guard.revision))
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     fn local_portfolio_rows(&self) -> Result<i64, String> {
@@ -1447,19 +1467,28 @@ impl RestorePorts for ServerEnginePorts {
         Ok(())
     }
 
-    async fn replace_local_data(&self, snapshot: RestoreFile<'_>) -> Result<(), String> {
-        self.state
+    async fn replace_local_data(
+        &self,
+        snapshot: RestoreFile<'_>,
+    ) -> Result<ReplaceLocalOutcome, String> {
+        match self
+            .state
             .app_sync_repository
-            .restore_snapshot_tables_from_file_with_generation(
+            .restore_snapshot_tables_from_file_guarded(
                 snapshot.path.to_string_lossy().to_string(),
                 snapshot.tables,
                 snapshot.oplog_seq,
                 snapshot.device_id,
                 snapshot.key_version,
                 snapshot.portfolio_generation,
+                snapshot.expected_local_revision,
             )
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?
+        {
+            SnapshotRestoreOutcome::Restored => Ok(ReplaceLocalOutcome::Replaced),
+            SnapshotRestoreOutcome::LocalDataChanged => Ok(ReplaceLocalOutcome::LocalDataChanged),
+        }
     }
 
     async fn resume_sync(&self, restored: bool) -> Result<(), String> {
@@ -1544,11 +1573,15 @@ pub fn approve_restore(
     )
 }
 
-pub fn retry_restore(state: Arc<AppState>, operation_id: &str) -> Result<RestoreOperation, String> {
+pub async fn retry_restore(
+    state: Arc<AppState>,
+    operation_id: &str,
+) -> Result<RestoreOperation, String> {
     ensure_device_sync_enabled()?;
     state
         .device_sync_runtime
         .retry_restore(restore_ports(&state), operation_id)
+        .await
 }
 
 pub fn cancel_restore(

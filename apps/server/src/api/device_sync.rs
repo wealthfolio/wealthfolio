@@ -599,6 +599,7 @@ async fn retry_restore(
     Json(body): Json<RestoreOperationBody>,
 ) -> ApiResult<Json<RestoreOperation>> {
     let result = device_sync_engine::retry_restore(state, &body.operation_id)
+        .await
         .map_err(ApiError::BadRequest)?;
     Ok(Json(result))
 }

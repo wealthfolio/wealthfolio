@@ -11,10 +11,11 @@ use log::{info, warn};
 use tauri::AppHandle;
 use wealthfolio_core::events::DomainEvent;
 use wealthfolio_device_sync::engine::{
-    RestoreFile, RestoreOperation, RestorePorts, TransportError,
+    ReplaceLocalOutcome, RestoreFile, RestoreOperation, RestorePorts, TransportError,
 };
 use wealthfolio_device_sync::{SnapshotDownloadHeaders, SnapshotLatestResponse};
 use wealthfolio_storage_sqlite::db;
+use wealthfolio_storage_sqlite::sync::SnapshotRestoreOutcome;
 
 use super::engine::{
     run_sync_cycle, transport_err_from_sync, transport_err_permanent, RestoreHost, TauriEnginePorts,
@@ -75,6 +76,13 @@ impl RestorePorts for TauriEnginePorts {
         self.context
             .app_sync_repository()
             .needs_bootstrap(device_id)
+            .map_err(|e| e.to_string())
+    }
+
+    fn is_recovery_restore(&self, device_id: &str) -> Result<bool, String> {
+        self.context
+            .app_sync_repository()
+            .is_recovery_restore(device_id)
             .map_err(|e| e.to_string())
     }
 
@@ -139,6 +147,19 @@ impl RestorePorts for TauriEnginePorts {
             .get_local_sync_overwrite_risk_summary()
             .map(|summary| summary.total_rows)
             .map_err(|e| e.to_string())
+    }
+
+    async fn local_restore_guard(&self) -> Result<(i64, String), String> {
+        let context = Arc::clone(&self.context);
+        tokio::task::spawn_blocking(move || {
+            context
+                .app_sync_repository()
+                .get_local_restore_guard()
+                .map(|guard| (guard.local_rows, guard.revision))
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     fn local_portfolio_rows(&self) -> Result<i64, String> {
@@ -236,19 +257,28 @@ impl RestorePorts for TauriEnginePorts {
         Ok(())
     }
 
-    async fn replace_local_data(&self, snapshot: RestoreFile<'_>) -> Result<(), String> {
-        self.context
+    async fn replace_local_data(
+        &self,
+        snapshot: RestoreFile<'_>,
+    ) -> Result<ReplaceLocalOutcome, String> {
+        match self
+            .context
             .app_sync_repository()
-            .restore_snapshot_tables_from_file_with_generation(
+            .restore_snapshot_tables_from_file_guarded(
                 snapshot.path.to_string_lossy().to_string(),
                 snapshot.tables,
                 snapshot.oplog_seq,
                 snapshot.device_id,
                 snapshot.key_version,
                 snapshot.portfolio_generation,
+                snapshot.expected_local_revision,
             )
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?
+        {
+            SnapshotRestoreOutcome::Restored => Ok(ReplaceLocalOutcome::Replaced),
+            SnapshotRestoreOutcome::LocalDataChanged => Ok(ReplaceLocalOutcome::LocalDataChanged),
+        }
     }
 
     async fn resume_sync(&self, restored: bool) -> Result<(), String> {
