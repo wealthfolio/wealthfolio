@@ -1,6 +1,7 @@
 import { getDynamicNavItems, subscribeToNavigationUpdates } from "@/addons/addons-runtime-context";
 import { useAddonNavigationPins } from "@/pages/layouts/navigation/addon-navigation-pins";
 import { PermissionDialog } from "@/pages/settings/addons/components/addon-permission-dialog";
+import { AddonRatingBadge } from "@/pages/settings/addons/components/addon-rating-badge";
 import { AddonStoreBrowser } from "@/pages/settings/addons/components/addon-store-browser";
 import { AddonUpdateCard } from "@/pages/settings/addons/components/addon-update-card";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
@@ -356,6 +357,7 @@ export default function AddonSettingsPage() {
                   const addonNavItem = addonNavItemsByAddonId.get(addon.metadata.id);
                   const isPinned = addonNavItem ? isAddonPinned(addonNavItem) : false;
                   const isRemoving = uninstallingAddonIds.includes(addon.metadata.id);
+                  const updateResult = getUpdateResult(addon.metadata.id);
 
                   return (
                     <div
@@ -395,6 +397,7 @@ export default function AddonSettingsPage() {
                             >
                               v{addon.metadata.version}
                             </Badge>
+                            {updateResult?.rating && <AddonRatingBadge {...updateResult.rating} />}
                             {!addon.metadata.enabled && (
                               <Badge variant="warning-subtle" className="shrink-0">
                                 <Icons.AlertCircle className="me-1 h-3 w-3" />
@@ -564,22 +567,19 @@ export default function AddonSettingsPage() {
                       </div>
 
                       {/* Update Card - Show if update is available */}
-                      {(() => {
-                        const updateResult = getUpdateResult(addon.metadata.id);
-                        return updateResult?.updateInfo.updateAvailable ? (
-                          <div className="mt-3">
-                            <AddonUpdateCard
-                              addonId={addon.metadata.id}
-                              addonName={addon.metadata.name}
-                              updateInfo={updateResult.updateInfo}
-                              onUpdateComplete={() => handleUpdateComplete(addon.metadata.id)}
-                              disabled={togglingAddonId === addon.metadata.id || isRemoving}
-                              enableAfterInstall={addon.metadata.enabled ?? true}
-                              approvedNetworkHosts={addon.metadata.network?.approvedHosts ?? []}
-                            />
-                          </div>
-                        ) : null;
-                      })()}
+                      {updateResult?.updateInfo.updateAvailable && (
+                        <div className="mt-3">
+                          <AddonUpdateCard
+                            addonId={addon.metadata.id}
+                            addonName={addon.metadata.name}
+                            updateInfo={updateResult.updateInfo}
+                            onUpdateComplete={() => handleUpdateComplete(addon.metadata.id)}
+                            disabled={togglingAddonId === addon.metadata.id || isRemoving}
+                            enableAfterInstall={addon.metadata.enabled ?? true}
+                            approvedNetworkHosts={addon.metadata.network?.approvedHosts ?? []}
+                          />
+                        </div>
+                      )}
                     </div>
                   );
                 })}

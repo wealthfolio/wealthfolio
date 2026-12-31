@@ -249,6 +249,8 @@ export interface AddonUpdateInfo {
   hasBreakingChanges?: boolean;
   /** Minimum Wealthfolio version required for this update */
   minWealthfolioVersion?: string;
+  /** GitHub release page of a community addon, installed from a file */
+  releaseUrl?: string;
 }
 
 /**
@@ -259,6 +261,8 @@ export interface AddonUpdateCheckResult {
   addonId: string;
   /** Update information */
   updateInfo: AddonUpdateInfo;
+  /** Average rating, once there are enough ratings to show one */
+  rating?: { average: number; count: number };
   /** Any errors during update check */
   error?: string;
 }

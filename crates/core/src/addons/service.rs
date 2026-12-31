@@ -3229,7 +3229,9 @@ impl AddonServiceTrait for AddonService {
                             is_critical: None,
                             has_breaking_changes: None,
                             min_wealthfolio_version: None,
+                            release_url: None,
                         },
+                        rating: None,
                         error: Some(err),
                     });
                 }
