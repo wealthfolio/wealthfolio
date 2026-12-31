@@ -1,4 +1,4 @@
-import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { useQuery, keepPreviousData, type UseQueryOptions } from "@tanstack/react-query";
 import type { AccountScope, AccountValuation, DateRange } from "@/lib/types";
 import { getHistoricalValuations } from "@/adapters";
 import { QueryKeys } from "@/lib/query-keys";
@@ -10,23 +10,18 @@ interface UseValuationHistoryOptions {
   includeLiabilities?: boolean;
 }
 
-export function useValuationHistory(
+/** The history query on its own, so several scopes can load at once and share its cache. */
+export function valuationHistoryQuery(
   dateRange: DateRange | undefined,
-  filter: AccountScope = { type: "all" },
+  filter: AccountScope,
   options: UseValuationHistoryOptions = {},
-) {
+): UseQueryOptions<AccountValuation[], Error> {
   const dateRangeMode = dateRange === undefined ? "all" : "range";
   const isEnabled = options.enabled ?? true;
   const includeLiabilities = options.includeLiabilities ?? false;
   const startDate = dateRange?.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
   const endDate = dateRange?.to ? format(dateRange.to, "yyyy-MM-dd") : undefined;
-  const {
-    data: valuationHistory,
-    isLoading,
-    isFetching,
-    isPlaceholderData,
-    isError,
-  } = useQuery<AccountValuation[], Error>({
+  return {
     queryKey: [
       ...QueryKeys.valuationHistory(filter),
       dateRangeMode,
@@ -48,7 +43,21 @@ export function useValuationHistory(
     },
     enabled: isEnabled && (dateRangeMode === "all" || (!!startDate && !!endDate)),
     placeholderData: keepPreviousData,
-  });
+  };
+}
+
+export function useValuationHistory(
+  dateRange: DateRange | undefined,
+  filter: AccountScope = { type: "all" },
+  options: UseValuationHistoryOptions = {},
+) {
+  const {
+    data: valuationHistory,
+    isLoading,
+    isFetching,
+    isPlaceholderData,
+    isError,
+  } = useQuery(valuationHistoryQuery(dateRange, filter, options));
 
   return {
     valuationHistory,
