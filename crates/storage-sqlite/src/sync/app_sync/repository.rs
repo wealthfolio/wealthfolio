@@ -47,12 +47,13 @@ use wealthfolio_core::settings::{
 /// Local-only device setting recording whether an awaiting restore is recovery
 /// (`"true"` after recoverable trust reset with sync enabled) or first-time setup
 /// (`"false"` after re-pairing), overriding legacy history heuristics cleanly.
-const DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY: &str = "device_sync.pending_recovery";
+pub(crate) const DEVICE_SYNC_PENDING_RECOVERY_SETTING_KEY: &str = "device_sync.pending_recovery";
 
 /// Local-only device setting preserving evidence that this profile had local
-/// sync edits or deletions before a local sync session reset wiped `sync_outbox`
-/// and `sync_entity_metadata`, so subsequent restores still request consent.
-const DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY: &str = "device_sync.has_local_edits";
+/// sync edits or deletions before a local sync session reset or portable backup
+/// import wiped `sync_outbox` and `sync_entity_metadata`, so subsequent restores
+/// still request consent.
+pub(crate) const DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY: &str = "device_sync.has_local_edits";
 
 fn enum_to_db<T: serde::Serialize>(value: &T) -> Result<String> {
     Ok(serde_json::to_string(value)?.trim_matches('"').to_string())
@@ -184,7 +185,6 @@ enum SyncRowFilter {
     NonCalculatedPositions,
     SyncableSettings,
     UserModifiedSyncableSettings,
-    UserAssets,
     ManualQuotes,
     UserImportTemplates,
     UserTaxonomies,
@@ -197,7 +197,6 @@ enum SyncRowFilter {
     BudgetTargetsWithExistingDependencies,
     BudgetRolloverSettingsWithExistingDependencies,
     UnresolvedOutboxRows,
-    UserSyncEntityMetadata,
     ValidPortfolioAccounts,
     RowsWithExistingActivity,
 }
@@ -239,7 +238,6 @@ impl SyncRowFilter {
                 });
                 FILTER.as_str()
             }
-            Self::UserAssets => "kind != 'FX' OR UPPER(TRIM(quote_mode)) = 'MANUAL'",
             Self::ManualQuotes => "UPPER(TRIM(source)) = 'MANUAL'",
             Self::UserImportTemplates => "UPPER(TRIM(scope)) != 'SYSTEM'",
             Self::UserTaxonomies => "is_system = 0",
@@ -295,16 +293,8 @@ impl SyncRowFilter {
                     AND group_id IN (SELECT id FROM budget_groups))"
             }
             Self::UnresolvedOutboxRows => {
-                "((status = 'pending' AND sent = 0) \
-                  OR (status = 'dead' AND (last_error_code IS NULL OR last_error_code != 'dismissed'))) \
-                 AND NOT (entity = 'asset' AND entity_id IN ( \
-                     SELECT id FROM assets WHERE kind = 'FX' AND UPPER(TRIM(quote_mode)) != 'MANUAL' \
-                 ))"
-            }
-            Self::UserSyncEntityMetadata => {
-                "NOT (entity = 'asset' AND entity_id IN ( \
-                     SELECT id FROM assets WHERE kind = 'FX' AND UPPER(TRIM(quote_mode)) != 'MANUAL' \
-                 ))"
+                "(status = 'pending' AND sent = 0) \
+                 OR (status = 'dead' AND (last_error_code IS NULL OR last_error_code != 'dismissed'))"
             }
             Self::ValidPortfolioAccounts => {
                 "account_id IN (SELECT id FROM accounts) AND portfolio_id IN (SELECT id FROM portfolios)"
@@ -322,6 +312,7 @@ struct SyncTableFilterSpec {
 const OVERWRITE_RISK_UNFILTERED_TABLES: &[&str] = &[
     "accounts",
     "activities",
+    "assets",
     "import_runs",
     "goals",
     "goal_plans",
@@ -353,6 +344,7 @@ const OVERWRITE_RISK_UNFILTERED_TABLES: &[&str] = &[
     "addon_storage",
     "entity_images",
     "import_account_templates",
+    "sync_entity_metadata",
     "sync_pending_broker_patches",
 ];
 
@@ -385,10 +377,6 @@ const OVERWRITE_RISK_FILTERED_TABLES: &[SyncTableFilterSpec] = &[
     SyncTableFilterSpec {
         table: "snapshot_positions",
         filter: SyncRowFilter::NonCalculatedPositions,
-    },
-    SyncTableFilterSpec {
-        table: "assets",
-        filter: SyncRowFilter::UserAssets,
     },
     SyncTableFilterSpec {
         table: "quotes",
@@ -425,10 +413,6 @@ const OVERWRITE_RISK_FILTERED_TABLES: &[SyncTableFilterSpec] = &[
     SyncTableFilterSpec {
         table: "sync_outbox",
         filter: SyncRowFilter::UnresolvedOutboxRows,
-    },
-    SyncTableFilterSpec {
-        table: "sync_entity_metadata",
-        filter: SyncRowFilter::UserSyncEntityMetadata,
     },
 ];
 
@@ -3879,14 +3863,13 @@ impl AppSyncRepository {
         };
 
         // Hash all synced user-data tables, excluding derived CALCULATED portfolio
-        // projections, background provider quotes, FX rate assets, system import
-        // templates, and non-syncable device settings so background work does not
-        // invalidate pending restore consent.
+        // projections, background provider quotes, system import templates, and
+        // non-syncable device settings so background work does not invalidate
+        // pending restore consent.
         for table in APP_SYNC_TABLES {
             let filter = match *table {
                 "holdings_snapshots" => Some(SyncRowFilter::NonCalculatedHoldings.sql()),
                 "snapshot_positions" => Some(SyncRowFilter::NonCalculatedPositions.sql()),
-                "assets" => Some(SyncRowFilter::UserAssets.sql()),
                 "quotes" => Some(SyncRowFilter::ManualQuotes.sql()),
                 "import_templates" => Some(SyncRowFilter::UserImportTemplates.sql()),
                 "app_settings" => Some(SyncRowFilter::SyncableSettings.sql()),
@@ -3898,17 +3881,14 @@ impl AppSyncRepository {
         }
 
         // Hash pending/unresolved outgoing state and deferred/LWW metadata that
-        // replacement discards, ignoring already-sent/dismissed outbox rows and
-        // automatic FX asset entries so background work does not invalidate consent.
+        // replacement discards, ignoring already-sent/dismissed outbox rows so
+        // routine outbox pruning does not invalidate consent.
         hash_table(
             "sync_outbox",
             Some(SyncRowFilter::UnresolvedOutboxRows.sql()),
         )?;
         hash_table("sync_pending_broker_patches", None)?;
-        hash_table(
-            "sync_entity_metadata",
-            Some(SyncRowFilter::UserSyncEntityMetadata.sql()),
-        )?;
+        hash_table("sync_entity_metadata", None)?;
 
         Ok(hex::encode(hasher.finalize()))
     }
@@ -4127,17 +4107,11 @@ impl AppSyncRepository {
         // tables, so a subsequent restore still prompts for consent.
         let prior_user_sync_state = Self::summarize_local_tables_tx(
             conn,
-            &["sync_pending_broker_patches"],
-            &[
-                SyncTableFilterSpec {
-                    table: "sync_outbox",
-                    filter: SyncRowFilter::UnresolvedOutboxRows,
-                },
-                SyncTableFilterSpec {
-                    table: "sync_entity_metadata",
-                    filter: SyncRowFilter::UserSyncEntityMetadata,
-                },
-            ],
+            &["sync_entity_metadata", "sync_pending_broker_patches"],
+            &[SyncTableFilterSpec {
+                table: "sync_outbox",
+                filter: SyncRowFilter::UnresolvedOutboxRows,
+            }],
         )?;
         if prior_user_sync_state.total_rows > 0 {
             upsert_device_setting(conn, DEVICE_SYNC_HAS_LOCAL_EDITS_SETTING_KEY, "true")?;
@@ -9154,42 +9128,52 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn overwrite_risk_summary_counts_user_assets_and_ignores_auto_fx_and_provider_quotes() {
+    async fn overwrite_risk_summary_counts_assets_and_manual_quotes_but_ignores_provider_quotes() {
         let (pool, writer, _dir) = setup_db();
         let repo = AppSyncRepository::new(pool.clone(), writer);
 
-        // Automatic market-quoted FX asset + provider quote must NOT trigger consent.
-        {
-            let mut conn = get_connection(&pool).expect("conn");
-            conn.batch_execute(
-                "INSERT INTO assets (id, kind, name, display_code, notes, metadata, is_active, quote_mode, quote_ccy, instrument_type, instrument_symbol, instrument_exchange_mic, provider_config, created_at, updated_at) \
-                 VALUES ('auto-fx-usdcad', 'FX', 'USD/CAD', 'USDCAD', NULL, NULL, 1, 'MARKET', 'CAD', 'FX', 'USDCAD=X', NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
-                 INSERT INTO quotes (id, asset_id, day, source, open, high, low, close, adjclose, volume, currency, notes, created_at, timestamp) \
-                 VALUES ('auto-fx-quote', 'auto-fx-usdcad', '2026-02-12', 'YAHOO', NULL, NULL, NULL, '1.35', NULL, NULL, 'CAD', NULL, '2026-02-12T00:00:00Z', '2026-02-12T00:00:00Z')",
-            )
-            .expect("insert auto fx and provider quote");
-        }
-        assert_eq!(
-            repo.get_local_sync_overwrite_risk_summary()
-                .expect("auto fx only")
-                .total_rows,
-            0
-        );
-
-        // User-created assets (and manual quotes) DO trigger consent.
+        // User-created asset (including provider-backed FX) triggers consent,
+        // while provider-sourced quotes do not add to the quotes count.
         {
             let mut conn = get_connection(&pool).expect("conn");
             insert_asset_kind_for_test(&mut conn, "asset-property", "PROPERTY")
                 .expect("insert property asset");
+            conn.batch_execute(
+                "INSERT INTO quotes (id, asset_id, day, source, open, high, low, close, adjclose, volume, currency, notes, created_at, timestamp) \
+                 VALUES ('provider-quote-1', 'asset-property', '2026-02-12', 'YAHOO', NULL, NULL, NULL, '100', NULL, NULL, 'USD', NULL, '2026-02-12T00:00:00Z', '2026-02-12T00:00:00Z')",
+            )
+            .expect("insert provider quote");
         }
         let summary = repo
             .get_local_sync_overwrite_risk_summary()
-            .expect("with user asset");
+            .expect("with user asset and provider quote");
         assert_eq!(summary.total_rows, 1);
         assert!(summary
             .non_empty_tables
             .iter()
             .any(|row| row.table == "assets" && row.rows == 1));
+        assert!(!summary
+            .non_empty_tables
+            .iter()
+            .any(|row| row.table == "quotes"));
+
+        // Manual quotes ARE counted.
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            conn.batch_execute(
+                "INSERT INTO quotes (id, asset_id, day, source, open, high, low, close, adjclose, volume, currency, notes, created_at, timestamp) \
+                 VALUES ('manual-quote-1', 'asset-property', '2026-02-13', 'MANUAL', NULL, NULL, NULL, '105', NULL, NULL, 'USD', NULL, '2026-02-13T00:00:00Z', '2026-02-13T00:00:00Z')",
+            )
+            .expect("insert manual quote");
+        }
+        let summary_with_manual = repo
+            .get_local_sync_overwrite_risk_summary()
+            .expect("with manual quote");
+        assert_eq!(summary_with_manual.total_rows, 2);
+        assert!(summary_with_manual
+            .non_empty_tables
+            .iter()
+            .any(|row| row.table == "quotes" && row.rows == 1));
     }
 
     #[tokio::test]
@@ -9437,6 +9421,8 @@ mod tests {
         {
             let mut conn = get_connection(&recv_pool).expect("recv conn");
             insert_account_for_test(&mut conn, "recv-acc-1").expect("recv acc");
+            insert_asset_kind_for_test(&mut conn, "recv-asset-1", "INVESTMENT")
+                .expect("recv asset");
             insert_broker_import_run_for_test(&mut conn, "recv-run-1", "recv-acc-1")
                 .expect("recv run");
             insert_activity_for_snapshot_filter_test(
@@ -9456,20 +9442,18 @@ mod tests {
             .expect("initial restore guard");
         assert!(guard.local_rows > 0);
 
-        // Background non-manual FX asset + provider quote + derived CALCULATED holdings
-        // projection + sent outbox pruning + engine state update must NOT invalidate
-        // the captured revision.
+        // Background provider quote + derived CALCULATED holdings projection +
+        // sent outbox pruning + engine state update must NOT invalidate the
+        // captured revision.
         {
             let mut conn = get_connection(&recv_pool).expect("recv conn");
             conn.batch_execute(
-                "INSERT INTO assets (id, kind, name, display_code, notes, metadata, is_active, quote_mode, quote_ccy, instrument_type, instrument_symbol, instrument_exchange_mic, provider_config, created_at, updated_at) \
-                 VALUES ('bg-fx', 'FX', 'EUR/USD', 'EURUSD', NULL, NULL, 1, 'MARKET', 'USD', 'FX', 'EURUSD=X', NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
-                 INSERT INTO quotes (id, asset_id, day, source, open, high, low, close, adjclose, volume, currency, notes, created_at, timestamp) \
-                 VALUES ('bg-q', 'bg-fx', '2026-03-01', 'YAHOO', NULL, NULL, NULL, '1.10', NULL, NULL, 'USD', NULL, '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z');
+                "INSERT INTO quotes (id, asset_id, day, source, open, high, low, close, adjclose, volume, currency, notes, created_at, timestamp) \
+                 VALUES ('bg-q', 'recv-asset-1', '2026-03-01', 'YAHOO', NULL, NULL, NULL, '101.10', NULL, NULL, 'USD', NULL, '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z');
                  INSERT INTO holdings_snapshots (id, account_id, snapshot_date, currency, positions, cash_balances, cost_basis, net_contribution, calculated_at, net_contribution_base, cash_total_account_currency, cash_total_base_currency, source) \
                  VALUES ('calc-snap-1', 'recv-acc-1', '2026-03-01', 'USD', '{}', '{}', '0', '0', '2026-03-01T00:00:00Z', '0', '0', '0', 'CALCULATED');
                  INSERT INTO snapshot_positions (snapshot_id, asset_id, quantity, average_cost, total_cost_basis, currency, inception_date, is_alternative, contract_multiplier, created_at, last_updated) \
-                 VALUES ('calc-snap-1', 'bg-fx', '1', '1', '1', 'USD', '2026-03-01T00:00:00Z', 0, '1', '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z');
+                 VALUES ('calc-snap-1', 'recv-asset-1', '1', '1', '1', 'USD', '2026-03-01T00:00:00Z', 0, '1', '2026-03-01T00:00:00Z', '2026-03-01T00:00:00Z');
                  INSERT INTO sync_outbox (event_id, entity, entity_id, op, client_timestamp, payload, payload_key_version, sent, status, retry_count, next_retry_at, last_error, last_error_code, device_id, created_at) \
                  VALUES ('sent-evt-1', 'goal', 'g-sent', 'create', '2026-02-01T00:00:00Z', '{}', 1, 1, 'sent', 0, NULL, NULL, NULL, 'dev-recv', '2026-02-01T00:00:00Z');
                  UPDATE sync_engine_state SET last_pull_at = '2026-03-01T00:00:00Z' WHERE id = 1;",
@@ -9694,27 +9678,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn automatic_fx_asset_creation_via_fx_repository_does_not_trigger_consent_or_change_revision(
-    ) {
+    async fn provider_backed_fx_pair_added_by_user_requires_consent_and_invalidates_revision() {
         use crate::fx::FxRepository;
+        use rust_decimal::Decimal;
+        use std::sync::Arc;
+        use wealthfolio_core::fx::{FxService, FxServiceTrait, NewExchangeRate};
 
         let (pool, writer, _dir) = setup_db();
         let repo = AppSyncRepository::new(pool.clone(), writer.clone());
-        let fx_repo = FxRepository::new(pool, writer);
+        let fx_service = FxService::new(Arc::new(FxRepository::new(pool, writer)));
 
         let before = repo.get_local_restore_guard().expect("fresh restore guard");
         assert_eq!(before.local_rows, 0);
 
-        fx_repo
-            .create_fx_asset("USD", "CAD", "YAHOO")
+        fx_service
+            .add_exchange_rate(NewExchangeRate {
+                from_currency: "USD".to_string(),
+                to_currency: "CAD".to_string(),
+                rate: Decimal::ONE,
+                source: "ALPHA_VANTAGE".to_string(),
+            })
             .await
-            .expect("auto-create FX asset via production writer");
+            .expect("add provider-backed exchange rate");
 
         let after = repo
             .get_local_restore_guard()
-            .expect("restore guard after auto FX asset");
-        assert_eq!(after.local_rows, 0);
-        assert_eq!(after.revision, before.revision);
+            .expect("restore guard after user-added FX pair");
+        assert!(after.local_rows > 0);
+        assert_ne!(after.revision, before.revision);
     }
 
     #[tokio::test]
