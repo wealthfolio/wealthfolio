@@ -47,7 +47,9 @@ pub struct AccountDB {
     #[diesel(treat_none_as_null = true)]
     pub account_number: Option<String>,
     pub meta: Option<String>,
+    #[diesel(treat_none_as_null = true)]
     pub provider: Option<String>,
+    #[diesel(treat_none_as_null = true)]
     pub provider_account_id: Option<String>,
     pub is_archived: bool,
     pub tracking_mode: String,

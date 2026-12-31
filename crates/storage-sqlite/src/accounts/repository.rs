@@ -9,14 +9,17 @@ use crate::db::{get_connection, WriteHandle};
 use crate::errors::StorageError;
 use crate::schema::accounts;
 use crate::schema::accounts::dsl::*;
+use crate::schema::brokers_sync_state;
 use crate::schema::sync_entity_metadata;
 
 use super::model::AccountDB;
 use wealthfolio_core::accounts::{
-    normalize_account_number, Account, AccountRepositoryTrait, AccountUpdate, NewAccount,
-    PENDING_REVIEW_META_KEY,
+    institution_account_id_from_meta, normalize_account_number, ownership_kind_from_meta,
+    preserve_protected_account_meta, Account, AccountOwnershipKind, AccountRepositoryTrait,
+    AccountUpdate, BrokerAccountBinding, NewAccount, BROKERAGE_AUTHORIZATION_META_KEY,
+    INSTITUTION_ACCOUNT_ID_META_KEY, PENDING_REVIEW_META_KEY,
 };
-use wealthfolio_core::errors::{DatabaseError, Error, Result};
+use wealthfolio_core::errors::{DatabaseError, Error, Result, ValidationError};
 use wealthfolio_core::sync::{SyncEntity, SyncOperation};
 
 /// Each device's broker sync creates its own copy of a broker account, and those
@@ -26,7 +29,7 @@ use wealthfolio_core::sync::{SyncEntity, SyncOperation};
 /// every broker account's id: never change it.
 const BROKER_ACCOUNT_ID_DOMAIN: &str = "wealthfolio-broker-account-v1";
 
-fn broker_account_row_id(provider_name: &str, broker_id: &str) -> String {
+pub(crate) fn broker_account_row_id(provider_name: &str, broker_id: &str) -> String {
     let mut hasher = Sha256::new();
     for part in [BROKER_ACCOUNT_ID_DOMAIN, provider_name, broker_id] {
         hasher.update(part.len().to_string().as_bytes());
@@ -113,12 +116,30 @@ impl AccountRepositoryTrait for AccountRepository {
                 };
                 // Another device's edit can add this broker account after broker
                 // sync checked for it; refuse a second copy.
-                if let Some(broker_id) = account_db.provider_account_id.as_deref() {
-                    let copies: i64 = accounts
-                        .filter(provider_account_id.eq(broker_id))
-                        .count()
-                        .get_result(tx.conn())
-                        .map_err(StorageError::from)?;
+                if let Some(broker_id) = account_db
+                    .provider_account_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    let copies: i64 = match account_db
+                        .provider
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                    {
+                        Some(provider_name) => accounts
+                            .filter(provider.eq(provider_name))
+                            .filter(provider_account_id.eq(broker_id))
+                            .count()
+                            .get_result(tx.conn())
+                            .map_err(StorageError::from)?,
+                        None => accounts
+                            .filter(provider_account_id.eq(broker_id))
+                            .count()
+                            .get_result(tx.conn())
+                            .map_err(StorageError::from)?,
+                    };
                     if copies > 0 {
                         return Err(Error::Database(DatabaseError::UniqueViolation(
                             "a copy of this broker account already exists".to_string(),
@@ -197,9 +218,8 @@ impl AccountRepositoryTrait for AccountRepository {
                     }
                     _ => existing.account_number,
                 };
-                if account_db.meta.is_none() {
-                    account_db.meta = existing.meta;
-                }
+                account_db.meta =
+                    preserve_protected_account_meta(existing.meta.as_deref(), account_db.meta);
                 if clear_pending_review {
                     account_db.meta = without_pending_review(account_db.meta);
                 }
@@ -219,6 +239,202 @@ impl AccountRepositoryTrait for AccountRepository {
 
                 let payload_db = account_db.clone();
                 let account: Account = account_db.into();
+                tx.update(&payload_db)?;
+
+                Ok(account)
+            })
+            .await
+    }
+
+    async fn rebind_broker_account(
+        &self,
+        account_id_param: &str,
+        binding: BrokerAccountBinding,
+    ) -> Result<Account> {
+        binding.validate()?;
+        let target_id = account_id_param.to_string();
+        let next_provider = binding.provider.trim().to_string();
+        let next_provider_account_id = binding.provider_account_id.trim().to_string();
+        let next_institution_account_id = normalize_optional_id(binding.institution_account_id);
+        let next_authorization = normalize_optional_id(binding.brokerage_authorization);
+        let next_platform_id = normalize_optional_id(binding.platform_id);
+        let next_account_number = normalize_optional_id(binding.account_number);
+        let reactivate_if_archived = binding.reactivate_if_archived;
+        let replace_existing_binding = binding.replace_existing_binding;
+
+        self.writer
+            .exec_tx(move |tx| {
+                let mut target = accounts
+                    .select(AccountDB::as_select())
+                    .find(&target_id)
+                    .first::<AccountDB>(tx.conn())
+                    .map_err(StorageError::from)?;
+
+                if ownership_kind_from_meta(target.meta.as_deref())
+                    == AccountOwnershipKind::LegacyPartner
+                {
+                    return Err(Error::Validation(ValidationError::InvalidInput(
+                        "Legacy partner accounts cannot be rebound to a personal broker connection"
+                            .to_string(),
+                    )));
+                }
+
+                let existing_holders: Vec<AccountDB> = accounts
+                    .select(AccountDB::as_select())
+                    .filter(id.ne(&target_id))
+                    .filter(provider.eq(&next_provider))
+                    .filter(provider_account_id.eq(&next_provider_account_id))
+                    .load::<AccountDB>(tx.conn())
+                    .map_err(StorageError::from)?;
+
+                if !existing_holders.is_empty() && !replace_existing_binding {
+                    return Err(Error::Database(DatabaseError::UniqueViolation(
+                        "Another account is already bound to this broker account".to_string(),
+                    )));
+                }
+
+                let now = chrono::Utc::now().naive_utc();
+                for mut holder in existing_holders {
+                    holder.provider_account_id = None;
+                    holder.updated_at = now;
+                    diesel::update(accounts.find(&holder.id))
+                        .set(&holder)
+                        .execute(tx.conn())
+                        .map_err(StorageError::from)?;
+                    diesel::delete(
+                        brokers_sync_state::table
+                            .filter(brokers_sync_state::account_id.eq(&holder.id)),
+                    )
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+                    tx.update(&holder)?;
+                }
+
+                let binding_changed = target.provider.as_deref() != Some(next_provider.as_str())
+                    || target.provider_account_id.as_deref()
+                        != Some(next_provider_account_id.as_str());
+                let was_broker_linked = target.provider_account_id.is_some();
+
+                target.provider = Some(next_provider);
+                target.provider_account_id = Some(next_provider_account_id);
+                if next_platform_id.is_some() && (target.platform_id.is_none() || was_broker_linked)
+                {
+                    target.platform_id = next_platform_id;
+                }
+                if next_account_number.is_some()
+                    && (target.account_number.is_none() || was_broker_linked)
+                {
+                    target.account_number = next_account_number;
+                }
+                target.meta = with_rebind_meta(
+                    target.meta,
+                    next_institution_account_id.as_deref(),
+                    next_authorization.as_deref(),
+                    true,
+                );
+                if reactivate_if_archived && target.is_archived {
+                    target.is_archived = false;
+                    target.is_active = true;
+                }
+                target.updated_at = now;
+
+                diesel::update(accounts.find(&target.id))
+                    .set(&target)
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+
+                if binding_changed {
+                    diesel::delete(
+                        brokers_sync_state::table
+                            .filter(brokers_sync_state::account_id.eq(&target.id)),
+                    )
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+                }
+
+                let payload_db = target.clone();
+                let account: Account = target.into();
+                tx.update(&payload_db)?;
+
+                Ok(account)
+            })
+            .await
+    }
+
+    async fn detach_broker_account(&self, account_id_param: &str) -> Result<Account> {
+        let target_id = account_id_param.to_string();
+        self.writer
+            .exec_tx(move |tx| {
+                let mut target = accounts
+                    .select(AccountDB::as_select())
+                    .find(&target_id)
+                    .first::<AccountDB>(tx.conn())
+                    .map_err(StorageError::from)?;
+
+                diesel::delete(
+                    brokers_sync_state::table.filter(brokers_sync_state::account_id.eq(&target.id)),
+                )
+                .execute(tx.conn())
+                .map_err(StorageError::from)?;
+
+                if target.provider_account_id.is_none() {
+                    return Ok(target.into());
+                }
+
+                target.provider_account_id = None;
+                target.updated_at = chrono::Utc::now().naive_utc();
+
+                diesel::update(accounts.find(&target.id))
+                    .set(&target)
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+
+                let payload_db = target.clone();
+                let account: Account = target.into();
+                tx.update(&payload_db)?;
+
+                Ok(account)
+            })
+            .await
+    }
+
+    async fn backfill_broker_identity(
+        &self,
+        account_id_param: &str,
+        next_institution_account_id: Option<String>,
+    ) -> Result<Account> {
+        let target_id = account_id_param.to_string();
+        let next_institution_account_id = normalize_optional_id(next_institution_account_id);
+
+        self.writer
+            .exec_tx(move |tx| {
+                let mut target = accounts
+                    .select(AccountDB::as_select())
+                    .find(&target_id)
+                    .first::<AccountDB>(tx.conn())
+                    .map_err(StorageError::from)?;
+
+                if institution_account_id_from_meta(target.meta.as_deref()).is_some()
+                    || next_institution_account_id.is_none()
+                {
+                    return Ok(target.into());
+                }
+
+                target.meta = with_rebind_meta(
+                    target.meta,
+                    next_institution_account_id.as_deref(),
+                    None,
+                    false,
+                );
+                target.updated_at = chrono::Utc::now().naive_utc();
+
+                diesel::update(accounts.find(&target.id))
+                    .set(&target)
+                    .execute(tx.conn())
+                    .map_err(StorageError::from)?;
+
+                let payload_db = target.clone();
+                let account: Account = target.into();
                 tx.update(&payload_db)?;
 
                 Ok(account)
@@ -289,6 +505,50 @@ impl AccountRepositoryTrait for AccountRepository {
                 Ok(affected_rows)
             })
             .await
+    }
+}
+
+/// Normalizes an optional external identifier by trimming and turning blank values into `None`.
+fn normalize_optional_id(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Merges broker identity/authorization keys into `accounts.meta` without clobbering
+/// user-managed keys (`accounting`, `includeIn`, `allocation`, `owner`, etc.).
+fn with_rebind_meta(
+    stored_meta: Option<String>,
+    institution_account_id: Option<&str>,
+    brokerage_authorization: Option<&str>,
+    clear_pending_review: bool,
+) -> Option<String> {
+    let mut fields = match stored_meta.as_deref() {
+        Some(text) if !text.trim().is_empty() => match serde_json::from_str(text) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => return stored_meta,
+        },
+        _ => serde_json::Map::new(),
+    };
+    if clear_pending_review {
+        fields.remove(PENDING_REVIEW_META_KEY);
+    }
+    if let Some(inst_acct_id) = institution_account_id {
+        fields.insert(
+            INSTITUTION_ACCOUNT_ID_META_KEY.to_string(),
+            serde_json::Value::String(inst_acct_id.to_string()),
+        );
+    }
+    if let Some(auth_id) = brokerage_authorization {
+        fields.insert(
+            BROKERAGE_AUTHORIZATION_META_KEY.to_string(),
+            serde_json::Value::String(auth_id.to_string()),
+        );
+    }
+    if fields.is_empty() {
+        None
+    } else {
+        Some(serde_json::Value::Object(fields).to_string())
     }
 }
 
@@ -976,5 +1236,240 @@ mod tests {
             Some(LotSelectionStrategy::HighestCost)
         );
         assert_eq!(setting.settings_json, "{\"source\":\"test\"}");
+    }
+
+    #[tokio::test]
+    async fn rebind_detach_and_backfill_preserve_permanent_identity_and_clear_cursors() {
+        let (repo, pool, _dir) = setup().await;
+
+        let mut initial = new_account("My Retirement");
+        initial.group = Some("Retirement".to_string());
+        initial.provider = Some("SNAPTRADE".to_string());
+        initial.provider_account_id = Some("old-prov-1".to_string());
+        initial.meta = Some(
+            serde_json::json!({
+                "pending_review": true,
+                "brokerage_authorization": "auth-old",
+                "includeIn": { "spending": false }
+            })
+            .to_string(),
+        );
+        let created = repo.create(initial).await.unwrap();
+        let permanent_id = created.id.clone();
+
+        // Seed a local broker fetch cursor for this account.
+        {
+            let mut conn = get_connection(&pool).unwrap();
+            diesel::sql_query(
+                "INSERT INTO brokers_sync_state (account_id, provider, last_successful_at, sync_status, created_at, updated_at) \
+                 VALUES (?, 'SNAPTRADE', '2026-12-01T00:00:00Z', 'SUCCESS', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            )
+            .bind::<diesel::sql_types::Text, _>(&permanent_id)
+            .execute(&mut conn)
+            .unwrap();
+        }
+
+        // Backfill missing institution_account_id into meta without disturbing cursor.
+        let backfilled = repo
+            .backfill_broker_identity(&permanent_id, Some("inst-acc-42".to_string()))
+            .await
+            .unwrap();
+        assert_eq!(
+            backfilled.institution_account_id().as_deref(),
+            Some("inst-acc-42")
+        );
+        {
+            let mut conn = get_connection(&pool).unwrap();
+            let cursor_count: i64 = brokers_sync_state::table
+                .filter(brokers_sync_state::account_id.eq(&permanent_id))
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            assert_eq!(cursor_count, 1, "backfill must not clear broker cursor");
+        }
+
+        // Normal user update (even with a stale meta payload omitting institution_account_id)
+        // preserves institution_account_id and ownership.
+        let renamed = repo
+            .update(AccountUpdate {
+                id: Some(permanent_id.clone()),
+                name: "Renamed Retirement".to_string(),
+                account_type: backfilled.account_type.clone(),
+                group: Some(Some("Tax-Free".to_string())),
+                is_default: false,
+                is_active: true,
+                platform_id: None,
+                account_number: None,
+                meta: Some(serde_json::json!({ "includeIn": { "spending": false } }).to_string()),
+                provider: None,
+                provider_account_id: None,
+                is_archived: Some(true),
+                tracking_mode: None,
+                clear_pending_review: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            renamed.institution_account_id().as_deref(),
+            Some("inst-acc-42")
+        );
+        assert_eq!(renamed.ownership_kind(), AccountOwnershipKind::Personal);
+        assert!(renamed.is_archived);
+
+        // Rebind to a new SnapTrade provider_account_id: keeps permanent ID,
+        // name, group, includeIn/accounting meta, reactivates archived account,
+        // updates authorization, removes pending_review, and clears stale cursor.
+        let rebound = repo
+            .rebind_broker_account(
+                &permanent_id,
+                BrokerAccountBinding {
+                    provider: "SNAPTRADE".to_string(),
+                    provider_account_id: "new-prov-2".to_string(),
+                    institution_account_id: Some("inst-acc-42".to_string()),
+                    brokerage_authorization: Some("auth-new".to_string()),
+                    platform_id: None,
+                    account_number: Some("****4242".to_string()),
+                    reactivate_if_archived: true,
+                    replace_existing_binding: false,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(rebound.id, permanent_id);
+        assert_eq!(rebound.name, "Renamed Retirement");
+        assert_eq!(rebound.group.as_deref(), Some("Tax-Free"));
+        assert!(!rebound.is_archived);
+        assert_eq!(rebound.provider_account_id.as_deref(), Some("new-prov-2"));
+        assert_eq!(rebound.account_number.as_deref(), Some("****4242"));
+        assert_eq!(
+            rebound.institution_account_id().as_deref(),
+            Some("inst-acc-42")
+        );
+        let meta_val: serde_json::Value =
+            serde_json::from_str(rebound.meta.as_deref().unwrap()).unwrap();
+        assert_eq!(meta_val["brokerage_authorization"], "auth-new");
+        assert!(meta_val.get("pending_review").is_none());
+        assert_eq!(meta_val["includeIn"]["spending"], false);
+
+        {
+            let mut conn = get_connection(&pool).unwrap();
+            let cursor_count: i64 = brokers_sync_state::table
+                .filter(brokers_sync_state::account_id.eq(&permanent_id))
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            assert_eq!(cursor_count, 0, "rebind must clear stale broker cursor");
+        }
+
+        // Detach clears provider_account_id while retaining provider and meta identity.
+        let detached = repo.detach_broker_account(&permanent_id).await.unwrap();
+        assert_eq!(detached.provider.as_deref(), Some("SNAPTRADE"));
+        assert_eq!(detached.provider_account_id, None);
+        assert_eq!(
+            detached.institution_account_id().as_deref(),
+            Some("inst-acc-42")
+        );
+    }
+
+    #[tokio::test]
+    async fn rebind_rejects_legacy_partner_and_enforces_single_owner_binding() {
+        let (repo, pool, _dir) = setup().await;
+
+        let mut partner = new_account("Partner TFSA");
+        partner.meta =
+            Some(serde_json::json!({ "owner": { "is_own_account": false } }).to_string());
+        let partner = repo.create(partner).await.unwrap();
+        assert_eq!(
+            partner.ownership_kind(),
+            AccountOwnershipKind::LegacyPartner
+        );
+
+        let err = repo
+            .rebind_broker_account(
+                &partner.id,
+                BrokerAccountBinding {
+                    provider: "SNAPTRADE".to_string(),
+                    provider_account_id: "prov-x".to_string(),
+                    institution_account_id: None,
+                    brokerage_authorization: None,
+                    platform_id: None,
+                    account_number: None,
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                },
+            )
+            .await
+            .expect_err("must refuse rebinding legacy partner account");
+        assert!(matches!(err, Error::Validation(_)));
+
+        let mut holder = new_account("Existing Holder");
+        holder.provider = Some("SNAPTRADE".to_string());
+        holder.provider_account_id = Some("prov-shared".to_string());
+        let holder = repo.create(holder).await.unwrap();
+
+        let target = repo.create(new_account("Manual Target")).await.unwrap();
+        {
+            let mut conn = get_connection(&pool).unwrap();
+            diesel::sql_query(
+                "INSERT INTO brokers_sync_state (account_id, provider, last_successful_at, sync_status, created_at, updated_at) \
+                 VALUES (?, 'SNAPTRADE', '2026-12-01T00:00:00Z', 'SUCCESS', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            )
+            .bind::<diesel::sql_types::Text, _>(&holder.id)
+            .execute(&mut conn)
+            .unwrap();
+        }
+
+        let conflict = repo
+            .rebind_broker_account(
+                &target.id,
+                BrokerAccountBinding {
+                    provider: "SNAPTRADE".to_string(),
+                    provider_account_id: "prov-shared".to_string(),
+                    institution_account_id: None,
+                    brokerage_authorization: None,
+                    platform_id: None,
+                    account_number: None,
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                },
+            )
+            .await
+            .expect_err("must reject duplicate active provider_account_id");
+        assert!(matches!(
+            conflict,
+            Error::Database(DatabaseError::UniqueViolation(_))
+        ));
+
+        let bound = repo
+            .rebind_broker_account(
+                &target.id,
+                BrokerAccountBinding {
+                    provider: "SNAPTRADE".to_string(),
+                    provider_account_id: "prov-shared".to_string(),
+                    institution_account_id: Some("U12345".to_string()),
+                    brokerage_authorization: None,
+                    platform_id: None,
+                    account_number: None,
+                    reactivate_if_archived: false,
+                    replace_existing_binding: true,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(bound.provider_account_id.as_deref(), Some("prov-shared"));
+        assert_eq!(bound.institution_account_id().as_deref(), Some("U12345"));
+
+        let displaced = repo.get_by_id(&holder.id).unwrap();
+        assert_eq!(displaced.provider_account_id, None);
+        assert_eq!(displaced.provider.as_deref(), Some("SNAPTRADE"));
+        {
+            let mut conn = get_connection(&pool).unwrap();
+            let holder_cursor: i64 = brokers_sync_state::table
+                .filter(brokers_sync_state::account_id.eq(&holder.id))
+                .count()
+                .get_result(&mut conn)
+                .unwrap();
+            assert_eq!(holder_cursor, 0);
+        }
     }
 }

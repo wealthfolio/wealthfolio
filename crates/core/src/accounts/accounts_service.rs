@@ -4,7 +4,9 @@ use log::{debug, info, warn};
 use std::sync::{Arc, RwLock};
 
 use super::accounts_constants::account_types;
-use super::accounts_model::{Account, AccountUpdate, NewAccount, TrackingMode};
+use super::accounts_model::{
+    Account, AccountUpdate, BrokerAccountBinding, NewAccount, TrackingMode,
+};
 use super::accounts_traits::{AccountRepositoryTrait, AccountServiceTrait};
 use crate::assets::AssetRepositoryTrait;
 use crate::errors::Result;
@@ -155,6 +157,41 @@ impl AccountServiceTrait for AccountService {
         }
 
         Ok(result)
+    }
+
+    async fn rebind_broker_account(
+        &self,
+        account_id: &str,
+        binding: BrokerAccountBinding,
+    ) -> Result<Account> {
+        let result = self
+            .repository
+            .rebind_broker_account(account_id, binding)
+            .await?;
+        self.event_sink.emit(DomainEvent::accounts_changed(
+            vec![result.id.clone()],
+            vec![],
+        ));
+        Ok(result)
+    }
+
+    async fn detach_broker_account(&self, account_id: &str) -> Result<Account> {
+        let result = self.repository.detach_broker_account(account_id).await?;
+        self.event_sink.emit(DomainEvent::accounts_changed(
+            vec![result.id.clone()],
+            vec![],
+        ));
+        Ok(result)
+    }
+
+    async fn backfill_broker_identity(
+        &self,
+        account_id: &str,
+        institution_account_id: Option<String>,
+    ) -> Result<Account> {
+        self.repository
+            .backfill_broker_identity(account_id, institution_account_id)
+            .await
     }
 
     /// Retrieves an account by its ID.

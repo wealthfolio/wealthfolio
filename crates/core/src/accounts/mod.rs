@@ -8,9 +8,11 @@ mod accounts_traits;
 // Re-export the public interface
 pub use accounts_constants::*;
 pub use accounts_model::{
-    account_in_aggregate_scope, deserialize_nullable_string, meta_with_spending_choice,
-    normalize_account_number, Account, AccountAccountingSettings, AccountUpdate, CostBasisMethod,
-    CostBasisProfile, LotSelectionStrategy, NewAccount, PoolingScope, TrackingMode,
+    account_in_aggregate_scope, deserialize_nullable_string, institution_account_id_from_meta,
+    meta_with_spending_choice, normalize_account_number, ownership_kind_from_meta,
+    preserve_protected_account_meta, Account, AccountAccountingSettings, AccountOwnershipKind,
+    AccountUpdate, BrokerAccountBinding, CostBasisMethod, CostBasisProfile, LotSelectionStrategy,
+    NewAccount, PoolingScope, TrackingMode,
 };
 pub use accounts_service::AccountService;
 pub use accounts_traits::{AccountRepositoryTrait, AccountServiceTrait};

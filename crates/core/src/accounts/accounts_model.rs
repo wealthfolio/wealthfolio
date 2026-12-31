@@ -8,6 +8,7 @@ use crate::{errors::ValidationError, Error, Result};
 
 use super::accounts_constants::{
     account_types, is_spending_account_type, AccountPurpose, ACCOUNT_NUMBER_MAX_CHARS,
+    INSTITUTION_ACCOUNT_ID_META_KEY, OWNERSHIP_KIND_META_KEY,
 };
 
 /// Tracking mode for an account - determines how holdings are tracked.
@@ -21,6 +22,165 @@ pub enum TrackingMode {
     /// Tracking mode has not been set yet
     #[default]
     NotSet,
+}
+
+/// Ownership classification for an account, derived from `accounts.meta`.
+///
+/// Separates personal/joint accounts from legacy v1 partner accounts imported
+/// into personal SQLite (`meta.owner.is_own_account = false`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AccountOwnershipKind {
+    #[default]
+    Personal,
+    Joint,
+    LegacyPartner,
+}
+
+impl AccountOwnershipKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Personal => "PERSONAL",
+            Self::Joint => "JOINT",
+            Self::LegacyPartner => "LEGACY_PARTNER",
+        }
+    }
+
+    pub fn from_code(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_uppercase().as_str() {
+            "PERSONAL" => Ok(Self::Personal),
+            "JOINT" => Ok(Self::Joint),
+            "LEGACY_PARTNER" => Ok(Self::LegacyPartner),
+            other => Err(Error::Validation(ValidationError::InvalidInput(format!(
+                "Unknown account ownership kind '{}'",
+                other
+            )))),
+        }
+    }
+}
+
+impl std::fmt::Display for AccountOwnershipKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// External broker feed binding attached to a permanent Wealthfolio account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokerAccountBinding {
+    pub provider: String,
+    pub provider_account_id: String,
+    #[serde(default)]
+    pub institution_account_id: Option<String>,
+    #[serde(default)]
+    pub brokerage_authorization: Option<String>,
+    #[serde(default)]
+    pub platform_id: Option<String>,
+    #[serde(default)]
+    pub account_number: Option<String>,
+    #[serde(default)]
+    pub reactivate_if_archived: bool,
+    #[serde(default)]
+    pub replace_existing_binding: bool,
+}
+
+impl BrokerAccountBinding {
+    pub fn validate(&self) -> Result<()> {
+        if self.provider.trim().is_empty() {
+            return Err(Error::Validation(ValidationError::InvalidInput(
+                "Broker provider cannot be empty".to_string(),
+            )));
+        }
+        if self.provider_account_id.trim().is_empty() {
+            return Err(Error::Validation(ValidationError::InvalidInput(
+                "Provider account ID cannot be empty".to_string(),
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Reads the stable underlying institution account ID from `accounts.meta`.
+pub fn institution_account_id_from_meta(raw_meta: Option<&str>) -> Option<String> {
+    let parsed: Value = serde_json::from_str(raw_meta?.trim()).ok()?;
+    parsed
+        .get(INSTITUTION_ACCOUNT_ID_META_KEY)?
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// Reads account ownership classification from `accounts.meta`.
+///
+/// Uses explicit `ownership_kind` when present, otherwise infers `LegacyPartner`
+/// from `meta.owner.is_own_account == false`, defaulting to `Personal`.
+pub fn ownership_kind_from_meta(raw_meta: Option<&str>) -> AccountOwnershipKind {
+    let Some(parsed) = raw_meta
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+    else {
+        return AccountOwnershipKind::Personal;
+    };
+
+    if let Some(code) = parsed.get(OWNERSHIP_KIND_META_KEY).and_then(Value::as_str) {
+        if let Ok(kind) = AccountOwnershipKind::from_code(code) {
+            return kind;
+        }
+    }
+
+    if parsed
+        .get("owner")
+        .and_then(|owner| owner.get("is_own_account"))
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return AccountOwnershipKind::LegacyPartner;
+    }
+
+    AccountOwnershipKind::Personal
+}
+
+/// Preserves broker identity and ownership metadata keys from `existing_meta`
+/// whenever an incoming UI `meta` update omits them.
+pub fn preserve_protected_account_meta(
+    existing_meta: Option<&str>,
+    incoming_meta: Option<String>,
+) -> Option<String> {
+    let Some(incoming_text) = incoming_meta else {
+        return existing_meta.map(str::to_string);
+    };
+    let Some(existing_text) = existing_meta else {
+        return Some(incoming_text);
+    };
+    let Ok(Value::Object(existing_obj)) = serde_json::from_str::<Value>(existing_text) else {
+        return Some(incoming_text);
+    };
+    let Ok(Value::Object(mut incoming_obj)) = serde_json::from_str::<Value>(&incoming_text) else {
+        return Some(incoming_text);
+    };
+
+    let mut changed = false;
+    for key in [
+        INSTITUTION_ACCOUNT_ID_META_KEY,
+        OWNERSHIP_KIND_META_KEY,
+        "owner",
+    ] {
+        if !incoming_obj.contains_key(key) {
+            if let Some(value) = existing_obj.get(key) {
+                incoming_obj.insert(key.to_string(), value.clone());
+                changed = true;
+            }
+        }
+    }
+
+    if changed {
+        Some(Value::Object(incoming_obj).to_string())
+    } else {
+        Some(incoming_text)
+    }
 }
 
 /// Inventory cost-basis method configured for an account.
@@ -379,6 +539,16 @@ pub struct Account {
 }
 
 impl Account {
+    /// Stable underlying institution account ID from `meta`, when supplied by the broker.
+    pub fn institution_account_id(&self) -> Option<String> {
+        institution_account_id_from_meta(self.meta.as_deref())
+    }
+
+    /// Account ownership classification derived from `meta`.
+    pub fn ownership_kind(&self) -> AccountOwnershipKind {
+        ownership_kind_from_meta(self.meta.as_deref())
+    }
+
     /// The account's stored choice for one dashboard tab; included without one.
     fn is_included_in(&self, tab_key: &str) -> bool {
         self.meta

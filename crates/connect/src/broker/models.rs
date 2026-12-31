@@ -2,7 +2,8 @@
 //! These models mirror Wealthfolio Connect API response structures.
 
 use serde::{Deserialize, Serialize};
-use wealthfolio_core::accounts::PENDING_REVIEW_META_KEY;
+pub(super) use wealthfolio_core::accounts::BROKERAGE_AUTHORIZATION_META_KEY;
+use wealthfolio_core::accounts::{INSTITUTION_ACCOUNT_ID_META_KEY, PENDING_REVIEW_META_KEY};
 
 /// Broker account balance total (amount + currency)
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -56,6 +57,10 @@ pub struct BrokerSyncStatusDetail {
 pub struct BrokerAccount {
     /// Unique identifier for the connected brokerage account (UUID) - NOW NULLABLE
     pub id: Option<String>,
+
+    /// Stable underlying institution account identifier when provided by the broker
+    #[serde(default)]
+    pub institution_account_id: Option<String>,
 
     /// Display name for the account
     pub name: Option<String>,
@@ -675,8 +680,6 @@ impl SyncResult {
 
 /// Key of the provider account label in the account metadata written by `to_meta_json`.
 pub(super) const RAW_TYPE_META_KEY: &str = "raw_type";
-/// Key of the provider connection (brokerage authorization) ID in that metadata.
-pub(super) const BROKERAGE_AUTHORIZATION_META_KEY: &str = "brokerage_authorization";
 
 impl BrokerAccount {
     /// Get the currency, preferring the direct currency field, then balance currency,
@@ -743,6 +746,11 @@ impl BrokerAccount {
     pub fn to_meta_json(&self) -> Option<String> {
         let meta = serde_json::json!({
             "institution_name": self.institution_name,
+            INSTITUTION_ACCOUNT_ID_META_KEY: self
+                .institution_account_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty()),
             BROKERAGE_AUTHORIZATION_META_KEY: self.brokerage_authorization,
             "created_date": self.created_date,
             "status": self.status,
@@ -949,6 +957,28 @@ mod tests {
         .expect("valid json metadata");
 
         assert_eq!(meta["pending_review"], true);
+    }
+
+    #[test]
+    fn broker_account_writes_institution_account_id_into_meta() {
+        let account: BrokerAccount = serde_json::from_value(serde_json::json!({
+            "id": "st-acc-1",
+            "institution_account_id": " inst-acct-99 ",
+            "name": "TFSA",
+            "type": "SECURITIES",
+            "owner": { "is_own_account": false }
+        }))
+        .expect("deserialize broker account");
+        let meta_json = account.to_meta_json().expect("meta json");
+        assert_eq!(
+            wealthfolio_core::accounts::institution_account_id_from_meta(Some(&meta_json))
+                .as_deref(),
+            Some("inst-acct-99")
+        );
+        assert_eq!(
+            wealthfolio_core::accounts::ownership_kind_from_meta(Some(&meta_json)),
+            wealthfolio_core::accounts::AccountOwnershipKind::LegacyPartner
+        );
     }
 }
 
