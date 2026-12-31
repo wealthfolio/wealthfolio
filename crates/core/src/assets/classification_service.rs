@@ -1,6 +1,8 @@
 //! Asset classification service for taxonomy-based lookups.
 
-use crate::taxonomies::{Category, TaxonomyServiceTrait, TaxonomyWithCategories};
+use crate::taxonomies::{
+    AssetTaxonomyAssignment, Category, TaxonomyServiceTrait, TaxonomyWithCategories,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -118,16 +120,24 @@ impl AssetClassificationService {
         // Cache taxonomies to avoid repeated fetches
         let mut taxonomy_cache: HashMap<String, TaxonomyWithCategories> = HashMap::new();
 
-        for asset_id in asset_ids {
-            let assignments = match self.taxonomy_service.get_asset_assignments(asset_id) {
-                Ok(a) => a,
-                Err(_) => continue,
-            };
+        // One read for every asset: a query each adds up over a long history
+        // of closed positions.
+        let Ok(assignments) = self
+            .taxonomy_service
+            .get_asset_assignments_for_assets(asset_ids)
+        else {
+            return result;
+        };
+        let mut assignments_by_asset: HashMap<String, Vec<AssetTaxonomyAssignment>> =
+            HashMap::new();
+        for assignment in assignments {
+            assignments_by_asset
+                .entry(assignment.asset_id.clone())
+                .or_default()
+                .push(assignment);
+        }
 
-            if assignments.is_empty() {
-                continue;
-            }
-
+        for (asset_id, assignments) in assignments_by_asset {
             let mut classifications = AssetClassifications::default();
 
             for assignment in assignments {
@@ -179,7 +189,7 @@ impl AssetClassificationService {
                 }
             }
 
-            result.insert(asset_id.clone(), classifications);
+            result.insert(asset_id, classifications);
         }
 
         result

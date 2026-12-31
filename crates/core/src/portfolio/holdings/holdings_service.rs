@@ -434,6 +434,7 @@ impl HoldingsService {
                     holding.holding_type == HoldingType::Cash && holding.local_currency == currency
                 });
             }
+            service.classify(&mut scope.holdings);
             Ok(scope)
         })
         .await
@@ -511,17 +512,24 @@ impl HoldingsService {
             normalize_holding_currency(holding);
         }
         apply_portfolio_weights(account_id, &mut holdings);
-        let ids: Vec<String> = holdings
+        Ok(holdings)
+    }
+
+    /// Classifies the rows a read returns. Runs last, so the closed positions
+    /// an aggregate only reads for their lifetime returns are never looked up.
+    fn classify(&self, holdings: &mut [Holding]) {
+        let mut ids: Vec<String> = holdings
             .iter()
             .filter_map(|h| h.instrument.as_ref().map(|i| i.id.clone()))
             .collect();
+        ids.sort_unstable();
+        ids.dedup();
         let classifications = self.classification_service.get_classifications_batch(&ids);
-        for holding in &mut holdings {
+        for holding in holdings {
             if let Some(instrument) = &mut holding.instrument {
                 instrument.classifications = classifications.get(&instrument.id).cloned();
             }
         }
-        Ok(holdings)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2506,7 +2514,11 @@ mod tests {
         }
     }
 
-    struct EmptyTaxonomyService;
+    /// Has no taxonomies; records the assets of each classification lookup.
+    #[derive(Default)]
+    struct EmptyTaxonomyService {
+        lookups: std::sync::Mutex<Vec<Vec<String>>>,
+    }
 
     #[async_trait::async_trait]
     impl TaxonomyServiceTrait for EmptyTaxonomyService {
@@ -2587,6 +2599,14 @@ mod tests {
         }
 
         fn get_asset_assignments(&self, _asset_id: &str) -> Result<Vec<AssetTaxonomyAssignment>> {
+            unimplemented!("holdings reads look up their assets in one batch")
+        }
+
+        fn get_asset_assignments_for_assets(
+            &self,
+            asset_ids: &[String],
+        ) -> Result<Vec<AssetTaxonomyAssignment>> {
+            self.lookups.lock().unwrap().push(asset_ids.to_vec());
             Ok(Vec::new())
         }
 
@@ -2943,7 +2963,7 @@ mod tests {
                         timezone.clone(),
                     )),
                     Arc::new(AssetClassificationService::new(Arc::new(
-                        EmptyTaxonomyService,
+                        EmptyTaxonomyService::default(),
                     ))),
                     timezone,
                 )
@@ -6893,6 +6913,60 @@ mod tests {
             .unwrap();
         assert_eq!(closed.realized_gain, money(dec!(20)));
         assert_eq!(closed.income, money(dec!(5)));
+    }
+
+    // Closed positions pile up for years (expired options); a lookup each made
+    // every aggregate read slow.
+    #[tokio::test]
+    async fn aggregate_reads_classify_only_the_returned_rows_in_one_lookup() {
+        let snapshots_by_account = HashMap::from([
+            (
+                "first".to_string(),
+                test_snapshot(
+                    "first",
+                    vec![
+                        test_position("first", "AAPL"),
+                        closed_test_position("first", "MSFT"),
+                    ],
+                ),
+            ),
+            (
+                "second".to_string(),
+                test_snapshot("second", vec![test_position("second", "AAPL")]),
+            ),
+        ]);
+        let service = test_service_with_snapshots(
+            Arc::new(MockSnapshotService {
+                snapshot: snapshots_by_account["first"].clone(),
+                snapshots_by_account,
+            }),
+            vec![
+                test_asset("AAPL", "AAPL", InstrumentType::Equity),
+                test_asset("MSFT", "MSFT", InstrumentType::Equity),
+            ],
+            HashMap::new(),
+        );
+        let accounts = ["first".to_string(), "second".to_string()];
+
+        let open = service
+            .get_holdings_for_accounts(&accounts, "USD", "portfolio")
+            .await
+            .unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(
+            std::mem::take(&mut *service.taxonomies.lookups.lock().unwrap()),
+            [["AAPL"]]
+        );
+
+        let all = service
+            .get_holdings_for_accounts_with_options(&accounts, "USD", "portfolio", true)
+            .await
+            .unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(
+            *service.taxonomies.lookups.lock().unwrap(),
+            [["AAPL", "MSFT"]]
+        );
     }
 
     #[tokio::test]

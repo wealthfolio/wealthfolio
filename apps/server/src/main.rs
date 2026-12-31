@@ -3,6 +3,12 @@ use wealthfolio_server::{
     static_files,
 };
 
+/// The Docker image is a static musl build, and musl's own allocator takes one
+/// global lock: overlapping requests spent most of their time waiting for it.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Offline database maintenance, run with the server stopped.
 ///
 /// Converting the database replaces the file, which requires that nothing is

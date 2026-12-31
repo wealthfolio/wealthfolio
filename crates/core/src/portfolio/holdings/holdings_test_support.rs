@@ -161,6 +161,7 @@ impl ProjectionStoreTrait for FixtureReadStore {
 }
 
 struct TestHoldingsService {
+    taxonomies: Arc<EmptyTaxonomyService>,
     inner: HoldingsService,
     read: Arc<FixtureReadStore>,
     activity_repository: Option<Arc<dyn ActivityRepositoryTrait>>,
@@ -238,18 +239,18 @@ fn test_service_with_snapshots(
         activities: std::sync::Mutex::new(None),
         income: std::sync::Mutex::new(None),
     });
+    let taxonomies = Arc::new(EmptyTaxonomyService::default());
     let inner = HoldingsService::new(
         Arc::new(MockAssetService::new(assets)),
         snapshots,
         Arc::new(MockValuationService { values }),
-        Arc::new(AssetClassificationService::new(Arc::new(
-            EmptyTaxonomyService,
-        ))),
+        Arc::new(AssetClassificationService::new(taxonomies.clone())),
     )
     .with_projection_store(read.clone());
     TestHoldingsService {
         inner,
         read,
+        taxonomies,
         activity_repository: None,
     }
 }
