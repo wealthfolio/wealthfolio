@@ -456,21 +456,27 @@ fn explicit_reward_labels_use_bonus_and_respect_the_subtype_column() {
             &["2024-03-15", "REWARDS", "25", "REFUND", ""],
             &["2024-03-15", "CREDIT", "25", "", "Cashback"],
             &["2024-03-15", "STATEMENT CREDIT", "25", "", "Rewards"],
+            &["2024-03-15", "REWARDS", "25", "Statement credit", ""],
+            &["2024-03-15", "REWARDS", "25", "Credit adjustment", ""],
+            &["2024-03-15", "CREDIT", "25", "Statement credit", ""],
             &["2024-03-15", "PAYMENT", "25", "Rewards", ""],
         ],
         r#"{ "CREDIT": ["CREDIT", "REWARDS", "STATEMENT CREDIT"], "TRANSFER_IN": ["PAYMENT"] }"#,
     );
     assert_eq!(
-        subtypes(&result)[..5],
+        subtypes(&result)[..8],
         [
             Some("BONUS"),
             Some("BONUS"),
             Some("REFUND"),
             None,
+            Some("REFUND"),
+            Some("BONUS"),
+            Some("BONUS"),
             Some("REFUND")
         ]
     );
-    assert_eq!(result.rows[5].kind, Some(ActivityKind::TransferIn));
+    assert_eq!(result.rows[8].kind, Some(ActivityKind::TransferIn));
 }
 
 // from draft-utils.test.ts: "keeps ambiguous cash-account refund and rebate labels internal by default"

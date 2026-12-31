@@ -236,17 +236,15 @@ const REIMBURSEMENT_LABELS: [&str; 4] = [
     "REIMBURSE",
     "EXPENSEREIMBURSEMENT",
 ];
-const REFUND_LABELS: [&str; 8] = [
+const REFUND_LABELS: [&str; 6] = [
     "REFUND",
     "RETURN",
     "REVERSAL",
-    "STATEMENTCREDIT",
-    "CREDITADJUSTMENT",
     "MERCHANTREFUND",
     "PURCHASEREFUND",
     "PURCHASERETURN",
 ];
-fn credit_subtype(label: &str) -> Option<&'static str> {
+fn explicit_credit_subtype(label: &str) -> Option<&'static str> {
     match label {
         "CASHBACK" | "REWARDS" | "REWARDSREDEMPTION" | "BONUS" => Some(symbols::BONUS),
         "REBATE" => Some(symbols::REBATE),
@@ -613,11 +611,24 @@ fn interpret_table(
             .map(str::to_string)
             .or(position_intent_subtype)
             .or(signed_fx_subtype);
-        // The subtype column can distinguish a reward from a generic statement
-        // credit, or a purchase refund from a reward. Never infer from merchant text.
+        // A statement credit describes how the money arrived. Prefer an explicit
+        // reason in either column, with the subtype breaking ties.
         let inferred_credit_subtype = if activity_type == Some("CREDIT") {
-            credit_subtype(&normalize_label(raw_subtype.unwrap_or("")))
-                .or_else(|| credit_subtype(&normalize_label(raw_type.unwrap_or(""))))
+            let labels = [
+                normalize_label(raw_subtype.unwrap_or("")),
+                normalize_label(raw_type.unwrap_or("")),
+            ];
+            labels
+                .iter()
+                .find_map(|label| explicit_credit_subtype(label))
+                .or_else(|| {
+                    labels
+                        .iter()
+                        .any(|label| {
+                            matches!(label.as_str(), "STATEMENTCREDIT" | "CREDITADJUSTMENT")
+                        })
+                        .then_some(symbols::REFUND)
+                })
                 .map(str::to_string)
         } else {
             None
