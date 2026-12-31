@@ -2069,7 +2069,11 @@ function useRiskLabQueries({
     queryKey: [
       "retirement-risk-lab-early-crash-paths",
       goalId,
+      // A saved goal's paths start from its own projection, which the mode and
+      // today's balance change even where the retirement balance comes out the same.
+      plannerMode,
       planKey,
+      portfolioNow,
       portfolioAtRetirementStart,
       retirementStartAge,
       taxBuckets,

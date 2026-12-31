@@ -803,7 +803,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "发生了未知错误。"
+      "unknown": "发生了未知错误。",
+      "projection_changed": "页面加载后此计划已更改。请重新加载页面，然后再次运行路径。"
     },
     "actions": {
       "refresh": "刷新",

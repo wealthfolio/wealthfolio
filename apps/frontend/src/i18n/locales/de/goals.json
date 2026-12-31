@@ -803,7 +803,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "Ein unbekannter Fehler ist aufgetreten."
+      "unknown": "Ein unbekannter Fehler ist aufgetreten.",
+      "projection_changed": "Dieser Plan hat sich seit dem Laden der Seite geändert. Lade die Seite neu und führe die Pfade erneut aus."
     },
     "actions": {
       "refresh": "Aktualisieren",

@@ -346,13 +346,14 @@ pub fn run_scenario_analysis_with_mode(
 
 // ─── Stress Tests ───────────────────────────────────────────────────────────
 
-struct RiskLabPlanOutcome {
+struct RiskLabPlanOutcome<'a> {
+    /// The opening the plan retires on, when it does.
+    retirement_opening: Option<Timeline<'a>>,
     fi_age: Option<u32>,
     retirement_start_age: Option<u32>,
     funded_at_goal_age: bool,
     shortfall_at_goal_age: f64,
     portfolio_at_horizon: f64,
-    portfolio_at_retirement_start: f64,
     required_capital_at_goal_age: f64,
     failure_age: Option<u32>,
     spending_shortfall_age: Option<u32>,
@@ -363,9 +364,9 @@ fn risk_lab_plan_outcome(
     current_portfolio: f64,
     mode: RetirementTimingMode,
     as_of: chrono::NaiveDate,
-) -> RiskLabPlanOutcome {
+) -> RiskLabPlanOutcome<'_> {
     let mut required_capital_cache = RequiredCapitalCache::new();
-    let projection = project_retirement_with_mode_cached(
+    let (projection, retirement_opening) = project_to_retirement_opening(
         plan,
         current_portfolio,
         mode,
@@ -384,19 +385,10 @@ fn risk_lab_plan_outcome(
         .find(|snap| snap.age == plan.personal.target_retirement_age)
         .map(|snap| snap.portfolio_value)
         .unwrap_or(0.0);
-    let portfolio_at_retirement_start = projection
-        .retirement_start_age
-        .and_then(|age| {
-            projection
-                .year_by_year
-                .iter()
-                .find(|snap| snap.age == age)
-                .map(|snap| snap.portfolio_value)
-        })
-        .unwrap_or(0.0);
     let (failure_age, spending_shortfall_age) = unfunded_ages(&projection.year_by_year);
 
     RiskLabPlanOutcome {
+        retirement_opening,
         fi_age: projection.fire_age,
         retirement_start_age: projection.retirement_start_age,
         funded_at_goal_age: required_capital.is_some_and(|target| portfolio_at_goal >= target),
@@ -408,7 +400,6 @@ fn risk_lab_plan_outcome(
             .last()
             .map(|snap| snap.portfolio_end_value)
             .unwrap_or(0.0),
-        portfolio_at_retirement_start,
         required_capital_at_goal_age: required_capital_value,
         failure_age,
         spending_shortfall_age,
@@ -547,11 +538,11 @@ where
 
 fn build_early_crash_stress(
     plan: &RetirementPlan,
-    baseline_outcome: &RiskLabPlanOutcome,
+    baseline_outcome: &RiskLabPlanOutcome<'_>,
     baseline: &StressOutcome,
     severity_base: f64,
 ) -> StressTestResult {
-    let Some(retirement_age) = baseline_outcome.retirement_start_age else {
+    let Some(opening) = &baseline_outcome.retirement_opening else {
         return build_stress_result(
             StressTestId::EarlyCrash,
             "Retire into a crash",
@@ -563,8 +554,10 @@ fn build_early_crash_stress(
         );
     };
 
-    let portfolio_at_start = baseline_outcome.portfolio_at_retirement_start.max(0.0);
-    let crash = run_sorr(plan, portfolio_at_start, retirement_age)
+    // From the opening the baseline retires on, so the crash is the same plan with one
+    // year changed.
+    let retirement_age = opening.age();
+    let crash = crash_scenarios(plan, opening)
         .into_iter()
         .find(|s| s.label == "Crash Year 1 (-30%)");
 
@@ -724,6 +717,41 @@ pub fn run_sorr(
         &resolved_payouts,
     );
     crash_scenarios(plan, &opening)
+}
+
+/// The crash scenarios for a plan's own retirement, as the plan projects it.
+///
+/// The plan is projected once from today's balance to the opening it retires on, and
+/// every scenario starts there: the balances by tax bucket and the funds as that year
+/// begins. A total cannot be turned back into those, so `shown_start_age` and
+/// `shown_balance`, which the caller has on screen, are only checked against the
+/// projection. If they are no longer what it gives, nothing is run and the caller is
+/// told the projection has changed.
+///
+/// Empty when the plan never retires or has nothing invested when it does.
+pub fn run_sorr_from_projection(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    as_of: chrono::NaiveDate,
+    shown_start_age: u32,
+    shown_balance: f64,
+) -> crate::errors::Result<Vec<SorrScenario>> {
+    let (_, opening) = project_to_retirement_opening(
+        plan,
+        current_portfolio,
+        mode,
+        &mut RequiredCapitalCache::new(),
+        as_of,
+    );
+    let Some(opening) = opening else {
+        return Ok(vec![]);
+    };
+    // Half a cent: the same balance, however it was rounded on the way here.
+    if opening.age() != shown_start_age || (opening.total() - shown_balance).abs() > 0.005 {
+        return Err(crate::errors::ValidationError::RetirementProjectionChanged.into());
+    }
+    Ok(crash_scenarios(plan, &opening))
 }
 
 /// The crash scenarios for a retirement that starts from `opening`, each from its own
@@ -2005,16 +2033,128 @@ mod tests {
             // The crash path with no crash starts from the projection's own opening.
             // A total and an age alone would be split by the plan's mix again, and at
             // this balance that moves the last digit and the verdict with it.
-            let (_, opening) = project_to_retirement_opening(
+            let steady = &run_sorr_from_projection(
                 &p,
                 balance,
                 RetirementTimingMode::Traditional,
-                &mut RequiredCapitalCache::new(),
                 AS_OF,
-            );
-            let steady = &crash_scenarios(&p, &opening.unwrap())[0];
+                65,
+                overview.portfolio_at_retirement_start,
+            )
+            .unwrap()[0];
             assert_eq!(steady.survived, funded, "steady path, {label}");
         }
+    }
+
+    /// A year of saving 1,000 a month, then two 12,000 bills from a three to one mix
+    /// with deferred money taxed at 40%.
+    fn saved_plan() -> RetirementPlan {
+        let mut p = two_year_plan();
+        p.personal.current_age = 64;
+        p.investment.monthly_contribution = 1_000.0;
+        p.tax = Some(TaxProfile {
+            taxable_withdrawal_rate: 0.0,
+            tax_deferred_withdrawal_rate: 0.4,
+            tax_free_withdrawal_rate: 0.0,
+            early_withdrawal_penalty_rate: None,
+            early_withdrawal_penalty_age: None,
+            country_code: None,
+            withdrawal_buckets: TaxBucketBalances {
+                taxable: 3.0,
+                tax_deferred: 1.0,
+                tax_free: 0.0,
+            },
+        });
+        p
+    }
+
+    /// A saved plan's crash paths start where its projection retires: 12,000 saved on
+    /// top of 12,000 is 24,000 at 65, 18,000 of it taxable. The first bill leaves
+    /// 6,000 taxable and 6,000 deferred; the second takes the 6,000 taxable and all
+    /// the deferred, which pays 3,600 of the 6,000 still owed.
+    #[test]
+    fn a_plans_crash_paths_start_where_its_projection_retires() {
+        let p = saved_plan();
+        let mode = RetirementTimingMode::Traditional;
+        let projection = project_retirement_with_mode(&p, 12_000.0, mode, AS_OF);
+        let at_65 = &projection.year_by_year[1];
+        assert_eq!((at_65.age, at_65.portfolio_value), (65, 24_000.0));
+
+        let paths = run_sorr_from_projection(&p, 12_000.0, mode, AS_OF, 65, 24_000.0).unwrap();
+        assert_eq!(paths.len(), 5);
+        let steady = &paths[0];
+        assert_eq!(steady.portfolio_path, vec![24_000.0, 12_000.0]);
+        assert_eq!(steady.final_value, 0.0);
+        assert_eq!(steady.spending_shortfall_age, Some(66));
+        // The same years as the projection, and the same first unpaid one.
+        assert_eq!(
+            steady.final_value,
+            projection.year_by_year[2].portfolio_end_value
+        );
+        assert_eq!(
+            unfunded_ages(&projection.year_by_year).1,
+            steady.spending_shortfall_age
+        );
+
+        // The stress test is that plan with its first year changed.
+        let stresses = run_stress_tests_with_mode(&p, 12_000.0, mode, AS_OF);
+        let early_crash = stresses
+            .iter()
+            .find(|stress| stress.id == StressTestId::EarlyCrash)
+            .unwrap();
+        assert_eq!(early_crash.stressed.retirement_start_age, Some(65));
+        assert_eq!(
+            early_crash.stressed.portfolio_at_horizon,
+            paths[1].final_value
+        );
+        assert_eq!(
+            early_crash.stressed.spending_shortfall_age,
+            paths[1].spending_shortfall_age
+        );
+    }
+
+    /// The age and balance sent with a request are what the page shows. They are
+    /// checked, never used to rebuild the opening.
+    #[test]
+    fn crash_paths_are_refused_when_the_page_is_out_of_date() {
+        let p = saved_plan();
+        let mode = RetirementTimingMode::Traditional;
+        let run = |age: u32, balance: f64| {
+            run_sorr_from_projection(&p, 12_000.0, mode, AS_OF, age, balance)
+        };
+
+        assert!(run(65, 24_000.0).is_ok());
+        // The same balance, rounded on its way to the page and back.
+        assert!(run(65, 24_000.004).is_ok());
+        for (age, balance) in [(66, 24_000.0), (65, 24_000.01), (65, 23_999.99), (65, 0.0)] {
+            let refused = run(age, balance).unwrap_err().public_error();
+            assert_eq!(
+                refused.error_code, "RETIREMENT_PROJECTION_CHANGED",
+                "{age} {balance}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_plan_with_no_retirement_or_no_money_has_no_crash_paths() {
+        // Waiting to be funded with nothing saved and nothing added never gets there.
+        let mut waiting = base_plan();
+        waiting.investment.monthly_contribution = 0.0;
+        let mode = RetirementTimingMode::Fire;
+        let projection = project_retirement_with_mode(&waiting, 0.0, mode, AS_OF);
+        assert_eq!(projection.retirement_start_age, None);
+        assert!(
+            run_sorr_from_projection(&waiting, 0.0, mode, AS_OF, 55, 0.0)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Retiring on time with nothing invested.
+        let empty = two_year_plan();
+        let mode = RetirementTimingMode::Traditional;
+        assert!(run_sorr_from_projection(&empty, 0.0, mode, AS_OF, 65, 0.0)
+            .unwrap()
+            .is_empty());
     }
 
     /// Needing nothing is reaching it: income that pays for everything is financial

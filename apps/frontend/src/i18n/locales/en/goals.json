@@ -803,7 +803,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "An unknown error occurred."
+      "unknown": "An unknown error occurred.",
+      "projection_changed": "This plan has changed since the page loaded. Reload the page, then run the paths again."
     },
     "actions": {
       "refresh": "Refresh",

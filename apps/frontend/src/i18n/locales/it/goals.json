@@ -809,7 +809,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "Si è verificato un errore sconosciuto."
+      "unknown": "Si è verificato un errore sconosciuto.",
+      "projection_changed": "Questo piano è cambiato dopo il caricamento della pagina. Ricarica la pagina, poi esegui di nuovo le traiettorie."
     },
     "actions": {
       "refresh": "Aggiorna",

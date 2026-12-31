@@ -208,6 +208,11 @@ impl Error {
             Self::Validation(ValidationError::CustomProviderInUse) => PublicError::new(
                 "custom_provider_in_use", "Change the provider for affected assets or remove their symbol mappings before deleting it.",
             ),
+            // A closed refusal with fixed text: the Risk Lab explains it.
+            Self::Validation(ValidationError::RetirementProjectionChanged) => PublicError::new(
+                "RETIREMENT_PROJECTION_CHANGED",
+                "This plan has changed since the page loaded. Reload the page, then run the paths again.",
+            ),
             // A closed refusal with fixed text: the forms explain it.
             Self::Validation(ValidationError::AlternativeAssetNotInAccount) => PublicError::new(
                 "ALTERNATIVE_ASSET_NOT_IN_ACCOUNT",
@@ -505,6 +510,10 @@ pub enum ValidationError {
     #[error("This provider code is reserved. Choose a different code.")]
     CustomProviderCodeReserved,
 
+    /// A crash-path request made from figures the saved retirement goal no longer gives.
+    #[error("The retirement projection has changed since the page loaded")]
+    RetirementProjectionChanged,
+
     /// Provider deletion is blocked by existing asset references.
     #[error("Change the provider for affected assets or remove their symbol mappings before deleting it.")]
     CustomProviderInUse,
@@ -668,6 +677,10 @@ mod public_error_tests {
             (
                 ValidationError::CustomProviderInUse,
                 "custom_provider_in_use",
+            ),
+            (
+                ValidationError::RetirementProjectionChanged,
+                "RETIREMENT_PROJECTION_CHANGED",
             ),
         ] {
             assert_eq!(Error::from(error).public_error().error_code, code);

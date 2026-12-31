@@ -803,7 +803,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "發生未知錯誤。"
+      "unknown": "發生未知錯誤。",
+      "projection_changed": "頁面載入後此計畫已變更。請重新載入頁面，然後再次執行路徑。"
     },
     "actions": {
       "refresh": "更新",

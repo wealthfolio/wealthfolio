@@ -809,7 +809,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "Ocorreu um erro desconhecido."
+      "unknown": "Ocorreu um erro desconhecido.",
+      "projection_changed": "Este plano mudou desde que a página foi carregada. Recarregue a página e execute as trajetórias novamente."
     },
     "actions": {
       "refresh": "Atualizar",
