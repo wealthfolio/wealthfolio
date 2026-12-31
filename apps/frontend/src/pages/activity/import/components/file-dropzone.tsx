@@ -275,7 +275,7 @@ export const FileDropzone = ({
 
       {file && !isLoading && (
         <div
-          className="bg-background/90 dark:bg-background/95 pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-90"
+          className="bg-background/90 dark:bg-background/95 pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-90 pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:order-last pointer-coarse:mt-3 pointer-coarse:bg-transparent pointer-coarse:opacity-100"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex flex-col items-center gap-3">

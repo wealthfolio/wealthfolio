@@ -244,7 +244,7 @@ function PinnedAddonNavItem({ item, collapsed, onSetPinned }: PinnedAddonNavItem
               type="button"
               variant="ghost"
               size="icon"
-              className="hover:bg-accent pointer-events-none absolute end-1 top-1/2 z-10 h-8 w-8 -translate-y-1/2 rounded-full opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus:pointer-events-auto focus:opacity-100"
+              className="hover:bg-accent pointer-events-none absolute end-1 top-1/2 z-10 h-8 w-8 -translate-y-1/2 rounded-full opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus:pointer-events-auto focus:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100"
               title={t("common:layout.addon_options", { name: item.title })}
               aria-label={t("common:layout.addon_options", { name: item.title })}
             />
@@ -298,10 +298,12 @@ function NavItem({ item, collapsed, className, ...props }: NavItemProps) {
         className={cn({
           "ms-2 transition-opacity delay-100 duration-300 ease-in-out": true,
           "sr-only opacity-0": collapsed,
-          "block opacity-100": !collapsed,
+          "block opacity-100 pointer-coarse:min-w-0": !collapsed,
         })}
       >
-        {item.title}
+        <span dir="auto" className="block pointer-coarse:truncate">
+          {item.title}
+        </span>
       </span>
     </Link>
   );
@@ -380,7 +382,7 @@ function AddonsMenu({ addons, collapsed, onSetPinned }: AddonsMenuProps) {
               {onSetPinned && (
                 <button
                   type="button"
-                  className="hover:bg-background focus:bg-background group-hover:bg-background hover:ring-border focus:ring-border group-hover:ring-border me-1 flex size-8 shrink-0 items-center justify-center rounded-full opacity-0 transition-[background-color,box-shadow,opacity] outline-none group-hover:opacity-100 group-hover:ring-1 hover:ring-1 focus:opacity-100 focus:ring-1"
+                  className="hover:bg-background focus:bg-background group-hover:bg-background hover:ring-border focus:ring-border group-hover:ring-border me-1 flex size-8 shrink-0 items-center justify-center rounded-full opacity-0 transition-[background-color,box-shadow,opacity] outline-none group-hover:opacity-100 group-hover:ring-1 hover:ring-1 focus:opacity-100 focus:ring-1 pointer-coarse:opacity-100"
                   title={t("common:layout.pin_to_sidebar")}
                   aria-label={t("common:layout.pin_addon_to_sidebar", { name: addon.title })}
                   onMouseDown={(event) => {
