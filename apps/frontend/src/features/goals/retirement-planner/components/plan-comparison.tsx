@@ -1,10 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
-import { Button, cn } from "@wealthfolio/ui";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Button,
+  cn,
+} from "@wealthfolio/ui";
 import { cardSurfaceClassName } from "@wealthfolio/ui/components/ui/card";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { compareRetirementProposal } from "@/adapters";
 import { GoalLeverRow as LeverRow, sliderMaxFor } from "@/features/goals/components/goal-lever-row";
+import { useGoalPlanMutations } from "@/features/goals/hooks/use-goal-detail";
+import { backendError } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
 import type { RetirementOverview, RetirementTrajectoryPoint } from "@/lib/types";
 import { usePrivateAmountFormatting } from "../hooks/use-private-amount-formatting";
@@ -90,6 +103,10 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
   // Counts the discards, so a result from before one is never shown again.
   const [draftId, setDraftId] = useState(0);
   const [pickedAge, setPickedAge] = useState<number | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  // Why the last apply saved nothing. The proposal stays as it was either way.
+  const [applyRefusal, setApplyRefusal] = useState<"plan_changed" | "apply_failed" | null>(null);
+  const { applyProposalMutation } = useGoalPlanMutations(goalId);
   const current = levers ?? saved;
   const proposal = useMemo(() => (levers ? proposalFromLevers(plan, levers) : {}), [levers, plan]);
   const hasChanges = Object.keys(proposal).length > 0;
@@ -132,12 +149,64 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
   const ageLabel = (age: number | null | undefined, none: string) =>
     age == null ? none : t("goals:dashboard.age_label", { age });
 
-  const setLever = (change: Partial<ComparisonLevers>) => setLevers({ ...current, ...change });
+  const changeLevers = (next: ComparisonLevers) => {
+    setApplyRefusal(null);
+    setLevers(next);
+  };
+  const setLever = (change: Partial<ComparisonLevers>) => changeLevers({ ...current, ...change });
   const discard = () => {
+    setApplyRefusal(null);
     setLevers(null);
     setPickedAge(null);
     setDraftId((id) => id + 1);
   };
+  // Only a comparison that is on screen and up to date can be applied.
+  const reviewed =
+    result && !comparison.isPlaceholderData && !comparison.isFetching ? result : undefined;
+  const apply = () => {
+    if (!reviewed) return;
+    setApplyRefusal(null);
+    applyProposalMutation.mutate(
+      {
+        proposal,
+        planVersion: reviewed.planVersion,
+        portfolioNow: reviewed.saved.portfolioNow,
+        taxBucketBalances: reviewed.saved.taxBucketBalances,
+      },
+      {
+        onSuccess: discard,
+        onError: (error) => {
+          const changed = backendError(error)?.errorCode === "GOAL_PLAN_CHANGED";
+          setApplyRefusal(changed ? "plan_changed" : "apply_failed");
+          // Worked out again on what is stored now, for another review.
+          if (changed) void comparison.refetch();
+        },
+      },
+    );
+  };
+  const changes = [
+    {
+      key: "retirementAge",
+      label:
+        plannerMode === "fire"
+          ? t("goals:sidebar.plan.desired_retirement_age")
+          : t("goals:sidebar.plan.retirement_age"),
+      from: String(saved.retirementAge),
+      to: String(current.retirementAge),
+    },
+    {
+      key: "monthlyContribution",
+      label: t("goals:sidebar.plan.monthly_contribution"),
+      from: money(saved.monthlyContribution),
+      to: money(current.monthlyContribution),
+    },
+    {
+      key: "recurringSpendingFactor",
+      label: t("goals:comparison.recurring_spending"),
+      from: money(saved.monthlySpending),
+      to: money(current.monthlySpending),
+    },
+  ].filter((change) => change.key in proposal);
 
   const side = (sideOverview: RetirementOverview | undefined) => {
     const rows = sideOverview?.trajectory ?? [];
@@ -292,11 +361,28 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
               format={(value) => String(Math.round(value))}
             />
           )}
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => setReviewOpen(true)}
+              disabled={!reviewed || applyProposalMutation.isPending}
+            >
+              {applyProposalMutation.isPending
+                ? t("goals:comparison.applying")
+                : t("goals:comparison.review_apply")}
+            </Button>
             <Button variant="outline" size="sm" onClick={discard} disabled={!levers}>
               {t("goals:comparison.discard")}
             </Button>
           </div>
+          {applyRefusal && (
+            <p
+              role="alert"
+              className="bg-warning-subtle text-warning-subtle-foreground mt-3 rounded-md px-2.5 py-1.5 text-xs leading-snug"
+            >
+              {t(`goals:comparison.${applyRefusal}`)}
+            </p>
+          )}
           {quotes.length > 0 && (
             <div className="mt-5 space-y-2">
               <p className="text-muted-foreground text-xs">
@@ -308,7 +394,7 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
                     key={quote.kind}
                     variant="outline"
                     size="sm"
-                    onClick={() => setLevers(quote.levers)}
+                    onClick={() => changeLevers(quote.levers)}
                   >
                     {quote.kind === "retire_at"
                       ? t("goals:comparison.quote.retire_at", { age: quote.value })
@@ -461,6 +547,55 @@ export function PlanComparison({ plan, plannerMode, goalId, overview }: Props) {
           )}
         </div>
       </div>
+
+      <AlertDialog open={reviewOpen} onOpenChange={setReviewOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("goals:comparison.review_title")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("goals:comparison.review_description")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th />
+                <th scope="col" className="text-muted-foreground pb-1.5 text-end font-normal">
+                  {t("goals:comparison.saved_plan")}
+                </th>
+                <th scope="col" className="text-muted-foreground pb-1.5 text-end font-normal">
+                  {t("goals:comparison.proposal")}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {changes.map((change) => (
+                <tr key={change.key} className="border-border border-t">
+                  <th scope="row" className="py-1.5 text-start font-normal">
+                    {change.label}
+                  </th>
+                  <td className="py-1.5 text-end tabular-nums">{change.from}</td>
+                  <td className="py-1.5 text-end font-semibold tabular-nums">{change.to}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {headline && (
+            <p className="text-sm">
+              {t(`goals:comparison.headline.${headline.key}`, headline.values)}
+            </p>
+          )}
+          {newlyUncounted.length > 0 && (
+            <p className="bg-warning-subtle text-warning-subtle-foreground rounded-md px-2.5 py-1.5 text-xs leading-snug">
+              {t("goals:comparison.uncounted", { items: newlyUncounted.join(", ") })}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={apply}>{t("goals:comparison.apply")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

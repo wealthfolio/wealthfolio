@@ -648,6 +648,13 @@
     "recurring_spending": "Recurring spending",
     "recurring_spending_hint": "A month, as entered in the plan. One-time bills stay as entered.",
     "discard": "Discard",
+    "review_apply": "Review and apply",
+    "applying": "Applying...",
+    "review_title": "Apply this change to your plan?",
+    "review_description": "The saved plan is replaced by the proposal. You can change it again at any time.",
+    "apply": "Apply to plan",
+    "plan_changed": "The plan or its account values changed since this comparison. It has been worked out again: review it, then apply.",
+    "apply_failed": "The change was not saved. Your proposal is still here: try again.",
     "quotes_heading": "Any one of these alone pays for every year:",
     "quote": {
       "retire_at": "Retire at {{age}}",

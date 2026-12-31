@@ -648,6 +648,13 @@
     "recurring_spending": "정기 지출",
     "recurring_spending_hint": "계획에 입력한 월 금액입니다. 한 번 발생하는 지출은 입력한 금액 그대로입니다.",
     "discard": "취소",
+    "review_apply": "검토 후 적용",
+    "applying": "적용 중...",
+    "review_title": "이 변경을 계획에 적용할까요?",
+    "review_description": "저장된 계획이 제안으로 바뀝니다. 언제든지 다시 변경할 수 있습니다.",
+    "apply": "계획에 적용",
+    "plan_changed": "이 비교 이후 계획 또는 계좌 평가액이 변경되었습니다. 다시 계산했으니 검토한 후 적용하세요.",
+    "apply_failed": "변경 사항이 저장되지 않았습니다. 제안은 그대로 남아 있으니 다시 시도하세요.",
     "quotes_heading": "다음 중 하나만으로 모든 해를 충당합니다:",
     "quote": {
       "retire_at": "{{age}}세에 은퇴",

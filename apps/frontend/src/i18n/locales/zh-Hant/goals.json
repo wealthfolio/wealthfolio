@@ -648,6 +648,13 @@
     "recurring_spending": "定期支出",
     "recurring_spending_hint": "依計畫中輸入的每月金額。一次性支出維持輸入的金額不變。",
     "discard": "捨棄",
+    "review_apply": "檢查並套用",
+    "applying": "正在套用...",
+    "review_title": "將此調整套用到你的計畫？",
+    "review_description": "已儲存的計畫將被方案取代。你可以隨時再次變更。",
+    "apply": "套用到計畫",
+    "plan_changed": "自這次比較以來，計畫或其帳戶價值已變更。已重新計算：請檢查後再套用。",
+    "apply_failed": "調整未儲存。你的方案仍在：請再試一次。",
     "quotes_heading": "以下任一調整都能支付每一年：",
     "quote": {
       "retire_at": "{{age}}歲退休",

@@ -654,6 +654,13 @@
     "recurring_spending": "Gastos recorrentes",
     "recurring_spending_hint": "Por mês, como informado no plano. As despesas únicas permanecem como informadas.",
     "discard": "Descartar",
+    "review_apply": "Revisar e aplicar",
+    "applying": "Aplicando...",
+    "review_title": "Aplicar esta mudança ao seu plano?",
+    "review_description": "O plano salvo é substituído pela proposta. Você pode alterá-lo novamente a qualquer momento.",
+    "apply": "Aplicar ao plano",
+    "plan_changed": "O plano ou os valores das contas mudaram desde esta comparação. Ela foi recalculada: revise e depois aplique.",
+    "apply_failed": "A mudança não foi salva. Sua proposta continua aqui: tente novamente.",
     "quotes_heading": "Qualquer uma destas mudanças, sozinha, paga todos os anos:",
     "quote": {
       "retire_at": "Aposentar aos {{age}}",

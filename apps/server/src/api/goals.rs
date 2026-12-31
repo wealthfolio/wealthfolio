@@ -13,8 +13,9 @@ use axum::{
 use serde::Deserialize;
 use wealthfolio_core::{
     goals::{
-        validate_retirement_plan, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan,
-        GoalUpdate, NewGoal, RetirementComparison, RetirementProposal, SaveGoalPlan,
+        validate_retirement_plan, ApplyRetirementProposal, Goal, GoalFundingRule,
+        GoalFundingRuleInput, GoalPlan, GoalUpdate, NewGoal, RetirementComparison,
+        RetirementProposal, SaveGoalPlan,
     },
     planning::retirement::{normalize_retirement_plan_ages, RetirementPlan, RetirementTimingMode},
     planning::{compute_save_up_overview, validate_save_up_input, SaveUpInput, SaveUpOverview},
@@ -224,6 +225,22 @@ async fn compare_retirement_proposal(
         .compare_retirement_proposal(&id, &proposal, &valuation_map)
         .await?;
     Ok(Json(comparison))
+}
+
+/// Saves a reviewed proposal. Refused with `GOAL_PLAN_CHANGED`, and nothing written,
+/// when the plan, its funding or the account values moved since the review.
+async fn apply_retirement_proposal(
+    Path(id): Path<String>,
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(request): Json<ApplyRetirementProposal>,
+) -> ApiResult<Json<GoalPlan>> {
+    let valuation_map = state.goal_service.current_valuation_map().await?;
+    let plan = state
+        .goal_service
+        .apply_retirement_proposal(&id, &request, &valuation_map)
+        .await?;
+    refresh_goal_summary_after_save(&state, &id).await;
+    Ok(Json(plan))
 }
 
 async fn get_save_up_overview(
@@ -558,6 +575,10 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/goals/{id}/retirement/compare",
             post(compare_retirement_proposal),
+        )
+        .route(
+            "/goals/{id}/retirement/apply",
+            post(apply_retirement_proposal),
         )
         .route("/goals/{id}/save-up/overview", get(get_save_up_overview))
         .route("/goals/save-up/preview", post(preview_save_up_overview))

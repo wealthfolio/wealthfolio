@@ -85,6 +85,7 @@ export const COMMANDS: CommandMap = {
   refresh_all_goal_summaries: { method: "POST", path: "/goals/refresh-summaries" },
   get_retirement_overview: { method: "GET", path: "/goals" },
   compare_retirement_proposal: { method: "POST", path: "/goals" },
+  apply_retirement_proposal: { method: "POST", path: "/goals" },
   get_save_up_overview: { method: "GET", path: "/goals" },
   preview_save_up_overview: { method: "POST", path: "/goals/save-up/preview" },
   // Retirement plan simulations
@@ -924,6 +925,15 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       };
       url += `/${encodeURIComponent(goalId)}/retirement/compare`;
       body = JSON.stringify(proposal);
+      break;
+    }
+    case "apply_retirement_proposal": {
+      const { goalId, request } = payload as {
+        goalId: string;
+        request: Record<string, unknown>;
+      };
+      url += `/${encodeURIComponent(goalId)}/retirement/apply`;
+      body = JSON.stringify(request);
       break;
     }
     case "get_save_up_overview": {

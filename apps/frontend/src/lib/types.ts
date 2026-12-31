@@ -3136,6 +3136,14 @@ export interface RetirementProposal {
 }
 
 /** The saved plan and a proposal, from one plan revision and one set of account values. */
+/** A reviewed proposal to save, with what its comparison was worked out from. */
+export interface ApplyRetirementProposal {
+  proposal: RetirementProposal;
+  planVersion: number;
+  portfolioNow: number;
+  taxBucketBalances: RetirementOverview["taxBucketBalances"];
+}
+
 export interface RetirementComparison {
   saved: RetirementOverview;
   proposal: RetirementOverview;

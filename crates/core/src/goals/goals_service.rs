@@ -1,8 +1,8 @@
 use crate::accounts::{account_supports_purpose, Account, AccountPurpose, AccountServiceTrait};
 use crate::errors::{Error, Result};
 use crate::goals::goals_model::{
-    AccountValuationMap, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan,
-    GoalSummariesUpdated, GoalSummaryUpdate, GoalUpdate, NewGoal,
+    AccountValuationMap, ApplyRetirementProposal, Goal, GoalFundingRule, GoalFundingRuleInput,
+    GoalPlan, GoalSummariesUpdated, GoalSummaryUpdate, GoalUpdate, NewGoal,
     PreparedRetirementSimulationInput, RetirementComparison, RetirementProposal, SaveGoalPlan,
 };
 use crate::goals::goals_traits::{GoalRepositoryTrait, GoalServiceTrait};
@@ -84,24 +84,70 @@ fn spending_scenario_target(
     required_capital_at_goal_age(&scenario, current_portfolio, mode, as_of)
 }
 
+/// Makes a proposal's changes to a plan. One-time bills stay as entered.
+fn apply_proposal(plan: &mut RetirementPlan, proposal: &RetirementProposal) -> Result<()> {
+    if let Some(age) = proposal.retirement_age {
+        plan.personal.target_retirement_age = age;
+    }
+    if let Some(monthly) = proposal.monthly_contribution {
+        plan.investment.monthly_contribution = monthly;
+    }
+    if let Some(factor) = proposal.recurring_spending_factor {
+        validate_finite_range("recurringSpendingFactor", factor, 0.0, 10.0)?;
+        plan.expenses.scale_recurring(factor);
+    }
+    Ok(())
+}
+
 /// The saved plan with a proposal's changes, checked like any plan about to be saved.
 fn plan_with_proposal(
     plan: &RetirementPlan,
     proposal: &RetirementProposal,
 ) -> Result<RetirementPlan> {
     let mut edited = plan.clone();
-    if let Some(age) = proposal.retirement_age {
-        edited.personal.target_retirement_age = age;
-    }
-    if let Some(monthly) = proposal.monthly_contribution {
-        edited.investment.monthly_contribution = monthly;
-    }
-    if let Some(factor) = proposal.recurring_spending_factor {
-        validate_finite_range("recurringSpendingFactor", factor, 0.0, 10.0)?;
-        edited.expenses.scale_recurring(factor);
-    }
+    apply_proposal(&mut edited, proposal)?;
     validate_retirement_plan(&edited)?;
     Ok(edited)
+}
+
+/// The stored settings with a proposal's changes and nothing else touched: fields
+/// this version does not know stay as they are. The amounts written are the ones the
+/// comparison used, so the saved plan gives the result that was reviewed.
+fn settings_with_proposal(settings_json: &str, proposal: &RetirementProposal) -> Result<String> {
+    let invalid = |what: &str| {
+        crate::errors::ValidationError::InvalidInput(format!(
+            "Invalid retirement plan JSON: {what}"
+        ))
+    };
+    let mut settings: serde_json::Value =
+        serde_json::from_str(settings_json).map_err(|e| invalid(&e.to_string()))?;
+    let mut edited: RetirementPlan =
+        serde_json::from_value(settings.clone()).map_err(|e| invalid(&e.to_string()))?;
+    apply_proposal(&mut edited, proposal)?;
+
+    if proposal.retirement_age.is_some() {
+        *settings
+            .pointer_mut("/personal/targetRetirementAge")
+            .ok_or_else(|| invalid("no retirement age"))? =
+            edited.personal.target_retirement_age.into();
+    }
+    if proposal.monthly_contribution.is_some() {
+        *settings
+            .pointer_mut("/investment/monthlyContribution")
+            .ok_or_else(|| invalid("no monthly contribution"))? =
+            edited.investment.monthly_contribution.into();
+    }
+    if proposal.recurring_spending_factor.is_some() {
+        let items = settings
+            .pointer_mut("/expenses/items")
+            .and_then(serde_json::Value::as_array_mut)
+            .filter(|items| items.len() == edited.expenses.items.len())
+            .ok_or_else(|| invalid("no spending items"))?;
+        for (stored, item) in items.iter_mut().zip(&edited.expenses.items) {
+            stored["monthlyAmount"] = item.monthly_amount.into();
+        }
+    }
+    Ok(serde_json::to_string(&settings)?)
 }
 
 fn extract_plan_dc_linked_account_ids(plan: &RetirementPlan) -> HashSet<String> {
@@ -1352,6 +1398,56 @@ impl<T: GoalRepositoryTrait + Send + Sync> GoalServiceTrait for GoalService<T> {
         })
     }
 
+    async fn apply_retirement_proposal(
+        &self,
+        goal_id: &str,
+        request: &ApplyRetirementProposal,
+        valuation_map: &AccountValuationMap,
+    ) -> Result<GoalPlan> {
+        if request.proposal == RetirementProposal::default() {
+            return Err(crate::errors::ValidationError::InvalidInput(
+                "The proposal changes nothing".to_string(),
+            )
+            .into());
+        }
+        // What was reviewed has to be what is stored, funded and valued now.
+        let prepared = self.prepare_retirement_input(goal_id, valuation_map, self.today())?;
+        let buckets = prepared
+            .plan
+            .tax
+            .as_ref()
+            .map(|tax| tax.withdrawal_buckets)
+            .unwrap_or_default();
+        let reviewed = request.tax_bucket_balances;
+        let same = |now: f64, reviewed: f64| (now - reviewed).abs() < 0.005;
+        if prepared.plan_version != request.plan_version
+            || !same(prepared.current_portfolio, request.portfolio_now)
+            || !same(buckets.taxable, reviewed.taxable)
+            || !same(buckets.tax_deferred, reviewed.tax_deferred)
+            || !same(buckets.tax_free, reviewed.tax_free)
+        {
+            return Err(crate::errors::ValidationError::GoalPlanChanged.into());
+        }
+        // Refused here for the reason the comparison would have refused it.
+        plan_with_proposal(&prepared.plan, &request.proposal)?;
+
+        let stored = self.goal_repo.load_goal_plan(goal_id)?.ok_or_else(|| {
+            crate::errors::ValidationError::InvalidInput(format!(
+                "Retirement goal '{goal_id}' does not have a saved plan"
+            ))
+        })?;
+        // The revision is checked once more where the row is written.
+        self.save_goal_plan(SaveGoalPlan {
+            goal_id: goal_id.to_string(),
+            plan_kind: stored.plan_kind,
+            planner_mode: stored.planner_mode,
+            settings_json: settings_with_proposal(&stored.settings_json, &request.proposal)?,
+            summary_json: None,
+            expected_version: Some(request.plan_version),
+        })
+        .await
+    }
+
     async fn prepare_retirement_simulation_input(
         &self,
         goal_id: &str,
@@ -1804,20 +1900,22 @@ mod tests {
         }
 
         async fn save_goal_plan(&self, plan: SaveGoalPlan) -> Result<GoalPlan> {
+            let mut plans = self.plans.lock().unwrap();
+            let stored = plans.get(&plan.goal_id).map(|stored| stored.version);
+            if plan.expected_version.is_some() && plan.expected_version != stored {
+                return Err(crate::errors::ValidationError::GoalPlanChanged.into());
+            }
             let saved = GoalPlan {
                 goal_id: plan.goal_id,
                 plan_kind: plan.plan_kind,
                 planner_mode: plan.planner_mode,
                 settings_json: plan.settings_json,
                 summary_json: plan.summary_json.unwrap_or_else(|| "{}".to_string()),
-                version: 1,
+                version: stored.map_or(1, |version| version + 1),
                 created_at: String::new(),
                 updated_at: String::new(),
             };
-            self.plans
-                .lock()
-                .unwrap()
-                .insert(saved.goal_id.clone(), saved.clone());
+            plans.insert(saved.goal_id.clone(), saved.clone());
             Ok(saved)
         }
 
@@ -2376,6 +2474,7 @@ mod tests {
             planner_mode: Some("fire".into()),
             settings_json: serde_json::to_string(settings).unwrap(),
             summary_json: None,
+            expected_version: None,
         };
         let stored = || {
             let saved = repo.load_goal_plan("goal-1").unwrap().unwrap();
@@ -2422,6 +2521,7 @@ mod tests {
                 planner_mode: Some("fire".into()),
                 settings_json: serde_json::to_string(&settings).unwrap(),
                 summary_json: None,
+                expected_version: None,
             })
             .await
             .unwrap();
@@ -2569,6 +2669,7 @@ mod tests {
             planner_mode: Some("fire".into()),
             settings_json: serde_json::to_string(&valid_retirement_plan()).unwrap(),
             summary_json: None,
+            expected_version: None,
         })
         .await
         .unwrap();
@@ -2605,6 +2706,7 @@ mod tests {
             planner_mode: Some("traditional".into()),
             settings_json: serde_json::to_string(plan).unwrap(),
             summary_json: None,
+            expected_version: None,
         })
         .await
         .unwrap();
@@ -2775,6 +2877,203 @@ mod tests {
         assert_eq!(stored(&repo), before);
     }
 
+    fn two_years_later() -> RetirementProposal {
+        RetirementProposal {
+            retirement_age: Some(57),
+            monthly_contribution: Some(1_500.0),
+            recurring_spending_factor: Some(0.9),
+        }
+    }
+
+    /// The request the page sends after a review: the proposal with what its
+    /// comparison was worked out from.
+    fn reviewed(
+        comparison: &RetirementComparison,
+        proposal: &RetirementProposal,
+    ) -> ApplyRetirementProposal {
+        ApplyRetirementProposal {
+            proposal: proposal.clone(),
+            plan_version: comparison.plan_version,
+            portfolio_now: comparison.saved.portfolio_now,
+            tax_bucket_balances: comparison.saved.tax_bucket_balances,
+        }
+    }
+
+    fn is_plan_changed(error: &crate::errors::Error) -> bool {
+        error.public_error().error_code == "GOAL_PLAN_CHANGED"
+    }
+
+    #[tokio::test]
+    async fn applying_a_reviewed_proposal_saves_the_plan_that_was_compared() {
+        let mut plan = valid_retirement_plan();
+        plan.expenses.items.push(ExpenseBucket {
+            start_age: Some(70),
+            end_age: Some(71),
+            monthly_amount: 1_000.0,
+            ..plan.expenses.items[0].clone()
+        });
+        let (repo, service, valuations) = compared_goal(&plan).await;
+        // A field this version does not know rides along untouched.
+        let mut settings: serde_json::Value =
+            serde_json::from_str(&repo.load_goal_plan("fire").unwrap().unwrap().settings_json)
+                .unwrap();
+        settings["fromALaterVersion"] = serde_json::json!({ "kept": true });
+        repo.save_goal_plan(SaveGoalPlan {
+            goal_id: "fire".into(),
+            plan_kind: "retirement".into(),
+            planner_mode: Some("traditional".into()),
+            settings_json: settings.to_string(),
+            summary_json: None,
+            expected_version: None,
+        })
+        .await
+        .unwrap();
+
+        let proposal = two_years_later();
+        let comparison = service
+            .compare_retirement_proposal("fire", &proposal, &valuations)
+            .await
+            .unwrap();
+        let saved = service
+            .apply_retirement_proposal("fire", &reviewed(&comparison, &proposal), &valuations)
+            .await
+            .unwrap();
+
+        // One write: the revision after the one reviewed.
+        assert_eq!(saved.version, comparison.plan_version + 1);
+        let stored = repo.load_goal_plan("fire").unwrap().unwrap();
+        assert_eq!(stored.version, saved.version);
+        assert_eq!(stored.planner_mode.as_deref(), Some("traditional"));
+        let settings: serde_json::Value = serde_json::from_str(&stored.settings_json).unwrap();
+        assert_eq!(settings["personal"]["targetRetirementAge"], 57);
+        assert_eq!(settings["investment"]["monthlyContribution"], 1_500.0);
+        assert_eq!(
+            settings["expenses"]["items"][0]["monthlyAmount"],
+            3_000.0 * 0.9
+        );
+        assert_eq!(settings["expenses"]["items"][1]["monthlyAmount"], 1_000.0);
+        assert_eq!(settings["fromALaterVersion"]["kept"], true);
+
+        // The saved plan now gives what the proposal gave.
+        let after = service
+            .compute_retirement_overview("fire", &valuations)
+            .await
+            .unwrap();
+        assert_eq!(as_json(&after), as_json(&comparison.proposal));
+    }
+
+    #[tokio::test]
+    async fn a_proposal_reviewed_on_other_inputs_is_refused_and_nothing_is_written() {
+        let proposal = two_years_later();
+        let stored = |repo: &MockGoalRepository| {
+            serde_json::to_string(&repo.load_goal_plan("fire").unwrap()).unwrap()
+        };
+
+        // The plan was saved again after the review.
+        let (repo, service, valuations) = compared_goal(&valid_retirement_plan()).await;
+        let comparison = service
+            .compare_retirement_proposal("fire", &proposal, &valuations)
+            .await
+            .unwrap();
+        let request = reviewed(&comparison, &proposal);
+        let mut edited = valid_retirement_plan();
+        edited.investment.monthly_contribution = 250.0;
+        service
+            .save_goal_plan(SaveGoalPlan {
+                goal_id: "fire".into(),
+                plan_kind: "retirement".into(),
+                planner_mode: Some("traditional".into()),
+                settings_json: serde_json::to_string(&edited).unwrap(),
+                summary_json: None,
+                expected_version: None,
+            })
+            .await
+            .unwrap();
+        let before = stored(&repo);
+        let refused = service
+            .apply_retirement_proposal("fire", &request, &valuations)
+            .await
+            .unwrap_err();
+        assert!(is_plan_changed(&refused), "{refused}");
+        assert_eq!(stored(&repo), before);
+
+        // The share of the account reserved for the goal changed.
+        let (repo, service, valuations) = compared_goal(&valid_retirement_plan()).await;
+        let comparison = service
+            .compare_retirement_proposal("fire", &proposal, &valuations)
+            .await
+            .unwrap();
+        let request = reviewed(&comparison, &proposal);
+        let before = stored(&repo);
+        repo.set_funding_rules("fire", vec![share_rule("fire", "acct-1", 60.0)]);
+        let refused = service
+            .apply_retirement_proposal("fire", &request, &valuations)
+            .await
+            .unwrap_err();
+        assert!(is_plan_changed(&refused), "{refused}");
+        assert_eq!(stored(&repo), before);
+
+        // The account is worth something else now.
+        repo.set_funding_rules("fire", vec![share_rule("fire", "acct-1", 100.0)]);
+        let moved = HashMap::from([("acct-1".to_string(), 400_000.01)]);
+        let refused = service
+            .apply_retirement_proposal("fire", &request, &moved)
+            .await
+            .unwrap_err();
+        assert!(is_plan_changed(&refused), "{refused}");
+        assert_eq!(stored(&repo), before);
+
+        // Back on the inputs it was reviewed on, it saves, once.
+        let saved = service
+            .apply_retirement_proposal("fire", &request, &valuations)
+            .await
+            .unwrap();
+        assert_eq!(saved.version, comparison.plan_version + 1);
+        // The same request again was reviewed on the revision before.
+        let refused = service
+            .apply_retirement_proposal("fire", &request, &valuations)
+            .await
+            .unwrap_err();
+        assert!(is_plan_changed(&refused), "{refused}");
+        assert_eq!(
+            repo.load_goal_plan("fire").unwrap().unwrap().version,
+            saved.version
+        );
+    }
+
+    #[tokio::test]
+    async fn applying_refuses_what_a_comparison_refuses_and_writes_nothing() {
+        let (repo, service, valuations) = compared_goal(&valid_retirement_plan()).await;
+        let comparison = service
+            .compare_retirement_proposal("fire", &RetirementProposal::default(), &valuations)
+            .await
+            .unwrap();
+        let before = serde_json::to_string(&repo.load_goal_plan("fire").unwrap()).unwrap();
+        for proposal in [
+            // Nothing to save.
+            RetirementProposal::default(),
+            // An age past the plan's last.
+            RetirementProposal {
+                retirement_age: Some(120),
+                ..Default::default()
+            },
+            RetirementProposal {
+                recurring_spending_factor: Some(f64::NAN),
+                ..Default::default()
+            },
+        ] {
+            let refused = service
+                .apply_retirement_proposal("fire", &reviewed(&comparison, &proposal), &valuations)
+                .await
+                .unwrap_err();
+            assert!(!is_plan_changed(&refused), "{refused}");
+            assert_eq!(
+                serde_json::to_string(&repo.load_goal_plan("fire").unwrap()).unwrap(),
+                before
+            );
+        }
+    }
+
     #[tokio::test]
     async fn refreshed_summary_and_overview_count_the_same_saved_retirement_shares() {
         let repo = Arc::new(MockGoalRepository::new(vec![
@@ -2788,6 +3087,7 @@ mod tests {
             planner_mode: Some("fire".into()),
             settings_json: serde_json::to_string(&valid_retirement_plan()).unwrap(),
             summary_json: None,
+            expected_version: None,
         })
         .await
         .unwrap();
@@ -2890,6 +3190,7 @@ mod tests {
                 planner_mode: None,
                 settings_json: serde_json::json!({ "monthlyContribution": monthly }).to_string(),
                 summary_json: None,
+                expected_version: None,
             })
             .await
             .unwrap();
@@ -3176,6 +3477,7 @@ mod tests {
                 planner_mode: None,
                 settings_json: r#"{"monthlyContribution":100000,"expectedAnnualReturn":0}"#.into(),
                 summary_json: None,
+                expected_version: None,
             })
             .await
             .unwrap();
@@ -3213,6 +3515,7 @@ mod tests {
             planner_mode: None,
             settings_json: "{".into(),
             summary_json: None,
+            expected_version: None,
         })
         .await
         .unwrap();
@@ -3494,6 +3797,7 @@ mod tests {
                 planner_mode: Some("fire".into()),
                 settings_json: serde_json::to_string(&plan).unwrap(),
                 summary_json: None,
+                expected_version: None,
             })
             .await
             .unwrap();
@@ -3539,6 +3843,7 @@ mod tests {
                 planner_mode: Some("fire".into()),
                 settings_json: serde_json::to_string(&never).unwrap(),
                 summary_json: None,
+                expected_version: None,
             })
             .await
             .unwrap();
@@ -3591,6 +3896,7 @@ mod tests {
                 planner_mode: None,
                 settings_json: r#"{"monthlyContribution":1000,"expectedAnnualReturn":0}"#.into(),
                 summary_json: None,
+                expected_version: None,
             })
             .await
             .unwrap();

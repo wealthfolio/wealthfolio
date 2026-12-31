@@ -7,8 +7,8 @@ mod goals_service;
 mod goals_traits;
 
 pub use goals_model::{
-    AccountValuationMap, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan,
-    GoalSummariesUpdated, GoalSummaryUpdate, GoalUpdate, NewGoal,
+    AccountValuationMap, ApplyRetirementProposal, Goal, GoalFundingRule, GoalFundingRuleInput,
+    GoalPlan, GoalSummariesUpdated, GoalSummaryUpdate, GoalUpdate, NewGoal,
     PreparedRetirementSimulationInput, RetirementComparison, RetirementProposal, SaveGoalPlan,
 };
 pub use goals_service::{

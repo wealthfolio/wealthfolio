@@ -654,6 +654,13 @@
     "recurring_spending": "Spese ricorrenti",
     "recurring_spending_hint": "Al mese, come inserite nel piano. Le spese una tantum restano come inserite.",
     "discard": "Scarta",
+    "review_apply": "Rivedi e applica",
+    "applying": "Applicazione...",
+    "review_title": "Applicare questa modifica al tuo piano?",
+    "review_description": "Il piano salvato viene sostituito dalla proposta. Puoi modificarlo di nuovo in qualsiasi momento.",
+    "apply": "Applica al piano",
+    "plan_changed": "Il piano o i valori dei suoi conti sono cambiati dopo questo confronto. È stato ricalcolato: rivedilo, poi applica.",
+    "apply_failed": "La modifica non è stata salvata. La tua proposta è ancora qui: riprova.",
     "quotes_heading": "Ognuna di queste modifiche da sola paga ogni anno:",
     "quote": {
       "retire_at": "Pensione a {{age}} anni",
