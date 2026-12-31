@@ -499,11 +499,7 @@ impl AllocationWorksheetService {
     ) -> CoreResult<(Decimal, Option<WorksheetPricingSource>, Vec<ExchangeRate>)> {
         let normalized_from = normalize_currency_code(from_currency).to_ascii_uppercase();
         let normalized_to = normalize_currency_code(to_currency).to_ascii_uppercase();
-        let source_multiplier = if normalized_from.eq_ignore_ascii_case(from_currency) {
-            Decimal::ONE
-        } else {
-            Decimal::ONE / denormalization_multiplier(from_currency)
-        };
+        let source_multiplier = Decimal::ONE / denormalization_multiplier(from_currency);
         let target_multiplier = denormalization_multiplier(to_currency);
         if normalized_from == normalized_to {
             return Ok((source_multiplier * target_multiplier, None, Vec::new()));
@@ -3879,6 +3875,24 @@ mod tests {
     }
 
     #[test]
+    fn a_price_in_pence_is_converted_into_pounds() {
+        let rows = [contribution("vti", "EQUITY", dec!(1000))];
+
+        let securities = AllocationWorksheetService::securities_from(
+            &rows.iter().collect::<Vec<_>>(),
+            &assets(&["vti"]),
+            &HashMap::from([("vti".to_string(), snapshot("vti", dec!(450), "GBp"))]),
+            &[],
+            &HashMap::new(),
+            &[],
+            None,
+            "GBP",
+        );
+
+        assert_eq!(securities[0].unit_price, Some(dec!(4.50)));
+    }
+
+    #[test]
     fn the_unclassified_residual_travels_with_the_classification() {
         // The projection has to spread an amount exactly as the preview's
         // exposures do, so the residual is part of the security's value. It
@@ -4071,6 +4085,29 @@ mod tests {
         assert_eq!(inverse, Decimal::ONE / dec!(1.1));
         assert_eq!(inverse_source.unwrap().id, "eur-usd");
         assert_eq!(inverse_records.len(), 1);
+    }
+
+    #[test]
+    fn fx_resolution_scales_minor_units_and_leaves_major_ones() {
+        for (from, to, expected) in [
+            ("GBp", "GBP", dec!(0.01)),
+            ("GBX", "GBP", dec!(0.01)),
+            ("ZAc", "ZAR", dec!(0.01)),
+            ("ILA", "ILS", dec!(0.01)),
+            ("KWF", "KWD", dec!(0.001)),
+            ("USX", "USD", dec!(0.01)),
+            ("GBP", "GBP", dec!(1)),
+            ("gbp", "GBP", dec!(1)),
+        ] {
+            let (rate, _, _) =
+                AllocationWorksheetService::resolve_fx_source(from, to, &[]).unwrap();
+            assert_eq!(rate, expected, "{from} to {to}");
+        }
+
+        let rates = vec![fx_rate("gbp-usd", "GBP", "USD", dec!(1.25))];
+        let (rate, _, _) =
+            AllocationWorksheetService::resolve_fx_source("GBp", "USD", &rates).unwrap();
+        assert_eq!(rate, dec!(0.0125));
     }
 
     #[test]
