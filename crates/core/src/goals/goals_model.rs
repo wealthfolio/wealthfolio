@@ -1,6 +1,6 @@
 //! Goals domain models.
 
-use crate::planning::retirement::{RetirementPlan, RetirementTimingMode};
+use crate::planning::retirement::{RetirementOverview, RetirementPlan, RetirementTimingMode};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -151,6 +151,36 @@ pub struct PreparedRetirementSimulationInput {
     pub plan: RetirementPlan,
     pub current_portfolio: f64,
     pub planner_mode: RetirementTimingMode,
+    /// The revision of the saved plan these inputs were read from.
+    pub plan_version: i32,
+}
+
+/// The changes a comparison may make to the saved retirement plan. Any other field is
+/// refused, so a comparison cannot quietly work from different assumptions.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetirementProposal {
+    /// The age to retire at, or to want to in FIRE mode.
+    #[serde(default)]
+    pub retirement_age: Option<u32>,
+    /// Ordinary monthly saving. Contributions to pension funds stay as saved.
+    #[serde(default)]
+    pub monthly_contribution: Option<f64>,
+    /// Recurring spending as a share of what is saved: 0.9 spends a tenth less.
+    /// One-time bills stay the amounts entered.
+    #[serde(default)]
+    pub recurring_spending_factor: Option<f64>,
+}
+
+/// The saved plan and a proposal, worked out from one plan revision and one set of
+/// account values.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetirementComparison {
+    pub saved: RetirementOverview,
+    pub proposal: RetirementOverview,
+    /// The revision of the saved plan both were worked out from.
+    pub plan_version: i32,
 }
 
 /// Account valuations map: account_id → total value in base currency

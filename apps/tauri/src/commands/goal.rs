@@ -4,7 +4,8 @@ use std::sync::Arc;
 use crate::context::ServiceContext;
 use log::{debug, warn};
 use wealthfolio_core::goals::{
-    Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan, GoalUpdate, NewGoal, SaveGoalPlan,
+    Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan, GoalUpdate, NewGoal,
+    RetirementComparison, RetirementProposal, SaveGoalPlan,
 };
 use wealthfolio_core::planning::{
     compute_save_up_overview, validate_save_up_input, SaveUpInput, SaveUpOverview,
@@ -254,6 +255,26 @@ pub async fn get_retirement_overview(
     context
         .goal_service()
         .compute_retirement_overview(&goal_id, &valuation_map)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn compare_retirement_proposal(
+    goal_id: String,
+    proposal: RetirementProposal,
+    state: ProfileAccess,
+) -> Result<RetirementComparison, String> {
+    let context = state.context()?;
+    debug!("Comparing a retirement proposal for goal {}...", goal_id);
+    let valuation_map = context
+        .goal_service()
+        .current_valuation_map()
+        .await
+        .map_err(|e| e.to_string())?;
+    context
+        .goal_service()
+        .compare_retirement_proposal(&goal_id, &proposal, &valuation_map)
         .await
         .map_err(|e| e.to_string())
 }

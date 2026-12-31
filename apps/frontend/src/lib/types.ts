@@ -3121,6 +3121,26 @@ export interface RetirementStreamPayment {
   amount: number;
 }
 
+/**
+ * The changes a comparison may make to the saved retirement plan. The backend refuses
+ * any other field.
+ */
+export interface RetirementProposal {
+  /** The age to retire at, or to want to in FIRE mode. */
+  retirementAge?: number;
+  /** Ordinary monthly saving. Contributions to pension funds stay as saved. */
+  monthlyContribution?: number;
+  /** Recurring spending as a share of what is saved. One-time bills stay as entered. */
+  recurringSpendingFactor?: number;
+}
+
+/** The saved plan and a proposal, from one plan revision and one set of account values. */
+export interface RetirementComparison {
+  saved: RetirementOverview;
+  proposal: RetirementOverview;
+  planVersion: number;
+}
+
 export interface BudgetBreakdown {
   totalMonthlyBudget: number;
   monthlyPortfolioWithdrawal: number;

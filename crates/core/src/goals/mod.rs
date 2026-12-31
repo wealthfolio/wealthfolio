@@ -9,7 +9,7 @@ mod goals_traits;
 pub use goals_model::{
     AccountValuationMap, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan,
     GoalSummariesUpdated, GoalSummaryUpdate, GoalUpdate, NewGoal,
-    PreparedRetirementSimulationInput, SaveGoalPlan,
+    PreparedRetirementSimulationInput, RetirementComparison, RetirementProposal, SaveGoalPlan,
 };
 pub use goals_service::{
     summary_refresh_error_kind, validate_retirement_plan, GoalService, GoalValuationServices,

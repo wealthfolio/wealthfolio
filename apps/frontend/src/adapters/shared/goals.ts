@@ -6,7 +6,9 @@ import type {
   GoalFundingRuleInput,
   GoalPlan,
   NewGoal,
+  RetirementComparison,
   RetirementOverview,
+  RetirementProposal,
   SaveGoalPlan,
   SaveUpOverviewDTO,
   SaveUpPreviewInputDTO,
@@ -130,6 +132,25 @@ export const getRetirementOverview = async (goalId: string): Promise<RetirementO
     return await invoke<RetirementOverview>("get_retirement_overview", { goalId });
   } catch (error) {
     logger.error("Error fetching retirement overview.");
+    throw error;
+  }
+};
+
+/**
+ * The saved retirement plan beside the same plan with `proposal`'s changes, both worked
+ * out by the backend from one plan revision and one set of account values. Saves nothing.
+ */
+export const compareRetirementProposal = async (
+  goalId: string,
+  proposal: RetirementProposal,
+): Promise<RetirementComparison> => {
+  try {
+    return await invoke<RetirementComparison>("compare_retirement_proposal", {
+      goalId,
+      proposal,
+    });
+  } catch (error) {
+    logger.error("Error comparing a retirement proposal.");
     throw error;
   }
 };
