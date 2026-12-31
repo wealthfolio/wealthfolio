@@ -8,6 +8,12 @@ pub mod withdrawal;
 #[cfg(test)]
 mod timeline;
 
+#[cfg(test)]
+mod acceptance_tests;
+// Temporary: removed with the original loops.
+#[cfg(test)]
+mod timeline_parity_tests;
+
 pub use analysis::*;
 pub use dto::*;
 pub use engine::*;

@@ -6,6 +6,8 @@ use rand_distr::{Distribution, StandardNormal};
 
 use super::dto::{is_material_shortfall, unpaid_spending};
 use super::model::*;
+#[cfg(test)]
+use super::timeline::{Timeline, YearDraw};
 use super::withdrawal::{
     add_contribution, apply_growth, apply_planned_spending_withdrawal, initial_withdrawal_buckets,
 };
@@ -747,7 +749,7 @@ fn initial_required_capital_upper_bound(plan: &RetirementPlan, retirement_age: u
     (annual_expenses - annual_income).max(0.0) * REQUIRED_CAPITAL_SEED_MULTIPLE
 }
 
-fn retirement_feasible_from_capital(
+pub(crate) fn retirement_feasible_from_capital(
     plan: &RetirementPlan,
     retirement_age: u32,
     starting_capital: f64,
@@ -824,6 +826,52 @@ fn retirement_feasible_from_capital(
             return false;
         }
         buckets = outcome.remaining_buckets;
+    }
+
+    // Every year is paid. Ending at nothing with the last year paid is enough.
+    true
+}
+
+/// `retirement_feasible_from_capital`, run on the shared timeline.
+#[cfg(test)]
+pub(crate) fn retirement_feasible_on_timeline(
+    plan: &RetirementPlan,
+    retirement_age: u32,
+    starting_capital: f64,
+) -> bool {
+    let horizon = plan.personal.planning_horizon_age;
+    let resolved_payouts = resolve_plan_dc_payouts(
+        &plan.income_streams,
+        plan.personal.current_age,
+        retirement_age,
+        plan_accumulation_return(plan),
+    );
+
+    // Sizing has to see a drawdown fund's income stop, or it would size the
+    // portfolio against income the fund cannot actually pay for that long. A fund
+    // that started paying before this retirement age arrives already part-drawn.
+    let mut timeline = Timeline::from_hypothetical_capital(
+        plan,
+        retirement_age,
+        starting_capital.max(0.0),
+        &resolved_payouts,
+    );
+    for _ in 0..=(horizon as i32 - retirement_age as i32).max(0) as u32 {
+        timeline.open_due_funds();
+        let annual_return =
+            plan_blended_return(plan, timeline.years_from_now(), true, retirement_age);
+        // Required capital is a target-sizing problem: can the portfolio fund
+        // the planned spending schedule? This drives the dashed "need" path.
+        let row = timeline.step(
+            YearDraw {
+                annual_return,
+                cumulative_inflation: None,
+            },
+            Some(&resolved_payouts),
+        );
+        if is_material_shortfall(row.unpaid) {
+            return false;
+        }
     }
 
     // Every year is paid. Ending at nothing with the last year paid is enough.
@@ -1209,6 +1257,232 @@ pub(crate) fn project_retirement_with_mode_cached(
         .iter()
         .filter_map(|stream| {
             drawdown
+                .exhausted_ages()
+                .get(&stream.id)
+                .map(|age| IncomeStreamExhaustion {
+                    stream_id: stream.id.clone(),
+                    label: stream.label.clone(),
+                    exhausted_age: *age,
+                })
+        })
+        .collect();
+    income_stream_exhaustion.sort_by_key(|entry| entry.exhausted_age);
+
+    FireProjection {
+        fire_age,
+        fire_year,
+        retirement_start_age,
+        retirement_start_reason,
+        portfolio_at_fire,
+        funded_at_retirement,
+        coast_fire_amount: coast_amount,
+        coast_fire_reached: target_at_goal.is_some() && current_portfolio >= coast_amount,
+        year_by_year,
+        income_stream_exhaustion,
+    }
+}
+
+/// `project_retirement_with_mode_cached`, run on the shared timeline.
+#[cfg(test)]
+pub(crate) fn project_retirement_on_timeline(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    required_capital_cache: &mut RequiredCapitalCache,
+    as_of: chrono::NaiveDate,
+) -> FireProjection {
+    let target_at_goal = required_capital_for(
+        plan,
+        plan.personal.target_retirement_age,
+        required_capital_cache,
+    );
+    let coast_amount = {
+        let years = plan.personal.target_retirement_age as i32 - plan.personal.current_age as i32;
+        if years <= 0 {
+            target_at_goal.unwrap_or(0.0)
+        } else {
+            target_at_goal
+                .map(|target| target / (1.0 + plan_accumulation_return(plan)).powi(years))
+                .unwrap_or(0.0)
+        }
+    };
+
+    let start_year = as_of.year() as u32;
+    let current_age = plan.personal.current_age;
+    let horizon_years =
+        (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
+
+    let mut timeline = Timeline::from_today(plan, current_portfolio);
+    let mut fire_age: Option<u32> = None;
+    let mut fire_year: Option<u32> = None;
+    let mut retirement_start_reason: Option<RetirementStartReason> = None;
+    let mut portfolio_at_fire = 0.0;
+    let mut funded_at_retirement = false;
+    let mut resolved_payouts: Option<HashMap<String, f64>> = None;
+    let mut year_by_year = Vec::new();
+
+    let mut pension_balances: HashMap<String, f64> = plan
+        .income_streams
+        .iter()
+        .map(|s| (s.id.clone(), s.current_value.unwrap_or(0.0)))
+        .collect();
+
+    for i in 0..=horizon_years {
+        let age = timeline.age();
+        let year = start_year + i;
+        // Read before the retirement split below, which can move the last digit.
+        let portfolio = timeline.total();
+
+        if timeline.retired_at().is_none() {
+            let required = required_capital_for(plan, age, required_capital_cache);
+            if fire_age.is_none() && required.is_some_and(|target| portfolio >= target) {
+                fire_age = Some(age);
+                fire_year = Some(year);
+                portfolio_at_fire = portfolio;
+            }
+            if let Some(start_reason) = retirement_start_decision(
+                mode,
+                age,
+                plan.personal.target_retirement_age,
+                portfolio,
+                required,
+            ) {
+                timeline.retire();
+                retirement_start_reason = Some(start_reason);
+                if start_reason == RetirementStartReason::Funded {
+                    funded_at_retirement = true;
+                }
+                resolved_payouts = Some(resolve_plan_dc_payouts(
+                    &plan.income_streams,
+                    current_age,
+                    age,
+                    plan_accumulation_return(plan),
+                ));
+            }
+        }
+        let retired = timeline.retired_at().is_some();
+
+        if timeline.open_due_funds() && !retired {
+            // The payouts a fund reaching its start age needs, before the retirement
+            // decision has a set to give it. Contributions stop at the earlier of the
+            // start age and retirement, so every fund already paying gets the same
+            // figure here as it will when that decision runs.
+            resolved_payouts = Some(resolve_plan_dc_payouts(
+                &plan.income_streams,
+                current_age,
+                age,
+                plan_accumulation_return(plan),
+            ));
+        }
+
+        // Counted after the hand-over above, because a fund that starts paying in
+        // this same year is the ledger's from now on.
+        // A stream switched from a fund to income can still carry its old balance.
+        let pension_assets: f64 = plan
+            .income_streams
+            .iter()
+            .filter(|stream| stream.stream_type == StreamKind::DefinedContribution)
+            .map(|stream| {
+                if age >= stream.start_age {
+                    // An annuitised pot is gone at start age; one in drawdown is
+                    // still an asset, and shrinking.
+                    return timeline.funds().balance(&stream.id);
+                }
+                let has_accumulation = stream.current_value.unwrap_or(0.0) > 0.0
+                    || stream.monthly_contribution.unwrap_or(0.0) > 0.0;
+                if !has_accumulation {
+                    return 0.0;
+                }
+                *pension_balances
+                    .get(&stream.id)
+                    .unwrap_or(&stream.current_value.unwrap_or(0.0))
+            })
+            .sum();
+
+        let annual_return = plan_blended_return(
+            plan,
+            i,
+            retired,
+            timeline
+                .retired_at()
+                .unwrap_or(plan.personal.target_retirement_age),
+        );
+        // A saving year with a fund already paying still takes that payment out of
+        // the fund, or the pot would be whole again at retirement.
+        let row = timeline.step(
+            YearDraw {
+                annual_return,
+                cumulative_inflation: None,
+            },
+            resolved_payouts.as_ref(),
+        );
+
+        year_by_year.push(if retired {
+            YearlySnapshot {
+                age,
+                year,
+                phase: "fire".to_string(),
+                portfolio_value: portfolio.max(0.0),
+                portfolio_end_value: row.close.max(0.0),
+                // The only money added in retirement: one-time income the year did not spend.
+                annual_contribution: row.one_time_income_kept,
+                annual_withdrawal: row.paid_from_portfolio + row.income,
+                annual_income: row.income,
+                net_withdrawal_from_portfolio: row.paid_from_portfolio,
+                pension_assets,
+                annual_taxes: Some(row.taxes),
+                gross_withdrawal: Some(row.gross_withdrawal),
+                planned_expenses: Some(row.planned_spending),
+                // Income above the budget pays for nothing in the plan.
+                funded_expenses: Some(
+                    (row.paid_from_portfolio + row.income).min(row.planned_spending),
+                ),
+                annual_shortfall: Some(row.unpaid.max(0.0)),
+            }
+        } else {
+            YearlySnapshot {
+                age,
+                year,
+                phase: "accumulation".to_string(),
+                portfolio_value: portfolio,
+                portfolio_end_value: row.close.max(0.0),
+                annual_contribution: row.deposits,
+                annual_withdrawal: 0.0,
+                annual_income: row.income,
+                net_withdrawal_from_portfolio: 0.0,
+                pension_assets,
+                annual_taxes: None,
+                gross_withdrawal: None,
+                planned_expenses: None,
+                funded_expenses: None,
+                annual_shortfall: None,
+            }
+        });
+
+        step_plan_pension_funds(
+            &plan.income_streams,
+            &mut pension_balances,
+            age,
+            retired,
+            plan_accumulation_return(plan),
+        );
+    }
+    let retirement_start_age = timeline.retired_at();
+
+    // Being funded for a while before the target age is not enough: a FIRE plan that
+    // never gets to retire has not reached it.
+    if matches!(mode, RetirementTimingMode::Fire) && retirement_start_age.is_none() {
+        fire_age = None;
+        fire_year = None;
+        portfolio_at_fire = 0.0;
+    }
+
+    let mut income_stream_exhaustion: Vec<IncomeStreamExhaustion> = plan
+        .income_streams
+        .iter()
+        .filter_map(|stream| {
+            timeline
+                .funds()
                 .exhausted_ages()
                 .get(&stream.id)
                 .map(|age| IncomeStreamExhaustion {

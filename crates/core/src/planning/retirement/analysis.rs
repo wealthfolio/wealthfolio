@@ -7,6 +7,8 @@ use rayon::prelude::*;
 use super::dto::*;
 use super::engine::*;
 use super::model::*;
+#[cfg(test)]
+use super::timeline::{Timeline, YearDraw};
 use super::withdrawal::{
     add_contribution, apply_growth, apply_planned_spending_withdrawal, initial_withdrawal_buckets,
 };
@@ -286,7 +288,145 @@ pub fn run_monte_carlo_with_mode_and_seed(
     }
 }
 
-fn splitmix64(mut x: u64) -> u64 {
+/// One simulated path.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SimulatedPath {
+    /// The balance each year opens with.
+    pub openings: Vec<f64>,
+    /// What is left after the last year's spending.
+    pub close: f64,
+    /// The first age the balance met the amount retiring then needs.
+    pub first_funded_age: Option<u32>,
+    pub retired_at: Option<u32>,
+    /// The first retirement year whose spending was not paid in full.
+    pub first_unpaid_age: Option<u32>,
+}
+
+/// The paths of `run_monte_carlo_with_mode_and_seed`, run on the shared timeline.
+#[cfg(test)]
+pub(crate) fn simulate_paths(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    n_sims: u32,
+    mode: RetirementTimingMode,
+    base_seed: u64,
+) -> Vec<SimulatedPath> {
+    let current_age = plan.personal.current_age;
+    let target_fire_age = plan.personal.target_retirement_age;
+    let planning_horizon_age = plan.personal.planning_horizon_age;
+    let horizon_years = (planning_horizon_age as i32 - current_age as i32).max(1) as u32;
+    let inflation_rate = plan.investment.inflation_rate;
+    let accumulation_mean = plan_accumulation_return(plan);
+    let retirement_mean = plan_retirement_return(plan);
+    let std_dev = plan.investment.annual_volatility;
+    let annual_fee_rate = plan.investment.annual_investment_fee_rate;
+    let glide_path = plan.investment.glide_path.as_ref();
+
+    // Precompute per-age required capital and DC payouts for all possible retirement ages.
+    // These are deterministic and shared across all simulations.
+    let age_range = horizon_years as usize + 1;
+    let per_age_capitals: Vec<Option<f64>> = (0..age_range)
+        .map(|i| try_compute_required_capital(plan, current_age + i as u32))
+        .collect();
+    let per_age_payouts: Vec<HashMap<String, f64>> = (0..age_range)
+        .map(|i| {
+            resolve_plan_dc_payouts(
+                &plan.income_streams,
+                current_age,
+                current_age + i as u32,
+                plan_accumulation_return(plan),
+            )
+        })
+        .collect();
+
+    (0..n_sims)
+        .into_par_iter()
+        .map(|sim_idx| {
+            let sim_seed = splitmix64(base_seed ^ sim_idx as u64);
+            let mut rng = StdRng::seed_from_u64(sim_seed);
+            let mut timeline = Timeline::from_today(plan, current_portfolio);
+            let mut first_funded_age: Option<u32> = None;
+            let mut first_unpaid_age: Option<u32> = None;
+            let mut openings = Vec::with_capacity(horizon_years as usize + 1);
+            let mut cumulative_inflation = 1.0_f64;
+            let mut payouts_at_retirement: Option<&HashMap<String, f64>> = None;
+
+            for i in 0..=horizon_years {
+                let age = timeline.age();
+                // Read before the retirement split below, which can move the last digit.
+                let portfolio = timeline.total();
+                openings.push(portfolio.max(0.0));
+
+                if timeline.retired_at().is_none() {
+                    let required = per_age_capitals[i as usize];
+                    if first_funded_age.is_none()
+                        && required.is_some_and(|target| portfolio >= target)
+                    {
+                        first_funded_age = Some(age);
+                    }
+                    if retirement_start_decision(mode, age, target_fire_age, portfolio, required)
+                        .is_some()
+                    {
+                        timeline.retire();
+                        payouts_at_retirement = Some(&per_age_payouts[i as usize]);
+                    }
+                }
+
+                // A fund can start paying before this path reaches retirement, so the
+                // depletion it carries starts at the fund's own start age. Until the
+                // retirement decision picks a set of payouts, this year's set is the
+                // right one: contributions stop at the earlier of the start age and
+                // retirement either way.
+                let payouts = payouts_at_retirement.unwrap_or(&per_age_payouts[i as usize]);
+                timeline.open_due_funds();
+
+                // Glide-path-blended return distribution for this year
+                let (eff_mean, eff_std) = blended_return_params_mc(
+                    accumulation_mean,
+                    retirement_mean,
+                    std_dev,
+                    annual_fee_rate,
+                    current_age,
+                    timeline.retired_at().unwrap_or(target_fire_age),
+                    planning_horizon_age,
+                    glide_path,
+                    i,
+                    timeline.retired_at().is_some(),
+                );
+                let (annual_return, annual_inflation) =
+                    sample_return_and_inflation(&mut rng, eff_mean, eff_std, inflation_rate);
+
+                // Nothing spends a fund's income in a saving year, but a fund paying
+                // since 65 still has to be smaller, and its payout indexed, when
+                // retirement begins at 70.
+                let row = timeline.step(
+                    YearDraw {
+                        annual_return,
+                        cumulative_inflation: Some(cumulative_inflation),
+                    },
+                    Some(payouts),
+                );
+                // The same test as the main projection, so both call the same plan short.
+                if is_material_shortfall(row.unpaid) {
+                    first_unpaid_age.get_or_insert(age);
+                }
+
+                cumulative_inflation *= 1.0 + annual_inflation;
+            }
+
+            SimulatedPath {
+                openings,
+                close: timeline.total().max(0.0),
+                first_funded_age,
+                retired_at: timeline.retired_at(),
+                first_unpaid_age,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn splitmix64(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9e3779b97f4a7c15);
     let mut z = x;
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -861,6 +1001,115 @@ pub fn run_sorr(
                 returns,
                 portfolio_path: path,
                 final_value: buckets.total(),
+                survived: spending_shortfall_age.is_none(),
+                failure_age,
+                spending_shortfall_age,
+            }
+        })
+        .collect()
+}
+
+/// `run_sorr`, run on the shared timeline.
+#[cfg(test)]
+pub(crate) fn run_sorr_on_timeline(
+    plan: &RetirementPlan,
+    portfolio_at_fire: f64,
+    retirement_start_age: u32,
+) -> Vec<SorrScenario> {
+    if portfolio_at_fire <= 0.0 {
+        return vec![]; // SORR disabled when not funded
+    }
+
+    let resolved_payouts = resolve_plan_dc_payouts(
+        &plan.income_streams,
+        plan.personal.current_age,
+        retirement_start_age,
+        plan_accumulation_return(plan),
+    );
+    let r = plan_retirement_return(plan);
+    // The plan's last age is a year of spending too, as in every other projection.
+    let years =
+        (plan.personal.planning_horizon_age + 1).saturating_sub(retirement_start_age) as usize;
+    if years == 0 {
+        return vec![];
+    }
+
+    let mut crash_year_1 = vec![r; years];
+    crash_year_1[0] = -0.3;
+
+    let mut crash_year_5 = vec![r; years];
+    if years >= 5 {
+        crash_year_5[4] = -0.3;
+    }
+
+    let mut double_crash = vec![r; years];
+    double_crash[0] = -0.25;
+    if years >= 5 {
+        double_crash[4] = -0.2;
+    }
+
+    let mut lost_decade = vec![r; years];
+    for year_return in lost_decade.iter_mut().take(10) {
+        *year_return = 0.0;
+    }
+
+    let scenarios: Vec<(&str, Vec<f64>)> = vec![
+        ("Base case", vec![r; years]),
+        ("Crash Year 1 (-30%)", crash_year_1),
+        ("Crash Year 5 (-30%)", crash_year_5),
+        ("Double Crash", double_crash),
+        ("Lost Decade", lost_decade),
+    ];
+
+    scenarios
+        .into_iter()
+        .map(|(label, returns)| {
+            // Each scenario depletes its own funds; a shock year does not change
+            // the draw, but the fund still has to have the money. A fund that started
+            // paying before retirement arrives already part-drawn.
+            let mut timeline = Timeline::from_hypothetical_capital(
+                plan,
+                retirement_start_age,
+                portfolio_at_fire,
+                &resolved_payouts,
+            );
+            let mut path = Vec::with_capacity(years);
+            let mut spending_shortfall_age = None;
+            let mut failure_age = None;
+
+            for &scenario_return in &returns {
+                let age = timeline.age();
+                path.push(timeline.total().max(0.0));
+                timeline.open_due_funds();
+                // Use the scenario's return but blend with glide path for the base-return component.
+                // For non-base scenarios the shock return overrides the actual return for that year.
+                let annual_return = if (scenario_return - r).abs() < 1e-9 {
+                    // "normal" year: use glide-path-adjusted mean
+                    plan_blended_return(plan, timeline.years_from_now(), true, retirement_start_age)
+                } else {
+                    // shock or recovery year: keep scenario return as-is
+                    scenario_return
+                };
+                let row = timeline.step(
+                    YearDraw {
+                        annual_return,
+                        cumulative_inflation: None,
+                    },
+                    Some(&resolved_payouts),
+                );
+                // The same test as the main projection, so both call the same plan short.
+                if is_material_shortfall(row.unpaid) {
+                    spending_shortfall_age.get_or_insert(age);
+                    if row.close <= 0.0 {
+                        failure_age.get_or_insert(age);
+                    }
+                }
+            }
+            SorrScenario {
+                label: label.to_string(),
+                returns,
+                portfolio_path: path,
+                final_value: timeline.total(),
                 survived: spending_shortfall_age.is_none(),
                 failure_age,
                 spending_shortfall_age,
