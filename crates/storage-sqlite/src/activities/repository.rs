@@ -894,25 +894,31 @@ fn unlink_transfer_pair_tx(
 /// Unlinks a restored transfer leg whose counterpart could not come back,
 /// because its account or asset is gone. It still claims to have moved money
 /// between the user's own accounts, with nothing on the other side. It is left as
-/// unlinking the pair by hand leaves it, which a sync does not undo.
+/// unlinking the pair by hand leaves it, which a sync does not undo. Its splits go,
+/// as they do when an edit changes the group: they were for a transfer.
 fn unlink_lone_transfer_leg_tx(conn: &mut SqliteConnection, leg: ActivityDB) -> Result<ActivityDB> {
     let Some(group_id) = leg.source_group_id.as_deref() else {
         return Ok(leg);
     };
-    if !matches!(
-        effective_activity_type(&leg),
-        ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
-    ) {
-        return Ok(leg);
-    }
-    let group_size: i64 = activities::table
+    let is_leg = |row: &ActivityDB| {
+        matches!(
+            effective_activity_type(row),
+            ACTIVITY_TYPE_TRANSFER_IN | ACTIVITY_TYPE_TRANSFER_OUT
+        )
+    };
+    let group = activities::table
         .filter(activities::source_group_id.eq(group_id))
-        .count()
-        .get_result(conn)
+        .select(ActivityDB::as_select())
+        .load::<ActivityDB>(conn)
         .map_err(StorageError::from)?;
-    if group_size > 1 {
+    if !is_leg(&leg) || group.iter().filter(|row| is_leg(row)).count() > 1 {
         return Ok(leg);
     }
+    diesel::delete(
+        spending_activity_splits::table.filter(spending_activity_splits::activity_id.eq(&leg.id)),
+    )
+    .execute(conn)
+    .map_err(StorageError::from)?;
     diesel::update(activities::table.find(&leg.id))
         .set((
             activities::source_group_id.eq(None::<String>),
@@ -9819,6 +9825,9 @@ mod tests {
         insert_account(&mut conn, "acc-sync");
         synced_expense(&repo).await;
         add_spending_data(&mut conn);
+        diesel::sql_query("UPDATE activity_taxonomy_assignments SET source = 'rule'")
+            .execute(&mut conn)
+            .expect("a category a rule gave");
         repo.delete_activity("expense-1".to_string())
             .await
             .expect("delete");
@@ -9837,11 +9846,14 @@ mod tests {
             .expect("a merge removes the category");
 
         restore_everything(&repo).await;
-        let assigned: String = activity_taxonomy_assignments::table
-            .select(activity_taxonomy_assignments::category_id)
+        let assigned: (String, String) = activity_taxonomy_assignments::table
+            .select((
+                activity_taxonomy_assignments::category_id,
+                activity_taxonomy_assignments::source,
+            ))
             .first(&mut conn)
             .expect("assignment");
-        assert_eq!(assigned, "cat_transport");
+        assert_eq!(assigned, ("cat_transport".into(), "manual".into()));
         let splits: Vec<(String, String)> = spending_activity_splits::table
             .select((
                 spending_activity_splits::category_id,
@@ -9976,6 +9988,47 @@ mod tests {
                 assert_eq!(leg.explicit_external_transfer(), Some(true));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_lone_leg_is_unlinked_beside_other_rows_of_its_group() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-out");
+        insert_account(&mut conn, "acc-in");
+        let group = Some("provider-group");
+        repo.bulk_upsert(vec![
+            grouped_row("out-1", "acc-out", "TRANSFER_OUT", group),
+            grouped_row("in-1", "acc-in", "TRANSFER_IN", group),
+            grouped_row("credit-1", "acc-out", "CREDIT", group),
+        ])
+        .await
+        .expect("first sync");
+        diesel::sql_query(
+            "INSERT INTO spending_activity_splits (id, activity_id, taxonomy_id, category_id, amount)
+             VALUES ('split-1', 'out-1', 'spending_categories', 'cat_food', '100')",
+        )
+        .execute(&mut conn)
+        .expect("a split of the transfer");
+        repo.delete_activity("out-1".to_string())
+            .await
+            .expect("delete the group");
+        diesel::sql_query("DELETE FROM accounts WHERE id = 'acc-in'")
+            .execute(&mut conn)
+            .expect("delete the counterpart's account");
+
+        assert_eq!(restore_everything(&repo).await.len(), 2);
+        let leg = repo.get_activity("out-1").expect("the leg");
+        assert_eq!(leg.source_group_id, None);
+        assert_eq!(leg.explicit_external_transfer(), Some(true));
+        let credit = repo.get_activity("credit-1").expect("the other row");
+        assert_eq!(credit.source_group_id.as_deref(), group);
+        let splits: i64 = spending_activity_splits::table
+            .count()
+            .get_result(&mut conn)
+            .expect("splits");
+        assert_eq!(splits, 0);
     }
 
     #[tokio::test]

@@ -99,7 +99,12 @@ impl SpendingSnapshot {
     fn restore_tx(mut self, conn: &mut SqliteConnection) -> Result<()> {
         let merges = category_merge_redirects(conn)?;
         for row in &mut self.assignments {
+            let recorded = row.category_id.clone();
             if follow_category_tx(conn, &merges, &row.taxonomy_id, &mut row.category_id)? {
+                // As the merge itself does, so that no rule undoes it.
+                if row.category_id != recorded {
+                    row.source = "manual".to_string();
+                }
                 diesel::insert_or_ignore_into(activity_taxonomy_assignments::table)
                     .values(&*row)
                     .execute(conn)
