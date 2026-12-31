@@ -138,6 +138,11 @@ interpolations, embedded durations, and financial terminology.
   Spanish sets (`Posizioni`, `Classe di attività`, `Costo di carico`) and
   Italian sentence case; `_many` plural forms are required because Italian has a
   CLDR `many` category. Intended for continued community review.
+- **Dutch**: machine-drafted from the English source with full coverage of all
+  namespaces, using informal address (`je`) and sentence case. Terminology is
+  pinned in `dutch.test.ts` (`Posities`, `Portefeuille`, `Aankoopwaarde`,
+  `Beleggingscategorie`, `Streefverdeling`). Intended for community review by
+  native speakers.
 - **Portuguese (pt-BR)**: community contribution (PR #1533), full coverage of
   all namespaces in Brazilian Portuguese. Terminology follows Brazilian market
   usage — `Posições`, `Carteira`, `Custo de aquisição`, `Rentabilidade`, `L/P`,

@@ -1,0 +1,349 @@
+{
+  "opensInBrowser": "Opent in browser",
+  "page": {
+    "title": "Synchronisatie en verbindingen",
+    "subtitle": "Al je apparaten op één plek.",
+    "subtitleWithBrokers": "Al je brokers en apparaten op één plek.",
+    "brokerages": "Brokers",
+    "devices": "Apparaten",
+    "recentActivity": "Recente activiteit",
+    "manage": "Beheren",
+    "timeAgo": "{{time}} geleden",
+    "noBrokeragesConnected": "Geen brokers gekoppeld",
+    "noBrokeragesDescription": "Koppel een broker om je rekeningen te synchroniseren.",
+    "noDevicesSyncing": "Er worden nog geen apparaten gesynchroniseerd",
+    "noDevicesDescription": "Stel apparaatsynchronisatie in bij Instellingen om je gegevens op al je apparaten gelijk te houden.",
+    "noActivity": "Nog geen activiteit",
+    "noActivityDescription": "Updates verschijnen hier zodra je gegevens worden gesynchroniseerd.",
+    "showMore_one": "Nog {{count}} tonen",
+    "showMore_other": "Nog {{count}} tonen",
+    "showLess": "Minder tonen"
+  },
+  "emptyState": {
+    "optional": "Optioneel",
+    "subtitle": "Synchroniseer je brokers automatisch en houd je gegevens privé.",
+    "getStarted": "Aan de slag met Connect",
+    "loginToAccount": "Log in op je account",
+    "learnMore": "Meer informatie over Connect",
+    "features": {
+      "brokerageSync": {
+        "title": "Gekoppelde rekeningen",
+        "description": "Synchroniseer transacties automatisch vanaf je brokers."
+      },
+      "deviceSync": {
+        "title": "Apparaatsynchronisatie en back-up",
+        "description": "End-to-end versleutelde synchronisatie en automatische back-ups in de cloud."
+      },
+      "householdView": {
+        "title": "Gezinsportefeuilles",
+        "description": "Een gedeeld overzicht van de beleggingen van je gezin."
+      }
+    }
+  },
+  "flow": {
+    "aggregatorExample": "(bijv. SnapTrade)",
+    "yourDevice": "Je apparaat",
+    "localDatabase": "Lokale database",
+    "dataStaysHere": "Gegevens blijven hier",
+    "aggregators": "Aggregatiediensten",
+    "brokerages": "Brokers",
+    "banks": "Banken",
+    "crypto": "Crypto"
+  },
+  "account": {
+    "userAvatar": "Avatar van gebruiker",
+    "userFallback": "Gebruiker",
+    "active": "Actief",
+    "signOut": "Uitloggen",
+    "signOutTitle": "Uitloggen bij Wealthfolio Connect?",
+    "signOutMessage": "Je moet opnieuw inloggen om bij je gesynchroniseerde brokerrekeningen te kunnen. Je lokale gegevens veranderen niet.",
+    "signOutConfirm": "Uitloggen",
+    "signingOut": "Uitloggen..."
+  },
+  "accounts": {
+    "title": "Rekeningen",
+    "manage": "Rekeningen beheren",
+    "accountFallback": "Rekening",
+    "platformFallback": "Platform",
+    "brokerFallback": "Broker",
+    "paper": "Papieren rekening",
+    "shared": "Gedeeld",
+    "sharedBy": "Gedeeld door {{name}}",
+    "syncEnabled": "Synchronisatie ingeschakeld",
+    "excludedFromSync": "Uitgesloten van synchronisatie",
+    "noDataYet": "Nog geen gegevens",
+    "dataAsOf": "Gegevens per {{date}}",
+    "emptyTitle": "Nog geen rekeningen gesynchroniseerd",
+    "emptyDescription": "Koppel een broker om je rekeningen te synchroniseren.",
+    "needsSetup": "Nog instellen"
+  },
+  "connections": {
+    "title": "Brokerkoppelingen",
+    "manage": "Koppelingen beheren",
+    "empty": "Nog geen brokerkoppelingen",
+    "connectBroker": "Broker koppelen",
+    "unknownBroker": "Onbekende broker",
+    "unknown": "Onbekend",
+    "connected": "Verbonden",
+    "disconnected": "Niet verbonden",
+    "reconnect": "Opnieuw verbinden",
+    "noAccountsFound": "Geen rekeningen gevonden",
+    "allAccountsExcluded": "Alle rekeningen uitgesloten",
+    "accountsSyncing_one": "{{count}} rekening wordt gesynchroniseerd",
+    "accountsSyncing_other": "{{count}} rekeningen worden gesynchroniseerd",
+    "partialSyncing_one": "{{syncing}} van {{total}} rekeningen gesynchroniseerd · {{excluded}} rekening uitgesloten",
+    "partialSyncing_other": "{{syncing}} van {{total}} rekeningen gesynchroniseerd · {{excluded}} rekeningen uitgesloten",
+    "accountCount_one": "{{count}} rekening",
+    "accountCount_other": "{{count}} rekeningen",
+    "excludedCount_one": "{{count}} uitgesloten",
+    "excludedCount_other": "{{count}} uitgesloten"
+  },
+  "sync": {
+    "syncNow": "Nu synchroniseren",
+    "sync": "Synchroniseren",
+    "syncAll": "Alles synchroniseren",
+    "syncingShort": "Synchroniseren...",
+    "statusTitle": "Synchronisatiestatus",
+    "syncingBrokerData": "Brokergegevens synchroniseren...",
+    "startFailed": "Synchronisatie kon niet worden gestart: {{error}}",
+    "needAttention_one": "{{count}} rekening heeft aandacht nodig",
+    "needAttention_other": "{{count}} rekeningen hebben aandacht nodig"
+  },
+  "status": {
+    "upToDate": "Bijgewerkt",
+    "syncing": "Synchroniseren",
+    "syncingEllipsis": "Synchroniseren...",
+    "needsReview": "Controle nodig",
+    "failed": "Mislukt",
+    "notConnected": "Niet verbonden",
+    "lastSynced": "Laatst gesynchroniseerd: {{time}}",
+    "neverSynced": "Nooit gesynchroniseerd"
+  },
+  "runStatus": {
+    "running": "Bezig",
+    "applied": "Toegepast",
+    "needsReview": "Controle nodig",
+    "failed": "Mislukt",
+    "cancelled": "Geannuleerd"
+  },
+  "syncRuns": {
+    "title": "Recente synchronisaties",
+    "empty": "Nog geen synchronisaties.",
+    "warningsCount_one": "{{count}} waarschuwing",
+    "warningsCount_other": "{{count}} waarschuwingen",
+    "fetched": "Opgehaald",
+    "inserted": "Toegevoegd",
+    "updated": "Bijgewerkt",
+    "skipped": "Overgeslagen",
+    "warningsLabel": "Waarschuwingen:",
+    "andMore": "... en nog {{count}}",
+    "reviewActivities": "Transacties controleren",
+    "duration": "Duur:",
+    "inProgress": "Bezig...",
+    "andMore_one": "... en nog {{count}}",
+    "andMore_other": "... en nog {{count}}"
+  },
+  "syncHistory": {
+    "title": "Synchronisatiegeschiedenis",
+    "success": "Gelukt",
+    "review": "Controleren",
+    "emptyTitle": "Nog geen synchronisaties",
+    "emptyDescription": "Je synchronisatiegeschiedenis verschijnt hier na je eerste synchronisatie",
+    "runCount_one": "{{count}} keer",
+    "runCount_other": "{{count}} keer",
+    "loadMore": "Meer laden",
+    "lessThanOneSecond": "<1s",
+    "new": "nieuw",
+    "updated": "bijgewerkt",
+    "skipped": "overgeslagen",
+    "warningsCount_one": "{{count}} waarschuwing",
+    "warningsCount_other": "{{count}} waarschuwingen",
+    "andMore": "+{{count}} meer",
+    "andMore_one": "+{{count}} meer",
+    "andMore_other": "+{{count}} meer"
+  },
+  "activity": {
+    "syncingData": "Je gegevens synchroniseren...",
+    "somethingWentWrong": "Er ging iets mis",
+    "upToDate": "Alles is bijgewerkt",
+    "itemsNeedReview_one": "{{count}} item moet je nog controleren",
+    "itemsNeedReview_other": "{{count}} items moet je nog controleren",
+    "newItems": {
+      "transaction_one": "{{count}} nieuwe transactie",
+      "transaction_other": "{{count}} nieuwe transacties",
+      "position_one": "{{count}} nieuwe positie",
+      "position_other": "{{count}} nieuwe posities"
+    },
+    "updatedItems": {
+      "transaction_one": "{{count}} transactie bijgewerkt",
+      "transaction_other": "{{count}} transacties bijgewerkt",
+      "position_one": "{{count}} positie bijgewerkt",
+      "position_other": "{{count}} posities bijgewerkt"
+    },
+    "removedItems": {
+      "transaction_one": "{{count}} transactie verwijderd",
+      "transaction_other": "{{count}} transacties verwijderd",
+      "position_one": "{{count}} positie verwijderd",
+      "position_other": "{{count}} posities verwijderd"
+    }
+  },
+  "attention": {
+    "title": "Brokersynchronisatie heeft aandacht nodig",
+    "description_one": "{{count}} rekening moet opnieuw worden geprobeerd of bij de broker worden gecontroleerd.",
+    "description_other": "{{count}} rekeningen moeten opnieuw worden geprobeerd of bij de broker worden gecontroleerd.",
+    "heading": "Aandacht nodig",
+    "connectionLost": "Verbinding verbroken",
+    "accountsNotSyncing_one": "{{count}} rekening wordt niet gesynchroniseerd",
+    "accountsNotSyncing_other": "{{count}} rekeningen worden niet gesynchroniseerd",
+    "syncFailed": "Laatste synchronisatie mislukt"
+  },
+  "setup": {
+    "newAccountsTitle": "Nieuwe rekeningen instellen",
+    "newAccountsDescription_one": "{{count}} rekening moet kort worden ingesteld voordat we kunnen synchroniseren.",
+    "newAccountsDescription_other": "{{count}} rekeningen moeten kort worden ingesteld voordat we kunnen synchroniseren.",
+    "reviewAccounts": "Rekeningen controleren",
+    "setUp": "Instellen",
+    "reviewTitle": "Nieuwe rekeningen om te controleren"
+  },
+  "devices": {
+    "thisDevice": "Dit apparaat",
+    "activeNow": "Nu actief",
+    "lastSeen": "Laatst gezien: {{time}}",
+    "online": "Online",
+    "never": "Nooit",
+    "showInactive_one": "{{count}} inactief apparaat tonen",
+    "showInactive_other": "{{count}} inactieve apparaten tonen",
+    "hideInactive": "Inactieve apparaten verbergen",
+    "platforms": {
+      "server": "Server",
+      "web": "Web"
+    }
+  },
+  "deviceStatus": {
+    "syncError": "Synchronisatiefout",
+    "updateNeeded": "Update nodig",
+    "syncPaused": "Synchronisatie gepauzeerd",
+    "upToDate": "Bijgewerkt",
+    "syncing": "Synchroniseren"
+  },
+  "serviceUnavailable": {
+    "title": "Dienst tijdelijk niet beschikbaar",
+    "description": "We kunnen geen goede verbinding maken met Wealthfolio Connect. Meestal is dit tijdelijk en snel weer opgelost.",
+    "retrying": "Opnieuw proberen...",
+    "tryAgain": "Opnieuw proberen"
+  },
+  "upgrade": {
+    "title": "Upgrade om brokerrekeningen te synchroniseren",
+    "description": "Koppel je brokerrekeningen om je portefeuille automatisch te synchroniseren.",
+    "button": "Upgraden"
+  },
+  "privacy": {
+    "footnote": "Wealthfolio Connect bewaart geen inloggegevens van je broker en geen financiële gegevens. Alles wordt veilig via een aggregatiedienst naar je lokale database gesynchroniseerd. Apparaatsynchronisatie gebruikt end-to-endversleuteling. <privacyLink>Meer informatie</privacyLink>"
+  },
+  "providers": {
+    "continueWithGoogle": "Doorgaan met Google",
+    "continueWithApple": "Doorgaan met Apple",
+    "continueWithEmail": "Doorgaan met e-mail",
+    "lastUsed": "Laatst gebruikt"
+  },
+  "subscription": {
+    "copySupportEmail": "E-mailadres van helpdesk kopiëren",
+    "syncPausedTooltip": "Synchronisatie gepauzeerd: actief abonnement vereist",
+    "syncPausedTitle": "Synchronisatie is gepauzeerd",
+    "syncPausedDescription": "Je hebt een actief abonnement nodig om te synchroniseren. Je lokale gegevens en openstaande wijzigingen blijven bewaard.",
+    "comingSoon": "Binnenkort beschikbaar",
+    "getStarted": "Aan de slag",
+    "perMonthShort": "mnd",
+    "perYearShort": "jr",
+    "savings": "Bespaar {{percent}}% ten opzichte van maandelijks",
+    "choosePlan": "Kies je abonnement",
+    "choosePlanDescription": "Neem een abonnement om brokersynchronisatie en cloudfuncties te gebruiken.",
+    "monthly": "Maandelijks",
+    "yearly": "Jaarlijks",
+    "monthlyBilling": "Maandelijks betalen",
+    "yearlyBilling": "Jaarlijks betalen",
+    "alreadySubscribed": "Al een abonnement?",
+    "connectionIssueTitle": "Verbindingsprobleem",
+    "connectionIssueDescription": "We kunnen geen goede verbinding maken met je account. Dit kan gebeuren als je sessie is verlopen.",
+    "unableToLoadTitle": "Abonnementen konden niet worden geladen",
+    "unableToLoadDescription": "We konden de abonnementen nu niet ophalen. Meestal is dit een tijdelijk probleem.",
+    "contactSupport": "Contact met helpdesk",
+    "emailCopied": "E-mailadres gekopieerd naar klembord",
+    "reconnecting": "Opnieuw verbinden...",
+    "reconnect": "Opnieuw verbinden",
+    "refreshPage": "Pagina vernieuwen"
+  },
+  "authCallback": {
+    "processing": "Aanmelding verwerken...",
+    "completing": "Inloggen afronden..."
+  },
+  "authErrors": {
+    "noSessionReturned": "Er is na het inloggen geen sessie teruggekomen.",
+    "completeSignInFailed": "Inloggen kon niet worden afgerond",
+    "signInFailed": "Inloggen mislukt",
+    "signUpFailed": "Registreren mislukt",
+    "confirmEmail": "Kijk in je e-mail om je account te bevestigen.",
+    "oauthFailed": "Inloggen via OAuth mislukt",
+    "magicLinkFailed": "De inloglink kon niet worden verstuurd",
+    "invalidVerificationCode": "Ongeldige verificatiecode",
+    "signOutFailed": "Uitloggen mislukt",
+    "fetchUserInfoFailed": "Gebruikersgegevens konden niet worden opgehaald"
+  },
+  "newAccounts": {
+    "title": "Nieuwe rekeningen gevonden",
+    "description": "Kies hoe je elke rekening wilt volgen. Je kunt dit later wijzigen.",
+    "accountName": "Naam van rekening",
+    "group": "Groep (optioneel)",
+    "groupPlaceholder": "bijv. Pensioen",
+    "trackingMode": "Manier van volgen",
+    "transactions": "Transacties",
+    "holdings": "Posities",
+    "holdingsHelp": "Gebruikt de posities en saldi die je broker bij elke synchronisatie doorgeeft. Je hoeft niets bij te houden, maar rendement en winst zijn beperkt te zien.",
+    "transactionsHelp": "Bouwt de rekening op uit elke aan- en verkoop, elk dividend en elke overboeking. Je krijgt volledige rendementen, aankoopwaarde en inkomsten, maar je moet de geïmporteerde transacties controleren en aanvullen wat de broker heeft gemist.",
+    "trackingModeChangeLater": "Je kunt dit later wijzigen in de instellingen van de rekening.",
+    "notNow": "Niet nu",
+    "saving": "Opslaan...",
+    "saveAndSync": "Opslaan en synchroniseren",
+    "configured": "Rekeningen ingesteld",
+    "configuredDescription": "Synchronisatie met je gekozen instellingen starten...",
+    "saveFailed": "Rekeningen konden niet worden opgeslagen",
+    "reviewTitle_one": "{{count}} nieuwe rekening controleren",
+    "reviewTitle_other": "{{count}} nieuwe rekeningen controleren",
+    "reviewDescription": "Controleer elke rekening en wijzig wat niet klopt.",
+    "holdingsImpact": "Alleen saldi en posities",
+    "transactionsImpact": "Elke transactie, volledige prestaties",
+    "cardImpact": "Uitgaven en betalingen",
+    "trackInSpending": "Meetellen bij Uitgaven",
+    "editDetails": "Naam en groep van {{name}} bewerken",
+    "keepDefaults": "Standaardinstellingen houden",
+    "save": "Opslaan",
+    "reviewed": "Rekeningen gecontroleerd",
+    "nothingToReview": "Geen rekeningen om te controleren.",
+    "loadFailed": "Rekeningen konden niet worden geladen",
+    "limitationsFor": "Voor {{broker}}:",
+    "ledgerTitle": "Volgen op basis van transacties vraagt om een kloppende administratie",
+    "ledgerBody": "De waarde en prestaties van deze rekening worden opnieuw opgebouwd uit de transacties. Controleer de transacties na de volgende synchronisatie: een ontbrekende of verkeerde transactie geeft verkeerde saldi en rendementen."
+  },
+  "errors": {
+    "unknown": "Onbekende fout"
+  },
+  "session": {
+    "restoring": "Connect herstellen…",
+    "unavailable": "Connect is tijdelijk niet beschikbaar",
+    "localAvailable": "Je lokale portefeuille is beschikbaar. Probeer het opnieuw om weer verbinding te maken."
+  },
+  "rebind": {
+    "title": "De Connect-koppeling van dit profiel wijzigen?",
+    "description": "Je koppelt een ander account of huishouden. Je lokale portefeuillegegevens blijven staan, maar de bestaande brokerkoppelingen en de apparaatsynchronisatie worden verwijderd. Het nieuwe account kan brokergegevens aan dit profiel toevoegen. Stel apparaatsynchronisatie opnieuw in wanneer je zover bent. Gebruik een nieuw profiel als je de gegevens gescheiden wilt houden.",
+    "cancel": "Annuleren",
+    "confirm": "Koppeling wijzigen"
+  },
+  "syncMessages": {
+    "runFailed": "Deze synchronisatie kon niet worden voltooid. Probeer het opnieuw of beheer je brokerkoppeling.",
+    "runNeedsReview": "Sommige gesynchroniseerde items moet je eerst controleren voordat de synchronisatie verder kan.",
+    "accountFailed": "We konden deze brokerrekening niet synchroniseren. Probeer het opnieuw of beheer je brokerkoppeling.",
+    "accountNeedsReview": "Sommige brokergegevens moeten worden gecontroleerd. Probeer het opnieuw of beheer je brokerkoppeling.",
+    "holdingsSynced": "De posities zijn gesynchroniseerd, maar de transacties hebben aandacht nodig. Probeer het opnieuw of beheer je brokerkoppeling.",
+    "holdingsDeferred": "De synchronisatie van posities heeft aandacht nodig. Probeer het opnieuw of beheer je brokerkoppeling."
+  }
+}
