@@ -574,6 +574,8 @@ export default function AddonSettingsPage() {
                             addonName={addon.metadata.name}
                             updateInfo={updateResult.updateInfo}
                             onUpdateComplete={() => handleUpdateComplete(addon.metadata.id)}
+                            onInstallFromFile={handleLoadAddon}
+                            isInstallingFromFile={isLoading}
                             disabled={togglingAddonId === addon.metadata.id || isRemoving}
                             enableAfterInstall={addon.metadata.enabled ?? true}
                             approvedNetworkHosts={addon.metadata.network?.approvedHosts ?? []}
