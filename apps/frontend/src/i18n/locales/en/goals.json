@@ -639,6 +639,45 @@
     "nominal_money": "nominal money",
     "showing": "Showing {{label}}"
   },
+  "comparison": {
+    "eyebrow": "Compare",
+    "heading": "Try a change",
+    "description": "Change the retirement age, the monthly contribution or recurring spending to see the saved plan beside a proposal. Both use the same account values. Nothing is saved.",
+    "saved_plan": "Saved plan",
+    "proposal": "Proposal",
+    "recurring_spending": "Recurring spending",
+    "recurring_spending_hint": "A month, as entered in the plan. One-time bills stay as entered.",
+    "discard": "Discard",
+    "error": "The comparison could not be worked out. Try again.",
+    "prompt": "Change a value to compare a proposal with the saved plan.",
+    "headline": {
+      "gap_moves": "The first spending gap moves from age {{from}} to {{to}}.",
+      "gap_closed": "The spending gap from age {{from}} is closed.",
+      "gap_opened": "A spending gap opens at age {{to}}.",
+      "gap_stays": "The first spending gap stays at age {{age}}.",
+      "both_covered": "Both plans pay for every year.",
+      "never_starts": "With this proposal, retirement never starts.",
+      "now_starts": "With this proposal, retirement starts at age {{age}}."
+    },
+    "retirement_moves": "Retirement starts at age {{to}} instead of {{from}}.",
+    "year_shown": "Year shown",
+    "state": {
+      "working": "Working",
+      "covered": "Covered",
+      "gap": "Spending gap"
+    },
+    "year_heading": "Age {{age}}, in today's money",
+    "year_state": "Year",
+    "whole_plan": "Whole plan",
+    "retirement_starts": "Retirement starts",
+    "first_gap_year": "First year with a gap",
+    "gap_years": "Years with a gap",
+    "unfunded_total": "Unfunded spending in all, in today's money",
+    "never": "Never",
+    "none": "None",
+    "uncounted": "Left out of the proposal because they now fall before retirement: {{items}}.",
+    "basis": "Both start from {{amount}} today and use the saved plan's returns, fees, inflation and planning horizon."
+  },
   "coverage_chart": {
     "age_value": "Age {{age}} · {{valueLabel}}",
     "planned_spending_yr": "Planned spending/yr:",

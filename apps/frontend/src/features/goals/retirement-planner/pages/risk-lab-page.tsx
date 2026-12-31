@@ -40,6 +40,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { PlanComparison } from "../components/plan-comparison";
 import { RiskLabSkeleton, StressCardSkeleton } from "../components/risk-lab-skeleton";
 import type {
   DecisionSensitivityCell,
@@ -2214,6 +2215,15 @@ export default function RiskLabPage({
 
   return (
     <div className="space-y-12">
+      {goalId && (
+        <PlanComparison
+          plan={plan}
+          plannerMode={plannerMode}
+          goalId={goalId}
+          overview={retirementOverview}
+        />
+      )}
+
       <PlanResilienceHero
         plan={plan}
         overview={retirementOverview}

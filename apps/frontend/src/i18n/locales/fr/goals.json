@@ -645,6 +645,45 @@
     "nominal_money": "en monnaie nominale",
     "showing": "Affichage : {{label}}"
   },
+  "comparison": {
+    "eyebrow": "Comparer",
+    "heading": "Essayer un changement",
+    "description": "Modifiez l’âge de retraite, la cotisation mensuelle ou les dépenses récurrentes pour voir le plan enregistré à côté d’une proposition. Les deux utilisent les mêmes valeurs de compte. Rien n’est enregistré.",
+    "saved_plan": "Plan enregistré",
+    "proposal": "Proposition",
+    "recurring_spending": "Dépenses récurrentes",
+    "recurring_spending_hint": "Par mois, telles que saisies dans le plan. Les dépenses ponctuelles restent telles que saisies.",
+    "discard": "Abandonner",
+    "error": "La comparaison n’a pas pu être calculée. Réessayez.",
+    "prompt": "Modifiez une valeur pour comparer une proposition au plan enregistré.",
+    "headline": {
+      "gap_moves": "Le premier déficit de dépenses passe de {{from}} à {{to}} ans.",
+      "gap_closed": "Le déficit de dépenses à partir de {{from}} ans est comblé.",
+      "gap_opened": "Un déficit de dépenses apparaît à {{to}} ans.",
+      "gap_stays": "Le premier déficit de dépenses reste à {{age}} ans.",
+      "both_covered": "Les deux plans paient chaque année.",
+      "never_starts": "Avec cette proposition, la retraite ne commence jamais.",
+      "now_starts": "Avec cette proposition, la retraite commence à {{age}} ans."
+    },
+    "retirement_moves": "La retraite commence à {{to}} ans au lieu de {{from}}.",
+    "year_shown": "Année affichée",
+    "state": {
+      "working": "En activité",
+      "covered": "Couverte",
+      "gap": "Déficit de dépenses"
+    },
+    "year_heading": "Âge {{age}}, en monnaie d’aujourd’hui",
+    "year_state": "Année",
+    "whole_plan": "Plan entier",
+    "retirement_starts": "Début de la retraite",
+    "first_gap_year": "Première année en déficit",
+    "gap_years": "Années en déficit",
+    "unfunded_total": "Dépenses non financées au total, en monnaie d’aujourd’hui",
+    "never": "Jamais",
+    "none": "Aucune",
+    "uncounted": "Non comptés dans la proposition car ils tombent désormais avant la retraite : {{items}}.",
+    "basis": "Les deux partent de {{amount}} aujourd’hui et utilisent les rendements, les frais, l’inflation et l’horizon du plan enregistré."
+  },
   "coverage_chart": {
     "age_value": "Âge {{age}} · {{valueLabel}}",
     "planned_spending_yr": "Dépenses prévues/an :",

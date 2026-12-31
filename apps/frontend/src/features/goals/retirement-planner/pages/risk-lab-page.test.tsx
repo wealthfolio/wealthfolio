@@ -10,6 +10,7 @@ import type { DecisionSensitivityCell, MonteCarloResult, StressTestResult } from
 import RiskLabPage from "./risk-lab-page";
 
 const adapters = vi.hoisted(() => ({
+  compareRetirementProposal: vi.fn(),
   runRetirementDecisionSensitivityMap: vi.fn(),
   runRetirementMonteCarlo: vi.fn(),
   runRetirementSorr: vi.fn(),
