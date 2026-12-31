@@ -6,19 +6,24 @@ import { syncService } from "../services/sync-service";
 import { SyncStates } from "../types";
 import {
   deriveDeviceSyncStatus,
+  unfinishedRestoreStateOf,
   type DerivedDeviceSyncStatus,
   type DeriveDeviceSyncStatusInput,
   type DeviceSyncStatusReason,
   type DeviceSyncTier,
+  type UnfinishedRestoreState,
 } from "../utils/device-sync-status";
+import { useRestoreOperation } from "./use-restore-operation";
 import { useSyncStatus } from "./use-sync-status";
 
 export {
   deriveDeviceSyncStatus,
+  unfinishedRestoreStateOf,
   type DerivedDeviceSyncStatus,
   type DeriveDeviceSyncStatusInput,
   type DeviceSyncStatusReason,
   type DeviceSyncTier,
+  type UnfinishedRestoreState,
 };
 
 export function useBrowserOnlineStatus(): boolean {
@@ -77,6 +82,11 @@ export function useLocalDeviceSyncStatus() {
       (engineStatus.waitingToSend ?? 0) > 0 ||
       (engineStatus.unresolvedOutgoing ?? 0) > 0);
 
+  const restore = useRestoreOperation({
+    enabled: enabled && hasLocalEngineActivity && engineStatus?.portfolioSyncEnabled !== false,
+  });
+  const unfinishedRestore = unfinishedRestoreStateOf(restore.operation);
+
   const derived = useMemo(
     () =>
       deriveDeviceSyncStatus({
@@ -84,8 +94,9 @@ export function useLocalDeviceSyncStatus() {
         device: hasLocalEngineActivity ? { trustState: "trusted" } : null,
         engineStatus: hasLocalEngineActivity ? engineStatus : null,
         isOnline,
+        unfinishedRestore,
       }),
-    [hasLocalEngineActivity, engineStatus, isOnline],
+    [hasLocalEngineActivity, engineStatus, isOnline, unfinishedRestore],
   );
 
   return {
@@ -99,6 +110,10 @@ export function useLocalDeviceSyncStatus() {
 export function useDeviceSyncStatus() {
   const raw = useSyncStatus();
   const isOnline = useBrowserOnlineStatus();
+  const restore = useRestoreOperation({
+    enabled: raw.syncState === SyncStates.READY && raw.engineStatus?.portfolioSyncEnabled !== false,
+  });
+  const unfinishedRestore = unfinishedRestoreStateOf(restore.operation);
 
   const derived = useMemo(
     () =>
@@ -107,8 +122,9 @@ export function useDeviceSyncStatus() {
         device: raw.device,
         engineStatus: raw.engineStatus,
         isOnline,
+        unfinishedRestore,
       }),
-    [raw.syncState, raw.device, raw.engineStatus, isOnline],
+    [raw.syncState, raw.device, raw.engineStatus, isOnline, unfinishedRestore],
   );
 
   return {

@@ -23,6 +23,22 @@ export function useOnlineStatus(): boolean {
 }
 
 export type DeviceSyncTier = "quiet" | "working" | "needs_you";
+export type UnfinishedRestoreState = "none" | "running" | "needs_action";
+
+export function unfinishedRestoreStateOf(
+  operation: { phase: string } | null | undefined,
+): UnfinishedRestoreState {
+  if (!operation || operation.phase === "ready") return "none";
+  if (
+    operation.phase === "awaiting_consent" ||
+    operation.phase === "awaiting_source_confirmation" ||
+    operation.phase === "failed" ||
+    operation.phase === "cancelled"
+  ) {
+    return "needs_action";
+  }
+  return "running";
+}
 
 export type DeviceSyncStatusReason =
   | "not_enabled"
@@ -59,7 +75,7 @@ export interface DeriveDeviceSyncStatusInput {
   engineStatus: BackendSyncEngineStatusResult | null;
   isOnline?: boolean;
   /** Active unfinished restore state so setup status does not contradict engine status. */
-  unfinishedRestore?: "none" | "running" | "needs_action";
+  unfinishedRestore?: UnfinishedRestoreState;
 }
 
 /**

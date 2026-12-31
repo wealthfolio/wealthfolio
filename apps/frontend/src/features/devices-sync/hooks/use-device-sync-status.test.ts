@@ -1,7 +1,7 @@
 import type { BackendSyncEngineStatusResult } from "@/adapters/types";
 import { describe, expect, it } from "vitest";
 import { SyncStates } from "../types";
-import { deriveDeviceSyncStatus } from "../utils/device-sync-status";
+import { deriveDeviceSyncStatus, unfinishedRestoreStateOf } from "../utils/device-sync-status";
 
 function engine(
   overrides: Partial<BackendSyncEngineStatusResult> = {},
@@ -242,5 +242,38 @@ describe("deriveDeviceSyncStatus", () => {
     });
     expect(revoked.tier).toBe("needs_you");
     expect(revoked.reason).toBe("needs_reconnect");
+  });
+
+  it("reports restore_needed across wait_snapshot when restore requires user action", () => {
+    for (const phase of [
+      "failed",
+      "cancelled",
+      "awaiting_consent",
+      "awaiting_source_confirmation",
+    ]) {
+      const unfinishedRestore = unfinishedRestoreStateOf({ phase });
+      expect(unfinishedRestore).toBe("needs_action");
+
+      const derived = deriveDeviceSyncStatus({
+        syncState: SyncStates.READY,
+        device: { trustState: "trusted" },
+        engineStatus: engine({ lastCycleStatus: "wait_snapshot", busy: false }),
+        unfinishedRestore,
+      });
+      expect(derived.tier).toBe("needs_you");
+      expect(derived.reason).toBe("restore_needed");
+      expect(derived.labelKey).toBe("sync:quietStatus.restoreNeeded");
+    }
+
+    const running = deriveDeviceSyncStatus({
+      syncState: SyncStates.READY,
+      device: { trustState: "trusted" },
+      engineStatus: engine({ lastCycleStatus: "wait_snapshot", busy: false }),
+      unfinishedRestore: unfinishedRestoreStateOf({ phase: "downloading" }),
+    });
+    expect(running.tier).toBe("working");
+    expect(running.reason).toBe("syncing");
+    expect(unfinishedRestoreStateOf({ phase: "ready" })).toBe("none");
+    expect(unfinishedRestoreStateOf(null)).toBe("none");
   });
 });

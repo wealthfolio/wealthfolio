@@ -467,7 +467,7 @@ impl DeviceEnrollService {
                 },
             )
             .await
-            .map_err(|e| format!("Enrollment failed: {}", e))?;
+            .map_err(enroll_err_from_client)?;
 
         match enroll_result {
             EnrollDeviceResponse::Bootstrap {
@@ -2051,6 +2051,52 @@ mod tests {
         assert!(signing::load_device_signing_key(store.as_ref())
             .unwrap()
             .is_none());
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn enable_sync_preserves_device_limit_exceeded_code() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = stream.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(
+                req.contains("POST /api/v1/sync/team/devices "),
+                "unexpected request: {req}"
+            );
+            let body = r#"{"code":"DEVICE_LIMIT_EXCEEDED","message":"Device limit reached (6)"}"#;
+            let resp = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let store = Arc::new(MemorySecrets::default());
+        let service = DeviceEnrollService::new(
+            store,
+            &format!("http://{addr}"),
+            "Test Mac".to_string(),
+            Some("3.15.0".to_string()),
+        );
+
+        let err = service
+            .enable_sync("tok")
+            .await
+            .expect_err("device limit refusal should fail");
+        assert_eq!(err.code, "DEVICE_LIMIT_EXCEEDED");
+        assert!(
+            err.message
+                .starts_with("API error (403): DEVICE_LIMIT_EXCEEDED:"),
+            "unexpected enrollment error message: {}",
+            err.message
+        );
         server.await.unwrap();
     }
 }

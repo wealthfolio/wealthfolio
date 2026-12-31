@@ -1553,14 +1553,24 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
     expect(setPortfolioSyncEnabled.mutateAsync).not.toHaveBeenCalled();
   });
 
-  it("shows source-choice banner copy and hides Pause Sync while setup awaits source confirmation", async () => {
+  it("shows source-choice banner copy, reports restore_needed, and hides Pause/Resume Sync while setup awaits source confirmation", async () => {
+    hookMocks.useSyncActions.mockReturnValue(createActions());
     const op = restoreOp({
       operationId: "op-source-hidden",
       phase: "awaiting_source_confirmation",
       localIsEmpty: true,
     });
     adapterMocks.getDeviceSyncRestore.mockResolvedValue(op);
-    hookMocks.useSyncStatus.mockReturnValue(readyStatus());
+    hookMocks.useSyncStatus.mockReturnValue(
+      readyStatus({
+        engineStatus: {
+          ...readyStatus().engineStatus!,
+          backgroundRunning: true,
+          paused: false,
+          lastCycleStatus: "wait_snapshot",
+        },
+      }),
+    );
 
     renderWithQueryClient(<DeviceSyncSection />);
 
@@ -1573,6 +1583,8 @@ describe("DeviceSyncSection broker v2 trust reset flows", () => {
     ).toBeInTheDocument();
     expect(within(banner).queryByText(/replace this profile's data/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /Pause Sync/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Resume Sync/i })).toBeNull();
+    expect(screen.getByLabelText("Sync needs to finish setting up")).toBeInTheDocument();
   });
 });
 

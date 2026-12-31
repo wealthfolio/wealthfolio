@@ -6,8 +6,13 @@ import {
   deriveDeviceSyncStatus,
   useBrowserOnlineStatus,
   useDevices,
+  useRestoreOperation,
   useSyncStatus,
 } from "@/features/devices-sync/hooks";
+import {
+  unfinishedRestoreStateOf,
+  type UnfinishedRestoreState,
+} from "@/features/devices-sync/utils/device-sync-status";
 import { SyncStates } from "@/features/devices-sync/types";
 import { BrokerReadinessBanner } from "../components/broker-readiness-banner";
 import { BrokerageLogo } from "../components/brokerage-logo";
@@ -958,6 +963,12 @@ function DevicesCard({
   const isOnline = useBrowserOnlineStatus();
   const [showInactive, setShowInactive] = useState(false);
   const engineStatus = deviceSyncStatus.engineStatus;
+  const restore = useRestoreOperation({
+    enabled:
+      deviceSyncStatus.syncState === SyncStates.READY &&
+      engineStatus?.portfolioSyncEnabled !== false,
+  });
+  const unfinishedRestore = unfinishedRestoreStateOf(restore.operation);
   const hasUnsentLocalChanges =
     (engineStatus?.waitingToSend ?? 0) > 0 || (engineStatus?.unresolvedOutgoing ?? 0) > 0;
   const sorted = sortDevicesByCurrent(devices);
@@ -993,6 +1004,7 @@ function DevicesCard({
               key={device.id}
               device={device}
               deviceSyncStatus={device.isCurrent ? deviceSyncStatus : null}
+              unfinishedRestore={device.isCurrent ? unfinishedRestore : "none"}
               isOnline={isOnline}
               localCursor={engineStatus?.cursor ?? 0}
               hasUnsentLocalChanges={hasUnsentLocalChanges}
@@ -1040,6 +1052,7 @@ function isDeviceInactive(device: Device): boolean {
 /** This device's sync engine health, as a dot color and a label. */
 function getEngineStatus(
   deviceSyncStatus: ReturnType<typeof useSyncStatus> | null,
+  unfinishedRestore: UnfinishedRestoreState,
   isOnline: boolean,
   t: TFunction,
 ) {
@@ -1049,6 +1062,7 @@ function getEngineStatus(
     device: deviceSyncStatus.device,
     engineStatus: deviceSyncStatus.engineStatus,
     isOnline,
+    unfinishedRestore,
   });
   return { dot: derived.dotClass, label: t(derived.labelKey) };
 }
@@ -1083,12 +1097,14 @@ function DevicePlatformIcon({ platform }: { platform: string }) {
 function DeviceItem({
   device,
   deviceSyncStatus,
+  unfinishedRestore,
   isOnline,
   localCursor,
   hasUnsentLocalChanges,
 }: {
   device: Device;
   deviceSyncStatus: ReturnType<typeof useSyncStatus> | null;
+  unfinishedRestore: UnfinishedRestoreState;
   isOnline: boolean;
   localCursor: number;
   hasUnsentLocalChanges: boolean;
@@ -1104,7 +1120,9 @@ function DeviceItem({
   const online =
     device.isCurrent ||
     (!!device.lastSeenAt && Date.now() - new Date(device.lastSeenAt).getTime() < 5 * 60_000);
-  const engine = device.isCurrent ? getEngineStatus(deviceSyncStatus, isOnline, t) : null;
+  const engine = device.isCurrent
+    ? getEngineStatus(deviceSyncStatus, unfinishedRestore, isOnline, t)
+    : null;
   const lastSeen = device.lastSeenAt
     ? formatDistanceToNow(new Date(device.lastSeenAt), localizationSettings, { addSuffix: true })
     : t("connect:devices.never");

@@ -408,6 +408,11 @@ mod tests {
                 StatusCode::FORBIDDEN,
             ),
             (
+                format!("API error (403): DEVICE_LIMIT_EXCEEDED: max 6 ({PRIVATE})"),
+                "DEVICE_LIMIT_EXCEEDED",
+                StatusCode::FORBIDDEN,
+            ),
+            (
                 format!("API error 429 ({PRIVATE})"),
                 "RATE_LIMITED",
                 StatusCode::TOO_MANY_REQUESTS,

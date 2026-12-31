@@ -1470,7 +1470,7 @@ async fn enable_device_sync(
         .device_enroll_service
         .enable_sync(&token)
         .await
-        .map_err(|e| ApiError::Internal(e.message))?;
+        .map_err(|e| connect_control_error(e.message))?;
 
     device_sync_engine::clear_min_snapshot_created_at_from_store(&state);
     let _ = state
@@ -1574,7 +1574,7 @@ async fn reinitialize_device_sync(
         .device_enroll_service
         .reinitialize_sync(&token)
         .await
-        .map_err(|e| ApiError::Internal(e.message))?;
+        .map_err(|e| connect_control_error(e.message))?;
 
     device_sync_engine::clear_min_snapshot_created_at_from_store(&state);
     let _ = state
