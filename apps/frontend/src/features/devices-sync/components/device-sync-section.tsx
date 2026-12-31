@@ -703,7 +703,12 @@ export function DeviceSyncSection() {
 
     // FRESH state - Show enable sync card
     if (status.syncState === SyncStates.FRESH) {
-      return <E2EESetupCard onPairingNeeded={openPairingDialog} />;
+      return (
+        <E2EESetupCard
+          onPairingNeeded={openPairingDialog}
+          knownTrustedDeviceCount={brokerStatus?.trusted_device_count ?? 0}
+        />
+      );
     }
 
     // ORPHANED state - Keys exist on server but no trusted devices to pair with. Losing the
@@ -940,13 +945,13 @@ export function DeviceSyncSection() {
                   hasEngineStatus={status.engineStatus !== null}
                 />
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap">
                 {isPortfolioSyncEnabled && (
                   <>
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="text-muted-foreground hover:text-foreground size-11 sm:hidden"
+                      className="text-muted-foreground hover:text-foreground order-1 size-11 sm:hidden"
                       aria-label={t(
                         !isSyncPaused ? "sync:engine.pauseSync" : "sync:engine.resumeSync",
                       )}
@@ -964,7 +969,7 @@ export function DeviceSyncSection() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="text-muted-foreground hover:text-foreground hidden sm:inline-flex"
+                      className="text-muted-foreground hover:text-foreground order-1 hidden sm:inline-flex"
                       onClick={handleToggleEngine}
                       disabled={isTogglingEngine}
                     >
@@ -990,7 +995,7 @@ export function DeviceSyncSection() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="text-muted-foreground hover:text-foreground size-11 sm:size-8"
+                  className="text-muted-foreground hover:text-foreground order-2 size-11 sm:size-8"
                   aria-label={t("common:refresh")}
                   onClick={handleRefreshDevices}
                   disabled={isRefreshing}
@@ -998,10 +1003,12 @@ export function DeviceSyncSection() {
                   <Icons.RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
                 </Button>
                 {isTrusted && (
-                  <Button variant="outline" size="sm" onClick={openPairingDialog}>
-                    <Icons.Plus className="me-1.5 h-3.5 w-3.5" />
-                    {t("sync:connect.connectAnotherDevice")}
-                  </Button>
+                  <div className="order-4 basis-full pt-1 sm:order-3 sm:basis-auto sm:pt-0">
+                    <Button variant="outline" size="sm" onClick={openPairingDialog}>
+                      <Icons.Plus className="me-1.5 h-3.5 w-3.5" />
+                      {t("sync:connect.connectAnotherDevice")}
+                    </Button>
+                  </div>
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger
@@ -1009,7 +1016,7 @@ export function DeviceSyncSection() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="text-muted-foreground hover:text-foreground size-11 sm:size-8"
+                        className="text-muted-foreground hover:text-foreground order-3 size-11 sm:order-4 sm:size-8"
                         data-testid="trusted-devices-options-trigger"
                       />
                     }

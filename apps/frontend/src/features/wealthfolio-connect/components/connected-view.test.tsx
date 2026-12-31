@@ -661,6 +661,7 @@ describe("authenticated subscription view", () => {
   });
 
   it("hides the duplicate setup button inside Brokerages when DeviceSyncSection is shown above for an untrusted device", async () => {
+    setDefaultBrokerMocks();
     context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
     sync.getBrokerReadiness.mockResolvedValue({
       uiState: brokerUi({
