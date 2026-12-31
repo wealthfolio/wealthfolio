@@ -648,6 +648,12 @@
     "recurring_spending": "Regelmäßige Ausgaben",
     "recurring_spending_hint": "Pro Monat, wie im Plan eingegeben. Einmalige Ausgaben bleiben wie eingegeben.",
     "discard": "Verwerfen",
+    "quotes_heading": "Jede dieser Änderungen allein deckt jedes Jahr:",
+    "quote": {
+      "retire_at": "Mit {{age}} in den Ruhestand",
+      "save_more": "{{amount}} mehr pro Monat sparen",
+      "spend": "{{amount}} pro Monat ausgeben"
+    },
     "error": "Der Vergleich konnte nicht berechnet werden. Versuchen Sie es erneut.",
     "prompt": "Ändern Sie einen Wert, um einen Vorschlag mit dem gespeicherten Plan zu vergleichen.",
     "headline": {

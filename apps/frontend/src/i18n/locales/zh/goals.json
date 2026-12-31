@@ -648,6 +648,12 @@
     "recurring_spending": "定期支出",
     "recurring_spending_hint": "按计划中输入的每月金额。一次性支出保持输入的金额不变。",
     "discard": "放弃",
+    "quotes_heading": "以下任一调整都能支付每一年：",
+    "quote": {
+      "retire_at": "{{age}}岁退休",
+      "save_more": "每月多存{{amount}}",
+      "spend": "每月支出{{amount}}"
+    },
     "error": "无法计算比较结果。请重试。",
     "prompt": "调整一个数值，即可将方案与已保存的计划进行比较。",
     "headline": {

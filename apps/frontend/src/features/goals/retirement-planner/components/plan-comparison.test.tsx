@@ -198,6 +198,47 @@ describe("PlanComparison", () => {
     expect(cells(yearTable(), "Year")).toEqual(["Spending gap"]);
   });
 
+  it("offers each quote of the saved plan as one change, checked by running it", async () => {
+    adapters.compareRetirementProposal.mockResolvedValue(comparison(overview(65, null)));
+    const quoted = {
+      ...saved,
+      requiredCapitalReachable: true,
+      suggestedGoalAgeIfUnchanged: 68,
+      requiredAdditionalMonthlyContribution: 412.345,
+      sustainableMonthlySpending: 2_700,
+    } as RetirementOverview;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <FormattingProvider locale="en-US">
+          <TooltipProvider>
+            <PlanComparison plan={plan} plannerMode="traditional" goalId="goal" overview={quoted} />
+          </TooltipProvider>
+        </FormattingProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save $412.35 more a month" }));
+    await screen.findByText("The spending gap from age 75 is closed.");
+    expect(adapters.compareRetirementProposal).toHaveBeenLastCalledWith("goal", {
+      monthlyContribution: 1_412.35,
+    });
+
+    // A quote is one change from the saved plan, not one more on top of the last.
+    fireEvent.click(screen.getByRole("button", { name: "Spend $2,700.00 a month" }));
+    await waitFor(() =>
+      expect(adapters.compareRetirementProposal).toHaveBeenLastCalledWith("goal", {
+        recurringSpendingFactor: 0.9,
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retire at 68" }));
+    await waitFor(() =>
+      expect(adapters.compareRetirementProposal).toHaveBeenLastCalledWith("goal", {
+        retirementAge: 68,
+      }),
+    );
+  });
+
   it("says so when the comparison fails, and keeps the saved plan on screen", async () => {
     adapters.compareRetirementProposal.mockRejectedValue(new Error("no valuation"));
     renderComparison();

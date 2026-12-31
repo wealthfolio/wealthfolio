@@ -1403,6 +1403,9 @@ fn assert_readers_agree_with_the_projection(plan: &RetirementPlan, held: f64) {
     saving_more.investment.monthly_contribution -= 0.02;
     assert!(!gets_there(&saving_more, held));
 
+    // Spending: that much a month in all is paid for, a cent a month more is not.
+    assert_spending_quote_replays(plan, held, RetirementTimingMode::Traditional);
+
     // The suggested age is where a plan waiting to be funded first is.
     let waiting = project_retirement_with_mode(plan, held, RetirementTimingMode::Fire, AS_OF);
     assert!(base.suggested_goal_age_if_unchanged.is_some());
@@ -1993,5 +1996,147 @@ fn a_fund_starting_while_still_saving_is_paid_into_until_it_starts() {
         assert_eq!(listed.len(), 1, "at {age}");
         assert_money(listed[0].1, 1_800.0, &format!("fund at {age}"));
         assert_eq!(year(&projection, age).annual_income, 0.0, "at {age}");
+    }
+}
+
+// ── 4.4 The recurring spending the goal age can pay for ──────────────────────
+
+fn recurring_monthly(plan: &RetirementPlan) -> f64 {
+    plan.expenses
+        .items
+        .iter()
+        .filter(|item| !item.is_single_year())
+        .map(|item| item.monthly_amount)
+        .sum()
+}
+
+/// The plan with its recurring spending changed to `monthly` in all, as a proposal
+/// does it. One-time bills are left alone.
+fn spending_in_all(plan: &RetirementPlan, monthly: f64) -> RetirementPlan {
+    let mut changed = plan.clone();
+    changed
+        .expenses
+        .scale_recurring(monthly / recurring_monthly(plan));
+    changed
+}
+
+/// The quote, checked by running the plan again: spending it gets there, a cent a
+/// month more does not.
+fn assert_spending_quote_replays(plan: &RetirementPlan, held: f64, mode: RetirementTimingMode) {
+    let reaches = |monthly: f64| {
+        let overview = compute_retirement_overview_with_mode(
+            &spending_in_all(plan, monthly),
+            held,
+            mode,
+            AS_OF,
+        );
+        overview.funded_at_goal_age && overview.saving_shortfall_age.is_none()
+    };
+    let quote = compute_retirement_overview_with_mode(plan, held, mode, AS_OF)
+        .sustainable_monthly_spending
+        .expect("a quote");
+    assert!(reaches(quote), "{mode:?}: {quote} is not paid for");
+    assert!(!reaches(quote + 0.01), "{mode:?}: {quote} is too low");
+}
+
+/// A8 without the saving. 12,000 held pays one of the two 12,000 years, so both years
+/// can have half: 500 a month. Saving the 1,000 a month pays for all of it, and then
+/// there is nothing to quote.
+#[test]
+fn a8_the_money_held_pays_for_half_the_spending() {
+    let mut plan = flat_plan(64, 65, 66);
+    for mode in BOTH_MODES {
+        let overview = compute_retirement_overview_with_mode(&plan, 12_000.0, mode, AS_OF);
+        assert_eq!(
+            overview.sustainable_monthly_spending,
+            Some(500.0),
+            "{mode:?}"
+        );
+        assert_spending_quote_replays(&plan, 12_000.0, mode);
+    }
+
+    plan.investment.monthly_contribution = 1_000.0;
+    for mode in BOTH_MODES {
+        let overview = compute_retirement_overview_with_mode(&plan, 12_000.0, mode, AS_OF);
+        assert!(overview.funded_at_goal_age, "{mode:?}");
+        assert_eq!(overview.sustainable_monthly_spending, None, "{mode:?}");
+    }
+}
+
+/// B4 with a quote. 100,000 held and no saving; a confirmed 10,000 bill at 62, a
+/// 20,000 roof at 70 and 2,000 a month from 65 to 74. The two bills take 30,000 and
+/// stay as entered, which leaves 70,000 for ten years: 7,000 a year, 583.33 a month.
+#[test]
+fn b4_one_time_bills_stay_fixed_when_recurring_spending_is_solved() {
+    let mut plan = flat_plan(60, 65, 74);
+    plan.expenses.items = vec![
+        spending(2_000.0, None, None),
+        confirmed_bill(10_000.0, 62),
+        spending(20_000.0 / 12.0, Some(70), Some(71)),
+    ];
+
+    for mode in BOTH_MODES {
+        let overview = compute_retirement_overview_with_mode(&plan, 100_000.0, mode, AS_OF);
+        let quote = overview.sustainable_monthly_spending.expect("a quote");
+        assert_money(quote, 583.33, "quote");
+        assert_spending_quote_replays(&plan, 100_000.0, mode);
+
+        let quoted = spending_in_all(&plan, quote);
+        let traditional = RetirementTimingMode::Traditional;
+        let replay = project_retirement_with_mode(&quoted, 100_000.0, traditional, AS_OF);
+        assert_money(
+            year(&replay, 62).planned_expenses.unwrap(),
+            10_000.0,
+            "bill at 62",
+        );
+        assert_money(
+            year(&replay, 70).planned_expenses.unwrap(),
+            20_000.0 + quote * 12.0,
+            "roof year",
+        );
+        assert_eq!(unfunded_ages(&replay.year_by_year), (None, None));
+    }
+}
+
+/// Where there is no amount to quote, and where saving has no say but spending does.
+#[test]
+fn a_spending_quote_is_given_only_where_one_exists() {
+    for mode in BOTH_MODES {
+        let quote = |plan: &RetirementPlan, held: f64| {
+            compute_retirement_overview_with_mode(plan, held, mode, AS_OF)
+                .sustainable_monthly_spending
+        };
+
+        // Nothing recurs: a 50,000 roof at 66 against 10,000 held has nothing to scale.
+        let mut one_bill = flat_plan(60, 65, 70);
+        one_bill.expenses.items = vec![spending(50_000.0 / 12.0, Some(66), Some(67))];
+        assert_eq!(quote(&one_bill, 10_000.0), None, "{mode:?}");
+
+        // A 60,000 bill at 61 that two years of saving cannot pay is missed even by a
+        // plan that spends nothing in retirement.
+        let mut missed = flat_plan(60, 65, 75);
+        missed.investment.monthly_contribution = 1_000.0;
+        missed.expenses.items.push(confirmed_bill(60_000.0, 61));
+        assert_eq!(quote(&missed, 0.0), None, "{mode:?}");
+
+        // A pension that pays the spending needs nothing held.
+        let mut pensioned = flat_plan(60, 65, 70);
+        pensioned.income_streams = vec![income("pension", 65, None, 1_000.0)];
+        let overview = compute_retirement_overview_with_mode(&pensioned, 0.0, mode, AS_OF);
+        assert_eq!(overview.required_capital_at_goal_age, 0.0, "{mode:?}");
+        assert_eq!(overview.sustainable_monthly_spending, None, "{mode:?}");
+
+        // Already at the goal age: no working year to save in, and still half to spend.
+        let retiring_now = flat_plan(65, 65, 66);
+        let overview = compute_retirement_overview_with_mode(&retiring_now, 12_000.0, mode, AS_OF);
+        assert_eq!(
+            overview.required_additional_monthly_contribution, 0.0,
+            "{mode:?}"
+        );
+        assert_eq!(
+            overview.sustainable_monthly_spending,
+            Some(500.0),
+            "{mode:?}"
+        );
     }
 }
