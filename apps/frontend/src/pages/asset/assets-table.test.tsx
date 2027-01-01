@@ -64,6 +64,31 @@ it("closes an open row menu when a refetch moves another security into its row",
   expect(handlers.onDelete).not.toHaveBeenCalled();
 });
 
+it("finds a security by name, even when the first one has no name", async () => {
+  const user = userEvent.setup();
+  const assets = [
+    { ...security("aapl", "AAPL"), name: null },
+    { ...security("vti", "VTI"), name: "Vanguard Total Stock Market ETF" },
+  ];
+  render(
+    <TooltipProvider>
+      <AssetsTable
+        assets={assets}
+        latestQuotes={{}}
+        heldAssetIds={new Set(["aapl", "vti"])}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onUpdateQuotes={vi.fn()}
+        onRefetchQuotes={vi.fn()}
+      />
+    </TooltipProvider>,
+  );
+  await user.type(screen.getByPlaceholderText("Search ..."), "vanguard{Enter}");
+
+  expect(screen.getByTestId("security-EQUITY-VTI")).toBeInTheDocument();
+  expect(screen.queryByTestId("security-EQUITY-AAPL")).not.toBeInTheDocument();
+});
+
 it.each([
   ["isUpdatingQuotes", "Update quotes", "Refetch price history"],
   ["isRefetchingQuotes", "Refetch price history", "Update quotes"],
