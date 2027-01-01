@@ -7,10 +7,11 @@ use std::sync::Arc;
 use diesel::connection::SimpleConnection;
 use wealthfolio_core::fx::FxService;
 use wealthfolio_core::taxonomies::TaxonomyService;
+use wealthfolio_spending::budget::service::default_group_inputs;
 use wealthfolio_spending::budget::{
     BudgetOperation, BudgetRepositoryTrait, BudgetRolloverTargetType, BudgetService,
-    BudgetSnapshot, BudgetTargetType, NewBudgetGroupAssignment, NewBudgetRolloverSetting,
-    NewBudgetTarget,
+    BudgetSnapshot, BudgetTargetInput, BudgetTargetType, NewBudgetGroupAssignment,
+    NewBudgetRolloverSetting, NewBudgetTarget,
 };
 use wealthfolio_spending::insight::{InsightService, SpendingInsightRequest};
 use wealthfolio_spending::settings::{SpendingSettingsService, SpendingSettingsUpdate};
@@ -114,6 +115,15 @@ impl Fixture {
             .unwrap()
             .batch_execute(sql)
             .unwrap();
+    }
+
+    fn outbox_count(&self) -> i64 {
+        use diesel::prelude::*;
+        use wealthfolio_storage_sqlite::schema::sync_outbox;
+        sync_outbox::table
+            .count()
+            .get_result(&mut db::get_connection(&self.pool).unwrap())
+            .unwrap()
     }
 
     async fn buffer(&self, group: &str, period: &str, amount: &str) {
@@ -519,4 +529,143 @@ async fn writer_validation_keeps_the_runtime_input_error_contract() {
         .unwrap()
         .iter()
         .any(|g| g.id == SOURCE));
+}
+
+#[tokio::test]
+async fn a_bulk_buffer_creates_the_listed_system_group_only_when_the_batch_commits() {
+    let f = Fixture::new().await;
+    f.seed("DELETE FROM budget_group_assignments; DELETE FROM budget_groups;");
+    // The read-only snapshot (what an add-on's getGroups reads) lists Other
+    // without storing it.
+    let listed = f
+        .service
+        .get_readonly(Some("2026-03".into()), "USD", "UTC")
+        .await
+        .unwrap();
+    assert_eq!(listed.state.groups[0].id, OTHER);
+    assert!(f.repo.list_groups().await.unwrap().is_empty());
+    let buffer = |group: &str| BudgetTargetInput {
+        target_type: BudgetTargetType::GroupBuffer,
+        taxonomy_id: None,
+        category_id: None,
+        group_id: Some(group.into()),
+        amount: "50".into(),
+    };
+
+    // A batch that fails on another group rolls Other back with it, and its
+    // sync event.
+    let outbox_before = f.outbox_count();
+    assert!(f
+        .service
+        .set_targets("2026-03", vec![buffer(OTHER), buffer("no-such-group")])
+        .await
+        .is_err());
+    assert!(f.repo.list_groups().await.unwrap().is_empty());
+    assert_eq!(f.outbox_count(), outbox_before);
+
+    let stored = f
+        .service
+        .set_targets("2026-03", vec![buffer(OTHER)])
+        .await
+        .unwrap();
+    assert_eq!(stored[0].group_id.as_deref(), Some(OTHER));
+    let groups = f.repo.list_groups().await.unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].id, OTHER);
+}
+
+#[tokio::test]
+async fn a_stale_missing_group_candidate_leaves_an_edited_group_as_it_is() {
+    let f = Fixture::new().await;
+    // The setter saw Other missing, but another writer has since stored and
+    // edited it.
+    let candidate = default_group_inputs()
+        .into_iter()
+        .find(|g| g.id.as_deref() == Some(OTHER))
+        .unwrap();
+    f.seed(&format!(
+        "UPDATE budget_groups SET name = 'Edited', color = '#123456', icon = 'star', \
+         sort_order = 42 WHERE id = '{OTHER}';"
+    ));
+    let before = f
+        .repo
+        .list_groups()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|g| g.id == OTHER)
+        .unwrap();
+
+    f.repo
+        .set_period_targets(
+            "2026-03",
+            vec![candidate],
+            vec![NewBudgetTarget {
+                id: None,
+                period_key: "2026-03".into(),
+                target_type: BudgetTargetType::GroupBuffer,
+                taxonomy_id: None,
+                category_id: None,
+                group_id: Some(OTHER.into()),
+                amount: "50".into(),
+            }],
+        )
+        .await
+        .unwrap();
+
+    let after = f
+        .repo
+        .list_groups()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|g| g.id == OTHER)
+        .unwrap();
+    assert_eq!(
+        (&after.name, &after.color, &after.icon, after.sort_order),
+        (&before.name, &before.color, &before.icon, before.sort_order)
+    );
+    assert_eq!(after.name, "Edited");
+}
+
+#[tokio::test]
+async fn a_committed_review_stores_its_amount_in_the_form_merges_read() {
+    let f = Fixture::new().await;
+    let set = |amount: &str| BudgetOperation::SetTarget {
+        target: NewBudgetTarget {
+            id: None,
+            period_key: "default".into(),
+            target_type: BudgetTargetType::GroupBuffer,
+            taxonomy_id: None,
+            category_id: None,
+            group_id: Some(OTHER.into()),
+            amount: amount.into(),
+        },
+    };
+    let mut review = f
+        .service
+        .prepare_change(set("10"), Some("2026-03".into()), "USD", "UTC")
+        .await
+        .unwrap();
+    // A review is the caller's to send back: its amount may carry a zero past
+    // a Decimal's precision, which an exact parse can't read.
+    let exact = format!("0.{}1", "0".repeat(27));
+    // Malformed text is refused, not trimmed into a number, and writes nothing.
+    let mut malformed = review.clone();
+    malformed.operation = set("1..0");
+    assert!(f
+        .service
+        .commit_change(malformed, "USD", "UTC")
+        .await
+        .is_err());
+    assert!(f.repo.list_targets().await.unwrap().is_empty());
+    review.operation = set(&format!("{exact}0"));
+    f.service.commit_change(review, "USD", "UTC").await.unwrap();
+
+    let stored = f.repo.list_targets().await.unwrap();
+    let buffer = stored
+        .iter()
+        .find(|t| t.group_id.as_deref() == Some(OTHER))
+        .unwrap();
+    assert_eq!(buffer.amount, exact);
 }

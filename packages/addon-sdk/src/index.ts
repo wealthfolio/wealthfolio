@@ -31,6 +31,7 @@ export type {
   AccountScope,
   ActivitySearchFilters,
   ActivitySort,
+  BudgetsAPI,
   HostAPI,
   NetworkAuth,
   NetworkAPI,

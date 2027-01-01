@@ -4911,7 +4911,13 @@ mod tests {
         async fn upsert_target(&self, _: NewBudgetTarget) -> Result<BudgetTarget> {
             unimplemented!()
         }
+        async fn upsert_targets(&self, _: Vec<NewBudgetTarget>) -> Result<Vec<BudgetTarget>> {
+            unimplemented!()
+        }
         async fn delete_target(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn delete_targets(&self, _: &str, _: Vec<String>) -> Result<()> {
             unimplemented!()
         }
         async fn list_rollover_settings(&self) -> Result<Vec<BudgetRolloverSetting>> {

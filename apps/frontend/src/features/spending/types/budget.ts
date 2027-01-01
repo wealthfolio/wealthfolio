@@ -61,6 +61,15 @@ export interface NewBudgetTarget {
   amount: string;
 }
 
+/** One target in a bulk write for a single period (`set_budget_targets`). */
+export interface BudgetTargetInput {
+  targetType: BudgetTargetType;
+  taxonomyId?: string | null;
+  categoryId?: string | null;
+  groupId?: string | null;
+  amount: string;
+}
+
 export interface BudgetRolloverSetting {
   id: string;
   targetType: BudgetRolloverTargetType;
