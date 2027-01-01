@@ -128,6 +128,8 @@ interface TransactionsFilterBarProps {
   onFlowsChange: (next: Set<string>) => void;
   amountRange: AmountRange;
   onAmountRangeChange: (next: AmountRange) => void;
+  /** Currency the amount range is in. */
+  baseCurrency: string;
 
   // Options
   accountOptions: FilterOption[];
@@ -189,6 +191,7 @@ export function TransactionsFilterBar({
   onFlowsChange,
   amountRange,
   onAmountRangeChange,
+  baseCurrency,
   accountOptions,
   typeOptions,
   categoryOptions,
@@ -270,7 +273,11 @@ export function TransactionsFilterBar({
         selectedValues={selectedTypes}
         onFilterChange={onTypesChange}
       />
-      <AmountRangeFilter value={amountRange} onChange={onAmountRangeChange} />
+      <AmountRangeFilter
+        value={amountRange}
+        onChange={onAmountRangeChange}
+        currency={baseCurrency}
+      />
       <FacetedFilter
         title={t("spending:payees.payee")}
         options={payeeOptions}

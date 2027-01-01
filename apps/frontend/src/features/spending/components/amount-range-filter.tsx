@@ -21,19 +21,22 @@ export interface AmountRange {
 interface AmountRangeFilterProps {
   value: AmountRange;
   onChange: (next: AmountRange) => void;
+  /** Currency the range is in. */
+  currency: string;
 }
 
-export function AmountRangeFilter({ value, onChange }: AmountRangeFilterProps) {
+export function AmountRangeFilter({ value, onChange, currency }: AmountRangeFilterProps) {
   return (
     <AmountRangeFilterInner
       key={`${value.min ?? ""}:${value.max ?? ""}`}
       value={value}
       onChange={onChange}
+      currency={currency}
     />
   );
 }
 
-function AmountRangeFilterInner({ value, onChange }: AmountRangeFilterProps) {
+function AmountRangeFilterInner({ value, onChange, currency }: AmountRangeFilterProps) {
   const { t } = useTranslation();
   const [minStr, setMinStr] = useState(value.min == null ? "" : String(value.min));
   const [maxStr, setMaxStr] = useState(value.max == null ? "" : String(value.max));
@@ -57,11 +60,11 @@ function AmountRangeFilterInner({ value, onChange }: AmountRangeFilterProps) {
 
   const summary =
     value.min != null && value.max != null
-      ? `${value.min} – ${value.max}`
+      ? `${value.min} – ${value.max} ${currency}`
       : value.min != null
-        ? `≥ ${value.min}`
+        ? `≥ ${value.min} ${currency}`
         : value.max != null
-          ? `≤ ${value.max}`
+          ? `≤ ${value.max} ${currency}`
           : null;
 
   return (
@@ -93,7 +96,9 @@ function AmountRangeFilterInner({ value, onChange }: AmountRangeFilterProps) {
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
-              <label className="text-muted-foreground text-2xs">{t("spending:common.min")}</label>
+              <label className="text-muted-foreground text-2xs">
+                {t("spending:common.min")} ({currency})
+              </label>
               <Input
                 type="number"
                 inputMode="decimal"
@@ -105,7 +110,9 @@ function AmountRangeFilterInner({ value, onChange }: AmountRangeFilterProps) {
               />
             </div>
             <div className="space-y-1">
-              <label className="text-muted-foreground text-2xs">{t("spending:common.max")}</label>
+              <label className="text-muted-foreground text-2xs">
+                {t("spending:common.max")} ({currency})
+              </label>
               <Input
                 type="number"
                 inputMode="decimal"

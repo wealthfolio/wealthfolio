@@ -24,6 +24,9 @@ and this project adheres to
   `null` when last year had no converted income by that day.
 - `portfolio.getIncomeSummary()` leaves income dated after today out of every
   period, in totals, averages and breakdowns, until its day.
+- `spending.searchCashActivities()` reads `minAmount` and `maxAmount`, and sorts
+  by `amount`, in the base currency instead of each transaction's own. A
+  transaction without an exchange rate is kept and sorted last.
 
 ## [3.14.1] - 2026-12-22
 

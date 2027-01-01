@@ -1411,6 +1411,10 @@ numbers; consumers should use explicit decimal arithmetic when totaling them.
 activity's stored exchange rate when available, otherwise a rate resolved for
 the activity date.
 
+`minAmount`, `maxAmount` and `sortBy: "amount"` compare amounts converted to the
+base currency in the same way. An activity without an exchange rate is kept and
+sorted last.
+
 ```typescript
 const page = await ctx.api.spending.searchCashActivities({
   startDate: "2026-01-01T00:00:00Z",

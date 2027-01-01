@@ -106,6 +106,7 @@ const mocks = vi.hoisted(() => {
           categoryOptions: FilterOption[];
           subcategoryOptions: FilterOption[];
           payeeOptions: FilterOption[];
+          baseCurrency: string;
           onPayeesChange: (next: Set<string>) => void;
           selectedFlows: Set<string>;
           filtersActive: boolean;
@@ -207,7 +208,7 @@ vi.mock("@/hooks/use-taxonomies", () => ({
   useTaxonomy: () => ({ data: { categories: mocks.categories } }),
 }));
 vi.mock("@/lib/settings-provider", () => ({
-  useSettingsContext: () => ({ settings: { timezone: mocks.timezone } }),
+  useSettingsContext: () => ({ settings: { timezone: mocks.timezone, baseCurrency: "CZK" } }),
 }));
 
 vi.mock("../hooks/use-cash-activity-search", () => ({
@@ -629,6 +630,11 @@ describe("SpendingTransactionsTab selection", () => {
     select.click();
     await waitFor(() => expect(list).not.toHaveAttribute("data-selecting"));
   });
+});
+
+it("gives the amount filter the base currency", () => {
+  render(<SpendingTransactionsTab />);
+  expect(mocks.filterProps?.baseCurrency).toBe("CZK");
 });
 
 it("localizes category filter options but keeps IDs and renamed labels raw", async () => {

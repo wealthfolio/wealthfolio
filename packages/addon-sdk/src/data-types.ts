@@ -819,8 +819,17 @@ export interface CashActivitySearchRequest {
   startDate?: string;
   /** Inclusive RFC3339 timestamp. */
   endDate?: string;
+  /**
+   * Size of the amount, in the base currency. A transaction without an exchange
+   * rate is kept.
+   */
   minAmount?: number;
+  /** See `minAmount`. */
   maxAmount?: number;
+  /**
+   * `amount` compares in the base currency; transactions without an exchange
+   * rate come last.
+   */
   sortBy?: CashActivitySortField;
   sortDir?: CashActivitySortDirection;
   offset?: number;

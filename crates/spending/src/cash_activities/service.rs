@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use chrono_tz::Tz;
-use rust_decimal::{prelude::ToPrimitive, Decimal};
+use rust_decimal::Decimal;
 use wealthfolio_core::accounts::{
     account_supports_purpose, account_types, Account, AccountPurpose, AccountRepositoryTrait,
 };
@@ -758,10 +758,8 @@ impl CashActivityService {
         account_currency: Option<&str>,
         timezone: Tz,
     ) -> Option<Decimal> {
-        if account_currency == Some(base) && activity.currency != base {
-            if let Some(rate) = activity.fx_rate.filter(|rate| !rate.is_zero()) {
-                return Some(net * rate);
-            }
+        if let Some(rate) = stored_base_rate(activity, base, account_currency) {
+            return Some(net * rate);
         }
         crate::fx::convert(
             self.fx.as_ref(),
@@ -774,6 +772,40 @@ impl CashActivityService {
             // either side of midnight.
             activity_date_in_tz(activity.activity_date, timezone),
         )
+    }
+
+    /// The size of a row's amount in `base`, so that rows in different
+    /// currencies can be compared. `None` when there is no rate for it. Without
+    /// a `base` the amount is left in its own currency.
+    ///
+    /// `without_rate` collects the currencies that failed to convert. A lookup
+    /// falls back to the latest rate, so one that fails will fail on any date;
+    /// asking again for every row would only repeat the queries and the warning.
+    fn comparable_amount(
+        &self,
+        activity: &Activity,
+        base: Option<&str>,
+        account_currencies: &HashMap<String, String>,
+        timezone: Tz,
+        without_rate: &mut HashSet<String>,
+    ) -> Option<Decimal> {
+        let amount = activity.amount.unwrap_or_default().abs();
+        let Some(base) = base else {
+            return Some(amount);
+        };
+        let account_currency = account_currencies
+            .get(&activity.account_id)
+            .map(String::as_str);
+        if without_rate.contains(&activity.currency)
+            && stored_base_rate(activity, base, account_currency).is_none()
+        {
+            return None;
+        }
+        let converted = self.net_amount_in_base(activity, amount, base, account_currency, timezone);
+        if converted.is_none() {
+            without_rate.insert(activity.currency.clone());
+        }
+        converted
     }
 
     /// Nets `activities` per currency, and adds a single converted figure when
@@ -994,18 +1026,26 @@ impl CashActivityService {
             activities.retain(|activity| ids.contains(activity.id.as_str()));
         }
 
-        if let Some(min) = req.min_amount {
+        let mut without_rate: HashSet<String> = HashSet::new();
+        if req.min_amount.is_some() || req.max_amount.is_some() {
             activities.retain(|a| {
-                a.amount
-                    .map(|d| d.abs().to_f64().unwrap_or(0.0) >= min)
-                    .unwrap_or(false)
-            });
-        }
-        if let Some(max) = req.max_amount {
-            activities.retain(|a| {
-                a.amount
-                    .map(|d| d.abs().to_f64().unwrap_or(0.0) <= max)
-                    .unwrap_or(false)
+                if a.amount.is_none() {
+                    return false;
+                }
+                // A row without a rate can't be compared. It stays, so that a
+                // missing rate never hides a transaction.
+                self.comparable_amount(
+                    a,
+                    base_currency,
+                    &account_currencies,
+                    timezone,
+                    &mut without_rate,
+                )
+                .map(decimal_to_f64)
+                .is_none_or(|amount| {
+                    req.min_amount.is_none_or(|min| amount >= min)
+                        && req.max_amount.is_none_or(|max| amount <= max)
+                })
             });
         }
 
@@ -1180,13 +1220,21 @@ impl CashActivityService {
                 SortDirection::Asc => activities.sort_by(application_order),
             },
             CashActivitySortField::Amount => {
-                activities.sort_by(|a, b| {
-                    let av = a.amount.map(|d| d.abs()).unwrap_or_default();
-                    let bv = b.amount.map(|d| d.abs()).unwrap_or_default();
-                    match req.sort_dir {
-                        SortDirection::Desc => bv.cmp(&av),
-                        SortDirection::Asc => av.cmp(&bv),
-                    }
+                // Rows without a rate have no place among the others, so they
+                // come last in both directions.
+                activities.sort_by_cached_key(|a| {
+                    let amount = self.comparable_amount(
+                        a,
+                        base_currency,
+                        &account_currencies,
+                        timezone,
+                        &mut without_rate,
+                    );
+                    let rank = amount.map(|d| match req.sort_dir {
+                        SortDirection::Desc => -d,
+                        SortDirection::Asc => d,
+                    });
+                    (rank.is_none(), rank)
                 });
             }
         }
@@ -1895,6 +1943,17 @@ fn ensure_assignment_bucket(
         .into());
     }
     Ok(())
+}
+
+/// The rate stored on the activity, when it converts into `base`.
+fn stored_base_rate(
+    activity: &Activity,
+    base: &str,
+    account_currency: Option<&str>,
+) -> Option<Decimal> {
+    activity.fx_rate.filter(|rate| {
+        !rate.is_zero() && account_currency == Some(base) && activity.currency != base
+    })
 }
 
 fn retain_classified_cash_activities(
@@ -3040,12 +3099,14 @@ mod tests {
     /// has exhausted its nearest-date and latest-rate fallbacks.
     struct MockFx {
         rates: HashMap<String, Decimal>,
+        lookups: std::sync::atomic::AtomicUsize,
     }
 
     impl MockFx {
         fn none() -> Arc<Self> {
             Arc::new(Self {
                 rates: HashMap::new(),
+                lookups: Default::default(),
             })
         }
 
@@ -3057,10 +3118,13 @@ mod tests {
                         (currency.to_string(), Decimal::new(*mantissa, *scale))
                     })
                     .collect(),
+                lookups: Default::default(),
             })
         }
 
         fn rate(&self, from: &str) -> wealthfolio_core::Result<Decimal> {
+            self.lookups
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.rates.get(from).copied().ok_or_else(|| {
                 wealthfolio_core::errors::Error::Validation(
                     wealthfolio_core::errors::ValidationError::InvalidInput(format!(
@@ -4459,6 +4523,224 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.items[0].net_amount_base, Some(-90.0));
+    }
+
+    /// The ids a search returns for `rows`, with one EUR worth 24 CZK.
+    async fn ids_for(
+        rows: Vec<Activity>,
+        request: CashActivitySearchRequest,
+        base_currency: Option<&str>,
+    ) -> Vec<String> {
+        let (service, _, _) = make_service_with_fx(rows, MockFx::with(&[("EUR", 24, 0)]));
+        service
+            .search(
+                CashActivitySearchRequest {
+                    limit: 50,
+                    ..request
+                },
+                base_currency,
+                "UTC",
+            )
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|item| item.activity.id)
+            .collect()
+    }
+
+    /// 500 EUR is 12,000 CZK and 50 EUR is 1,200 CZK. JPY has no rate.
+    fn rows_in_several_currencies() -> Vec<Activity> {
+        let mut without_amount = cash_row("blank", "WITHDRAWAL", 0, "CZK");
+        without_amount.amount = None;
+        vec![
+            cash_row("czk-100", "WITHDRAWAL", 100, "CZK"),
+            cash_row("eur-500", "WITHDRAWAL", 500, "EUR"),
+            cash_row("jpy-900", "WITHDRAWAL", 900, "JPY"),
+            cash_row("czk-1600", "WITHDRAWAL", 1600, "CZK"),
+            cash_row("eur-50", "WITHDRAWAL", 50, "EUR"),
+            without_amount,
+        ]
+    }
+
+    #[tokio::test]
+    async fn search_reads_the_amount_range_in_the_base_currency() {
+        for (min, max, expected) in [
+            (Some(1500.0), None, vec!["czk-1600", "eur-500", "jpy-900"]),
+            (None, Some(1500.0), vec!["czk-100", "eur-50", "jpy-900"]),
+            // Both ends belong to the range.
+            (
+                Some(1200.0),
+                Some(1600.0),
+                vec!["czk-1600", "eur-50", "jpy-900"],
+            ),
+        ] {
+            let mut ids = ids_for(
+                rows_in_several_currencies(),
+                CashActivitySearchRequest {
+                    min_amount: min,
+                    max_amount: max,
+                    ..Default::default()
+                },
+                Some("CZK"),
+            )
+            .await;
+            ids.sort();
+            assert_eq!(ids, expected, "{min:?} to {max:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn search_sorts_amounts_in_the_base_currency() {
+        let mut rows = rows_in_several_currencies();
+        rows.retain(|row| row.amount.is_some());
+        for (sort_dir, expected) in [
+            (
+                SortDirection::Desc,
+                ["eur-500", "czk-1600", "eur-50", "czk-100", "jpy-900"],
+            ),
+            (
+                SortDirection::Asc,
+                ["czk-100", "eur-50", "czk-1600", "eur-500", "jpy-900"],
+            ),
+        ] {
+            let ids = ids_for(
+                rows.clone(),
+                CashActivitySearchRequest {
+                    sort_by: CashActivitySortField::Amount,
+                    sort_dir,
+                    ..Default::default()
+                },
+                Some("CZK"),
+            )
+            .await;
+            assert_eq!(ids, expected, "{sort_dir:?}");
+        }
+    }
+
+    /// The assistant's search asks for no conversion.
+    #[tokio::test]
+    async fn search_compares_plain_amounts_without_a_base_currency() {
+        let ids = ids_for(
+            rows_in_several_currencies(),
+            CashActivitySearchRequest {
+                min_amount: Some(500.0),
+                sort_by: CashActivitySortField::Amount,
+                sort_dir: SortDirection::Asc,
+                ..Default::default()
+            },
+            None,
+        )
+        .await;
+        assert_eq!(ids, ["eur-500", "jpy-900", "czk-1600"]);
+    }
+
+    /// The filter and the converted amount on the row must agree, just under,
+    /// at and just over the limit, for a looked-up and for a stored rate.
+    #[tokio::test]
+    async fn search_filters_by_the_converted_amount_of_the_row() {
+        let mut stored = cash_row("stored", "WITHDRAWAL", 60, "EUR");
+        stored.fx_rate = Some(Decimal::new(15, 1));
+        // A negative amount counts by its size.
+        let negative = cash_row("negative", "WITHDRAWAL", -60, "EUR");
+        for (row, in_base) in [
+            (stored, 90.0),
+            (negative, 1440.0),
+            (cash_row("looked-up", "WITHDRAWAL", 60, "EUR"), 1440.0),
+        ] {
+            let id = row.id.clone();
+            let (service, _, _) =
+                make_service_with_fx(vec![row.clone()], MockFx::with(&[("EUR", 24, 0)]));
+            let item = service
+                .search(
+                    CashActivitySearchRequest {
+                        limit: 50,
+                        ..Default::default()
+                    },
+                    Some("USD"),
+                    "UTC",
+                )
+                .await
+                .unwrap()
+                .items
+                .remove(0);
+            assert_eq!(item.net_amount_base.map(f64::abs), Some(in_base), "{id}");
+
+            for (limit, over_min, under_max) in [
+                (in_base - 0.01, true, false),
+                (in_base, true, true),
+                (in_base + 0.01, false, true),
+            ] {
+                for (min, max, kept) in [
+                    (Some(limit), None, over_min),
+                    (None, Some(limit), under_max),
+                ] {
+                    let ids = ids_for(
+                        vec![row.clone()],
+                        CashActivitySearchRequest {
+                            min_amount: min,
+                            max_amount: max,
+                            ..Default::default()
+                        },
+                        Some("USD"),
+                    )
+                    .await;
+                    assert_eq!(ids.len() == 1, kept, "{id}: {min:?} to {max:?}");
+                }
+            }
+        }
+    }
+
+    /// A long history in a currency without a rate must not repeat the lookup
+    /// for every row, and must not lose the rows that carry their own rate.
+    #[tokio::test]
+    async fn search_asks_once_for_a_currency_without_a_rate() {
+        let mut rows: Vec<Activity> = (0..100)
+            .map(|i| cash_row(&format!("jpy-{i}"), "WITHDRAWAL", 900, "JPY"))
+            .collect();
+        let mut stored = cash_row("stored", "WITHDRAWAL", 900, "JPY");
+        stored.fx_rate = Some(Decimal::new(1, 2));
+        rows.push(stored);
+        let fx = MockFx::none();
+        let (service, _, _) = make_service_with_fx(rows, fx.clone());
+
+        let response = service
+            .search(
+                CashActivitySearchRequest {
+                    min_amount: Some(10.0),
+                    sort_by: CashActivitySortField::Amount,
+                    limit: 1,
+                    offset: 1,
+                    ..Default::default()
+                },
+                Some("USD"),
+                "UTC",
+            )
+            .await
+            .unwrap();
+
+        // 900 JPY at the stored 0.01 is 9 USD, so that row is out.
+        assert_eq!(response.total_count, 100);
+        // One for the filter and the sort together, one for the row returned.
+        assert_eq!(fx.lookups.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    /// The same rate as the row's converted amount.
+    #[tokio::test]
+    async fn search_filters_by_a_rate_stored_on_the_activity() {
+        let mut row = cash_row("a", "WITHDRAWAL", 60, "EUR");
+        // The account is USD: 90 USD at the stored rate, 1,440 at the lookup's.
+        row.fx_rate = Some(Decimal::new(15, 1));
+        let ids = ids_for(
+            vec![row],
+            CashActivitySearchRequest {
+                max_amount: Some(100.0),
+                ..Default::default()
+            },
+            Some("USD"),
+        )
+        .await;
+        assert_eq!(ids, ["a"]);
     }
 
     #[tokio::test]
