@@ -280,22 +280,63 @@ impl NativeProfiles {
         proof: Option<String>,
     ) -> Result<ProfileSession, String> {
         let epoch = self.lock_epoch.load(Ordering::SeqCst);
-        let mut profile_sync_states = self.lifecycle.lock().await;
-        *self.auto_open_error()? = None;
-        let registry = self.registry.clone();
-        let protected = tauri::async_runtime::spawn_blocking(move || {
+        self.activate(handle, id, epoch, move |registry| {
             let proof = proof.map(Zeroizing::new);
             registry.verify(id, proof.as_deref().map(String::as_str))
         })
         .await
-        .map_err(|error| {
-            log::error!(
-                "Profile verification task failed (panic={})",
-                matches!(error, tauri::Error::JoinError(ref join) if join.is_panic())
-            );
-            "Profile verification failed.".to_string()
-        })?
+    }
+
+    /// Opens a profile with Face ID or Touch ID instead of its password.
+    /// `authenticate` shows the system prompt and waits for the answer.
+    pub async fn unlock_with_biometrics(
+        &self,
+        handle: &AppHandle,
+        id: Uuid,
+        authenticate: impl FnOnce() -> bool + Send + 'static,
+    ) -> Result<ProfileSession, String> {
+        let epoch = self.lock_epoch.load(Ordering::SeqCst);
+        // The prompt waits for a person, so it is answered before the
+        // lifecycle lock is taken: locking and quitting never wait behind it.
+        let registry = self.registry.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            verify_biometrics(&registry, id, authenticate)
+        })
+        .await
+        .map_err(|_| "Profile verification failed.".to_string())?
         .map_err(|e| e.to_string())?;
+        // The setting is read again under the lock, in case it was turned
+        // off while the prompt was up.
+        self.activate(handle, id, epoch, move |registry| {
+            verify_biometrics(registry, id, || true)
+        })
+        .await
+    }
+
+    /// Opens the profile once `verify` lets the caller in. `verify` runs on a
+    /// blocking thread and returns whether the profile is protected. `epoch`
+    /// is the lock epoch from before the caller was asked to prove anything:
+    /// a lock since then refuses the unlock.
+    async fn activate(
+        &self,
+        handle: &AppHandle,
+        id: Uuid,
+        epoch: u64,
+        verify: impl FnOnce(&ProfileRegistry) -> Result<bool, ProfileError> + Send + 'static,
+    ) -> Result<ProfileSession, String> {
+        let mut profile_sync_states = self.lifecycle.lock().await;
+        *self.auto_open_error()? = None;
+        let registry = self.registry.clone();
+        let protected = tauri::async_runtime::spawn_blocking(move || verify(&registry))
+            .await
+            .map_err(|error| {
+                log::error!(
+                    "Profile verification task failed (panic={})",
+                    matches!(error, tauri::Error::JoinError(ref join) if join.is_panic())
+                );
+                "Profile verification failed.".to_string()
+            })?
+            .map_err(|e| e.to_string())?;
         self.registry
             .sessions
             .revoke(NATIVE_OWNER)
@@ -422,6 +463,20 @@ impl NativeProfiles {
         }
         Ok(transition)
     }
+}
+
+/// The biometric way past a profile's password: only for a profile that has
+/// it turned on, and only when the system's own check passes. The password's
+/// failure count and cooldown are neither consulted nor changed.
+fn verify_biometrics(
+    registry: &ProfileRegistry,
+    id: Uuid,
+    authenticate: impl FnOnce() -> bool,
+) -> Result<bool, ProfileError> {
+    if !registry.biometric_unlock(id)? || !authenticate() {
+        return Err(ProfileError::Locked);
+    }
+    Ok(true)
 }
 
 /// Command-boundary access to the runtime admitted for the caller's profile session.
@@ -642,6 +697,74 @@ pub async fn unlock_profile(
     proof: Option<String>,
 ) -> Result<ProfileSession, String> {
     state.unlock(&handle, profile_id, proof).await
+}
+
+/// What the unlock screen and the profile's settings offer on this device.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BiometricUnlock {
+    /// `None` where there is no Face ID or Touch ID to use.
+    kind: Option<crate::biometrics::Biometry>,
+    enabled: bool,
+}
+
+#[tauri::command]
+pub async fn get_biometric_unlock(
+    state: tauri::State<'_, NativeProfiles>,
+    profile_id: Uuid,
+) -> Result<BiometricUnlock, String> {
+    let registry = state.registry.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Only a device with biometrics reads the keychain for this.
+        let kind = crate::biometrics::available();
+        let enabled = kind.is_some()
+            && registry
+                .biometric_unlock(profile_id)
+                .map_err(|e| e.to_string())?;
+        Ok(BiometricUnlock { kind, enabled })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Turning biometric unlock on takes the open profile's password.
+#[tauri::command]
+pub async fn set_biometric_unlock(
+    handle: AppHandle,
+    state: ProfileAccess,
+    enabled: bool,
+    proof: Option<String>,
+) -> Result<(), String> {
+    let registry = handle.state::<NativeProfiles>().registry.clone();
+    let id = state.profile_id;
+    tauri::async_runtime::spawn_blocking(move || {
+        let proof = proof.map(Zeroizing::new);
+        if enabled && crate::biometrics::available().is_none() {
+            return Err(ProfileError::Invalid(
+                "Biometric unlock is not available on this device.".into(),
+            ));
+        }
+        registry.set_biometric_unlock(id, proof.as_deref().map(String::as_str), enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// `reason` is the sentence the system prompt shows. The check itself runs in
+/// native code: nothing the caller sends can stand in for it.
+#[tauri::command]
+pub async fn unlock_profile_with_biometrics(
+    handle: AppHandle,
+    state: tauri::State<'_, NativeProfiles>,
+    profile_id: Uuid,
+    reason: String,
+) -> Result<ProfileSession, String> {
+    state
+        .unlock_with_biometrics(&handle, profile_id, move || {
+            crate::biometrics::authenticate(&reason)
+        })
+        .await
 }
 
 #[tauri::command]
@@ -1437,6 +1560,89 @@ mod sync_state_tests {
         assert_eq!(state["profiles"][0]["id"], id.to_string());
         assert_eq!(state["starting"], true);
         assert!(!verify.join().unwrap().unwrap());
+    }
+
+    #[test]
+    fn biometrics_open_only_a_profile_that_turned_them_on() {
+        let (_directory, profiles, runtime, _scope) = connect_profile();
+        let registry = &profiles.registry;
+        let id = runtime.profile_id;
+        let prompts = std::cell::Cell::new(0);
+        let pass = || {
+            prompts.set(prompts.get() + 1);
+            true
+        };
+
+        // Off by default, with or without a password: the system prompt is
+        // not even shown.
+        assert!(matches!(
+            verify_biometrics(registry, id, pass),
+            Err(ProfileError::Locked)
+        ));
+        registry.set_password(id, None, Some("password")).unwrap();
+        assert!(matches!(
+            verify_biometrics(registry, id, pass),
+            Err(ProfileError::Locked)
+        ));
+        assert_eq!(prompts.get(), 0);
+
+        registry
+            .set_biometric_unlock(id, Some("password"), true)
+            .unwrap();
+        // A failed or cancelled check opens nothing.
+        assert!(matches!(
+            verify_biometrics(registry, id, || false),
+            Err(ProfileError::Locked)
+        ));
+        // A pass opens the profile as protected, as its password does.
+        assert!(verify_biometrics(registry, id, pass).unwrap());
+        assert_eq!(prompts.get(), 1);
+        assert!(registry.verify(id, Some("password")).unwrap());
+        assert!(matches!(
+            registry.verify(id, Some("wrong")),
+            Err(ProfileError::IncorrectPassword)
+        ));
+
+        // A new password turns it off until it is turned on again.
+        registry
+            .set_password(id, Some("password"), Some("changed"))
+            .unwrap();
+        assert!(matches!(
+            verify_biometrics(registry, id, pass),
+            Err(ProfileError::Locked)
+        ));
+        assert_eq!(prompts.get(), 1);
+        assert!(matches!(
+            verify_biometrics(registry, Uuid::new_v4(), pass),
+            Err(ProfileError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn biometrics_neither_wait_for_nor_end_the_password_cooldown() {
+        let (_directory, profiles, runtime, _scope) = connect_profile();
+        let registry = &profiles.registry;
+        let id = runtime.profile_id;
+        registry.set_password(id, None, Some("password")).unwrap();
+        registry
+            .set_biometric_unlock(id, Some("password"), true)
+            .unwrap();
+        for _ in 0..4 {
+            assert!(matches!(
+                registry.verify(id, Some("wrong")),
+                Err(ProfileError::IncorrectPassword)
+            ));
+        }
+        assert!(matches!(
+            registry.verify(id, Some("wrong")),
+            Err(ProfileError::Cooldown(_))
+        ));
+
+        assert!(verify_biometrics(registry, id, || true).unwrap());
+        assert!(matches!(
+            registry.verify(id, Some("password")),
+            Err(ProfileError::Cooldown(_))
+        ));
     }
 
     #[test]

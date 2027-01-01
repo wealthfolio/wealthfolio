@@ -10,6 +10,7 @@
 		14402780B74F35B7053DB363 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 9FE2BEDCC259D9EB1FC5F8B4 /* LaunchScreen.storyboard */; };
 		1669BB77FC2992B48848F5E7 /* WidgetSnapshotBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C198195862B938D8AF69A5F /* WidgetSnapshotBridge.swift */; };
 		1D6DACE320B534706889229C /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = C5C46351FDB34AE99C3679AB /* AppIcon.icon */; };
+		1FDB20C8E14B34CA872A9270 /* BiometricUnlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBF0D5913D817428DA61D28D /* BiometricUnlock.swift */; };
 		35474C70695C2E7E936F4246 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AFC7346F7035420DB11DE772 /* MetalKit.framework */; };
 		41898C46534400F9EDFEA54B /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8E0C8F9840DC77C88F80537F /* Security.framework */; };
 		47C3FDF9274B4745F74784DA /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0F371E3E95352078566F99CC /* PrivacyInfo.xcprivacy */; };
@@ -19,6 +20,7 @@
 		69D0BB23A47919691E829AAB /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3B5B182F7455DC93E262A9A /* QuartzCore.framework */; };
 		6A7385546F92FC2526B5CF2F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A231B49AA86F1147F323663A /* Assets.xcassets */; };
 		7C6ED243F511270F89D0A46F /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = D947CDD757FCF02F3C5E718E /* Localizable.xcstrings */; };
+		98A5D31CB34F8C9990051E42 /* LocalAuthentication.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 362251892211BF8C477CB19E /* LocalAuthentication.framework */; };
 		98C6DA3DCF39206667DD49E6 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8905B7E2ADB3E21EACFCF0CD /* Metal.framework */; };
 		A2632B4F7F108BAC76D7F0B9 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CCCD4C76AFC9679E4F218D1C /* UIKit.framework */; };
 		B6271E8A01A21C366FA90C6D /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 85CC8C0818B9EDAAF523F498 /* libapp.a */; };
@@ -47,8 +49,10 @@
 		1DF3BD13C1F6A27337CA81EA /* mod.rs */ = {isa = PBXFileReference; path = mod.rs; sourceTree = "<group>"; };
 		1F1F6D9B61D8E88C2B1D1AC0 /* data_dir.rs */ = {isa = PBXFileReference; path = data_dir.rs; sourceTree = "<group>"; };
 		2BB1545FEB33DE002315AD91 /* connect_service.rs */ = {isa = PBXFileReference; path = connect_service.rs; sourceTree = "<group>"; };
+		2D8D7FF43F29DB4AAC6745A4 /* biometrics.rs */ = {isa = PBXFileReference; path = biometrics.rs; sourceTree = "<group>"; };
 		2F10C6936C8FFE1A41EF8C2B /* snapshot.rs */ = {isa = PBXFileReference; path = snapshot.rs; sourceTree = "<group>"; };
 		34D6F0F66577621761735308 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		362251892211BF8C477CB19E /* LocalAuthentication.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = LocalAuthentication.framework; path = System/Library/Frameworks/LocalAuthentication.framework; sourceTree = SDKROOT; };
 		37A4B0E7DB64A721DD5A5EDA /* portfolio_jobs.rs */ = {isa = PBXFileReference; path = portfolio_jobs.rs; sourceTree = "<group>"; };
 		38C8D2E2F4DAB465A0C8E5E0 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		441E099027DAD5BD1E784A30 /* deep_links.rs */ = {isa = PBXFileReference; path = deep_links.rs; sourceTree = "<group>"; };
@@ -112,6 +116,7 @@
 		CE7F85300ADE4A44E81B303B /* ai_chat.rs */ = {isa = PBXFileReference; path = ai_chat.rs; sourceTree = "<group>"; };
 		D7E4E6AC45A219ADA3F79F2B /* market_data.rs */ = {isa = PBXFileReference; path = market_data.rs; sourceTree = "<group>"; };
 		D947CDD757FCF02F3C5E718E /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		DBF0D5913D817428DA61D28D /* BiometricUnlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricUnlock.swift; sourceTree = "<group>"; };
 		DDA0A9869F65B1AD2EC63C47 /* engine.rs */ = {isa = PBXFileReference; path = engine.rs; sourceTree = "<group>"; };
 		E26F3C192CBD0B57A868D170 /* profile_lifecycle.rs */ = {isa = PBXFileReference; path = profile_lifecycle.rs; sourceTree = "<group>"; };
 		E2C37B76435A645CA417F486 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -134,6 +139,7 @@
 			files = (
 				B6271E8A01A21C366FA90C6D /* libapp.a in Frameworks */,
 				C3154C29DC898BD9A8E3A680 /* CoreGraphics.framework in Frameworks */,
+				98A5D31CB34F8C9990051E42 /* LocalAuthentication.framework in Frameworks */,
 				98C6DA3DCF39206667DD49E6 /* Metal.framework in Frameworks */,
 				35474C70695C2E7E936F4246 /* MetalKit.framework in Frameworks */,
 				69D0BB23A47919691E829AAB /* QuartzCore.framework in Frameworks */,
@@ -230,6 +236,7 @@
 				09977832959AA8303D91E5AE /* assets */,
 				A231B49AA86F1147F323663A /* Assets.xcassets */,
 				9FE2BEDCC259D9EB1FC5F8B4 /* LaunchScreen.storyboard */,
+				A294E13AC59FBB0283BA41E1 /* biometrics */,
 				B5AD4D7ABF96EB381F1D1A3A /* Sources */,
 				CD445CCE0070C491906BC82E /* src */,
 				8ED0337378087918CD725562 /* wealthfolio-app_iOS */,
@@ -244,6 +251,7 @@
 			children = (
 				E2C37B76435A645CA417F486 /* CoreGraphics.framework */,
 				85CC8C0818B9EDAAF523F498 /* libapp.a */,
+				362251892211BF8C477CB19E /* LocalAuthentication.framework */,
 				8905B7E2ADB3E21EACFCF0CD /* Metal.framework */,
 				AFC7346F7035420DB11DE772 /* MetalKit.framework */,
 				B3B5B182F7455DC93E262A9A /* QuartzCore.framework */,
@@ -253,6 +261,15 @@
 				38C8D2E2F4DAB465A0C8E5E0 /* WidgetKit.framework */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		A294E13AC59FBB0283BA41E1 /* biometrics */ = {
+			isa = PBXGroup;
+			children = (
+				DBF0D5913D817428DA61D28D /* BiometricUnlock.swift */,
+			);
+			name = biometrics;
+			path = ../../biometrics;
 			sourceTree = "<group>";
 		};
 		AB39066C57CA122C62E80F27 /* secret_store */ = {
@@ -299,6 +316,7 @@
 		CD445CCE0070C491906BC82E /* src */ = {
 			isa = PBXGroup;
 			children = (
+				2D8D7FF43F29DB4AAC6745A4 /* biometrics.rs */,
 				1F1F6D9B61D8E88C2B1D1AC0 /* data_dir.rs */,
 				B53E5C9932D169FFF15DDDC3 /* database.rs */,
 				441E099027DAD5BD1E784A30 /* deep_links.rs */,
@@ -518,6 +536,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1FDB20C8E14B34CA872A9270 /* BiometricUnlock.swift in Sources */,
 				1669BB77FC2992B48848F5E7 /* WidgetSnapshotBridge.swift in Sources */,
 				509DA50038B1C6CE9B547344 /* main.mm in Sources */,
 			);

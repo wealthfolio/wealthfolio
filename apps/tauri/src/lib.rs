@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod biometrics;
 mod commands;
 mod context;
 mod data_dir;
@@ -322,6 +323,9 @@ pub fn run() {
             profiles::create_profile,
             profiles::delete_profile,
             profiles::unlock_profile,
+            profiles::get_biometric_unlock,
+            profiles::set_biometric_unlock,
+            profiles::unlock_profile_with_biometrics,
             profiles::lock_profile,
             profiles::profile_activity,
             profiles::update_profile,

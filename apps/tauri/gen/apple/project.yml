@@ -32,6 +32,8 @@ targets:
       - path: Sources
       # The widgets' snapshot bridge, shared with the macOS app.
       - path: ../../widgets/WidgetSnapshotBridge.swift
+      # The Face ID and Touch ID check, shared with the macOS app.
+      - path: ../../biometrics/BiometricUnlock.swift
       - path: Assets.xcassets
       - path: AppIcon.icon
       - path: wealthfolio-app_iOS
@@ -56,6 +58,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         CFBundleShortVersionString: 3.14.1
         CFBundleVersion: "1"
+        NSFaceIDUsageDescription: Wealthfolio uses Face ID to unlock your profile.
     entitlements:
       path: wealthfolio-app_iOS/wealthfolio-app_iOS.entitlements
     scheme:
@@ -79,6 +82,7 @@ targets:
       - framework: libapp.a
         embed: false
       - sdk: CoreGraphics.framework
+      - sdk: LocalAuthentication.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework
       - sdk: QuartzCore.framework
