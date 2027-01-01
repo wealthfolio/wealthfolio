@@ -166,6 +166,27 @@ describe("assignCsvAccounts", () => {
     });
   });
 
+  it.each([
+    {
+      value: "Joint",
+      shared: [
+        makeAccount({ id: "joint-1", name: "Joint" }),
+        makeAccount({ id: "joint-2", name: "JOINT" }),
+      ],
+    },
+    {
+      value: "12 3456 78",
+      shared: [
+        makeAccount({ id: "joint-1", name: "A", accountNumber: "1234 5678" }),
+        makeAccount({ id: "joint-2", name: "B", accountNumber: "12345678" }),
+      ],
+    },
+  ])("asks which account $value means unless the chosen one matches", ({ value, shared }) => {
+    const all = [...accounts, ...shared];
+    expect(assignCsvAccounts([value], all, {}, "acc-2")).toEqual({});
+    expect(assignCsvAccounts([value], all, {}, "joint-2")).toEqual({ [value]: "joint-2" });
+  });
+
   it("assigns nothing until the accounts have loaded, when a match could still win", () => {
     expect(assignCsvAccounts(["Retirement"], [], {}, "acc-1")).toEqual({});
   });

@@ -27668,6 +27668,39 @@ pub(crate) mod tests {
         assert!(possible_duplicate_lines(&checked).is_empty());
     }
 
+    /// A total the file leaves out is derived with the contract's multiplier, as
+    /// the import stored it.
+    #[tokio::test]
+    async fn possible_duplicate_option_without_a_total() {
+        let mut asset = create_test_asset_with_instrument(
+            "qa-msft",
+            "MSFT",
+            Some("XNAS"),
+            Some(InstrumentType::Option),
+            "USD",
+        );
+        asset.instrument_key = Some("OPTION:MSFT@XNAS".to_string());
+        let (service, repository, _) = qa_import_service("USD", vec![asset]);
+        let row = |text| {
+            let mut row = msft_buy(1, Some(text));
+            row.asset_id = Some("qa-msft".to_string());
+            row.instrument_type = Some("OPTION".to_string());
+            row.amount = None;
+            row
+        };
+        service
+            .import_activities(vec![row("Bought")])
+            .await
+            .unwrap();
+        assert_eq!(stored_rows(&repository)[0].amount, Some(dec!(80000)));
+
+        let checked = service
+            .check_activities_import(vec![row("Microsoft call")])
+            .await
+            .unwrap();
+        assert_eq!(possible_duplicate_lines(&checked), [1]);
+    }
+
     /// The same export imported again with another column mapped as the
     /// description. The check only warns, and the import adds the row, which
     /// keeps its key and is an exact duplicate from then on.
