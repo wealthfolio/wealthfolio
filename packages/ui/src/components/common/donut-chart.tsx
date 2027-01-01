@@ -37,6 +37,9 @@ function sliceEdge(index: number): string {
 }
 
 const PADDING_ANGLE = 4;
+// The most of a slice its gaps may take, so that a sliver stays visible.
+const MAX_GAP_SHARE = 0.35;
+const ANGLE_EPSILON = 1e-6;
 const CORNER_RADIUS = 6;
 const ACTIVE_RING_TRIM_ANGLE = 1;
 
@@ -81,6 +84,33 @@ interface DonutChartProps {
   startAngle?: number;
   endAngle?: number;
   displayTooltip?: boolean;
+}
+
+/** Cuts the gaps between slices out of the slices themselves. Recharts' `paddingAngle`
+ * takes them off the arc before sharing it out, so with a dozen slices one worth 55%
+ * is drawn as less than half. The outer ends of an open arc have no neighbour and stay. */
+function withGaps<T extends { startAngle?: number; endAngle?: number }>(
+  sector: T,
+  arcStart: number,
+  arcEnd: number,
+): T {
+  const { startAngle, endAngle } = sector;
+  if (typeof startAngle !== "number" || typeof endAngle !== "number") return sector;
+
+  // Recharts draws at most one full circle.
+  const arcSpan = Math.min(Math.abs(arcEnd - arcStart), 360);
+  const isClosed = arcSpan === 360;
+  const span = Math.abs(endAngle - startAngle);
+  const isWhole = Math.abs(span - arcSpan) < ANGLE_EPSILON;
+  if (isWhole) return sector;
+
+  const trim = (Math.sign(endAngle - startAngle) * Math.min(PADDING_ANGLE, span * MAX_GAP_SHARE)) / 2;
+  const hasNeighbour = (angle: number, arcLimit: number) => isClosed || Math.abs(angle - arcLimit) > ANGLE_EPSILON;
+  return {
+    ...sector,
+    startAngle: hasNeighbour(startAngle, arcStart) ? startAngle + trim : startAngle,
+    endAngle: hasNeighbour(endAngle, arcEnd) ? endAngle - trim : endAngle,
+  };
 }
 
 function renderActiveSector(props: PieSectorShapeProps) {
@@ -177,7 +207,6 @@ export const DonutChart: React.FC<DonutChartProps> = ({
     cy: "80%",
     innerRadius: "110%",
     outerRadius: "140%",
-    paddingAngle: PADDING_ANGLE,
     cornerRadius: CORNER_RADIUS,
     dataKey: "value",
     nameKey: "name",
@@ -191,7 +220,8 @@ export const DonutChart: React.FC<DonutChartProps> = ({
     startAngle,
     endAngle,
     activeIndex: displayIndex,
-    activeShape: renderActiveSector,
+    shape: (props: PieSectorShapeProps) => <Sector {...withGaps(props, startAngle, endAngle)} />,
+    activeShape: (props: PieSectorShapeProps) => renderActiveSector(withGaps(props, startAngle, endAngle)),
     isAnimationActive: false,
   } as PieComponentProps;
 
