@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "ライトに切り替え",
   "appearance_theme_suggests": "{{theme}}のおすすめ: {{value}}",
   "appearance_use_theme_defaults": "テーマの既定値を使用",
+  "appearance_haptics_title": "触覚フィードバック",
+  "appearance_haptics_description": "タップ、スワイプ、チャートの操作時に軽く振動します。",
   "appearance_menu_bar": "メニューバーを表示",
   "appearance_menu_bar_description": "アプリケーションのメニューバーの表示を切り替えます。",
   "appearance_gain_colors_title": "損益の色",
@@ -156,9 +158,6 @@
   "addons_security_message": "信頼できる提供元のアドオンのみをインストールしてください。アドオンはアプリケーションのデータにアクセスできます。",
   "addons_tab_installed": "インストール済み",
   "addons_tab_available": "利用可能",
-  "addons_installed_title": "インストール済みアドオン",
-  "addons_installed_count_one": "{{count}}件のアドオンをインストール済み",
-  "addons_installed_count_other": "{{count}}件のアドオンをインストール済み",
   "addons_updates_available_one": "{{count}}件のアップデートがあります",
   "addons_updates_available_other": "{{count}}件のアップデートがあります",
   "addons_updates_critical": "(重要 {{count}}件)",
@@ -167,7 +166,6 @@
   "addons_install_from_file": "ファイルからインストール",
   "addons_install_from_file_description": "ローカルのZIPファイルからアドオンをインストールします。信頼できる提供元のアドオンのみをインストールしてください。",
   "addons_browse_button": "アドオンを探す",
-  "addons_browse_short": "探す",
   "addons_loading": "アドオンを読み込み中...",
   "addons_empty_title": "アドオンがインストールされていません",
   "addons_empty_description": "最初のアドオンをインストールして、Wealthfolioの機能を拡張しましょう。",
@@ -178,8 +176,6 @@
   "addons_remove_confirm_title": "アドオンを削除",
   "addons_remove_confirm_message": "<strong>{{name}}</strong>を削除してもよろしいですか?",
   "addons_remove_confirm_description": "この操作は取り消せません。アドオンはシステムから完全に削除されます。",
-  "addons_rating_thanks": "ありがとうございます",
-  "addons_rating_success": "評価を送信しました。",
   "addons_install_cancelled": "インストールを中止しました",
   "addons_install_cancelled_description": "アドオンのインストールがユーザーによって中止されました。",
   "export_title": "データエクスポート",
@@ -397,6 +393,8 @@
   "addon_store_no_match": "「{{query}}」に一致するアドオンはありません。別のキーワードを試すか、検索をクリアしてください。",
   "addon_store_no_filters": "現在の絞り込み条件に一致するアドオンはありません。条件を変更するか、ストアを更新してください。",
   "addon_store_clear_search_button": "検索をクリア",
+  "addon_store_community_description": "銀行データの取り込み、分析、税金関連ツールなど。公開とサポートはWealthfolioではなく、各開発者が行っています。",
+  "addon_store_community_title": "コミュニティのアドオンを見る",
   "addon_store_show_all": "すべてのアドオンを表示",
   "addon_store_categories": "カテゴリ",
   "addon_store_clear_filter": "絞り込みをクリア",
@@ -410,7 +408,8 @@
   "addon_update_successful": "アップデートが完了しました",
   "addon_update_success_message": "{{name}}をバージョン {{version}} に更新しました。",
   "addon_update_failed": "アップデートに失敗しました",
-  "addon_update_available": "アップデートあり",
+  "addon_update_version_available": "バージョン{{version}}が利用可能です",
+  "addon_update_current_version": "現在のバージョン: {{version}}",
   "addon_update_critical": "重要なアップデート",
   "addon_update_breaking": "互換性のない変更",
   "addon_update_release_notes": "リリースノート",
@@ -418,6 +417,10 @@
   "addon_update_updating": "更新中...",
   "addon_update_update_button": "更新",
   "addon_update_requires": "Wealthfolio {{version}} 以降が必要です",
+  "addon_update_get_on_github": "GitHubで入手",
+  "addon_update_install_zip": "ZIPをインストール",
+  "addon_update_trust": "信頼できるアドオンのみをインストールしてください。",
+  "addon_update_not_reviewed": "このアドオンは開発者が作成・サポートしており、Wealthfolioは審査していません。",
   "addon_card_by": "作者: {{author}}",
   "addon_card_details": "詳細",
   "addon_card_screenshots": "スクリーンショット",
@@ -1477,7 +1480,7 @@
       },
       "market_data_write": {
         "label": "市場データ — 書き込み",
-        "description": "確認済みの価格(相場)を保存し、資産の価格履歴を更新または置き換え、価格の取得方法(銘柄コード、取引所、建値通貨、価格取得モード、データプロバイダー)を変更します。保有銘柄と評価額(読み取り)のスコープが必要です。"
+        "description": "確認済みの価格(相場)を保存または削除し、資産の価格履歴を更新または置き換え、価格の取得方法(銘柄コード、取引所、建値通貨、価格取得モード、データプロバイダー)を変更します。保有銘柄と評価額(読み取り)のスコープが必要です。"
       },
       "spending_read": {
         "label": "支出を表示",
@@ -1497,7 +1500,7 @@
       },
       "holdings_write": {
         "label": "保有銘柄 — 書き込み",
-        "description": "保有銘柄を追跡する口座について保有スナップショット(ある日付のポジションと現金)を保存し、代替資産と負債を追加します。保有銘柄と評価額(読み取り)のスコープが必要です。"
+        "description": "保有銘柄を追跡する口座について保有スナップショット(ある日付のポジションと現金)を保存または削除し、代替資産と負債を追加または編集します。保有銘柄と評価額(読み取り)のスコープが必要です。"
       }
     },
     "preset": {

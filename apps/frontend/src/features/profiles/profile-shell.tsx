@@ -861,7 +861,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
       {isProfilePicker && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-[calc(1rem+env(safe-area-inset-top,0px))] flex justify-center sm:top-10"
+          className="pointer-events-none absolute inset-x-0 top-[calc(1rem+var(--inset-top))] flex justify-center sm:top-10"
         >
           <div className="group/logo pointer-events-auto shrink-0 [perspective:400px]">
             <img

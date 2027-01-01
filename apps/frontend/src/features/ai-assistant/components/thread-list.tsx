@@ -335,7 +335,7 @@ const ThreadListItemCustom: FC<ThreadListItemCustomProps> = ({
     >
       <button
         type="button"
-        className="aui-thread-list-item-trigger flex h-full w-full items-center overflow-hidden px-2.5 py-0 text-start transition-[padding] group-focus-within:pe-14 group-hover:pe-14"
+        className="aui-thread-list-item-trigger flex h-full w-full items-center overflow-hidden px-2.5 py-0 text-start transition-[padding] group-focus-within:pe-14 group-hover:pe-14 pointer-coarse:pe-14"
         onClick={() => onSelect(thread.id)}
         disabled={isLoading || isDeleting}
       >
@@ -348,7 +348,7 @@ const ThreadListItemCustom: FC<ThreadListItemCustomProps> = ({
           <Spinner className="text-muted-foreground size-4" />
         </div>
       ) : (
-        <div className="pointer-events-none absolute end-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+        <div className="pointer-events-none absolute end-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100">
           <Button
             variant="ghost"
             size="sm"

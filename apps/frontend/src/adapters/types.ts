@@ -65,6 +65,8 @@ export interface NativePull {
   dark: boolean;
   /** Read by VoiceOver when the refresh starts. */
   label: string;
+  /** Whether to vibrate once the page is pulled far enough. */
+  vibrates: boolean;
 }
 
 export interface NativeSheetRow {

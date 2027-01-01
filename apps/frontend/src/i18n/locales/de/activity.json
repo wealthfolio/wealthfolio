@@ -222,7 +222,7 @@
     "investments": "Investitionen",
     "spending": "Ausgaben",
     "health_filter_single": "Die vom Health Center markierte Transaktion wird angezeigt",
-    "health_filter_multiple": "Vom Health Center markierte Transaktionen werden angezeigt"
+    "health_filter_multiple": "Vom Health Center angewendete Filter"
   },
   "delete_modal": {
     "title": "Aktivität löschen?",

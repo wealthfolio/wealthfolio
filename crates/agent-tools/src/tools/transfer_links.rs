@@ -484,9 +484,8 @@ impl AgentTool for LinkTransferActivities {
         args: serde_json::Value,
     ) -> Result<AgentToolResult, AgentToolError> {
         let (linked, errors) = apply_pairs(env, args, PairAction::Link).await?;
-        Ok(AgentToolResult {
-            content: serde_json::to_value(LinkTransfersOutput { linked, errors })?,
-        })
+        let (saved, failed) = (linked.len(), errors.len());
+        super::batch_result(LinkTransfersOutput { linked, errors }, saved, failed)
     }
 }
 
@@ -531,9 +530,8 @@ impl AgentTool for UnlinkTransferActivities {
         args: serde_json::Value,
     ) -> Result<AgentToolResult, AgentToolError> {
         let (unlinked, errors) = apply_pairs(env, args, PairAction::Unlink).await?;
-        Ok(AgentToolResult {
-            content: serde_json::to_value(UnlinkTransfersOutput { unlinked, errors })?,
-        })
+        let (saved, failed) = (unlinked.len(), errors.len());
+        super::batch_result(UnlinkTransfersOutput { unlinked, errors }, saved, failed)
     }
 }
 

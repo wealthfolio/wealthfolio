@@ -13,6 +13,9 @@ pub(crate) struct WithdrawalOutcome {
     pub gross_withdrawal: f64,
     pub spending_funded: f64,
     pub tax_amount: f64,
+    /// What is left of this year's one-time income after the year's spending. It is
+    /// already in `remaining_buckets`.
+    pub one_time_income_kept: f64,
 }
 
 /// Build the retirement tax buckets used by the engine.
@@ -104,15 +107,25 @@ pub(crate) fn compute_gross_withdrawal(
 }
 
 /// Fund the planned annual spending gap for one year.
+///
+/// Income that repeats is used up to the year's spending and no further. What is left
+/// of a one-time amount (`one_time_income`, the part of `income` paid once) stays in
+/// the portfolio as taxable money.
 pub(crate) fn apply_planned_spending_withdrawal(
     available_buckets: &TaxBucketBalances,
     total_expenses: f64,
     income: f64,
+    one_time_income: f64,
     tax: &Option<TaxProfile>,
     age: u32,
 ) -> WithdrawalOutcome {
     let spending_gap = (total_expenses - income).max(0.0);
-    withdraw_for_net_target(spending_gap, *available_buckets, tax, age)
+    let mut outcome = withdraw_for_net_target(spending_gap, *available_buckets, tax, age);
+    let kept = (income - total_expenses).min(one_time_income);
+    // Nothing kept is a plain zero, never the negative zero an empty sum gives.
+    outcome.one_time_income_kept = if kept > 0.0 { kept } else { 0.0 };
+    outcome.remaining_buckets.taxable += outcome.one_time_income_kept;
+    outcome
 }
 
 fn withdraw_for_net_target(
@@ -127,6 +140,7 @@ fn withdraw_for_net_target(
             gross_withdrawal: 0.0,
             spending_funded: 0.0,
             tax_amount: 0.0,
+            one_time_income_kept: 0.0,
         };
     }
 
@@ -166,6 +180,7 @@ fn withdraw_for_net_target(
         gross_withdrawal,
         spending_funded,
         tax_amount,
+        one_time_income_kept: 0.0,
     }
 }
 
@@ -304,6 +319,7 @@ mod tests {
             },
             70_000.0,
             10_000.0,
+            0.0,
             &tax_with_buckets(),
             65,
         );
@@ -318,6 +334,42 @@ mod tests {
             outcome.spending_funded
         );
         assert!((outcome.tax_amount - 18_571.43).abs() < 0.1);
+    }
+
+    #[test]
+    fn one_time_income_left_after_spending_is_kept_as_taxable_money() {
+        let buckets = TaxBucketBalances {
+            taxable: 50_000.0,
+            tax_deferred: 50_000.0,
+            tax_free: 0.0,
+        };
+        // A 10,000 pension and a 100,000 receipt against 12,000 of spending: the
+        // pension pays first, so the receipt covers 2,000 and 98,000 is kept.
+        let outcome = apply_planned_spending_withdrawal(
+            &buckets,
+            12_000.0,
+            110_000.0,
+            100_000.0,
+            &tax_with_buckets(),
+            65,
+        );
+        assert_eq!(outcome.one_time_income_kept, 98_000.0);
+        assert_eq!(outcome.gross_withdrawal, 0.0);
+        assert_eq!(outcome.remaining_buckets.taxable, 148_000.0);
+        assert_eq!(outcome.remaining_buckets.tax_deferred, 50_000.0);
+
+        // Income that repeats is never kept, however much is left of it.
+        let repeating = apply_planned_spending_withdrawal(
+            &buckets,
+            12_000.0,
+            110_000.0,
+            -0.0,
+            &tax_with_buckets(),
+            65,
+        );
+        assert_eq!(repeating.remaining_buckets.total(), 100_000.0);
+        assert!(repeating.one_time_income_kept == 0.0);
+        assert!(repeating.one_time_income_kept.is_sign_positive());
     }
 
     #[test]

@@ -1721,7 +1721,7 @@ export function UploadStep() {
             <h2 className="text-sm font-semibold">{t("activity:import.upload.uploadCsv")}</h2>
             <HelpTooltip content={fileHelp} />
           </div>
-          <div className="h-29">
+          <div className="h-29 pointer-coarse:h-auto pointer-coarse:min-h-29">
             <FileDropzone
               file={state.file}
               onFileChange={handleFileSelect}

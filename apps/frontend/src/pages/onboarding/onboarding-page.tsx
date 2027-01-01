@@ -87,7 +87,7 @@ const OnboardingPage = () => {
     <div
       ref={pageRef}
       data-testid="onboarding-page"
-      className="onboarding-page bg-background flex min-h-full flex-col pt-[env(safe-area-inset-top)]"
+      className="onboarding-page bg-background flex min-h-full flex-col pt-(--inset-top)"
     >
       {/* Fixed Header with Logo and Steppers */}
       <header className={cn("flex-none px-4 sm:px-6", isAppearanceStep ? "pt-4" : "pt-8 sm:pt-8")}>

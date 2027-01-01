@@ -73,6 +73,8 @@ struct FollowPullArgs: Decodable {
   let dark: Bool
   /// Read by VoiceOver when the refresh starts.
   let label: String
+  /// Whether to vibrate once the page is pulled far enough.
+  let vibrates: Bool
 }
 
 struct SheetContentArgs: Decodable {

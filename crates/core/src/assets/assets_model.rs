@@ -470,6 +470,13 @@ impl Asset {
         self.kind.is_alternative()
     }
 
+    /// Whether this is an alternative asset or liability priced by hand: its
+    /// values are manual quotes. Such a value can be zero (a paid-off loan),
+    /// which the price of a security cannot.
+    pub fn has_manual_values(&self) -> bool {
+        self.is_alternative() && self.quote_mode == QuoteMode::Manual
+    }
+
     /// Check if this asset is included in investment performance calculations.
     pub fn is_investment(&self) -> bool {
         self.kind.is_investment()

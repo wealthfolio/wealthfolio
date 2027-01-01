@@ -3206,14 +3206,9 @@ function useDataGrid<TData>({
 
       if (!currentState.focusedCell || currentState.editingCell) return;
 
-      const relatedTarget = event.relatedTarget;
-
-      const isFocusMovingOutsideGrid =
-        !relatedTarget || !currentContainer.contains(relatedTarget as Node);
-
-      const isFocusMovingToPopover = getIsInPopover(relatedTarget);
-
-      if (isFocusMovingOutsideGrid && !isFocusMovingToPopover) {
+      // Without a new target focus was lost, as when a cell unmounts. With one the user
+      // moved it, to a toolbar button for example, and it stays there.
+      if (!event.relatedTarget) {
         const { rowIndex, columnId } = currentState.focusedCell;
         const cellKey = getCellKey(rowIndex, columnId);
         const cellElement = cellMapRef.current.get(cellKey);

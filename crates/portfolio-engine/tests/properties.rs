@@ -2016,21 +2016,33 @@ fn revalue(
     Some(total)
 }
 
-/// Paying the same fee separately must leave the withdrawal's principal,
+/// Paying the same fee separately must leave the cash movement's principal,
 /// the measured gain and its breakdown unchanged.
 #[test]
-fn p_withdrawal_fee_matches_a_separate_fee() {
+fn p_cash_movement_fee_matches_a_separate_fee() {
+    for (kind, signed_fee) in [
+        ("WITHDRAWAL", Decimal::ONE),
+        ("TRANSFER_OUT", Decimal::ONE),
+        ("DEPOSIT", -Decimal::ONE),
+        ("TRANSFER_IN", -Decimal::ONE),
+    ] {
+        cash_movement_fee_matches_a_separate_fee(kind, signed_fee);
+    }
+}
+
+fn cash_movement_fee_matches_a_separate_fee(kind: &str, signed_fee: Decimal) {
     let mut checked = 0;
     for mut scenario in generated_scenarios()
         .into_iter()
         .filter(|s| scenario_selected(&s.id))
     {
         let Some(index) = scenario.activities.iter().position(|a| {
-            a.activity_type == "WITHDRAWAL"
+            a.activity_type == kind
+                && a.asset.is_none()
                 && a.status == "POSTED"
                 && a.fee.is_none()
                 && a.tax.is_none()
-                && a.amount.is_some_and(|amount| amount.0 > Decimal::ZERO)
+                && a.amount.is_some_and(|amount| amount.0 > Decimal::ONE)
                 && scenario.accounts.iter().any(|acc| {
                     acc.id == a.account && !acc.is_archived && acc.tracking_mode == "TRANSACTIONS"
                 })
@@ -2038,15 +2050,15 @@ fn p_withdrawal_fee_matches_a_separate_fee() {
             continue;
         };
         let mut separate = scenario.clone();
-        let out = &mut scenario.activities[index];
-        let account = AccountId::new(out.account.clone());
-        let mut fee = out.clone();
-        fee.id = format!("{}-fee", out.id);
+        let row = &mut scenario.activities[index];
+        let account = AccountId::new(row.account.clone());
+        let mut fee = row.clone();
+        fee.id = format!("{}-fee", row.id);
         fee.activity_type = "FEE".into();
         fee.amount = Some(Dec(Decimal::ONE));
 
-        out.amount.as_mut().unwrap().0 += Decimal::ONE;
-        out.fee = fee.amount;
+        row.amount.as_mut().unwrap().0 += signed_fee;
+        row.fee = fee.amount;
         separate.activities.push(fee);
         let read = |s: &Scenario| {
             let p = Pipeline::from_scenario(s);
@@ -2059,14 +2071,14 @@ fn p_withdrawal_fee_matches_a_separate_fee() {
             )
             .unwrap()
         };
-        assert_eq!(read(&scenario), read(&separate), "{}", scenario.id);
+        assert_eq!(read(&scenario), read(&separate), "{kind} {}", scenario.id);
         checked += 1;
     }
     assert!(
         filtered()
             || generate::generated_count() < 100
             || checked >= generate::generated_count() / 10,
-        "only {checked} withdrawals checked"
+        "only {checked} {kind} rows checked"
     );
 }
 

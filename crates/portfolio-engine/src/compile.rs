@@ -488,8 +488,8 @@ fn action_for(activity: &Activity, diagnostics: &mut Vec<Diagnostic>) -> Action 
 }
 
 /// Appendix A, cross-cutting rules: income is attributed gross; fees and
-/// taxes are attributed for trades, income, withdrawals and standalone charge
-/// rows. Fees on deposits and cash transfers are booked but not attributed.
+/// taxes are attributed for trades, income, cash movements and standalone
+/// charge rows; a transfer of shares attributes its fee on the way out.
 /// Credit-card interest is a charge on a liability (its cash is negative),
 /// so its amount is attributed as a fee, never as income. An internal credit
 /// is income; an external one is a contribution.
@@ -546,20 +546,25 @@ fn attribution_for(
                 tax,
             })
             .unwrap_or_default(),
-        // The withdrawal's gross outflow already excludes the fee. Count it
-        // as a cost only when the booked cash supports that split.
-        Withdrawal if cash.is_some_and(|c| c.gross.is_some()) => Attributed {
+        // The gross flow already leaves the fee out. Count it as a cost only
+        // when the booked cash supports that split.
+        Credit | Deposit | Withdrawal | TransferIn | TransferOut
+            if !activity.is_security_transfer =>
+        {
+            Attributed {
+                fee: if cash.is_some_and(|c| c.gross.is_some()) {
+                    fee
+                } else {
+                    Decimal::ZERO
+                },
+                tax,
+                ..Attributed::default()
+            }
+        }
+        // Shares sent out leave no lot to carry the fee, so it is a cost. A
+        // transfer in capitalises its fee instead (rules R2.4).
+        TransferOut if activity.is_security_transfer => Attributed {
             fee,
-            tax,
-            ..Attributed::default()
-        },
-        // Cash transfers book tax to cash; asset transfers book only the fee.
-        Credit | Deposit | Withdrawal => Attributed {
-            tax,
-            ..Attributed::default()
-        },
-        TransferIn | TransferOut if !activity.is_security_transfer => Attributed {
-            tax,
             ..Attributed::default()
         },
         // Each moves income by what it moves cost, so the unrealized P&L the
@@ -785,21 +790,32 @@ mod tests {
     }
 
     #[test]
-    fn withdrawal_fee_requires_derivable_principal() {
-        for amount in [None, Some(dec!(1)), Some(dec!(5)), Some(dec!(105))] {
-            let mut out = raw("out", "a1", "WITHDRAWAL", "2025-01-02T10:00:00Z");
-            out.amount = amount;
-            out.fee = Some(dec!(3));
-            out.tax = Some(dec!(2));
-            let ledger = ledger(vec![out], "CASH");
-            let event = &ledger.events[0];
-            let booked = amount.is_some_and(|value| value >= dec!(5));
-            assert_eq!(
-                event.attribution.fee,
-                if booked { dec!(3) } else { Decimal::ZERO }
-            );
-            // Existing tax attribution is independent of the principal split.
-            assert_eq!(event.attribution.tax, dec!(2));
+    fn cash_movement_fee_requires_derivable_principal() {
+        // Money out must cover its charges; money in had them taken already.
+        for (kind, covers_charges) in [
+            ("WITHDRAWAL", true),
+            ("TRANSFER_OUT", true),
+            ("DEPOSIT", false),
+            ("TRANSFER_IN", false),
+            ("CREDIT", false),
+        ] {
+            for amount in [None, Some(dec!(1)), Some(dec!(5)), Some(dec!(105))] {
+                let mut row = raw("row", "a1", kind, "2025-01-02T10:00:00Z");
+                row.amount = amount;
+                row.fee = Some(dec!(3));
+                row.tax = Some(dec!(2));
+                row.external_transfer = Some(true);
+                let ledger = ledger(vec![row], "CASH");
+                let event = &ledger.events[0];
+                let booked = amount.is_some_and(|value| !covers_charges || value >= dec!(5));
+                assert_eq!(
+                    event.attribution.fee,
+                    if booked { dec!(3) } else { Decimal::ZERO },
+                    "{kind} {amount:?}"
+                );
+                // Existing tax attribution is independent of the principal split.
+                assert_eq!(event.attribution.tax, dec!(2), "{kind} {amount:?}");
+            }
         }
     }
 

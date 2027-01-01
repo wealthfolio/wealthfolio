@@ -68,8 +68,55 @@ test("retirement respects Spain's formats and keeps chart labels visible in both
     });
     expect(savedPlan.ok(), await savedPlan.text()).toBeTruthy();
     for (const dir of ["ltr", "rtl"]) {
+      // Hold the real overview request while an age is edited on the pending page.
+      let resume = () => {};
+      const ready = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      const overviewUrl = `**/goals/${goal.id}/retirement/overview*`;
+      await page.route(
+        overviewUrl,
+        async (route) => {
+          await ready;
+          await route.continue();
+        },
+        { times: 1 },
+      );
       await gotoAppPath(page, `/goals/${goal.id}?dir=${dir}`);
       await expect(page.locator("html")).toHaveAttribute("dir", dir);
+      const editSpending = page.getByRole("button", { name: "Edit Retirement Spending" });
+      const living = page.getByRole("button", { name: /^Living/ });
+      const age = page.getByRole("textbox", { name: /^To age/ });
+      const endAge = dir === "ltr" ? "88" : "89";
+      try {
+        await editSpending.click();
+        await living.click();
+        await age.fill(endAge);
+      } finally {
+        resume();
+      }
+      const review = page.getByRole("button", { name: "Review accounts" });
+      await expect(review).toBeVisible();
+      await expect(age).toHaveValue(endAge);
+      await review.click();
+      await expect(page.getByRole("dialog", { name: "Allocation details" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(age).toHaveValue(endAge);
+      // A fresh age-only edit must enable Save without a separate blur.
+      await page.getByRole("button", { name: "Cancel", exact: true }).first().click();
+      await editSpending.click();
+      await living.click();
+      await age.fill(endAge);
+      const ageWrite = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname.endsWith("/goals/plan"),
+      );
+      const saveButtons = page.getByRole("button", { name: "Save", exact: true });
+      // The lower action must stay under the pointer when blur updates the payment hint.
+      await (dir === "ltr" ? saveButtons.last() : saveButtons.first()).click();
+      expect((await ageWrite).ok()).toBeTruthy();
+      await expect(editSpending).toBeVisible();
       const chart = page.locator(".recharts-wrapper").filter({ visible: true }).first();
       const ticks = chart.locator(".recharts-yAxis-tick-labels text");
       await expect(ticks.first()).toBeVisible();
@@ -108,6 +155,7 @@ test("retirement respects Spain's formats and keeps chart labels visible in both
       const persisted = await (
         await page.request.get(`${api}/goals/${goal.id}/plan`, { headers })
       ).json();
+      expect(JSON.parse(persisted.settingsJson).expenses.items[0].endAge).toBe(Number(endAge));
       expect(JSON.parse(persisted.settingsJson).investment.preRetirementAnnualReturn).toBeCloseTo(
         dir === "ltr" ? 0.059 : 0.057,
       );

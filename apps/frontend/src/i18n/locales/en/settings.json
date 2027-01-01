@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "Switch to light",
   "appearance_theme_suggests": "{{theme}} suggests {{value}}",
   "appearance_use_theme_defaults": "Use theme defaults",
+  "appearance_haptics_title": "Haptic feedback",
+  "appearance_haptics_description": "Vibrate lightly when you tap, swipe or follow a chart.",
   "appearance_menu_bar": "Show menu bar",
   "appearance_menu_bar_description": "Toggle to display the application menu bar.",
   "appearance_gain_colors_title": "Gain and loss colors",
@@ -156,9 +158,6 @@
   "addons_security_message": "Only install add-ons from trusted sources. Add-ons have access to your application data.",
   "addons_tab_installed": "Installed",
   "addons_tab_available": "Available",
-  "addons_installed_title": "Installed add-ons",
-  "addons_installed_count_one": "{{count}} add-on installed",
-  "addons_installed_count_other": "{{count}} add-ons installed",
   "addons_updates_available_one": "{{count}} update available",
   "addons_updates_available_other": "{{count}} updates available",
   "addons_updates_critical": "({{count}} critical)",
@@ -167,7 +166,6 @@
   "addons_install_from_file": "Install from file",
   "addons_install_from_file_description": "Install an add-on from a local ZIP file. Only install add-ons from trusted sources.",
   "addons_browse_button": "Browse add-ons",
-  "addons_browse_short": "Browse",
   "addons_loading": "Loading add-ons...",
   "addons_empty_title": "No add-ons installed",
   "addons_empty_description": "Get started by installing your first add-on to extend Wealthfolio's functionality.",
@@ -178,8 +176,6 @@
   "addons_remove_confirm_title": "Remove add-on",
   "addons_remove_confirm_message": "Are you sure you want to remove <strong>{{name}}</strong>?",
   "addons_remove_confirm_description": "This action cannot be undone. The add-on will be completely removed from your system.",
-  "addons_rating_thanks": "Thank you!",
-  "addons_rating_success": "Your rating has been submitted successfully.",
   "addons_install_cancelled": "Installation cancelled",
   "addons_install_cancelled_description": "Add-on installation was cancelled by user.",
   "export_title": "Data export",
@@ -356,6 +352,8 @@
   "addon_store_no_match": "No add-ons match your search for \"{{query}}\". Try different keywords or clear your search.",
   "addon_store_no_filters": "No add-ons match your current filters. Try adjusting your filters or refreshing the store.",
   "addon_store_clear_search_button": "Clear search",
+  "addon_store_community_description": "Bank importers, analytics, tax tools and more. Published and supported by their creators, not by Wealthfolio.",
+  "addon_store_community_title": "Explore community add-ons",
   "addon_store_show_all": "Show all add-ons",
   "addon_store_categories": "Categories",
   "addon_store_clear_filter": "Clear filter",
@@ -369,7 +367,8 @@
   "addon_update_successful": "Update successful",
   "addon_update_success_message": "{{name}} has been updated to version {{version}}.",
   "addon_update_failed": "Update failed",
-  "addon_update_available": "Update available",
+  "addon_update_version_available": "Version {{version}} is available",
+  "addon_update_current_version": "You have {{version}}",
   "addon_update_critical": "Critical update",
   "addon_update_breaking": "Breaking changes",
   "addon_update_release_notes": "Release notes",
@@ -377,6 +376,10 @@
   "addon_update_updating": "Updating...",
   "addon_update_update_button": "Update",
   "addon_update_requires": "Requires Wealthfolio {{version}} or later",
+  "addon_update_get_on_github": "Get it on GitHub",
+  "addon_update_install_zip": "Install zip",
+  "addon_update_trust": "Only install add-ons you trust.",
+  "addon_update_not_reviewed": "This one is made and supported by its creator, not reviewed by Wealthfolio.",
   "addon_card_by": "By {{author}}",
   "addon_card_details": "Details",
   "addon_card_screenshots": "Screenshots",
@@ -1453,7 +1456,7 @@
       },
       "market_data_write": {
         "label": "Market data — write",
-        "description": "Save reviewed prices (quotes), refresh or replace an asset's price history, and change how an asset is priced: its symbol, exchange, quote currency, quote mode or data provider. Requires the holdings read scope."
+        "description": "Save or remove reviewed prices (quotes), refresh or replace an asset's price history, and change how an asset is priced: its symbol, exchange, quote currency, quote mode or data provider. Requires the holdings read scope."
       },
       "spending_read": {
         "label": "View spending",
@@ -1473,7 +1476,7 @@
       },
       "holdings_write": {
         "label": "Holdings — write",
-        "description": "Save holdings snapshots (positions and cash on a date) for accounts that track holdings, and add alternative assets and liabilities. Requires the holdings read scope."
+        "description": "Save or delete holdings snapshots (positions and cash on a date) for accounts that track holdings, and add or edit alternative assets and liabilities. Requires the holdings read scope."
       }
     },
     "preset": {
