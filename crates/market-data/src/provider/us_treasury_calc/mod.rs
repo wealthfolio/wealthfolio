@@ -30,6 +30,12 @@ use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 
 const PROVIDER_ID: &str = "US_TREASURY_CALC";
 
+/// How long the current year's yield curve may be reused before it is
+/// refetched. Treasury.gov publishes a new curve every business day, so
+/// caching the current year for the life of the process (as past years can
+/// be) leaves a long-running server with no curve for recent dates.
+const CURRENT_YEAR_CURVE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+
 /// Standard US Treasury face value.
 const US_TREASURY_FACE_VALUE: f64 = 1000.0;
 
@@ -70,6 +76,25 @@ impl YieldCurve {
 /// Map from date → YieldCurve for one calendar year.
 type YearCurves = Vec<(NaiveDate, YieldCurve)>;
 
+/// One cached year of curves and when it was fetched.
+struct CachedYearCurves {
+    curves: YearCurves,
+    fetched_at: DateTime<Utc>,
+}
+
+/// Whether a cached year can still be used at `now`. A year only stops
+/// changing once its last curve has been published, so an entry fetched
+/// while the year was still running (or just after it ended, before the
+/// final curve appears) expires like a current-year entry instead of
+/// becoming permanently fresh at the January rollover.
+fn cached_curves_are_fresh(year: i32, fetched_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    // Fetched more than two days after the year closed: final.
+    let fetched_after_year_end = (fetched_at - chrono::Duration::days(2)).year() > year;
+    fetched_after_year_end
+        || now.signed_duration_since(fetched_at).num_seconds()
+            < CURRENT_YEAR_CURVE_TTL.as_secs() as i64
+}
+
 // ---------------------------------------------------------------------------
 // TreasuryDirect bond details (for enrichment)
 // ---------------------------------------------------------------------------
@@ -108,7 +133,7 @@ struct TdSecurityItem {
 pub struct UsTreasuryCalcProvider {
     client: reqwest::Client,
     /// Cached yield curves keyed by calendar year.
-    curve_cache: Arc<RwLock<HashMap<i32, YearCurves>>>,
+    curve_cache: Arc<RwLock<HashMap<i32, CachedYearCurves>>>,
     fixtures: Option<TreasuryFixtures>,
 }
 
@@ -152,9 +177,16 @@ impl UsTreasuryCalcProvider {
             .map(|(date, _)| *date)
             .max()
             .ok_or(MarketDataError::NoDataForRange)?;
-        let mut cache: HashMap<i32, YearCurves> = HashMap::new();
+        let mut cache: HashMap<i32, CachedYearCurves> = HashMap::new();
         for (date, curve) in curves {
-            cache.entry(date.year()).or_default().push((date, curve));
+            cache
+                .entry(date.year())
+                .or_insert_with(|| CachedYearCurves {
+                    curves: Vec::new(),
+                    fetched_at: Utc::now(),
+                })
+                .curves
+                .push((date, curve));
         }
         Ok(Self {
             curve_cache: Arc::new(RwLock::new(cache)),
@@ -207,19 +239,44 @@ impl UsTreasuryCalcProvider {
     // Yield curve fetching
     // -----------------------------------------------------------------------
 
-    /// Ensure the curve cache has data for the given year.
+    /// Ensure the curve cache has fresh data for the given year.
     async fn ensure_curves(&self, year: i32) -> Result<(), MarketDataError> {
-        {
+        let now = Utc::now();
+        let has_stale_entry = {
             let cache = self.curve_cache.read().await;
-            if cache.contains_key(&year) {
+            match cache.get(&year) {
+                Some(entry) if cached_curves_are_fresh(year, entry.fetched_at, now) => {
+                    return Ok(());
+                }
+                Some(_) => true,
+                None => false,
+            }
+        };
+
+        let curves = match self.fetch_year_curves(year).await {
+            Ok(curves) => curves,
+            Err(error) if has_stale_entry => {
+                // Stale curves still price recent dates by falling back to
+                // the last cached trading day; failing the sync outright
+                // because Treasury.gov is unreachable would be worse. The
+                // next call retries the refresh.
+                warn!(
+                    "US_TREASURY_CALC: refreshing {} yield curves failed, keeping stale cache: {}",
+                    year, error
+                );
                 return Ok(());
             }
-        }
-
-        let curves = self.fetch_year_curves(year).await?;
+            Err(error) => return Err(error),
+        };
         {
             let mut cache = self.curve_cache.write().await;
-            cache.insert(year, curves);
+            cache.insert(
+                year,
+                CachedYearCurves {
+                    curves,
+                    fetched_at: Utc::now(),
+                },
+            );
         }
         Ok(())
     }
@@ -270,12 +327,13 @@ impl UsTreasuryCalcProvider {
         self.ensure_curves(date.year()).await?;
 
         let cache = self.curve_cache.read().await;
-        let curves = cache
+        let curves = &cache
             .get(&date.year())
             .ok_or_else(|| MarketDataError::ProviderError {
                 provider: PROVIDER_ID.to_string(),
                 message: format!("No curve data for year {}", date.year()),
-            })?;
+            })?
+            .curves;
 
         // Find closest date <= target date
         let mut best: Option<&(NaiveDate, YieldCurve)> = None;
@@ -520,8 +578,8 @@ impl MarketDataProvider for UsTreasuryCalcProvider {
 
         // Collect all curve dates in range
         for year in start_date.year()..=end_date.year() {
-            if let Some(year_curves) = cache.get(&year) {
-                for (date, curve) in year_curves {
+            if let Some(cached) = cache.get(&year) {
+                for (date, curve) in &cached.curves {
                     if *date >= start_date && *date <= end_date {
                         match Self::calculate_price(
                             curve,
@@ -1148,6 +1206,52 @@ mod tests {
 
         // Missing
         assert_eq!(extract_xml_value(xml, "BC_5YEAR"), None);
+    }
+
+    #[test]
+    fn current_year_curves_expire_but_past_years_do_not() {
+        let fetched_at = Utc.with_ymd_and_hms(2026, 5, 12, 0, 0, 0).unwrap();
+
+        // Past years are immutable, however old the cache entry is.
+        assert!(cached_curves_are_fresh(
+            2025,
+            fetched_at,
+            fetched_at + chrono::Duration::days(365)
+        ));
+        // The current year is fresh within the TTL and stale after it.
+        assert!(cached_curves_are_fresh(
+            2026,
+            fetched_at,
+            fetched_at + chrono::Duration::hours(5)
+        ));
+        assert!(!cached_curves_are_fresh(
+            2026,
+            fetched_at,
+            fetched_at + chrono::Duration::hours(7)
+        ));
+        // A future year must not be pinned either.
+        assert!(!cached_curves_are_fresh(
+            2027,
+            fetched_at,
+            fetched_at + chrono::Duration::hours(7)
+        ));
+        // A year fetched before it ended is not final just because the
+        // calendar rolled over: the last curves of 2026 may not have
+        // been published when it was fetched on 31 December.
+        let fetched_on_new_years_eve = Utc.with_ymd_and_hms(2026, 12, 31, 12, 0, 0).unwrap();
+        assert!(!cached_curves_are_fresh(
+            2026,
+            fetched_on_new_years_eve,
+            fetched_on_new_years_eve + chrono::Duration::hours(7)
+        ));
+        // Once it has been refetched a few days into the new year, the
+        // year is final and stays fresh.
+        let refetched_in_january = Utc.with_ymd_and_hms(2027, 1, 4, 12, 0, 0).unwrap();
+        assert!(cached_curves_are_fresh(
+            2026,
+            refetched_in_january,
+            refetched_in_january + chrono::Duration::days(365)
+        ));
     }
 
     #[test]
