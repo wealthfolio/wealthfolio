@@ -532,7 +532,7 @@
     "what_if": {
       "title": "Was-wäre-wenn verstehen",
       "try_change_title": "Eine Änderung ausprobieren",
-      "try_change_desc": "Ändern Sie das Renteneintrittsalter, den monatlichen Beitrag oder die laufenden Ausgaben und sehen Sie den gespeicherten Plan Jahr für Jahr neben dem Vorschlag. Gespeichert wird erst, wenn Sie „Prüfen und anwenden“ wählen. Der Markttest lässt beide dieselben Marktverläufe durchlaufen, sodass ein Unterschied von Ihrer Änderung kommt, und zeigt jeden einzelnen Verlauf Jahr für Jahr.",
+      "try_change_desc": "Ändern Sie das Ruhestandsalter, den monatlichen Beitrag oder die regelmäßigen Ausgaben und sehen Sie den gespeicherten Plan Jahr für Jahr neben dem Vorschlag. Gespeichert wird erst, wenn Sie „Prüfen und anwenden“ wählen. Der Markttest lässt beide dieselben Marktverläufe durchlaufen, sodass ein Unterschied von Ihrer Änderung kommt, und zeigt jeden einzelnen Verlauf Jahr für Jahr.",
       "market_paths_title": "Marktpfade",
       "market_paths_desc": "Wir modellieren verschiedene Marktverläufe anhand Ihrer Annahmen. Die Schattierung zeigt das 10.–90. Perzentil je Alter; die Linie zeigt den Median aller Verläufe, keinen einzelnen Verlauf. Gezählt werden Verläufe, die die geplanten Ausgaben in jedem Jahr decken; FIRE-Verläufe müssen auch finanzielle Unabhängigkeit erreichen. Ein Verlauf kann mit einem Saldo von null enden, wenn alle Ausgaben gedeckt sind.",
       "base_case_title": "Basisfall",
@@ -657,7 +657,7 @@
     "apply": "Auf Plan anwenden",
     "plan_changed": "Der Plan oder seine Kontowerte haben sich seit diesem Vergleich geändert. Er wurde neu berechnet: Prüfen Sie ihn und wenden Sie ihn dann an.",
     "apply_failed": "Die Änderung wurde nicht gespeichert. Ihr Vorschlag ist noch da: Versuchen Sie es erneut.",
-    "quotes_heading": "Jede dieser Änderungen allein deckt jedes Jahr:",
+    "quotes_heading": "Jede dieser Änderungen allein deckt die Ausgaben in jedem Jahr:",
     "quotes_heading_fire": "Jede dieser Änderungen allein finanziert den Ruhestand im gewünschten Alter:",
     "quote": {
       "retire_at": "Mit {{age}} in den Ruhestand",
@@ -671,7 +671,7 @@
       "gap_closed": "Die Ausgabenlücke ab Alter {{from}} ist geschlossen.",
       "gap_opened": "Ab Alter {{to}} entsteht eine Ausgabenlücke.",
       "gap_stays": "Die erste Ausgabenlücke bleibt bei Alter {{age}}.",
-      "both_covered": "Beide Pläne decken jedes Jahr.",
+      "both_covered": "Beide Pläne decken die Ausgaben in jedem Jahr.",
       "never_starts": "Mit diesem Vorschlag beginnt der Ruhestand nie.",
       "now_starts": "Mit diesem Vorschlag beginnt der Ruhestand mit {{age}}."
     },
@@ -690,7 +690,7 @@
     "gap_years": "Jahre mit Lücke",
     "unfunded_total": "Nicht finanzierte Ausgaben insgesamt, in heutigem Geld",
     "never": "Nie",
-    "none": "Keines",
+    "none": "Keine",
     "uncounted": "Im Vorschlag nicht berücksichtigt, weil sie jetzt vor dem Ruhestand liegen: {{items}}.",
     "basis": "Beide beginnen mit {{amount}} heute und verwenden Renditen, Gebühren, Inflation und Planungshorizont des gespeicherten Plans.",
     "risk": {
@@ -708,9 +708,9 @@
       "first_unpaid_age": "Erstes Jahr mit Lücke, typisch",
       "unpaid_years": "Jahre mit Lücke, typisch",
       "unpaid_amount": "Ungedeckte Ausgaben, typisch",
-      "close": "Rest am Ende, mittlerer Verlauf",
+      "close": "Rest am Ende, Median-Verlauf",
       "paired": "In {{gained}} von {{paths}} Verläufen bezahlt der Vorschlag jede Ausgabe, der gespeicherte Plan aber nicht. In {{lost}} ist es umgekehrt.",
-      "typical_note": "Typische Werte sind die eines Verlaufs: desjenigen mit dem mittleren Betrag unter den Verläufen mit ungedeckten Ausgaben. Beträge in heutiger Kaufkraft.",
+      "typical_note": "Typische Werte sind die eines Verlaufs: desjenigen mit dem Median-Betrag unter den Verläufen mit ungedeckten Ausgaben. Beträge in heutiger Kaufkraft.",
       "show_path": "Einen Verlauf ansehen",
       "hide_path": "Schließen",
       "path": "Verlauf",

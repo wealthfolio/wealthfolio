@@ -674,7 +674,7 @@
     "prompt": "Modifica un valore per confrontare una proposta con il piano salvato.",
     "headline": {
       "gap_moves": "Il primo deficit di spesa passa da {{from}} a {{to}} anni.",
-      "gap_closed": "Il deficit di spesa da {{from}} anni è colmato.",
+      "gap_closed": "Il deficit di spesa a partire da {{from}} anni è colmato.",
       "gap_opened": "Si apre un deficit di spesa a {{to}} anni.",
       "gap_stays": "Il primo deficit di spesa resta a {{age}} anni.",
       "both_covered": "Entrambi i piani pagano ogni anno.",
