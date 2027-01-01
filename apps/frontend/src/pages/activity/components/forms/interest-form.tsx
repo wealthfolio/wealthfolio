@@ -212,6 +212,7 @@ interface InterestFormProps {
   onCancel?: () => void;
   isLoading?: boolean;
   isEditing?: boolean;
+  disclosureAssetCurrency?: string | null;
 }
 
 export function InterestForm({
@@ -221,6 +222,7 @@ export function InterestForm({
   onCancel,
   isLoading = false,
   isEditing = false,
+  disclosureAssetCurrency,
 }: InterestFormProps) {
   const { t } = useTranslation(["activity"]);
   const { data: settings } = useSettings();
@@ -465,9 +467,11 @@ export function InterestForm({
         <AdvancedOptionsSection
           title={t("activity:form.section_advanced_notes")}
           dashed
+          isEditing={isEditing}
           currencyName="currency"
           fxRateName="fxRate"
           activityType={ActivityType.INTEREST}
+          disclosureAssetCurrency={disclosureAssetCurrency}
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
           showSubtype={false}

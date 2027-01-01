@@ -226,6 +226,48 @@ describe("CashActivityForm currency", () => {
     });
   });
 
+  it("keeps domestic spending text outside Advanced & notes from opening it", () => {
+    localStorage.clear();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{
+          ...foreignCharge,
+          currency: "CAD",
+          fxRate: undefined,
+          description: "Stored description",
+          notes: "Stored note",
+        }}
+      />,
+      { wrapper },
+    );
+    expect(screen.getByDisplayValue("Stored description")).toBeVisible();
+    expect(screen.getByDisplayValue("Stored note")).toBeVisible();
+    expect(screen.getByTestId("advanced-options-button")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("does not open a new quick entry for a seeded foreign currency", () => {
+    localStorage.clear();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        intent="expense"
+        activity={{
+          ...foreignCharge,
+          id: "",
+          currency: "USD",
+          fxRate: undefined,
+          notes: undefined,
+          description: undefined,
+        }}
+      />,
+      { wrapper },
+    );
+    expect(screen.getByTestId("advanced-options-button")).toHaveAttribute("aria-expanded", "false");
+  });
+
   it.each([
     ["drops a note that repeats the description", undefined, ""],
     ["keeps it on a linked row", "pair", "CARD TESCO 3021"],
@@ -271,7 +313,7 @@ describe("CashActivityForm currency", () => {
       { wrapper },
     );
 
-    await user.click(screen.getByTestId("advanced-options-button"));
+    expect(screen.getByTestId("advanced-options-button")).toHaveAttribute("aria-expanded", "true");
     await user.click(screen.getByRole("button", { name: "CAD" }));
     await user.click(screen.getByRole("button", { name: /update/i }));
 

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@/test/render";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TransferForm, transferFormSchema } from "../transfer-form";
 
 vi.mock("@/hooks/use-settings", () => ({
@@ -27,7 +27,80 @@ beforeAll(() => {
   );
 });
 
+beforeEach(() => localStorage.clear());
+
 describe("internal transfer currencies (real form)", () => {
+  it.each([
+    ["source", "HKD", "USD", true],
+    ["destination", "USD", "HKD", true],
+    ["neither", "USD", "USD", false],
+  ])(
+    "opens for an edited %s currency override",
+    (_field, sourceCurrency, destinationCurrency, open) => {
+      render(
+        <TransferForm
+          accounts={accounts}
+          isEditing
+          onSubmit={vi.fn()}
+          defaultValues={{
+            fromAccountId: "a",
+            toAccountId: "b",
+            currency: sourceCurrency,
+            sourceCurrency,
+            destinationCurrency,
+          }}
+        />,
+      );
+      expect(screen.getByTestId("advanced-options-button")).toHaveAttribute(
+        "aria-expanded",
+        String(open),
+      );
+    },
+  );
+
+  it.each([
+    ["CAD", false],
+    ["USD", true],
+  ])(
+    "compares USD-to-CAD transfer legs to their own accounts (destination %s)",
+    (destinationCurrency, open) => {
+      render(
+        <TransferForm
+          accounts={[accounts[0], { ...accounts[1], currency: "CAD" }]}
+          isEditing
+          onSubmit={vi.fn()}
+          defaultValues={{
+            fromAccountId: "a",
+            toAccountId: "b",
+            currency: "USD",
+            sourceCurrency: "USD",
+            destinationCurrency,
+          }}
+        />,
+      );
+      expect(screen.getByTestId("advanced-options-button")).toHaveAttribute(
+        "aria-expanded",
+        String(open),
+      );
+    },
+  );
+
+  it("does not open a new transfer when a prefilled source account changes currency", async () => {
+    const user = userEvent.setup();
+    render(
+      <TransferForm
+        accounts={[...accounts, { value: "c", label: "Account C", currency: "CAD" }]}
+        onSubmit={vi.fn()}
+        defaultValues={{ fromAccountId: "a", toAccountId: "b" }}
+      />,
+    );
+    const advanced = screen.getByTestId("advanced-options-button");
+    expect(advanced).toHaveAttribute("aria-expanded", "false");
+    await user.click(screen.getByRole("combobox", { name: "From Account" }));
+    await user.click(await screen.findByRole("option", { name: /Account C/ }));
+    expect(advanced).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("edits an existing same-account FX conversion without rejecting its account", async () => {
     const onSubmit = vi.fn();
     const { container } = render(

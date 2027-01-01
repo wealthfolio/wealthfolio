@@ -43,7 +43,10 @@ for (const direction of ["ltr", "rtl"]) {
       await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
       const dialog = page.getByTestId("activity-form-dialog");
       await expect(dialog).toBeVisible();
-      await dialog.getByTestId("advanced-options-button").click();
+      await expect(dialog.getByTestId("advanced-options-button")).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
       await dialog.locator('textarea[name="comment"]').fill("Edited note only");
       const savedResponse = page.waitForResponse(
         (response) =>

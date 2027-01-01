@@ -70,6 +70,7 @@ export interface ActivityFormComponentProps<T> {
   isLoading?: boolean;
   isEditing?: boolean;
   originalActivity?: Partial<ActivityDetails>;
+  disclosureAssetCurrency?: string | null;
 }
 
 // Config for each activity type

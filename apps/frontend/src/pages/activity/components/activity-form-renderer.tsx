@@ -71,6 +71,7 @@ export function ActivityFormRenderer({
       isLoading={isLoading}
       isEditing={isEditing}
       originalActivity={originalActivity}
+      disclosureAssetCurrency={isEditing ? (originalActivity?.assetQuoteCcy ?? null) : undefined}
     />
   );
 }

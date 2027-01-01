@@ -307,6 +307,7 @@ function renderForm(activityToEdit: Partial<ActivityDetails>) {
 describe("mobile option premium", () => {
   const quote = vi.mocked(resolveSymbolQuote);
   beforeEach(() => {
+    localStorage.clear();
     mocks.realDetails = true;
     quote.mockReset().mockResolvedValue(null);
   });

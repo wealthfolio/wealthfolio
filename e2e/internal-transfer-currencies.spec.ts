@@ -60,12 +60,17 @@ for (const mobile of [false, true]) {
         await selectAccountOption(page, account, "USD", control);
       }
     }
-    await page.getByText(/Advanced.*Notes/i).click();
+    const advanced = page.getByTestId("advanced-options-button");
+    if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
     await selectCurrency(page, "sourceCurrency", "HKD", mobile);
     if (!mobile) await selectCurrency(page, "destinationCurrency", "HKD", false);
     const amount = mobile ? 780 : 1000;
     await page.getByLabel(mobile ? "Sent amount" : "Amount", { exact: true }).fill(String(amount));
     if (mobile) await page.getByLabel("Received amount", { exact: true }).fill("100");
+    // Editing must reopen from the stored currency override, not the remembered choice.
+    await expect(advanced).toHaveAttribute("aria-expanded", "true");
+    await advanced.click();
+    await expect(advanced).toHaveAttribute("aria-expanded", "false");
     const save = async () => {
       const response = page.waitForResponse(
         (res) =>
@@ -107,7 +112,10 @@ for (const mobile of [false, true]) {
         .click();
       await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
     }
-    await page.getByText(/Advanced.*Notes/i).click();
+    await expect(page.getByTestId("advanced-options-button")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     await expect(page.getByTestId("sourceCurrency")).toContainText(/HKD|Hong Kong/);
     await page.locator('textarea[name="comment"]').fill("Currency round trip");
     const updated = await save();
