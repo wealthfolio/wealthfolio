@@ -3,6 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import { useIsSavingSettings } from "@/hooks/use-settings-mutation";
 import { useSettingsContext } from "@/lib/settings-provider";
+import type { PerformanceRisk } from "@/lib/types";
+import { cn, normalizeCurrency } from "@/lib/utils";
+import { useAssets } from "@/pages/asset/hooks/use-assets";
 import {
   Button,
   Input,
@@ -17,11 +20,9 @@ import {
   useNumberFormatting,
   useNumericDraft,
 } from "@wealthfolio/ui";
-import { cn } from "@/lib/utils";
 
-type RiskFreeSource = "none" | "fixed";
-
-const SOURCES: RiskFreeSource[] = ["none", "fixed"];
+const SOURCES = ["none", "fixed", "security"] as const;
+type RiskFreeSource = (typeof SOURCES)[number];
 
 /**
  * The rate as the server saves it, in percent: above -100%, which has no log
@@ -49,12 +50,15 @@ export function ratePercentFromText(text: string, locale: string): string | unde
   return rate > -100 && rate <= 1000 ? percent : undefined;
 }
 
-/**
- * The yearly rate Sharpe and Sortino measure returns above, for cash in the
- * base currency, with Edit to change it in place. One rate, saved in settings,
- * for every line and page.
- */
-export function RiskFreeRateRow() {
+export function useRiskFreeAssetName(id?: string | null, measuredName?: string) {
+  const { t } = useTranslation();
+  const { assets } = useAssets(!!id && !measuredName);
+  const asset = id ? assets.find((asset) => asset.id === id) : undefined;
+  return measuredName || asset?.name || asset?.displayCode || t("performance:risk.rate.security");
+}
+
+/** The risk-free source and its rate, with an in-place editor shared across lines. */
+export function RiskFreeRateRow({ risk }: { risk?: PerformanceRisk }) {
   const { t } = useTranslation();
   const { formatPercent } = useNumberFormatting();
   const { settings } = useSettingsContext();
@@ -63,7 +67,10 @@ export function RiskFreeRateRow() {
   const returnFocus = useRef(false);
   const titleId = useId();
   const saved = settings?.riskFreeRatePercent ?? "";
+  const savedAsset = settings?.riskFreeAssetId;
   const currency = settings?.baseCurrency ?? "";
+  const measuredAsset = risk?.riskFreeAsset?.id === savedAsset ? risk?.riskFreeAsset : null;
+  const name = useRiskFreeAssetName(savedAsset, measuredAsset?.name);
   // The rate as saved, to the decimals it was saved with: 6.5%, or 0% for none.
   const shown = formatPercent(saved ? Number(saved) / 100 : 0, {
     digits: saved.split(".")[1]?.length ?? 0,
@@ -91,7 +98,14 @@ export function RiskFreeRateRow() {
               {t("performance:risk.rate.title")}
             </span>
             <span className="text-muted-foreground tabular-nums">
-              {t("performance:risk.rate.summary", { rate: shown, currency })}
+              {savedAsset
+                ? measuredAsset && risk?.riskFreeRate != null
+                  ? t("performance:risk.rate.security_summary", {
+                      name,
+                      rate: formatPercent(Number(risk.riskFreeRate)),
+                    })
+                  : name
+                : t("performance:risk.rate.summary", { rate: shown, currency })}
             </span>
           </div>
           <Button
@@ -119,7 +133,7 @@ function focusChoice(group: HTMLElement | null) {
   group?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
 }
 
-/** None or a fixed yearly rate, saved for every line; Cancel or Escape leaves it as it was. */
+/** The same source applies to every line; Cancel or Escape leaves it as it was. */
 function RiskFreeRateEditor({
   titleId,
   currency,
@@ -133,9 +147,24 @@ function RiskFreeRateEditor({
   const { settings, updateSettings } = useSettingsContext();
   const { locale } = useLocalizationSettings();
   const saved = settings?.riskFreeRatePercent ?? "";
+  const savedAsset = settings?.riskFreeAssetId ?? "";
   // The choice follows the rate saved until one is made here.
   const [chosenSource, setChosenSource] = useState<RiskFreeSource | null>(null);
-  const source = chosenSource ?? (saved ? "fixed" : "none");
+  const source = chosenSource ?? (savedAsset ? "security" : saved ? "fixed" : "none");
+  const [chosenAsset, setChosenAsset] = useState<string | null>(null);
+  const {
+    assets,
+    isLoading: assetsLoading,
+    isError: assetsError,
+  } = useAssets(source === "security");
+  const eligible = assets.filter(
+    (asset) =>
+      asset.kind === "INVESTMENT" &&
+      normalizeCurrency(asset.quoteCcy) === normalizeCurrency(currency),
+  );
+  const selected = chosenAsset ?? savedAsset;
+  const selectedIsEligible = eligible.some(({ id }) => id === selected);
+  const canSaveAsset = !assetsLoading && !assetsError && selectedIsEligible;
   const rate = useNumericDraft(saved ? Number(saved) : undefined, {
     onEnter: () => void save(),
   });
@@ -177,6 +206,7 @@ function RiskFreeRateEditor({
 
   async function save() {
     if (savingRef.current || settingsSaving) return;
+    if (source === "security" && !canSaveAsset) return;
     // The text shown, read exactly; an empty rate removes it.
     const percent = source === "fixed" ? ratePercentFromText(rate.inputProps.value, locale) : "";
     if (percent === undefined) {
@@ -184,14 +214,16 @@ function RiskFreeRateEditor({
       inputRef.current?.focus();
       return;
     }
-    if (percent === saved) {
+    if (source === "security" ? selected === savedAsset : !savedAsset && percent === saved) {
       onClose();
       return;
     }
     savingRef.current = true;
     setSaving(true);
     try {
-      await updateSettings({ riskFreeRatePercent: percent });
+      await updateSettings(
+        source === "security" ? { riskFreeAssetId: selected } : { riskFreeRatePercent: percent },
+      );
     } catch {
       // The settings mutation already reports the failure; the rate stays as typed.
       return;
@@ -209,13 +241,6 @@ function RiskFreeRateEditor({
     event.stopPropagation();
     if (!saving && !isKeyboardEventComposing(event.nativeEvent)) onClose();
   };
-
-  const sourceLabel = (option: RiskFreeSource) =>
-    option === "none" ? t("performance:risk.rate.none") : t("performance:risk.rate.fixed");
-  const sourceDescription = (option: RiskFreeSource) =>
-    option === "none"
-      ? t("performance:risk.rate.none_description")
-      : t("performance:risk.rate.fixed_description");
 
   return (
     <div className="space-y-3" onKeyDown={onKeyDown}>
@@ -242,8 +267,10 @@ function RiskFreeRateEditor({
           <label key={option} className="flex cursor-pointer items-start gap-2.5">
             <RadioGroupItem value={option} className="mt-0.5" />
             <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm">{sourceLabel(option)}</span>
-              <span className="text-muted-foreground text-xs">{sourceDescription(option)}</span>
+              <span className="text-sm">{t(`performance:risk.rate.${option}`)}</span>
+              <span className="text-muted-foreground text-xs">
+                {t(`performance:risk.rate.${option}_description`)}
+              </span>
             </span>
           </label>
         ))}
@@ -287,11 +314,42 @@ function RiskFreeRateEditor({
           )}
         </div>
       )}
+      {source === "security" && (
+        <div className="grid gap-2">
+          <Label htmlFor={inputId}>{t("performance:risk.rate.security_select")}</Label>
+          <select
+            id={inputId}
+            className="border-input bg-background focus-visible:ring-ring min-h-9 w-full rounded-md border px-3 text-sm focus-visible:ring-2 disabled:opacity-50"
+            value={selectedIsEligible ? selected : ""}
+            disabled={locked || assetsLoading || assetsError}
+            onChange={(event) => setChosenAsset(event.target.value)}
+          >
+            <option value="">{t(assetsLoading ? "common:loading" : "common:select")}</option>
+            {eligible.map((asset) => (
+              <option key={asset.id} value={asset.id}>
+                {asset.name && asset.displayCode
+                  ? `${asset.name} (${asset.displayCode})`
+                  : asset.name || asset.displayCode || asset.id}
+              </option>
+            ))}
+          </select>
+          {assetsError && (
+            <p role="alert" className="text-destructive text-xs">
+              {t("performance:risk.rate.security_load_error")}
+            </p>
+          )}
+        </div>
+      )}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={saving}>
           {t("common:cancel")}
         </Button>
-        <Button type="button" size="sm" onClick={() => void save()} disabled={locked}>
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => void save()}
+          disabled={locked || (source === "security" && !canSaveAsset)}
+        >
           {t("common:save")}
         </Button>
       </div>

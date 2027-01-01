@@ -18,6 +18,7 @@
   "settings_updated_description": "您的设置已成功更新。",
   "settings_update_error_title": "出现错误。",
   "settings_update_error_description": "更新设置时出现问题。",
+  "risk_free_security_unconfirmed": "无法确认所选的无风险证券。",
   "general_page_description": "管理常规应用设置和偏好。",
   "currency_select_error": "请选择一个基础货币。",
   "currency_code_error": "请输入有效的 3 位货币代码，例如 USD。",

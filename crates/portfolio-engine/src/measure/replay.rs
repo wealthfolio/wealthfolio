@@ -64,18 +64,20 @@ pub fn measure_price_series(
     scope: &str,
     currency: &Currency,
     points: &[(NaiveDate, Decimal)],
-    risk_free: RiskFreeRate,
+    risk_free: RiskFreeRate<'_>,
 ) -> PerformanceResult {
     let requested_start = points.first().map(|(d, _)| *d);
     let requested_end = points.last().map(|(d, _)| *d);
     if points.len() < 2 {
-        return empty_response(
+        let mut result = empty_response(
             scope,
             currency,
             requested_start,
             requested_end,
             QualityNote::TwoQuotePointsRequired,
         );
+        result.risk = super::twr::single_point_risk(requested_start, risk_free);
+        return result;
     }
     let (start_date, start_price) = points[0];
     let (end_date, end_price) = points[points.len() - 1];
@@ -150,6 +152,7 @@ pub fn measure_price_series(
         risk_from_samples(
             &risk_samples,
             Some(start_date),
+            (start_date, end_date),
             // The ratios pair this return with the samples' deviations, so
             // they need samples that cover it.
             if samples_broken {
@@ -337,7 +340,7 @@ pub fn measure_price_series_replayed(
     points: &[(NaiveDate, Decimal)],
     earlier: Option<(NaiveDate, Decimal)>,
     cash: &ScopeCashFlows,
-    risk_free: RiskFreeRate,
+    risk_free: RiskFreeRate<'_>,
 ) -> PerformanceResult {
     let mut result = measure_price_series(scope, currency, points, risk_free);
     if result.returns.twr.period.is_none() {
@@ -384,7 +387,7 @@ pub fn measure_price_series_unreplayed(
     scope: &str,
     currency: &Currency,
     points: &[(NaiveDate, Decimal)],
-    risk_free: RiskFreeRate,
+    risk_free: RiskFreeRate<'_>,
 ) -> PerformanceResult {
     let mut result = measure_price_series(scope, currency, points, risk_free);
     if result.returns.twr.period.is_some() {

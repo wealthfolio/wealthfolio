@@ -18,6 +18,7 @@
   "settings_updated_description": "Vos paramètres ont été mis à jour.",
   "settings_update_error_title": "Une erreur est survenue.",
   "settings_update_error_description": "Un problème est survenu lors de la mise à jour de vos paramètres.",
+  "risk_free_security_unconfirmed": "Le titre sans risque sélectionné n’a pas pu être confirmé.",
   "general_page_description": "Gérer les paramètres et préférences généraux de l'application.",
   "currency_select_error": "Veuillez sélectionner une devise de base.",
   "currency_code_error": "Saisissez un code de devise valide à 3 lettres, par exemple USD.",

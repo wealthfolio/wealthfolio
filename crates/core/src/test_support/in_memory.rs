@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
 
 use async_trait::async_trait;
@@ -1171,10 +1172,13 @@ impl LotRepositoryTrait for InMemoryLotRepository {
 
 /// Quote service over fixture observations. Implements the sparse reads the
 /// valuation path uses (in-range keyframes plus one pre-range seed per asset)
-/// and the latest-on-or-before lookups; provider/sync methods are not needed.
+/// and the latest-on-or-before lookups. Sync is recorded without using a provider.
 pub struct InMemoryQuoteService {
     quotes_by_asset: RwLock<HashMap<String, Vec<Quote>>>,
     assets: HashMap<String, Asset>,
+    symbol_fetches: Mutex<Vec<String>>,
+    sync_calls: AtomicUsize,
+    fail_stored_daily_quotes: AtomicBool,
     pub dividends: Vec<AssetDividends>,
 }
 
@@ -1211,6 +1215,9 @@ impl InMemoryQuoteService {
                 .into_iter()
                 .map(|asset| (asset.id.clone(), asset))
                 .collect(),
+            symbol_fetches: Mutex::default(),
+            sync_calls: AtomicUsize::default(),
+            fail_stored_daily_quotes: AtomicBool::default(),
             dividends: Vec::new(),
         };
         service.add_quotes(quotes);
@@ -1240,6 +1247,23 @@ impl InMemoryQuoteService {
             .flatten()
             .cloned()
             .collect()
+    }
+
+    pub fn take_symbol_fetches(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .symbol_fetches
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()),
+        )
+    }
+
+    pub fn fail_next_stored_daily_quotes(&self) {
+        self.fail_stored_daily_quotes.store(true, Ordering::Relaxed);
+    }
+
+    pub fn sync_calls(&self) -> usize {
+        self.sync_calls.load(Ordering::Relaxed)
     }
 
     fn series(&self, asset_id: &str) -> Vec<Quote> {
@@ -1400,6 +1424,24 @@ impl QuoteServiceTrait for InMemoryQuoteService {
             .collect())
     }
 
+    fn get_stored_daily_quotes(
+        &self,
+        asset_id: &str,
+        start: NaiveDate,
+        end: NaiveDate,
+    ) -> Result<Vec<Quote>> {
+        if self.fail_stored_daily_quotes.swap(false, Ordering::Relaxed) {
+            return Err(Error::Database(DatabaseError::QueryFailed(
+                "synthetic stored quote read failure".into(),
+            )));
+        }
+        Ok(self
+            .series(asset_id)
+            .into_iter()
+            .filter(|quote| (start..=end).contains(&quote.timestamp.date_naive()))
+            .collect())
+    }
+
     fn get_all_historical_quotes(&self) -> Result<HashMap<String, Vec<(NaiveDate, Quote)>>> {
         let store = self
             .quotes_by_asset
@@ -1533,10 +1575,15 @@ impl QuoteServiceTrait for InMemoryQuoteService {
         start: NaiveDate,
         end: NaiveDate,
     ) -> Result<Vec<Quote>> {
+        self.symbol_fetches
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(asset_id.to_string());
         self.get_quotes_in_range(&HashSet::from([asset_id.to_string()]), start, end)
     }
 
     async fn sync(&self, _mode: SyncMode, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {
+        self.sync_calls.fetch_add(1, Ordering::Relaxed);
         Ok(SyncResult::default())
     }
 
@@ -2192,8 +2239,7 @@ impl ProjectionStoreTrait for InMemoryProjectionStore {
 // Settings
 // ---------------------------------------------------------------------------
 
-/// Settings read one key at a time, as the performance read takes the
-/// risk-free rate: none are set until a test sets them.
+/// Settings for performance reads: none are set until a test sets them.
 #[derive(Default)]
 pub struct InMemorySettings {
     values: Mutex<HashMap<String, String>>,
@@ -2202,7 +2248,17 @@ pub struct InMemorySettings {
 #[async_trait]
 impl SettingsServiceTrait for InMemorySettings {
     fn get_settings(&self) -> Result<Settings> {
-        not_needed!("SettingsServiceTrait::get_settings")
+        let values = self
+            .values
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Ok(Settings {
+            risk_free_rate_percent: values
+                .get(crate::settings::RISK_FREE_RATE_PERCENT_KEY)
+                .cloned(),
+            risk_free_asset_id: values.get(crate::settings::RISK_FREE_ASSET_ID_KEY).cloned(),
+            ..Settings::default()
+        })
     }
 
     async fn update_settings(&self, _new_settings: &SettingsUpdate) -> Result<()> {

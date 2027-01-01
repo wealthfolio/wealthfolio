@@ -57,7 +57,7 @@ function App() {
     );
   }
 
-  setAddonQueryClient(queryClient as unknown as Parameters<typeof setAddonQueryClient>[0]);
+  setAddonQueryClient(queryClient);
 
   const content = (
     <SettingsProvider>

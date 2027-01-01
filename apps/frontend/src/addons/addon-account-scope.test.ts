@@ -47,7 +47,7 @@ describe("add-on portfolio and activity queries", () => {
   beforeEach(() => {
     vi.mocked(invoke)
       .mockReset()
-      .mockResolvedValue({ data: [], scope: { id: "test-scope" } });
+      .mockResolvedValue({ data: [], scope: { id: "test-scope" }, risk: {} });
   });
 
   it.each(scopes)("sends the $type scope through the shared adapters", async (scope) => {

@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: mocks.settings }),
 }));
-vi.mock("@/adapters", () => ({ getAccounts: mocks.getAccounts }));
+vi.mock("@/adapters", () => ({ getAccounts: mocks.getAccounts, getAssets: async () => [] }));
 vi.mock("@/hooks/use-portfolios", () => ({
   usePortfolios: () => ({ data: [{ id: "p", name: "Retirement" }] }),
 }));
@@ -1140,6 +1140,95 @@ describe("PerformancePage comparisons", () => {
       (at(sharpeLine, "x2") - at(sharpeLine, "x1")) * (dotY - at(sharpeLine, "y1")) -
       (at(sharpeLine, "y2") - at(sharpeLine, "y1")) * (dotX - at(sharpeLine, "x1"));
     expect(Math.abs(cross)).toBeLessThan(1e-6);
+  });
+
+  it("names the security and maps each line using its own excess returns", async () => {
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      riskFreeAssetId: "cash",
+    } as typeof mocks.settings;
+    const riskFreeAsset = { id: "cash", name: "Cash Fund" };
+    const line = (id: string, name: string, rate: number, volatility: number) => ({
+      ...resultWithWarning,
+      id,
+      name,
+      dataQuality: { status: "ok", warnings: [], notApplicableReasons: [] },
+      risk: {
+        volatility: 0.3,
+        sharpeRatio: (0.2 - rate) / volatility,
+        riskFreeAsset,
+        riskFreeRate: rate,
+        sharpeVolatility: volatility,
+      },
+    });
+    mocks.performance.mockReturnValue({
+      data: [
+        line(ALL_PORTFOLIO_ITEM.id, ALL_PORTFOLIO_ITEM.name, 0.05, 0.1),
+        line("a", "Brokerage", 0.06, 0.2),
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    saveFirstChart([ALL_PORTFOLIO_ITEM, brokerageItem], ALL_PORTFOLIO_ITEM.id);
+    renderPage();
+
+    await userEvent.click(screen.getByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    expect(within(panel).getByRole("group", { name: "Risk-free rate" })).toHaveTextContent(
+      /Cash Fund.*5\.00%.*annualized/,
+    );
+    expect(
+      within(panel).getByRole("button", {
+        name: /All Portfolio: Annualized excess return 15\.00%, Excess return volatility 10\.00%/,
+      }),
+    ).toBeVisible();
+    expect(
+      within(panel).getByRole("button", {
+        name: /Brokerage: Annualized excess return 14\.00%, Excess return volatility 20\.00%/,
+      }),
+    ).toBeVisible();
+    const [, zeroLine, sharpeLine] = panel.querySelectorAll("svg line");
+    expect(sharpeLine.getAttribute("y1")).toBe(zeroLine.getAttribute("y1"));
+    await userEvent.click(within(panel).getByRole("button", { name: "More info about Sortino" }));
+    expect(
+      await screen.findByText(/The risk-free source is Cash Fund.*5\.00%.*annualized/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows why the security could not supply a rate for the measured window", async () => {
+    mocks.settings = {
+      timezone: "Asia/Shanghai",
+      riskFreeAssetId: "cash",
+    } as typeof mocks.settings;
+    mocks.performance.mockReturnValue({
+      data: [
+        {
+          ...resultWithWarning,
+          risk: {
+            ...resultWithWarning.risk,
+            riskFreeAsset: { id: "cash", name: "Cash Fund" },
+            sharpeUnavailableReason: "RISK_FREE_PRICES_MISSING",
+            sortinoUnavailableReason: "RISK_FREE_PRICES_MISSING",
+          },
+        },
+      ],
+      isLoading: false,
+      hasErrors: false,
+      errorMessages: [],
+      displayDateRange: "",
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole("button", { name: "Volatility" }));
+    const panel = await screen.findByRole("dialog", { name: "Risk" });
+    const rate = within(panel).getByRole("group", { name: "Risk-free rate" });
+    expect(rate).toHaveTextContent("Cash Fund");
+    expect(rate).not.toHaveTextContent("%");
+    expect(within(panel).getAllByText("Risk-free prices are missing for this period")).toHaveLength(
+      2,
+    );
   });
 
   describe("just after a change of rate", () => {

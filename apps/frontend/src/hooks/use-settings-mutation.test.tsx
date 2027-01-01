@@ -132,6 +132,48 @@ describe("useSettingsMutation", () => {
     expect(invalidated).toContain(QueryKeys.ACTIVITIES);
   });
 
+  it.each([{ baseCurrency: "EUR" }, { timezone: "America/New_York" }])(
+    "discards inactive performance reads started before saving %j",
+    async (update) => {
+      vi.mocked(updateSettings).mockResolvedValue({
+        ...update,
+        baseCurrency: update.baseCurrency ?? "USD",
+        onboardingCompleted: true,
+      } as Settings);
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { staleTime: 5 * 60 * 1000 } },
+      });
+      const keys = [
+        [QueryKeys.PERFORMANCE_HISTORY, "account", "a1"],
+        [QueryKeys.PERFORMANCE_SUMMARY, "account", "a1"],
+      ];
+      let finishOldRead!: (value: string) => void;
+      const oldRead = new Promise<string>((resolve) => {
+        finishOldRead = resolve;
+      });
+      const pendingReads = keys.map((queryKey) =>
+        queryClient.fetchQuery({ queryKey, queryFn: () => oldRead }).catch(() => undefined),
+      );
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(() => useSettingsMutation(vi.fn(), vi.fn()), { wrapper });
+
+      await act(async () => {
+        await result.current.mutateAsync(update);
+      });
+      finishOldRead("before the save");
+      await Promise.all(pendingReads);
+
+      const results = await Promise.all(
+        keys.map((queryKey) =>
+          queryClient.fetchQuery({ queryKey, queryFn: () => Promise.resolve("after the save") }),
+        ),
+      );
+      expect(results).toEqual(["after the save", "after the save"]);
+    },
+  );
+
   /**
    * Sharpe and Sortino come with the performance results, measured against the
    * rate when they are read; the rate travels in no request and no query key.
@@ -167,47 +209,89 @@ describe("useSettingsMutation", () => {
    * afterwards. Marking it stale alone would not refetch it: a first read with
    * no data yet is joined, not restarted, and its result then counts as fresh.
    */
-  it("drops a performance read still on its way when the risk-free rate changes", async () => {
-    vi.mocked(updateSettings).mockResolvedValue({
-      riskFreeRatePercent: "6.5",
-      onboardingCompleted: true,
-    } as Settings);
-    const queryClient = new QueryClient({
-      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-    });
-    let finishOldRead!: (value: string) => void;
-    const read = vi
-      .fn<() => Promise<string>>()
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          finishOldRead = resolve;
+  it.each([{ riskFreeRatePercent: "6.5" }, { riskFreeAssetId: "proxy" }])(
+    "drops a performance read still on its way when saving %j",
+    async (update) => {
+      vi.mocked(updateSettings).mockResolvedValue({
+        ...update,
+        onboardingCompleted: true,
+      } as Settings);
+      const queryClient = new QueryClient({
+        defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
+      });
+      let finishOldRead!: (value: string) => void;
+      const read = vi
+        .fn<() => Promise<string>>()
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            finishOldRead = resolve;
+          }),
+        )
+        .mockResolvedValue("read against saved source");
+      const queryKey = [QueryKeys.PERFORMANCE_HISTORY, "account", "a1"];
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(
+        () => ({
+          history: useQuery({ queryKey, queryFn: read }),
+          mutation: useSettingsMutation(vi.fn(), vi.fn()),
         }),
-      )
-      .mockResolvedValue("read at 6.5%");
-    const queryKey = [QueryKeys.PERFORMANCE_HISTORY, "account", "a1"];
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const { result } = renderHook(
-      () => ({
-        history: useQuery({ queryKey, queryFn: read }),
-        mutation: useSettingsMutation(vi.fn(), vi.fn()),
-      }),
-      { wrapper },
-    );
-    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+        { wrapper },
+      );
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
 
-    await act(async () => {
-      await result.current.mutation.mutateAsync({ riskFreeRatePercent: "6.5" });
-    });
-    // The read sent before the save settles after it.
-    await act(async () => {
-      finishOldRead("read at 0%");
-    });
+      await act(async () => {
+        await result.current.mutation.mutateAsync(update);
+      });
+      // The read sent before the save settles after it.
+      await act(async () => {
+        finishOldRead("read against old source");
+      });
 
-    await waitFor(() => expect(result.current.history.data).toBe("read at 6.5%"));
-    expect(read).toHaveBeenCalledTimes(2);
-  });
+      await waitFor(() => expect(result.current.history.data).toBe("read against saved source"));
+      expect(read).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(["other-proxy", undefined])(
+    "reconciles an unconfirmed risk-free save with returned ID %s",
+    async (riskFreeAssetId) => {
+      const updatedSettings = { onboardingCompleted: true, riskFreeAssetId } as Settings;
+      vi.mocked(updateSettings).mockResolvedValue(updatedSettings);
+      const queryClient = new QueryClient();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      );
+      const setSettings = vi.fn();
+      const applySettings = vi.fn();
+      const { result } = renderHook(() => useSettingsMutation(setSettings, applySettings), {
+        wrapper,
+      });
+
+      await act(async () => {
+        await expect(result.current.mutateAsync({ riskFreeAssetId: "proxy" })).rejects.toThrow(
+          "Settings response did not confirm the risk-free security",
+        );
+      });
+
+      expect(setSettings).toHaveBeenCalledWith(updatedSettings);
+      expect(applySettings).toHaveBeenCalledWith(updatedSettings);
+      const invalidated = invalidate.mock.calls.flatMap((call) => call[0]?.queryKey ?? []);
+      expect(invalidated).toEqual([
+        QueryKeys.SETTINGS,
+        QueryKeys.PERFORMANCE_HISTORY,
+        QueryKeys.PERFORMANCE_SUMMARY,
+      ]);
+      expect(toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          description: "The selected risk-free security could not be confirmed.",
+          variant: "destructive",
+        }),
+      );
+    },
+  );
 
   it("says a save is on its way to whoever asks, until it settles", async () => {
     let finish!: () => void;

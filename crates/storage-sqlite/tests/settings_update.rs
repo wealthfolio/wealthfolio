@@ -10,13 +10,17 @@ use diesel::prelude::*;
 use serde_json::json;
 use wealthfolio_core::events::MockDomainEventSink;
 use wealthfolio_core::fx::FxService;
-use wealthfolio_core::settings::{SettingsService, SettingsServiceTrait, SettingsUpdate};
+use wealthfolio_core::settings::{
+    SettingsRepositoryTrait, SettingsService, SettingsServiceTrait, SettingsUpdate,
+};
 use wealthfolio_storage_sqlite::{
-    db, fx::FxRepository, schema::assets, settings::SettingsRepository, DbPool,
+    assets::AssetRepository, db, fx::FxRepository, schema::assets, settings::SettingsRepository,
+    DbPool,
 };
 
 struct Fixture {
     settings: SettingsService,
+    repository: Arc<SettingsRepository>,
     pool: Arc<DbPool>,
     events: MockDomainEventSink,
     _dir: common::TestDir,
@@ -37,9 +41,11 @@ async fn fixture() -> Fixture {
     let events = MockDomainEventSink::new();
     let fx = FxService::new(Arc::new(FxRepository::new(pool.clone(), writer.clone())))
         .with_event_sink(Arc::new(events.clone()));
+    let repository = Arc::new(SettingsRepository::new(pool.clone(), writer.clone()));
     let settings = SettingsService::new(
-        Arc::new(SettingsRepository::new(pool.clone(), writer)),
+        repository.clone(),
         Arc::new(fx),
+        Arc::new(AssetRepository::new(pool.clone(), writer)),
     );
     // A CAD account needs an FX pair to every new base currency.
     diesel::sql_query("INSERT INTO accounts (id, name, currency) VALUES ('cad', 'CAD', 'CAD')")
@@ -52,6 +58,7 @@ async fn fixture() -> Fixture {
     events.clear();
     Fixture {
         settings,
+        repository,
         pool,
         events,
         _dir: dir,
@@ -196,6 +203,136 @@ async fn risk_free_rate_saves_in_percent_and_clears_when_empty() {
     let cleared = update(json!({"riskFreeRatePercent": ""}));
     fixture.settings.update_settings(&cleared).await.unwrap();
     assert_eq!(saved(), None);
+}
+
+#[tokio::test]
+async fn risk_free_security_requires_a_base_currency_investment_and_replaces_the_fixed_rate() {
+    let fixture = fixture().await;
+    diesel::sql_query(
+        "INSERT INTO assets (id, kind, quote_mode, quote_ccy) VALUES
+         ('proxy', 'INVESTMENT', 'MANUAL', 'USD'),
+         ('foreign', 'INVESTMENT', 'MANUAL', 'EUR'),
+         ('property', 'PROPERTY', 'MANUAL', 'USD')",
+    )
+    .execute(&mut db::get_connection(&fixture.pool).unwrap())
+    .unwrap();
+    let saved = || fixture.settings.get_settings().unwrap();
+
+    fixture
+        .settings
+        .update_settings(&update(json!({"riskFreeRatePercent": "4"})))
+        .await
+        .unwrap();
+    for rejected in [
+        json!({"riskFreeAssetId": "missing"}),
+        json!({"riskFreeAssetId": "foreign"}),
+        json!({"riskFreeAssetId": "property"}),
+        json!({"riskFreeAssetId": "proxy", "riskFreeRatePercent": "4"}),
+    ] {
+        assert!(fixture
+            .settings
+            .update_settings(&update(rejected))
+            .await
+            .is_err());
+        assert_eq!(saved().risk_free_asset_id, None);
+        assert_eq!(saved().risk_free_rate_percent.as_deref(), Some("4"));
+    }
+
+    fixture
+        .settings
+        .update_settings(&update(json!({"riskFreeAssetId": "proxy"})))
+        .await
+        .unwrap();
+    assert_eq!(saved().risk_free_asset_id.as_deref(), Some("proxy"));
+    assert_eq!(saved().risk_free_rate_percent, None);
+    fixture
+        .settings
+        .update_settings(&update(json!({"autoUpdateCheckEnabled": false})))
+        .await
+        .unwrap();
+    assert_eq!(saved().risk_free_asset_id.as_deref(), Some("proxy"));
+
+    fixture
+        .settings
+        .update_settings(&update(json!({"riskFreeRatePercent": "0"})))
+        .await
+        .unwrap();
+    assert_eq!(saved().risk_free_asset_id, None);
+    assert_eq!(saved().risk_free_rate_percent.as_deref(), Some("0"));
+    fixture
+        .settings
+        .update_settings(&update(json!({"riskFreeAssetId": "proxy"})))
+        .await
+        .unwrap();
+    fixture
+        .settings
+        .update_settings(&update(json!({"riskFreeRatePercent": ""})))
+        .await
+        .unwrap();
+    assert_eq!(saved().risk_free_asset_id, None);
+    assert_eq!(saved().risk_free_rate_percent, None);
+
+    fixture
+        .settings
+        .update_settings(&update(json!({"riskFreeAssetId": "proxy"})))
+        .await
+        .unwrap();
+    fixture
+        .settings
+        .update_settings(&update(json!({"baseCurrency": "EUR"})))
+        .await
+        .unwrap();
+    assert_eq!(saved().risk_free_asset_id, None);
+    fixture
+        .settings
+        .update_settings(&update(
+            json!({"baseCurrency": "USD", "riskFreeAssetId": "proxy"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(saved().risk_free_asset_id.as_deref(), Some("proxy"));
+}
+
+#[tokio::test]
+async fn risk_free_security_uses_the_base_currency_at_commit() {
+    let fixture = fixture().await;
+    diesel::sql_query(
+        "INSERT INTO assets (id, kind, quote_mode, quote_ccy) VALUES
+         ('proxy', 'INVESTMENT', 'MANUAL', 'USD'),
+         ('foreign', 'INVESTMENT', 'MANUAL', 'EUR')",
+    )
+    .execute(&mut db::get_connection(&fixture.pool).unwrap())
+    .unwrap();
+    // Capture the normalized requests a service can queue while the base is USD.
+    let select_usd = update(json!({"riskFreeAssetId": "proxy", "riskFreeRatePercent": ""}));
+    let save_usd = update(json!({"baseCurrency": "USD"}));
+    fixture
+        .settings
+        .update_settings(&update(json!({
+            "baseCurrency": "EUR",
+            "riskFreeAssetId": "foreign"
+        })))
+        .await
+        .unwrap();
+
+    assert!(fixture
+        .repository
+        .update_settings(&select_usd)
+        .await
+        .is_err());
+    assert_eq!(
+        fixture
+            .settings
+            .get_settings()
+            .unwrap()
+            .risk_free_asset_id
+            .as_deref(),
+        Some("foreign")
+    );
+    fixture.repository.update_settings(&save_usd).await.unwrap();
+    let saved = fixture.settings.get_settings().unwrap();
+    assert_eq!(saved.base_currency, "USD");
+    assert_eq!(saved.risk_free_asset_id, None);
 }
 
 #[tokio::test]
