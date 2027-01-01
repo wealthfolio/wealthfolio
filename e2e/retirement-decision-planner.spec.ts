@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures";
+import { uniqueName } from "./api";
 import { BASE_URL, gotoAppPath } from "./helpers";
 
 // Retires at a set age, so retirement starts at 55 whatever the accounts earlier specs
@@ -40,7 +41,7 @@ test("a retirement proposal is compared, tested on market paths, replayed and ap
   const headers = { "x-wf-profile-scope": session.scopeId };
   const created = await page.request.post(`${api}/goals`, {
     headers,
-    data: { goalType: "retirement", title: "Decision planner flow" },
+    data: { goalType: "retirement", title: uniqueName("Decision planner flow") },
   });
   expect(created.ok(), await created.text()).toBeTruthy();
   const goal = await created.json();
