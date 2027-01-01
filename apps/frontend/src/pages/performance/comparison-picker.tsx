@@ -63,7 +63,7 @@ interface PickerListProps {
   onToggle: (item: TrackedItem) => void;
   /** Benchmarks used on the page's other charts, listed first. */
   suggestions: TrackedItem[];
-  /** Only accounts and portfolios, for monthly returns. */
+  /** Only accounts and portfolios, for cards that can't show a benchmark. */
   accountsOnly?: boolean;
 }
 
@@ -335,6 +335,7 @@ export function ComparisonPicker({
   selectedIds,
   onToggle,
   suggestions,
+  accountsOnly,
   isMobile,
 }: ComparisonPickerProps) {
   const { t } = useTranslation();
@@ -359,7 +360,12 @@ export function ComparisonPicker({
         </Button>
       }
     >
-      <PickerList selectedIds={selectedIds} onToggle={onToggle} suggestions={suggestions} />
+      <PickerList
+        selectedIds={selectedIds}
+        onToggle={onToggle}
+        suggestions={suggestions}
+        accountsOnly={accountsOnly}
+      />
     </PickerShell>
   );
 }
@@ -400,6 +406,10 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
     );
   };
   const label = t("performance:charts.add");
+  const pickerDescription =
+    kind === "valuation"
+      ? t("performance:charts.valuation_description")
+      : t("performance:charts.picker_description");
   return (
     <>
       <DropdownMenu>
@@ -431,6 +441,10 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
             <Icons.TrendingUp className="me-2 h-4 w-4" />
             {t("performance:charts.kind_comparison")}
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setKind("valuation")}>
+            <Icons.Coins className="me-2 h-4 w-4" />
+            {t("performance:charts.kind_valuation")}
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setKind("monthly")}>
             <Icons.Grid3x3 className="me-2 h-4 w-4" />
             {t("performance:monthly_returns")}
@@ -453,7 +467,9 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
             ? t("performance:monthly_returns")
             : kind === "realized"
               ? t("performance:realized.title")
-              : label
+              : kind === "valuation"
+                ? t("performance:charts.kind_valuation")
+                : label
         }
         align="end"
         description={
@@ -461,14 +477,14 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
             ? t("performance:monthly.select_account")
             : kind === "realized"
               ? t("performance:realized.select_account")
-              : t("performance:charts.picker_description")
+              : pickerDescription
         }
         footer={
-          kind !== "comparison" ? undefined : draft.length > 0 ? (
+          kind === null || single ? undefined : draft.length > 0 ? (
             <Button
               className="w-full"
               onClick={() => {
-                onAdd(draft, "comparison");
+                onAdd(draft, kind);
                 close();
               }}
             >
@@ -476,7 +492,7 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
             </Button>
           ) : (
             <p className="text-muted-foreground px-1 py-1.5 text-center text-xs">
-              {t("performance:charts.picker_description")}
+              {pickerDescription}
             </p>
           )
         }
@@ -485,7 +501,7 @@ export function AddChartPicker({ onAdd, suggestions, isMobile }: AddChartPickerP
           selectedIds={draftIds}
           onToggle={toggle}
           suggestions={suggestions}
-          accountsOnly={single}
+          accountsOnly={single || kind === "valuation"}
         />
       </PickerShell>
     </>

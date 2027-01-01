@@ -26,6 +26,7 @@ vi.mock("@/hooks/use-accounts", () => ({
     return {
       accounts: [
         { id: "a", name: "Brokerage", accountType: "SECURITIES", currency: "USD", isActive: true },
+        { id: "b", name: "Pension", accountType: "SECURITIES", currency: "USD", isActive: true },
       ],
     };
   },
@@ -151,6 +152,23 @@ describe("AddChartPicker", () => {
     const added: TrackedItem[] = onAdd.mock.calls[0][0];
     expect(added.map((item) => item.id)).toEqual(["a", "^GSPC"]);
     expect(onAdd.mock.calls[0][1]).toBe("comparison");
+  });
+
+  it("adds a valuation chart with several accounts, from accounts only", async () => {
+    const onAdd = vi.fn();
+    wrap(<AddChartPicker onAdd={onAdd} suggestions={[]} isMobile={false} />);
+
+    await chooseKind("Valuation chart");
+    await userEvent.click(await screen.findByRole("option", { name: /Brokerage/ }));
+    expect(screen.queryByRole("option", { name: /^S&P 500/ })).toBeNull();
+    await userEvent.click(screen.getByRole("option", { name: /Pension/ }));
+    expect(onAdd).not.toHaveBeenCalled();
+    const addButtons = screen.getAllByRole("button", { name: "Add chart" });
+    await userEvent.click(addButtons[addButtons.length - 1]);
+
+    const added: TrackedItem[] = onAdd.mock.calls[0][0];
+    expect(added.map((item) => item.id)).toEqual(["a", "b"]);
+    expect(onAdd.mock.calls[0][1]).toBe("valuation");
   });
 
   it("adds a monthly card with the one account picked, from accounts only", async () => {

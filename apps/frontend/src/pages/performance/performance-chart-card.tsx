@@ -7,13 +7,18 @@ import {
   SIMPLE_RETURN_INFO_KEY,
   VOLATILITY_INFO_KEY as volatilityInfo,
 } from "@/components/metric-display";
-import { PerformanceChart, type PerformanceChartSeries } from "@/components/performance-chart";
+import {
+  PerformanceChart,
+  type PerformanceChartAmounts,
+  type PerformanceChartSeries,
+} from "@/components/performance-chart";
 import type { AccountScope } from "@/lib/types";
 
 import { PERFORMANCE_CHART_COLORS } from "@/components/performance-chart-colors";
 import { PORTFOLIO_SCOPE_ID } from "@/lib/constants";
 import { performancePeriodPnl, presentedReturn } from "@/lib/performance";
 import { returnReasonText, returnViewName, returnViewShortName } from "@/components/return-percent";
+import { useIntersectionObserver } from "@/hooks/use-intersection-observer";
 import { useReturnMethod } from "@/hooks/use-return-method";
 import { DateRange, PerformanceResult, TrackedItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -44,6 +49,7 @@ import {
   SheetTitle,
   useDateFormatting,
   isShortenedPercent,
+  useBalancePrivacy,
   useNumberFormatting,
 } from "@wealthfolio/ui";
 import {
@@ -56,9 +62,11 @@ import {
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useCalculatePerformanceHistory } from "./hooks/use-performance-data";
+import { useValuationSeries } from "./hooks/use-valuation-series";
 import {
   chartViewFor,
   comparablePerformanceChartData,
+  linesFromSelected,
   seriesValueOn,
 } from "./performance-chart-series";
 import {
@@ -68,6 +76,8 @@ import {
   performanceDateRanges,
   performanceItemLabel,
   riskValue,
+  valuationExclusion,
+  valuationNoticeMessage,
   type ChartExclusion,
   type ChartExclusionKind,
   type StripHelpItem,
@@ -354,6 +364,7 @@ interface SelectedItemPlotState {
 }
 
 const PLOTTED_ITEM_STATE: SelectedItemPlotState = { isPlotted: true };
+const NO_ITEMS: TrackedItem[] = [];
 export const PERFORMANCE_HIDDEN_DATE_RANGES = ["1D"] as const;
 
 function amountTone(value: number): string {
@@ -635,6 +646,7 @@ function AttributionDetailMetric({
 
 function PerformanceContent({
   chartData,
+  amounts,
   emptyChartReason,
   isLoading,
   hasErrors,
@@ -644,6 +656,7 @@ function PerformanceContent({
   onScrub,
 }: {
   chartData: PerformanceChartSeries[] | undefined;
+  amounts?: PerformanceChartAmounts;
   /** Why the selected item draws no line, when it has a return. */
   emptyChartReason: string | null;
   isLoading: boolean;
@@ -660,6 +673,7 @@ function PerformanceContent({
         <div className="min-h-0 w-full flex-1">
           <PerformanceChart
             data={chartData}
+            amounts={amounts}
             compact={isMobile}
             showEndLabel={showEndLabel}
             onScrub={onScrub}
@@ -829,6 +843,7 @@ function ComparedSeriesTable({
   onToggleHidden,
   scrubValues,
   benchmarkReplayScopeName,
+  valuation,
 }: {
   rows: ComparedSeriesRow[];
   onSelect: (item: TrackedItem) => void;
@@ -837,6 +852,8 @@ function ComparedSeriesTable({
   scrubValues?: Map<string, number> | null;
   /** Named scope replayed into benchmarks when comparing multiple accounts in MWR mode. */
   benchmarkReplayScopeName?: string;
+  /** Lists each item's value in place of its return. */
+  valuation?: { currency: string | undefined; endValues: Map<string, number> };
 }) {
   const { t } = useTranslation();
   const { returnView } = useReturnMethod();
@@ -858,8 +875,8 @@ function ComparedSeriesTable({
             <th scope="col" className={cn(headClass, "w-auto text-start")}>
               {t("performance:series_table.name")}
             </th>
-            <th scope="col" className={cn(headClass, "w-24")}>
-              {t("performance:metric.return")}
+            <th scope="col" className={cn(headClass, valuation ? "w-36" : "w-24")}>
+              {valuation ? t("common:value") : t("performance:metric.return")}
             </th>
             <th scope="col" className={cn(headClass, "hidden w-24 sm:table-cell")}>
               {t("performance:metric.volatility")}
@@ -886,6 +903,7 @@ function ComparedSeriesTable({
             const returnValue = scrubValues
               ? (scrubValues.get(row.item.id) ?? null)
               : (rowReturn?.value ?? null);
+            const amount = (scrubValues ?? valuation?.endValues)?.get(row.item.id) ?? null;
             const muted = !row.isPlotted || row.isHidden;
             // A line still showing a result read before the rate changed has
             // no Sharpe, nor a reason for one, under the rate the column names.
@@ -945,8 +963,21 @@ function ComparedSeriesTable({
                   </button>
                 </td>
                 <td className={cn(cellClass, muted && "opacity-60")}>
-                  <MetricValue value={returnValue} label={label} className="text-sm font-medium" />
-                  {!scrubValues && rowReturn?.isFallback && (
+                  {valuation?.currency && amount != null ? (
+                    <AttributionAmount
+                      value={amount}
+                      currency={valuation.currency}
+                      tone="neutral"
+                      className="text-sm font-medium"
+                    />
+                  ) : (
+                    <MetricValue
+                      value={valuation ? null : returnValue}
+                      label={label}
+                      className="text-sm font-medium"
+                    />
+                  )}
+                  {!valuation && !scrubValues && rowReturn?.isFallback && (
                     <span
                       className="text-muted-foreground text-2xs block"
                       title={returnViewName(rowReturn.view, t)}
@@ -1034,6 +1065,8 @@ export interface PerformanceChartCardOptions {
   isAccountsError: boolean;
   accountsError: Error | null;
   isMobile: boolean;
+  /** Draws account values instead of returns; the tiles stay the same. */
+  isValuation?: boolean;
 }
 
 /** One chart card's data and actions: its items, history, tiles and table rows. */
@@ -1048,10 +1081,20 @@ export function usePerformanceChartCard({
   isAccountsError,
   accountsError,
   isMobile,
+  isValuation = false,
 }: PerformanceChartCardOptions) {
   const numberFormatting = useNumberFormatting();
   const dateFormatting = useDateFormatting();
   const { t } = useTranslation();
+  const { isBalanceHidden } = useBalancePrivacy();
+  // Phones also render the tabs beside the open one, so a valuation card further down
+  // the page waits until it is near the screen.
+  const [isNear, setIsNear] = useState(false);
+  const nearRef = useIntersectionObserver(() => setIsNear(true), {
+    enabled: isValuation && !isNear,
+    rootMargin: "200px",
+  });
+  const isWaitingForScreen = isValuation && !isNear;
   const isAccountsPending = isAccountsLoading || isAccountsError;
   // Series kept in the comparison but left off the chart.
   const [hiddenSeriesIds, setHiddenSeriesIds] = useState<string[]>([]);
@@ -1083,19 +1126,27 @@ export function usePerformanceChartCard({
   const {
     data: performanceData,
     allTimeFrom,
-    isLoading: isLoadingPerformance,
-    hasErrors,
-    errorMessages,
+    isLoading: isLoadingReturns,
+    hasErrors: hasReturnErrors,
+    errorMessages: returnErrorMessages,
     displayDateRange,
     formattedStartDate: requestedStartDate,
     benchmarkStartDate,
   } = useCalculatePerformanceHistory({
-    selectedItems: isAccountsPending ? [] : selectedItems,
+    selectedItems: isAccountsPending || isWaitingForScreen ? [] : selectedItems,
     dateRange,
     benchmarkScope,
     // Benchmarks start on the selected account's first day, in either view.
     benchmarkStartItemId: selectedItemId,
   });
+  const valuation = useValuationSeries({
+    items: isValuation ? selectedItems : NO_ITEMS,
+    dateRange,
+    enabled: !isAccountsPending && !isWaitingForScreen,
+  });
+  const isLoadingPerformance = isLoadingReturns || isWaitingForScreen || valuation.isLoading;
+  const hasErrors = hasReturnErrors || valuation.errorMessages.length > 0;
+  const errorMessages = [...new Set([...returnErrorMessages, ...valuation.errorMessages])];
 
   const selectedPerformanceData = useMemo(() => {
     if (!performanceData?.length || !selectedItems) return null;
@@ -1112,7 +1163,11 @@ export function usePerformanceChartCard({
     };
   }, [selectedItemId, performanceData, selectedItems, t]);
 
-  const activeChartAnchorId = selectedPerformanceData?.result.id ?? selectedItemId;
+  // Values can load when returns fail, so a valuation card doesn't need a result to lead with.
+  const activeChartAnchorId =
+    selectedPerformanceData?.result.id ??
+    selectedItemId ??
+    (isValuation ? selectedItems[0]?.id : undefined);
   // The selected item's own figure decides what the chart draws.
   const selectedChartMetric = useMemo(
     () => chartViewFor(performanceData, returnView, activeChartAnchorId ?? null),
@@ -1121,22 +1176,35 @@ export function usePerformanceChartCard({
 
   // Calculate derived chart data
   const chartData = useMemo(() => {
+    if (isValuation) {
+      const lines = valuation.series.filter((line) => line.returns.length >= 2);
+      return linesFromSelected(
+        lines.map(({ returns, ...line }) => ({ ...line, series: returns })),
+        activeChartAnchorId ?? null,
+      ).map((item) => ({ ...item, name: performanceItemLabel(item, t) }));
+    }
     return comparablePerformanceChartData(
       performanceData,
       selectedChartMetric,
       activeChartAnchorId ?? null,
     ).map((item) => ({ ...item, name: performanceItemLabel(item, t) }));
-  }, [activeChartAnchorId, performanceData, selectedChartMetric, t]);
+  }, [activeChartAnchorId, isValuation, performanceData, selectedChartMetric, t, valuation.series]);
+  const { endValues } = valuation;
+  const valueCounts = useMemo(
+    () => new Map(valuation.series.map((line) => [line.id, line.returns.length])),
+    [valuation.series],
+  );
 
   // A selected item with a return but no line (e.g. a mixed portfolio whose
   // accounts start inside the period) says so, instead of asking for accounts.
   const emptyChartReason = useMemo(() => {
     const anchor = performanceData?.find((item) => item?.id === activeChartAnchorId);
     if (!anchor) return null;
+    if (isValuation) return valuationExclusion(valueCounts.get(anchor.id) ?? 0, t).message;
     return presentedReturn(anchor, returnView)
       ? t("performance:empty.no_curve")
       : returnReasonText(anchor, returnView, t);
-  }, [activeChartAnchorId, performanceData, returnView, t]);
+  }, [activeChartAnchorId, isValuation, performanceData, returnView, t, valueCounts]);
 
   const chartColorMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -1169,9 +1237,11 @@ export function usePerformanceChartCard({
         const result = resultById.get(item.id);
         const exclusion: ChartExclusion | undefined = isPlotted
           ? undefined
-          : isAnchor && result && presentedReturn(result, returnView)
-            ? { kind: "noCurve", message: t("performance:empty.no_curve") }
-            : chartExclusion(result, selectedChartMetric, t);
+          : isValuation
+            ? valuationExclusion(valueCounts.get(item.id) ?? 0, t)
+            : isAnchor && result && presentedReturn(result, returnView)
+              ? { kind: "noCurve", message: t("performance:empty.no_curve") }
+              : chartExclusion(result, selectedChartMetric, t);
         const plotState: SelectedItemPlotState = {
           isPlotted,
           reason: exclusion?.message,
@@ -1185,11 +1255,13 @@ export function usePerformanceChartCard({
     chartData,
     hasErrors,
     isLoadingPerformance,
+    isValuation,
     performanceData,
     returnView,
     selectedChartMetric,
     selectedItems,
     t,
+    valueCounts,
   ]);
 
   const notPlottedItems = useMemo(
@@ -1203,9 +1275,9 @@ export function usePerformanceChartCard({
       .filter((kind): kind is ChartExclusionKind => Boolean(kind));
     return {
       count: notPlottedItems.length,
-      message: comparisonNoticeMessage(kinds, t),
+      message: isValuation ? valuationNoticeMessage(kinds, t) : comparisonNoticeMessage(kinds, t),
     };
-  }, [itemPlotStateById, notPlottedItems, t]);
+  }, [isValuation, itemPlotStateById, notPlottedItems, t]);
 
   // Calculate selected item data
   const selectedItemData = useMemo(() => {
@@ -1352,13 +1424,23 @@ export function usePerformanceChartCard({
   // The active line's end and its Return tile come from different fields of the
   // result and can disagree. Label it only when the two agree.
   const endLabelMatchesReturn = useMemo(() => {
+    if (isValuation) {
+      const activeId = visibleChartData[0]?.id;
+      return activeId === activeChartAnchorId && endValues.has(activeId);
+    }
     const returns = visibleChartData[0]?.returns;
     const lastValue = returns?.[returns.length - 1]?.value;
     const tileValue = selectedItemData?.selectedMetricValue;
     return (
       lastValue != null && tileValue != null && Math.abs(Number(lastValue) - tileValue) < 0.00005
     );
-  }, [selectedItemData?.selectedMetricValue, visibleChartData]);
+  }, [
+    activeChartAnchorId,
+    endValues,
+    isValuation,
+    selectedItemData?.selectedMetricValue,
+    visibleChartData,
+  ]);
 
   // Values on the scrubbed date come from the drawn lines, each counted from its own start.
   const scrubValues = useMemo(() => {
@@ -1382,6 +1464,12 @@ export function usePerformanceChartCard({
     [benchmarkStartDate, dateFormatting, requestedStartDate, selectedPerformanceData],
   );
   const chartStartDate = visibleChartData[0]?.returns[0]?.date;
+  const chartEndDate = visibleChartData[0]?.returns.at(-1)?.date;
+  // Values can start before the first deposit, where returns start.
+  const valuationDateRange =
+    isValuation && chartStartDate && chartEndDate
+      ? dateFormatting.formatCalendarDateRange(chartStartDate, chartEndDate)
+      : null;
   const scrubDateLabel =
     scrubValues && scrubDate ? dateFormatting.formatCalendarDate(scrubDate) : null;
   // The range is the highlighted line's, so only while it runs on the scrubbed date.
@@ -1437,6 +1525,14 @@ export function usePerformanceChartCard({
 
   return {
     isMobile,
+    isValuation,
+    nearRef,
+    amounts:
+      isValuation && valuation.currency
+        ? { currency: valuation.currency, isHidden: isBalanceHidden }
+        : undefined,
+    hasValuations: valuation.currency !== undefined && !isLoadingPerformance,
+    endValues,
     selectedItems,
     isAccountsLoading,
     isAccountsError,
@@ -1461,6 +1557,7 @@ export function usePerformanceChartCard({
     scrubDateLabel,
     scrubRangeLabel,
     measuredDateRange,
+    valuationDateRange,
     attributionDateRange,
     seriesRows,
     benchmarkReplayScopeName,
@@ -1499,6 +1596,11 @@ export function PerformanceChartCard({
   const { t } = useTranslation();
   const {
     isMobile,
+    isValuation,
+    nearRef,
+    amounts,
+    hasValuations,
+    endValues,
     selectedItems,
     isAccountsLoading,
     isAccountsError,
@@ -1522,6 +1624,7 @@ export function PerformanceChartCard({
     scrubDateLabel,
     scrubRangeLabel,
     measuredDateRange,
+    valuationDateRange,
     attributionDateRange,
     seriesRows,
     benchmarkReplayScopeName,
@@ -1538,6 +1641,23 @@ export function PerformanceChartCard({
   const titleItem =
     selectedItems.find((item) => item.id === activeChartAnchorId) ?? selectedItems[0];
   const title = titleItem ? performanceItemLabel(titleItem, t) : t("performance:performance");
+
+  const hasReturns = Boolean(performanceData?.length);
+  // One account's value is its line's end label; without one, a wide screen lists it.
+  const hasTable =
+    seriesRows.length > 1
+      ? hasReturns || hasValuations
+      : hasValuations && !isMobile && !endLabelMatchesReturn;
+  const activeValue = (scrubValues ?? endValues).get(activeChartAnchorId ?? "") ?? null;
+  const returnTile = {
+    label: selectedItemData?.shortLabel ?? t("performance:metric.return"),
+    infoText: selectedItemData?.infoText ?? t(SIMPLE_RETURN_INFO_KEY),
+    warningText: [
+      ...(selectedItemData?.returnWarnings ?? []),
+      ...(selectedItemData?.selectedMetricReason ? [selectedItemData.selectedMetricReason] : []),
+    ],
+    boldTerms: selectedItemData?.warningTerms,
+  };
 
   const renderBadge = (item: TrackedItem) => {
     const plotState = itemPlotStateById.get(item.id) ?? PLOTTED_ITEM_STATE;
@@ -1570,7 +1690,11 @@ export function PerformanceChartCard({
               {title}
             </CardTitle>
             <CardDescription className="mt-0.5 truncate text-xs sm:text-sm">
-              {scrubDateLabel ?? measuredDateRange ?? displayDateRange}
+              {/* A phone has no room for both; its large value already names the card. */}
+              {isValuation && !isMobile && `${t("performance:charts.kind_valuation")} · `}
+              {scrubDateLabel ??
+                (isValuation ? valuationDateRange : measuredDateRange) ??
+                displayDateRange}
             </CardDescription>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1605,30 +1729,41 @@ export function PerformanceChartCard({
             selectedIds={selectedIds}
             onToggle={toggleItem}
             suggestions={suggestedBenchmarks}
+            accountsOnly={isValuation}
             isMobile={isMobile}
           />
         </div>
 
-        {performanceData && performanceData.length > 0 && isMobile && (
+        {(hasReturns || hasValuations) && isMobile && (
           <div className={cn("flex flex-col gap-3", METRIC_TAP_AREA_CLASS)}>
             <div className={cn("flex flex-col items-start gap-1", METRIC_TAP_AREA_CLASS)}>
-              <MetricTile
-                variant="hero"
-                label={selectedItemData?.shortLabel ?? t("performance:metric.return")}
-                value={
-                  scrubValues
-                    ? (scrubValues.get(activeChartAnchorId ?? "") ?? null)
-                    : (selectedItemData?.selectedMetricValue ?? null)
-                }
-                infoText={selectedItemData?.infoText ?? t(SIMPLE_RETURN_INFO_KEY)}
-                warningText={[
-                  ...(selectedItemData?.returnWarnings ?? []),
-                  ...(selectedItemData?.selectedMetricReason
-                    ? [selectedItemData.selectedMetricReason]
-                    : []),
-                ]}
-                boldTerms={selectedItemData?.warningTerms}
-              />
+              {isValuation ? (
+                // Phones don't label the line's end, so the value leads and the return joins
+                // the small tiles.
+                <div className={METRIC_VARIANT_CLASSES.hero.box}>
+                  <span className={METRIC_VARIANT_CLASSES.hero.label}>{t("common:value")}</span>
+                  {amounts && activeValue != null ? (
+                    <AttributionAmount
+                      value={activeValue}
+                      currency={amounts.currency}
+                      tone="neutral"
+                      className={METRIC_VARIANT_CLASSES.hero.value}
+                    />
+                  ) : (
+                    <MetricValue value={null} className={METRIC_VARIANT_CLASSES.hero.value} />
+                  )}
+                </div>
+              ) : (
+                <MetricTile
+                  variant="hero"
+                  {...returnTile}
+                  value={
+                    scrubValues
+                      ? (scrubValues.get(activeChartAnchorId ?? "") ?? null)
+                      : (selectedItemData?.selectedMetricValue ?? null)
+                  }
+                />
+              )}
               {scrubRangeLabel ? (
                 <span className="text-muted-foreground py-0.5 text-xs">{scrubRangeLabel}</span>
               ) : (
@@ -1651,7 +1786,8 @@ export function PerformanceChartCard({
               className={cn(
                 "grid gap-2 transition-opacity",
                 // "+482,68 Mio. %" needs more than a quarter of a phone.
-                isShortenedPercent(selectedItemData?.annualizedReturn) ||
+                (isValuation && isShortenedPercent(selectedItemData?.selectedMetricValue)) ||
+                  isShortenedPercent(selectedItemData?.annualizedReturn) ||
                   (selectedItemData?.showSecondaryReturn &&
                     isShortenedPercent(selectedItemData.secondaryReturn))
                   ? "grid-cols-[repeat(auto-fit,minmax(6.5rem,1fr))]"
@@ -1660,6 +1796,13 @@ export function PerformanceChartCard({
                 scrubValues && "opacity-40",
               )}
             >
+              {isValuation && (
+                <MetricTile
+                  variant="mini"
+                  {...returnTile}
+                  value={selectedItemData?.selectedMetricValue ?? null}
+                />
+              )}
               {selectedItemData?.showSecondaryReturn && (
                 <MetricTile
                   variant="mini"
@@ -1699,20 +1842,9 @@ export function PerformanceChartCard({
           </div>
         )}
 
-        {performanceData && performanceData.length > 0 && !isMobile && (
+        {hasReturns && !isMobile && (
           <div className="grid grid-cols-2 gap-2 md:grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]">
-            <MetricTile
-              label={selectedItemData?.shortLabel ?? t("performance:metric.return")}
-              value={selectedItemData?.selectedMetricValue ?? null}
-              infoText={selectedItemData?.infoText ?? t(SIMPLE_RETURN_INFO_KEY)}
-              warningText={[
-                ...(selectedItemData?.returnWarnings ?? []),
-                ...(selectedItemData?.selectedMetricReason
-                  ? [selectedItemData.selectedMetricReason]
-                  : []),
-              ]}
-              boldTerms={selectedItemData?.warningTerms}
-            />
+            <MetricTile {...returnTile} value={selectedItemData?.selectedMetricValue ?? null} />
             {selectedItemData?.showSecondaryReturn && (
               <MetricTile
                 label={selectedItemData.secondaryReturnLabel}
@@ -1777,6 +1909,7 @@ export function PerformanceChartCard({
             </div>
           )}
           <div
+            ref={isValuation ? nearRef : undefined}
             className={cn(
               "h-72 sm:h-80",
               // One chart fills the window; with several, each keeps a fixed height.
@@ -1785,6 +1918,7 @@ export function PerformanceChartCard({
           >
             <PerformanceContent
               chartData={visibleChartData}
+              amounts={amounts}
               emptyChartReason={emptyChartReason}
               isLoading={isLoadingPerformance || isAccountsLoading}
               hasErrors={hasErrors || isAccountsError}
@@ -1796,13 +1930,14 @@ export function PerformanceChartCard({
               onScrub={setScrubDate}
             />
           </div>
-          {seriesRows.length > 1 && performanceData?.some(Boolean) && (
+          {hasTable && (
             <ComparedSeriesTable
               rows={seriesRows}
               onSelect={handleSeriesSelect}
               onToggleHidden={toggleSeriesHidden}
               scrubValues={scrubValues}
               benchmarkReplayScopeName={benchmarkReplayScopeName}
+              valuation={isValuation ? { currency: amounts?.currency, endValues } : undefined}
             />
           )}
         </div>

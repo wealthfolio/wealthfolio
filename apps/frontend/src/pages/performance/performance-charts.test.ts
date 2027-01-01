@@ -53,6 +53,16 @@ describe("performance charts", () => {
     });
   });
 
+  it("adds a valuation chart with every account", () => {
+    const next = addPerformanceChart(charts, [account("d"), account("e")], "four", "valuation");
+    expect(next.at(-1)).toEqual({
+      id: "four",
+      kind: "valuation",
+      items: [account("d"), account("e")],
+      selectedItemId: null,
+    });
+  });
+
   it("adds a realized gains card with one account", () => {
     const next = addPerformanceChart(charts, [account("d"), account("e")], "four", "realized");
     expect(next.at(-1)).toEqual({

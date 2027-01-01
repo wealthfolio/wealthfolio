@@ -123,6 +123,24 @@ export function chartExclusion(
   };
 }
 
+/** Why an account has no line of values, from how many it has in the period. */
+export function valuationExclusion(valueCount: number, t: TFunction): ChartExclusion {
+  if (valueCount === 0) {
+    return { kind: "missingData", message: t("performance:exclusion.no_valuations") };
+  }
+  // A line needs two points.
+  if (valueCount === 1) {
+    return { kind: "noCurve", message: t("performance:exclusion.few_valuations") };
+  }
+  return { kind: "dateOverlap", message: t("performance:exclusion.no_overlap") };
+}
+
+export function valuationNoticeMessage(kinds: ChartExclusionKind[], t: TFunction): string {
+  if (kinds.includes("missingData")) return t("performance:exclusion.no_valuations");
+  if (kinds.every((kind) => kind === "noCurve")) return t("performance:exclusion.few_valuations");
+  return t("performance:comparison_notice.not_enough_overlap");
+}
+
 export function comparisonNoticeMessage(kinds: ChartExclusionKind[], t: TFunction): string {
   if (kinds.includes("missingData")) {
     return t("performance:comparison_notice.missing_return");

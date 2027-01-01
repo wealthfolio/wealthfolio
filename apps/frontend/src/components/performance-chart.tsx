@@ -8,7 +8,12 @@ import {
 import { ReturnData } from "@/lib/types";
 import { useChartScrubHaptic } from "@/hooks/use-chart-scrub-haptic";
 import { cn } from "@/lib/utils";
-import { stripBidiControls, useDateFormatting, useNumberFormatting } from "@wealthfolio/ui";
+import {
+  stripBidiControls,
+  useAmountFormatting,
+  useDateFormatting,
+  useNumberFormatting,
+} from "@wealthfolio/ui";
 import { ChartConfig, ChartContainer, ChartTooltip } from "@wealthfolio/ui/components/ui/chart";
 import { useId, useMemo, useRef } from "react";
 import type { MouseHandlerDataParam } from "recharts/types/synchronisation/types";
@@ -41,6 +46,9 @@ const TOOLTIP_MAX_ROWS = 6;
 const COMPACT_MAX_POINTS = 160;
 /** Share of a phone chart at each end with no x-axis label; half a date label is up to ~25px of ~340px. */
 const COMPACT_AXIS_EDGE_GAP = 0.08;
+/** Below this, compact labels round: ticks 250 apart would read 1K, 1.3K, 1.5K. */
+const COMPACT_AMOUNT_MIN = 10_000;
+const HIDDEN_AMOUNT = "••••";
 /** Every k-th point, keeping the last so the line still ends on the period's value. */
 function thinPoints<T>(points: T[], maxPoints: number): T[] {
   if (points.length <= maxPoints) return points;
@@ -51,6 +59,7 @@ function thinPoints<T>(points: T[], maxPoints: number): T[] {
 export interface PerformanceChartSeries {
   id: string;
   name: string;
+  /** Returns, or amounts when the chart is given `amounts`. */
   returns: ReturnData[];
   /** The series' colour on the page; it keeps its colour while others are hidden. */
   color?: string;
@@ -58,9 +67,16 @@ export interface PerformanceChartSeries {
   type?: "account" | "symbol";
 }
 
+export interface PerformanceChartAmounts {
+  currency: string;
+  isHidden: boolean;
+}
+
 interface PerformanceChartProps {
   /** The first series is the active one: filled, drawn strongest, labelled at its end. */
   data: PerformanceChartSeries[];
+  /** Reads the values as amounts in this currency instead of percentages. */
+  amounts?: PerformanceChartAmounts;
   /** Phone layout: fewer ticks, smaller text, no end label. */
   compact?: boolean;
   /** Label the active line's last value. Off when it would disagree with the page's figure. */
@@ -136,6 +152,7 @@ function PerformanceTooltip({
   payload,
   label,
   series,
+  isAmount,
   formatValue,
   formatDate,
 }: {
@@ -143,6 +160,7 @@ function PerformanceTooltip({
   payload?: TooltipEntry[];
   label?: string | number;
   series: PerformanceChartSeries[];
+  isAmount: boolean;
   formatValue: (value: number) => string;
   formatDate: (date: string) => string;
 }) {
@@ -191,7 +209,14 @@ function PerformanceTooltip({
             <span
               className={cn(
                 "ms-auto ps-3 font-medium tabular-nums",
-                row.value > 0 ? "text-gain" : row.value < 0 ? "text-loss" : "text-muted-foreground",
+                // A positive amount is a balance, not a gain.
+                isAmount && row.value >= 0
+                  ? "text-foreground"
+                  : row.value > 0
+                    ? "text-gain"
+                    : row.value < 0
+                      ? "text-loss"
+                      : "text-muted-foreground",
               )}
             >
               {formatValue(row.value)}
@@ -206,11 +231,13 @@ function PerformanceTooltip({
 
 export function PerformanceChart({
   data,
+  amounts,
   compact = false,
   showEndLabel = true,
   onScrub,
 }: PerformanceChartProps) {
   const numberFormatting = useNumberFormatting();
+  const amountFormatting = useAmountFormatting();
   const dateFormatting = useDateFormatting();
   const fillId = `performance-fill-${useId().replace(/:/g, "")}`;
   const fingerDownRef = useRef(false);
@@ -239,12 +266,27 @@ export function PerformanceChart({
       activeLastIndex: plotted.lastIndexOf(baseReturns.at(-1)?.date ?? ""),
     };
   }, [compact, data]);
-  const formatSigned = (value: number) =>
-    numberFormatting.formatPercent(value, { signDisplay: "exceptZero" });
+  const formatSigned = (value: number) => {
+    if (!amounts) return numberFormatting.formatPercent(value, { signDisplay: "exceptZero" });
+    return amounts.isHidden
+      ? HIDDEN_AMOUNT
+      : amountFormatting.formatAmount(value, amounts.currency);
+  };
 
+  const formatTickValue = (value: number) => {
+    if (!amounts) return numberFormatting.formatPercent(value, { digits: yAxis.digits });
+    if (amounts.isHidden) return HIDDEN_AMOUNT;
+    // Whole amounts would repeat: ticks 0.5 apart would read $0, $1, $1, $2.
+    if (yAxis.ticks.some((tick) => !Number.isInteger(tick))) {
+      return amountFormatting.formatAmount(value, amounts.currency);
+    }
+    return yAxis.ticks.some((tick) => Math.abs(tick) >= COMPACT_AMOUNT_MIN)
+      ? amountFormatting.formatCompactAmount(value, amounts.currency)
+      : amountFormatting.formatRoundedAmount(value, amounts.currency);
+  };
   const formatTick = (value: number) =>
     // Recharts breaks a label at its spaces, putting the sign of "10 Mio. %" on a second line.
-    numberFormatting.formatPercent(value, { digits: yAxis.digits }).replace(/\s/g, "\u00a0");
+    formatTickValue(value).replace(/\s/g, "\u00a0");
   const yAxisWidth = Math.max(
     Y_AXIS_MIN_WIDTH,
     ...yAxis.ticks.map(
@@ -420,6 +462,7 @@ export function PerformanceChart({
                       label?: string | number;
                     })}
                     series={data}
+                    isAmount={amounts !== undefined}
                     formatValue={formatSigned}
                     formatDate={(date) =>
                       dateFormatting.formatCalendarDate(date, {

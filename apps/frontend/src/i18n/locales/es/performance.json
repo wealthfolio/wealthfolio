@@ -102,7 +102,9 @@
   "exclusion": {
     "holdings_not_mwr": "La MWR no está disponible en todo el historial de una cuenta por posiciones, porque no se registran depósitos ni retiradas.",
     "no_data": "Los datos de rendimiento no están disponibles para esta selección.",
-    "no_overlap": "No hay fechas del gráfico que coincidan con el elemento seleccionado."
+    "no_overlap": "No hay fechas del gráfico que coincidan con el elemento seleccionado.",
+    "no_valuations": "No hay valoraciones completas para esta selección y período.",
+    "few_valuations": "No hay suficientes valoraciones completas en este período para dibujar una línea."
   },
   "comparison_notice": {
     "not_enough_overlap": "Estos elementos seleccionados no tienen suficientes fechas del gráfico que coincidan con el gráfico activo.",
@@ -307,6 +309,8 @@
     "remove": "Quitar gráfico",
     "no_results": "No se encontraron cuentas ni índices de referencia.",
     "kind_comparison": "Gráfico comparativo",
+    "kind_valuation": "Gráfico de valoración",
+    "valuation_description": "Marca las cuentas y carteras que quieres incluir.",
     "search_accounts": "Buscar cuentas...",
     "choose_account": "Elige una cuenta o cartera",
     "change_account": "Cambiar cuenta, ahora {{name}}",

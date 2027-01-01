@@ -15,6 +15,7 @@ import {
 import { parseCalendarYear, yearRange } from "@/features/spending/lib/year-period";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { useSettingsContext } from "@/lib/settings-provider";
+import { PrivacyToggle } from "@/components/privacy-toggle";
 import { ReturnMethodToggle } from "@/components/return-percent";
 import { useAccounts } from "@/hooks/use-accounts";
 import { usePersistentState } from "@/hooks/use-persistent-state";
@@ -352,12 +353,14 @@ export default function PerformancePage() {
       <div className="flex flex-col space-y-4">
         <div className="flex flex-wrap items-center justify-end gap-2 md:hidden">
           <ReturnMethodToggle size="compact" />
+          <PrivacyToggle variant="ghost" />
           {isMobile && addChart}
           {periodSelector}
         </div>
-        {/* The method applies to every chart; phones show it with the filters above. */}
-        <div className="hidden justify-end md:flex">
+        {/* Both apply to every chart; phones show them with the filters above. */}
+        <div className="hidden items-center justify-end gap-2 md:flex">
           <ReturnMethodToggle size="compact" />
+          <PrivacyToggle variant="ghost" />
         </div>
 
         {charts.map((chart, index) => {
@@ -468,6 +471,7 @@ function ComparisonChart({
     ...options,
     items: chart.items,
     selectedItemId: chart.selectedItemId,
+    isValuation: chart.kind === "valuation",
   });
   // A new Date each render: only a different day is passed on.
   const allTimeFromTime = card.allTimeFrom?.getTime();

@@ -5,6 +5,7 @@ import zhPerformance from "@/i18n/locales/zh/performance.json";
 import enCommon from "@/i18n/locales/en/common.json";
 import enSpending from "@/i18n/locales/en/spending.json";
 import zhCommon from "@/i18n/locales/zh/common.json";
+import { PrivacyProvider } from "@/context/privacy-context";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Account, AccountScope, DateRange, TrackedItem } from "@/lib/types";
@@ -20,16 +21,21 @@ import { ALL_PORTFOLIO_ITEM } from "./performance-selection";
 const mocks = vi.hoisted(() => ({
   performance: vi.fn(),
   getAccounts: vi.fn(),
+  getHistoricalValuations: vi.fn(),
   settings: { timezone: "Asia/Shanghai" } as { timezone: string } | null,
   mobile: false,
   nearScreen: false,
   useRealDateRangeSelector: false,
+  chartAmounts: undefined as undefined | { currency: string; isHidden: boolean },
   dateRangeChange: undefined as undefined | ((range: DateRange | undefined) => void),
 }));
 vi.mock("@/lib/settings-provider", () => ({
   useSettingsContext: () => ({ settings: mocks.settings }),
 }));
-vi.mock("@/adapters", () => ({ getAccounts: mocks.getAccounts }));
+vi.mock("@/adapters", () => ({
+  getAccounts: mocks.getAccounts,
+  getHistoricalValuations: mocks.getHistoricalValuations,
+}));
 vi.mock("@/hooks/use-portfolios", () => ({
   usePortfolios: () => ({ data: [{ id: "p", name: "Retirement" }] }),
 }));
@@ -56,16 +62,19 @@ vi.mock("@/components/performance-chart", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/performance-chart")>();
   return {
     ...actual,
-    PerformanceChart: (props: Parameters<typeof actual.PerformanceChart>[0]) => (
-      <>
-        <actual.PerformanceChart {...props} />
-        {["2026-01-15", "2026-02-15"].map((date) => (
-          <button key={date} onClick={() => props.onScrub?.(date)}>
-            {`scrub ${date}`}
-          </button>
-        ))}
-      </>
-    ),
+    PerformanceChart: (props: Parameters<typeof actual.PerformanceChart>[0]) => {
+      mocks.chartAmounts = props.amounts;
+      return (
+        <>
+          <actual.PerformanceChart {...props} />
+          {["2026-01-15", "2026-02-15"].map((date) => (
+            <button key={date} onClick={() => props.onScrub?.(date)}>
+              {`scrub ${date}`}
+            </button>
+          ))}
+        </>
+      );
+    },
   };
 });
 vi.mock("./hooks/use-performance-data", () => ({
@@ -288,7 +297,9 @@ function renderPage(seedAccounts = true, i18n?: i18n) {
     ...render(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <PerformancePage />
+          <PrivacyProvider>
+            <PerformancePage />
+          </PrivacyProvider>
         </QueryClientProvider>
       </StrictMode>,
       {
@@ -812,7 +823,9 @@ describe("PerformancePage comparisons", () => {
     rerender(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <PerformancePage />
+          <PrivacyProvider>
+            <PerformancePage />
+          </PrivacyProvider>
         </QueryClientProvider>
       </StrictMode>,
     );
@@ -2515,5 +2528,250 @@ describe("PerformancePage chart cards", () => {
     await openMenu(0);
     expect(await screen.findByRole("menuitem", { name: "Move down" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
+  });
+
+  describe("showing valuations", () => {
+    const pensionItem: TrackedItem = {
+      id: "b",
+      type: "account",
+      name: "Pension",
+      accountScope: { type: "account", accountId: "b" },
+    };
+    const row = (valuationDate: string, totalValueBase: number, valueStatus = "complete") => ({
+      valuationDate,
+      totalValueBase,
+      valueStatus,
+      baseCurrency: "USD",
+    });
+    const valuationRows: Record<string, ReturnType<typeof row>[]> = {
+      a: [row("2026-01-01", 1000), row("2026-01-15", 1500), row("2026-02-15", 2500)],
+      b: [row("2026-01-01", 300), row("2026-01-15", 400), row("2026-02-15", 700)],
+    };
+    const saveValuationChart = (items: TrackedItem[], selectedItemId: string | null) =>
+      localStorage.setItem(
+        "performance:extraCharts",
+        JSON.stringify([{ id: "values", kind: "valuation", items, selectedItemId }]),
+      );
+    const valuationCard = async () =>
+      waitFor(() => {
+        const card = document.getElementById("performance-chart-values");
+        expect(card).not.toBeNull();
+        return card!;
+      });
+    const requestedReturns = () =>
+      mocks.performance.mock.calls.flatMap(([{ selectedItems }]) => ids(selectedItems));
+
+    beforeEach(() => {
+      mocks.nearScreen = true;
+      mocks.performance.mockReset();
+      mocks.performance.mockImplementation(
+        ({ selectedItems }: { selectedItems: TrackedItem[] }) => ({
+          data: selectedItems.map((item) => ({
+            ...resultWithWarning,
+            id: item.id,
+            name: item.name,
+          })),
+          isLoading: false,
+          hasErrors: false,
+          errorMessages: [],
+        }),
+      );
+      mocks.getHistoricalValuations.mockReset();
+      mocks.getHistoricalValuations.mockImplementation((filter: AccountScope) =>
+        Promise.resolve(filter.type === "account" ? valuationRows[filter.accountId] : []),
+      );
+      saveValuationChart([brokerageItem, pensionItem], "a");
+    });
+
+    it("lists each account's value and keeps the return tiles", async () => {
+      renderPage();
+      const card = within(await valuationCard());
+
+      expect(card.getByText(/^Valuation chart ·/)).toBeInTheDocument();
+      const table = await card.findByRole("table", { name: "Compared series" });
+      expect(within(table).getByRole("columnheader", { name: "Value" })).toBeInTheDocument();
+      expect(within(table).queryByRole("columnheader", { name: "Return" })).toBeNull();
+      expect(await within(table).findByText("$2,500.00")).toBeInTheDocument();
+      expect(within(table).getByText("$700.00")).toBeInTheDocument();
+      // The tiles still measure the selected account's return.
+      expect(card.getByText("+10.00%")).toBeInTheDocument();
+      expect(card.getByText("Max drawdown", { selector: "button, span" })).toBeInTheDocument();
+    });
+
+    it("hides and shows its amounts with the page's privacy button", async () => {
+      renderPage();
+      const card = within(await valuationCard());
+      expect(await card.findByText("$700.00")).toBeInTheDocument();
+      expect(mocks.chartAmounts).toEqual({ currency: "USD", isHidden: false });
+
+      // One for phones and one for wider screens; CSS shows only one.
+      await userEvent.click(screen.getAllByRole("button", { name: "Hide Balance" })[0]);
+      expect(card.queryByText("$700.00")).toBeNull();
+      expect(mocks.chartAmounts?.isHidden).toBe(true);
+      expect(card.getByText("+10.00%")).toBeInTheDocument();
+
+      await userEvent.click(screen.getAllByRole("button", { name: "Show Balance" })[0]);
+      expect(card.getByText("$700.00")).toBeInTheDocument();
+      expect(mocks.chartAmounts?.isHidden).toBe(false);
+    });
+
+    it("asks for nothing while far from the screen", async () => {
+      mocks.nearScreen = false;
+      renderPage();
+
+      await valuationCard();
+      expect(mocks.getHistoricalValuations).not.toHaveBeenCalled();
+      expect(requestedReturns()).not.toContain("b");
+    });
+
+    it("leads with the value on a phone, on the touched date too", async () => {
+      mocks.mobile = true;
+      renderPage();
+      const card = within(await valuationCard());
+
+      expect((await card.findAllByText("$2,500.00")).length).toBeGreaterThan(0);
+      expect(card.getByText("+10.00%")).toBeInTheDocument();
+      const label = card.getAllByText("Value").find((element) => !element.closest("table"))!;
+      expect(label.parentElement).toHaveTextContent("$2,500.00");
+
+      await userEvent.click(card.getByRole("button", { name: "scrub 2026-01-15" }));
+      expect(label.parentElement).toHaveTextContent("$1,500.00");
+      const table = card.getByRole("table", { name: "Compared series" });
+      expect(within(table).getByText("$400.00")).toBeInTheDocument();
+    });
+
+    it("says when an account has no complete valuations, and shows no return as its value", async () => {
+      mocks.getHistoricalValuations.mockImplementation((filter: AccountScope) =>
+        Promise.resolve(
+          filter.type === "account" && filter.accountId === "a"
+            ? valuationRows.a
+            : [row("2026-01-01", 300, "partialUnpriced")],
+        ),
+      );
+      renderPage();
+      const card = within(await valuationCard());
+
+      expect(await card.findByText(/No complete valuations are available/)).toBeInTheDocument();
+      const table = card.getByRole("table", { name: "Compared series" });
+      expect(within(table).getByText("$2,500.00")).toBeInTheDocument();
+      expect(within(table).queryByText("+10.00%")).toBeNull();
+    });
+
+    it.each([false, true])(
+      "doesn't pass an earlier value off as the current one (phone: %s)",
+      async (mobile) => {
+        mocks.mobile = mobile;
+        mocks.getHistoricalValuations.mockImplementation((filter: AccountScope) =>
+          Promise.resolve(
+            filter.type === "account" && filter.accountId === "a"
+              ? [...valuationRows.a.slice(0, 2), row("2026-02-15", 900, "partialUnpriced")]
+              : valuationRows.b,
+          ),
+        );
+        renderPage();
+        const card = within(await valuationCard());
+
+        expect(await card.findByText("$700.00")).toBeInTheDocument();
+        expect(card.queryByText("$1,500.00")).toBeNull();
+        expect(card.queryByText("$900.00")).toBeNull();
+        // Its line is still drawn, up to its last complete day.
+        expect(card.queryByText(/not plotted/)).toBeNull();
+      },
+    );
+
+    it("says when there are too few values for a line, and still lists them", async () => {
+      const oneValue = [row("2026-01-01", 900, "partialUnpriced"), row("2026-01-15", 1000)];
+      mocks.getHistoricalValuations.mockResolvedValue(oneValue);
+      renderPage();
+      const card = within(await valuationCard());
+
+      expect(
+        (await card.findAllByText(/aren't enough complete valuations/)).length,
+      ).toBeGreaterThan(0);
+      expect(card.queryByText(/No complete valuations/)).toBeNull();
+      expect(card.queryByText(/overlapping/)).toBeNull();
+      const table = card.getByRole("table", { name: "Compared series" });
+      expect(within(table).getAllByText("$1,000.00")).toHaveLength(2);
+    });
+
+    it.each([false, true])("lists values when the returns fail (phone: %s)", async (mobile) => {
+      mocks.mobile = mobile;
+      mocks.performance.mockReturnValue({
+        data: [],
+        isLoading: false,
+        hasErrors: true,
+        errorMessages: ["No returns"],
+      });
+      saveValuationChart([brokerageItem, pensionItem], null);
+      renderPage();
+      const card = within(await valuationCard());
+
+      const table = await card.findByRole("table", { name: "Compared series" });
+      expect(within(table).getByText("$2,500.00")).toBeInTheDocument();
+      expect(within(table).getByText("$700.00")).toBeInTheDocument();
+      expect(card.getByText("No returns")).toBeInTheDocument();
+      // A phone leads with the first account's value too.
+      expect(card.getAllByText("$2,500.00")).toHaveLength(mobile ? 2 : 1);
+    });
+
+    it.each([
+      ["its last day is partly valued", [1000, 1500, null], "N/A"],
+      ["it has too few values for a line", [null, null, 1000], "$1,000.00"],
+      ["its line's end shows it", [1000, 1500, 2500], null],
+    ])(
+      "lists a single account on a wide screen only without an end label (%s)",
+      async (_, values, listed) => {
+        const dates = ["2026-01-01", "2026-01-15", "2026-02-15"];
+        mocks.getHistoricalValuations.mockResolvedValue(
+          values.map((value, index) =>
+            row(dates[index], value ?? 1, value === null ? "partialUnpriced" : "complete"),
+          ),
+        );
+        saveValuationChart([brokerageItem], "a");
+        renderPage();
+        const card = within(await valuationCard());
+
+        if (listed === null) {
+          expect(await card.findByRole("button", { name: "scrub 2026-01-15" })).toBeInTheDocument();
+          expect(card.queryByRole("table", { name: "Compared series" })).toBeNull();
+          return;
+        }
+        const table = await card.findByRole("table", { name: "Compared series" });
+        const valueCell = within(table).getAllByRole("cell")[1];
+        expect(valueCell).toHaveTextContent(listed);
+      },
+    );
+
+    it("names the dates its line covers, not the shorter ones its return does", async () => {
+      mocks.performance.mockImplementation(
+        ({ selectedItems }: { selectedItems: TrackedItem[] }) => ({
+          data: selectedItems.map((item) => ({
+            ...resultWithWarning,
+            id: item.id,
+            period: { startDate: "2026-02-01", endDate: "2026-02-15" },
+            amounts: { startDate: "2026-02-01" },
+          })),
+          formattedStartDate: "2025-12-01",
+          isLoading: false,
+          hasErrors: false,
+          errorMessages: [],
+        }),
+      );
+      renderPage();
+      const card = within(await valuationCard());
+
+      const heading = await card.findByText(/^Valuation chart · .*Feb 15, 2026/);
+      expect(heading).not.toHaveTextContent("Feb 1, 2026");
+    });
+
+    it("keeps its values when moved into the first place", async () => {
+      renderPage();
+      await valuationCard();
+      await openMenu(1);
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
+
+      expect(JSON.parse(localStorage.getItem("performance:firstCard")!).kind).toBe("valuation");
+      expect(within(await valuationCard()).getByText("$2,500.00")).toBeInTheDocument();
+    });
   });
 });

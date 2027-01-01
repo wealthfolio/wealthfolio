@@ -78,6 +78,14 @@ export function comparablePerformanceChartData(
       };
     })
     .filter((item) => item.series.length >= 2);
+  return linesFromSelected(curves, selectedItemId);
+}
+
+/** The selected item's line first, then the lines whose dates overlap it. */
+export function linesFromSelected(
+  curves: CurveSeries[],
+  selectedItemId: string | null,
+): ComparableChartDataItem[] {
   if (!curves.length) return [];
 
   const anchor = curves.find((item) => item.id === selectedItemId) ?? curves[0];
