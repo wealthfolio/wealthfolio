@@ -8,11 +8,11 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 use wealthfolio_portfolio_engine as engine;
 
-use super::income_dividends::{expected_dividends, DividendPerShare, ExpectedPayment};
+use super::income_dividends::{expected_dividends, DividendPerShare, ExpectedDividends};
 use crate::activities::{ACTIVITY_TYPE_DIVIDEND, ACTIVITY_TYPE_INTEREST};
 use crate::constants::DISPLAY_DECIMAL_PRECISION;
 use crate::portfolio::holdings::IncompleteHoldingsAccount;
-use crate::portfolio::snapshot::AccountStateSnapshot;
+use crate::portfolio::snapshot::{AccountStateSnapshot, SnapshotSource};
 
 /// Kind of income that belongs to no asset, as the income query reports it.
 const CASH_KIND: &str = "CASH";
@@ -46,7 +46,9 @@ pub struct IncomeReport {
     /// Holdings that paid but were held for less than a year: they are in
     /// neither `next_year` nor the yields.
     pub short_history_count: usize,
-    /// `next_year` of investments over their value now, as a ratio.
+    /// What investments pay in a year on the units held now, over their value
+    /// now, as a ratio. More than `next_year` when some were bought too late for
+    /// a payment on its way, less when some were sold since its ex-date.
     pub yield_on_value: Option<Decimal>,
     /// The same over what they cost.
     pub yield_on_cost: Option<Decimal>,
@@ -156,6 +158,8 @@ pub(super) struct HeldNow {
 
 struct Balances {
     date: NaiveDate,
+    /// From the account's activities, rather than entered or from a broker.
+    is_calculated: bool,
     /// Units per asset, in today's units.
     units: HashMap<String, Decimal>,
     cash: HashMap<String, Decimal>,
@@ -181,6 +185,7 @@ impl BalanceHistory {
             .into_iter()
             .map(|snapshot| Balances {
                 date: snapshot.snapshot_date,
+                is_calculated: snapshot.source == SnapshotSource::Calculated,
                 units: snapshot
                     .positions
                     .into_values()
@@ -216,10 +221,27 @@ impl BalanceHistory {
 
     /// Units each account that held some had at the end of `day`.
     pub fn units_by_account(&self, asset_id: &str, day: NaiveDate) -> Vec<(&str, Decimal)> {
+        self.units_in(asset_id, |balances| Self::on(balances, day))
+    }
+
+    /// The same for an ex-date shortly before today. An account known only by
+    /// its holdings starts on the day it was added, not when it bought them.
+    pub fn units_going_into(&self, asset_id: &str, day: NaiveDate) -> Vec<(&str, Decimal)> {
+        self.units_in(asset_id, |balances| {
+            Self::on(balances, day)
+                .or_else(|| balances.first().filter(|first| !first.is_calculated))
+        })
+    }
+
+    fn units_in<'a>(
+        &'a self,
+        asset_id: &str,
+        pick: impl Fn(&'a [Balances]) -> Option<&'a Balances>,
+    ) -> Vec<(&'a str, Decimal)> {
         self.accounts
             .iter()
             .filter_map(|(account, balances)| {
-                let units = *Self::on(balances, day)?.units.get(asset_id)?;
+                let units = *pick(balances)?.units.get(asset_id)?;
                 (units > Decimal::ZERO).then_some((account.as_str(), units))
             })
             .collect()
@@ -378,6 +400,8 @@ struct AssetTotals {
     received: Decimal,
     /// Absent until a payment could be estimated.
     next_year: Option<Decimal>,
+    /// The same with every payment on the units held now, for the yields.
+    a_year: Decimal,
     paid_in_last_year: bool,
     /// A payment of the last year could not be converted.
     is_incomplete: bool,
@@ -420,7 +444,7 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
 
     // What the provider's dividends make of an investment comes before what the
     // recorded payments do: they cover one bought lately too.
-    let by_provider: BTreeMap<&str, Vec<ExpectedPayment>> = held
+    let by_provider: BTreeMap<&str, ExpectedDividends> = held
         .iter()
         .filter(|(_, held)| held.quantity > Decimal::ZERO)
         .filter_map(|(asset_id, _)| {
@@ -554,6 +578,7 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
         {
             Some(estimate) => {
                 *asset.next_year.get_or_insert(Decimal::ZERO) += estimate;
+                asset.a_year += estimate;
                 if let Some(date) = next_date {
                     // Units that were moved are paid where they are now.
                     let holders = history.units_by_account(&payment.asset_id, today);
@@ -604,7 +629,11 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
                 ..Default::default()
             });
         let next_year = asset.next_year.get_or_insert(Decimal::ZERO);
-        for payment in expected {
+        asset.a_year += expected
+            .per_unit
+            .checked_mul(holding.quantity)
+            .unwrap_or_default();
+        for payment in &expected.payments {
             *next_year += payment.amount;
             items
                 .entry((
@@ -676,7 +705,7 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
         {
             continue;
         }
-        let income = asset.and_then(|asset| asset.next_year).unwrap_or_default();
+        let income = asset.map(|asset| asset.a_year).unwrap_or_default();
         if let Some(amount) = positive(holding.value) {
             value_income += income;
             value += amount;
@@ -705,7 +734,8 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
         .filter(|(_, asset)| !asset.received.is_zero() || asset.next_year.is_some())
         .map(|(asset_id, asset)| {
             let over = |amount: Option<Decimal>| {
-                ratio(asset.next_year.filter(|_| !asset.is_incomplete)?, amount?)
+                asset.next_year.filter(|_| !asset.is_incomplete)?;
+                ratio(asset.a_year, amount?)
             };
             let holding = held.get(asset_id).filter(|_| !asset.is_cash);
             IncomeReportHolding {

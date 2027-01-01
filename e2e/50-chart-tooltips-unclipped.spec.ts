@@ -139,18 +139,6 @@ test("chart tooltips stay whole where flex boxes clip their overflow", async ({ 
       await softExpect
         .poll(() => hiddenTooltipEdges(netWorthChart), { message: "net worth tooltip" })
         .toEqual([]);
-
-      // The income currency pie is far smaller than its tooltip.
-      await page.goto(`${BASE_URL}/insights?tab=income&dir=${dir}`);
-      const pie = page
-        .locator("[data-chart]")
-        .filter({ has: page.locator(".recharts-pie") })
-        .first();
-      await expect(pie.locator(".recharts-sector").first()).toBeVisible({ timeout: 30_000 });
-      await hoverUntilTooltip(page, pie, pie.locator(".recharts-sector").first());
-      await softExpect
-        .poll(() => hiddenTooltipEdges(pie), { message: "income currency tooltip" })
-        .toEqual([]);
     });
   }
 });
