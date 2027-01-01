@@ -8,12 +8,12 @@ use axum::{
 };
 use wealthfolio_core::{
     accounts::{
-        account_supports_portfolio_scope, account_supports_purpose, Account, AccountPurpose,
-        AccountServiceTrait, TrackingMode,
+        account_in_aggregate_scope, account_supports_portfolio_scope, account_supports_purpose,
+        Account, AccountPurpose, AccountServiceTrait, TrackingMode,
     },
     portfolio::{
         holdings::RealizedSales,
-        income::IncomeSummary,
+        income::{IncomeReport, IncomeSummary},
         performance::{
             calculate_performance_summary_batch_for_accounts, empty_performance_metrics,
             performance_account_ids_from_map, performance_account_tracking_modes_from_map,
@@ -47,6 +47,7 @@ async fn calculate_accounts_simple_performance(
             .into_iter()
             .filter(|account| {
                 account_supports_purpose(&account.account_type, AccountPurpose::Performance)
+                    && account_in_aggregate_scope(account, AccountPurpose::Performance)
             })
             .map(|account| account.id)
             .collect()
@@ -504,6 +505,37 @@ async fn get_performance_summaries(
     Ok(Json(batch.results))
 }
 
+/// The accounts of a scope that report income; every one of them without a scope.
+fn income_scope_account_ids(
+    state: &AppState,
+    filter: Option<&AccountScope>,
+) -> ApiResult<Vec<String>> {
+    Ok(match filter {
+        None => state
+            .account_service
+            .get_active_accounts()?
+            .into_iter()
+            .filter(|account| {
+                account_supports_purpose(&account.account_type, AccountPurpose::Income)
+                    && account_in_aggregate_scope(account, AccountPurpose::Income)
+            })
+            .map(|account| account.id)
+            .collect(),
+        Some(filter) => {
+            let base = state
+                .base_currency
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            let resolved = state
+                .portfolio_service
+                .resolve_account_scope_for_purpose(filter, &base, AccountPurpose::Income)
+                .map_err(crate::error::ApiError::from)?;
+            account_ids_for_purpose(state, &resolved.account_ids, AccountPurpose::Income)?
+        }
+    })
+}
+
 #[derive(serde::Deserialize)]
 struct IncomeSummaryAccountQuery {
     #[serde(rename = "accountId")]
@@ -524,6 +556,7 @@ async fn get_income_summary_for_account(
             .into_iter()
             .filter(|account| {
                 account_supports_purpose(&account.account_type, AccountPurpose::Income)
+                    && account_in_aggregate_scope(account, AccountPurpose::Income)
             })
             .map(|account| account.id)
             .collect()
@@ -547,29 +580,7 @@ async fn get_income_summary(
     axum::Extension(state): axum::Extension<Arc<AppState>>,
     Json(body): Json<IncomeSummaryBody>,
 ) -> ApiResult<Json<Vec<IncomeSummary>>> {
-    let account_ids: Vec<String> = match &body.filter {
-        None => state
-            .account_service
-            .get_active_accounts()?
-            .into_iter()
-            .filter(|account| {
-                account_supports_purpose(&account.account_type, AccountPurpose::Income)
-            })
-            .map(|account| account.id)
-            .collect(),
-        Some(filter) => {
-            let base = state
-                .base_currency
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
-            let resolved = state
-                .portfolio_service
-                .resolve_account_scope(filter, &base)
-                .map_err(crate::error::ApiError::from)?;
-            account_ids_for_purpose(&state, &resolved.account_ids, AccountPurpose::Income)?
-        }
-    };
+    let account_ids = income_scope_account_ids(&state, body.filter.as_ref())?;
     if account_ids.is_empty() {
         return Ok(Json(Vec::new()));
     }
@@ -577,6 +588,30 @@ async fn get_income_summary(
         .income_service
         .get_income_summary(Some(&account_ids))?;
     Ok(Json(items))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IncomeReportBody {
+    filter: Option<AccountScope>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+}
+
+/// POST /income/report — income from `startDate` through `endDate`, both
+/// included, with what to expect from it
+async fn get_income_report(
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(body): Json<IncomeReportBody>,
+) -> ApiResult<Json<IncomeReport>> {
+    let start = parse_date_optional(body.start_date, "startDate")?;
+    let end = parse_date_optional(body.end_date, "endDate")?;
+    let account_ids = income_scope_account_ids(&state, body.filter.as_ref())?;
+    let report = state
+        .income_service
+        .get_income_report(&account_ids, start, end)
+        .await?;
+    Ok(Json(report))
 }
 
 #[derive(serde::Deserialize)]
@@ -620,6 +655,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/performance/realized-sales", post(get_realized_sales))
         .route("/income/summary", get(get_income_summary_for_account))
         .route("/income/summary/query", post(get_income_summary))
+        .route("/income/report", post(get_income_report))
 }
 
 #[cfg(test)]

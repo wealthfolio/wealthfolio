@@ -310,7 +310,13 @@ function headerMatchesAliases(header: string, aliases: readonly string[]): boole
   });
 }
 
+/** Words that name the other party, whose account is never the user's own. */
+const OTHER_PARTY_WORDS = /\b(payee|payer|recipient|beneficiary|counterparty)\b/;
+
 function headerIsBlockedForField(header: string, field: ImportFormat): boolean {
+  if (field === ImportFormat.ACCOUNT) {
+    return OTHER_PARTY_WORDS.test(normalizeHeader(header));
+  }
   if (field !== ImportFormat.AMOUNT) {
     return false;
   }

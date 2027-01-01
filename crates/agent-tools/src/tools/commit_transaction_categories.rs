@@ -168,7 +168,7 @@ impl AgentTool for CommitTransactionCategories {
                 if let Some(conflicts) = error.downcast_ref::<CategoryAssignmentConflicts>() {
                     return Ok(AgentToolResult {
                         content: serde_json::json!({
-                            "draftStatus": "conflict", "assignmentCount": 0, "conflicts": conflicts.conflicts,
+                            "committed": false, "draftStatus": "conflict", "assignmentCount": 0, "conflicts": conflicts.conflicts,
                             "message": "No categories or splits were changed. Review the affected transactions and explicitly confirm a corrected batch."
                         }),
                     });

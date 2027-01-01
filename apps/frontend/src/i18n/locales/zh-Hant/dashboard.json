@@ -41,6 +41,19 @@
     "reorder_groups_title": "調整群組順序",
     "reorder_groups_description": "將群組拖曳到所需位置，或使用箭頭。"
   },
+  "included_accounts": {
+    "title_investments": "計入投資的帳戶",
+    "title_net_worth": "計入淨資產的帳戶",
+    "title_spending": "計入支出的帳戶",
+    "description_investments": "用於所有帳戶的合計。投資組合不受影響。",
+    "description_net_worth": "選擇哪些帳戶計入淨資產。",
+    "description_spending": "選擇哪些帳戶計入支出。",
+    "turn_all_on": "全部開啟",
+    "turn_all_off": "全部關閉",
+    "summary": "已計入 {{included}}/{{total}}",
+    "empty": "還沒有可計入的帳戶。",
+    "no_group": "其他帳戶"
+  },
   "saving_goals": "儲蓄目標",
   "could_not_load_goals": "無法載入儲蓄目標資料。",
   "please_try_again_later": "請稍後再試。",
@@ -58,6 +71,7 @@
     "sync_devices": "同步裝置",
     "update_prices": "更新價格",
     "rebuild_full_history": "重新整理全部歷史",
+    "included_accounts": "計入的帳戶…",
     "data_health": "資料健康"
   },
   "update": {

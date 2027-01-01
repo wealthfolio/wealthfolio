@@ -211,7 +211,7 @@ export default function SettingsLayout() {
         {/* At exactly 1024px the global `.flex { overflow-x: hidden }` rule still applies and
             would make this padded box the sidebar's sticky container, pinning the sidebar
             32px lower than its height cap allows. */}
-        <div className="flex w-full max-w-full flex-col p-2 pb-[var(--mobile-nav-total-offset)] lg:max-w-6xl lg:!overflow-visible lg:px-2 lg:py-8">
+        <div className="flex w-full max-w-full flex-col p-2 pb-[var(--mobile-nav-total-offset)] lg:max-w-6xl lg:!overflow-visible lg:px-2 lg:pt-8 lg:pb-[max(2rem,var(--bottom-nav-clearance))]">
           <div className="hidden lg:block">
             <div className="space-y-0.5">
               <h2 className="text-2xl font-bold tracking-tight">{t("settings:title")}</h2>

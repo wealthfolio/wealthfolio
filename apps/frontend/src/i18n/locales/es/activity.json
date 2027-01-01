@@ -265,7 +265,6 @@
   "table_currency": "Moneda",
   "table_comment": "Comentario",
   "table_actions": "Acciones",
-  "table_toggle_columns": "Mostrar/ocultar columnas",
   "table_no_activity": "No se encontraron actividades.",
   "datagrid_add": "Añadir",
   "datagrid_delete": "Eliminar",
@@ -327,7 +326,7 @@
     "investments": "Inversiones",
     "spending": "Gastos",
     "health_filter_single": "Se muestra la transacción marcada por el Centro de salud",
-    "health_filter_multiple": "Se muestran las transacciones marcadas por el Centro de salud"
+    "health_filter_multiple": "Filtros aplicados por el Centro de salud"
   },
   "delete_modal": {
     "title": "¿Eliminar actividad?",
@@ -1084,8 +1083,8 @@
       "failedToDelete": "No se pudo eliminar la plantilla de importación."
     },
     "importer": {
-      "mismatchTitle": "Este archivo no es una exportación de {{name}}",
-      "mismatchDescription": "El formato elegido solo lee esa exportación. Elige otro formato o vuelve a subir la exportación.",
+      "mismatchTitle": "El importador de {{name}} no puede leer este archivo",
+      "mismatchDescription": "Solo lee las exportaciones de {{name}} que conoce. Elige otro formato para asignar tú mismo las columnas o sube otra exportación.",
       "offerTitle": "Parece una exportación de {{name}}",
       "offerDescription": "No hay que asignar columnas: el importador integrado lee este archivo por ti.",
       "offerAction": "Usar el importador de {{name}}",
@@ -1273,6 +1272,7 @@
       "warningsBadge_many": "{{count}} advertencias",
       "duplicatesBadge_one": "{{count}} duplicada",
       "duplicatesBadge_other": "{{count}} duplicadas",
+      "duplicatesLeftOut": "Las duplicadas no se importarán a menos que las marques como \"Importar de todos modos\".",
       "duplicatesBadge_many": "{{count}} duplicadas",
       "willBeImportedTitle": "Se importarán {{count}} de {{all}} actividades",
       "excludedDescription_one": "{{count}} actividad está excluida. Tus datos están listos para importar.",
@@ -1310,11 +1310,12 @@
       "duplicate": "Duplicada",
       "forcedDuplicate": "Se importará – anula la detección de duplicados",
       "duplicateOfLine": "Duplicada de la línea {{line}} en este lote de importación",
-      "duplicateExisting": "Duplicada de una actividad existente en tu cartera"
+      "duplicateExisting": "Duplicada de una actividad existente en tu cartera",
+      "possibleDuplicate": "Posible duplicado: ya existe una actividad con la misma fecha, tipo y valores"
     },
     "confirm": {
       "noActivitiesTitle": "No hay actividades para importar",
-      "noActivitiesDescription": "Todas las actividades se han omitido o tienen errores de validación. Vuelve a la revisión y corrige los problemas.",
+      "noActivitiesDescription": "Todas las actividades se han omitido, están duplicadas o tienen errores de validación. Vuelve a la revisión y corrige los problemas.",
       "readyTitle": "{{count}} actividades listas para importar",
       "warningsDescription": "{{count}} actividades tienen advertencias pero se importarán de todos modos.",
       "forcedDuplicatesDescription_one": "Incluye {{count}} duplicada marcada como \"importar de todos modos\".",

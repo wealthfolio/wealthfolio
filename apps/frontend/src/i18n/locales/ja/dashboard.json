@@ -41,6 +41,19 @@
     "reorder_groups_title": "グループを並べ替え",
     "reorder_groups_description": "グループをドラッグするか、矢印で移動します。"
   },
+  "included_accounts": {
+    "title_investments": "「投資」に含める口座",
+    "title_net_worth": "「純資産」に含める口座",
+    "title_spending": "「支出」に含める口座",
+    "description_investments": "すべての口座の合計に使われます。ポートフォリオには影響しません。",
+    "description_net_worth": "純資産に含める口座を選びます。",
+    "description_spending": "支出に含める口座を選びます。",
+    "turn_all_on": "すべてオン",
+    "turn_all_off": "すべてオフ",
+    "summary": "{{total}}件中{{included}}件を含む",
+    "empty": "含められる口座はまだありません。",
+    "no_group": "その他の口座"
+  },
   "saving_goals": "貯蓄目標",
   "could_not_load_goals": "貯蓄目標のデータを読み込めませんでした。",
   "please_try_again_later": "しばらくしてから再度お試しください。",
@@ -58,6 +71,7 @@
     "sync_devices": "デバイスを同期",
     "update_prices": "価格を更新",
     "rebuild_full_history": "全履歴を更新",
+    "included_accounts": "集計に含める口座…",
     "data_health": "データ健全性"
   },
   "update": {

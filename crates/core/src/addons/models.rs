@@ -212,6 +212,19 @@ pub struct AddonUpdateInfo {
     pub is_critical: Option<bool>,
     pub has_breaking_changes: Option<bool>,
     pub min_wealthfolio_version: Option<String>,
+    /// Release page of a community add-on. The user downloads the package there
+    /// and installs it from a file, so there is no `download_url`.
+    #[serde(default, deserialize_with = "github_url_or_none")]
+    pub release_url: Option<String>,
+}
+
+/// Drops any link that does not open github.com.
+fn github_url_or_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let url = Option::<String>::deserialize(deserializer)?;
+    Ok(url.filter(|url| url.starts_with("https://github.com/")))
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -219,7 +232,15 @@ pub struct AddonUpdateInfo {
 pub struct AddonUpdateCheckResult {
     pub addon_id: String,
     pub update_info: AddonUpdateInfo,
+    /// Average rating, once the store has enough ratings to show one.
+    pub rating: Option<AddonRatingSummary>,
     pub error: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct AddonRatingSummary {
+    pub average: f64,
+    pub count: u32,
 }
 
 /// Helper functions for working with function-level permissions

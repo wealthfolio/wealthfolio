@@ -501,13 +501,6 @@ async fn build_context(
         timezone.clone(),
     ));
 
-    let income_service = Arc::new(IncomeService::new_with_timezone(
-        fx_service.clone(),
-        activity_repository.clone(),
-        base_currency.clone(),
-        timezone.clone(),
-    ));
-
     let snapshot_service = Arc::new(
         SnapshotService::new(
             timezone.clone(),
@@ -615,6 +608,20 @@ async fn build_context(
         .with_projection_store(projection_store),
     );
 
+    let income_service = Arc::new(
+        IncomeService::new_with_timezone(
+            fx_service.clone(),
+            activity_repository.clone(),
+            base_currency.clone(),
+            timezone.clone(),
+        )
+        .with_portfolio_services(
+            holdings_service.clone(),
+            snapshot_service.clone(),
+            quote_service.clone(),
+        ),
+    );
+
     let allocation_service = Arc::new(
         AllocationService::new(holdings_service.clone(), taxonomy_service.clone())
             .with_account_service(account_service.clone()),
@@ -695,7 +702,6 @@ async fn build_context(
         .with_event_sink(domain_event_sink.clone())
         .with_timezone(timezone.clone())
         .with_snapshot_service(snapshot_service.clone())
-        .with_spending_settings(spending_settings_service.clone())
         .with_quote_store(market_data_repo.clone()),
     );
 

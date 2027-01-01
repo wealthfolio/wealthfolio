@@ -57,6 +57,9 @@ function normalizeItem(
     startAge: normalizeOptionalAge(raw.startAge),
     endAge: normalizeOptionalAge(raw.endAge),
     essential: raw.essential,
+    // Kept exactly as saved: a missing marker must not become a decision.
+    appliesWhileSaving:
+      typeof raw.appliesWhileSaving === "boolean" ? raw.appliesWhileSaving : undefined,
   };
 }
 
@@ -87,6 +90,58 @@ export function isExpenseActiveAtAge(item: ExpenseItem, age: number) {
   );
 }
 
+/**
+ * Paid in a single year. The plan works in whole years, so that is one payment.
+ * Same rule as `is_single_year` in the core retirement model.
+ */
+export function isOneTime(item: { startAge?: number; endAge?: number }) {
+  return item.startAge !== undefined && item.endAge === item.startAge + 1;
+}
+
+/**
+ * The saving-year marker is a confirmation given for a one-time amount. An item that
+ * now repeats, or income that became a fund, loses it: the core refuses it there.
+ */
+export function withoutStaleSavingMarker<T extends { appliesWhileSaving?: boolean }>(
+  item: T,
+  oneTime: boolean,
+): T {
+  if (oneTime || item.appliesWhileSaving === undefined) return item;
+  const { appliesWhileSaving: _stale, ...rest } = item;
+  return rest as T;
+}
+
+/**
+ * Over before retirement starts. The plan reads spending and income from then on,
+ * except a one-time amount it was told to count at its own age.
+ */
+export function endsBeforeRetirement(item: { endAge?: number }, retirementStartAge: number) {
+  return item.endAge !== undefined && item.endAge <= retirementStartAge;
+}
+
+/**
+ * A confirmed one-time amount still ahead: the plan settles it at its age, retired or
+ * not. Same rule as `settles_while_saving` in the core retirement model.
+ */
+export function countsWhileSaving(
+  item: { startAge?: number; endAge?: number; appliesWhileSaving?: boolean },
+  currentAge: number,
+) {
+  return (
+    item.appliesWhileSaving === true &&
+    isOneTime(item) &&
+    item.startAge !== undefined &&
+    item.startAge >= currentAge
+  );
+}
+
+/** What to say of an item that is over before retirement starts. */
+export function overBeforeRetirementLabel(counted: boolean, t: TFunction = i18next.t) {
+  return counted
+    ? t("goals:sidebar.before_retirement_counted")
+    : t("goals:sidebar.before_retirement");
+}
+
 export function expenseAgeRangeLabel(
   item: ExpenseItem,
   horizonAge: number,
@@ -94,6 +149,9 @@ export function expenseAgeRangeLabel(
 ) {
   const startAge = normalizeOptionalAge(item.startAge);
   const endAge = normalizeOptionalAge(item.endAge);
+  if (isOneTime({ startAge, endAge })) {
+    return t("goals:sidebar.once_at_age", { age: startAge });
+  }
   const start =
     startAge === undefined
       ? t("goals:type.retirement")

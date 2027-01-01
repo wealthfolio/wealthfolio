@@ -1,6 +1,9 @@
 //! Goals domain models.
 
-use crate::planning::retirement::{RetirementPlan, RetirementTimingMode};
+use crate::planning::retirement::{
+    compare_market_paths, replay_market_path, MarketPathYear, PairedMarketRisk, RetirementOverview,
+    RetirementPlan, RetirementTimingMode, TaxBucketBalances,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -23,9 +26,12 @@ pub struct Goal {
     pub summary_current_value: Option<f64>,
     pub summary_progress: Option<f64>,
     pub projected_completion_date: Option<String>,
+    /// For a retirement goal, in today's money, like its summary target.
     pub projected_value_at_target_date: Option<f64>,
     pub created_at: String,
     pub updated_at: String,
+    /// For a retirement goal, the capital needed at the goal age in today's money, so
+    /// it compares with the current value.
     pub summary_target_amount: Option<f64>,
 }
 
@@ -140,6 +146,10 @@ pub struct SaveGoalPlan {
     pub planner_mode: Option<String>,
     pub settings_json: String,
     pub summary_json: Option<String>,
+    /// The revision this save was made from. When given, the save is refused unless
+    /// the stored plan is still at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<i32>,
 }
 
 /// Backend-owned retirement simulation inputs derived from a goal plan and funding rules.
@@ -148,6 +158,89 @@ pub struct PreparedRetirementSimulationInput {
     pub plan: RetirementPlan,
     pub current_portfolio: f64,
     pub planner_mode: RetirementTimingMode,
+    /// The revision of the saved plan these inputs were read from.
+    pub plan_version: i32,
+}
+
+/// The changes a comparison may make to the saved retirement plan. Any other field is
+/// refused, so a comparison cannot quietly work from different assumptions.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetirementProposal {
+    /// The age to retire at, or to want to in FIRE mode.
+    #[serde(default)]
+    pub retirement_age: Option<u32>,
+    /// Ordinary monthly saving. Contributions to pension funds stay as saved.
+    #[serde(default)]
+    pub monthly_contribution: Option<f64>,
+    /// Recurring spending as a share of what is saved: 0.9 spends a tenth less.
+    /// One-time bills stay the amounts entered.
+    #[serde(default)]
+    pub recurring_spending_factor: Option<f64>,
+}
+
+/// A reviewed proposal to save, with what its comparison was worked out from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApplyRetirementProposal {
+    pub proposal: RetirementProposal,
+    pub plan_version: i32,
+    pub portfolio_now: f64,
+    pub tax_bucket_balances: TaxBucketBalances,
+}
+
+/// The saved plan and a proposal, worked out from one plan revision and one set of
+/// account values.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetirementComparison {
+    pub saved: RetirementOverview,
+    pub proposal: RetirementOverview,
+    /// The revision of the saved plan both were worked out from.
+    pub plan_version: i32,
+}
+
+/// A saved plan and the same plan with a proposal's changes, with the money both
+/// start from: what a simulation of the two runs on.
+#[derive(Debug, Clone)]
+pub struct RetirementProposalPlans {
+    pub saved: RetirementPlan,
+    pub proposal: RetirementPlan,
+    pub current_portfolio: f64,
+    pub planner_mode: RetirementTimingMode,
+}
+
+impl RetirementProposalPlans {
+    /// Both plans across the same `n_sims` market paths. Heavy: run it off the async
+    /// workers.
+    pub fn market_risk(&self, n_sims: u32) -> PairedMarketRisk {
+        compare_market_paths(
+            &self.saved,
+            &self.proposal,
+            self.current_portfolio,
+            n_sims,
+            self.planner_mode,
+        )
+    }
+
+    /// Market path `path` of both plans, year by year.
+    pub fn market_path(&self, path: u32) -> PairedMarketPath {
+        let years = |plan: &RetirementPlan| {
+            replay_market_path(plan, self.current_portfolio, self.planner_mode, path)
+        };
+        PairedMarketPath {
+            saved: years(&self.saved),
+            proposal: years(&self.proposal),
+        }
+    }
+}
+
+/// One market path as the saved plan and the proposal each go through it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedMarketPath {
+    pub saved: Vec<MarketPathYear>,
+    pub proposal: Vec<MarketPathYear>,
 }
 
 /// Account valuations map: account_id → total value in base currency

@@ -263,7 +263,6 @@
   "table_currency": "通貨",
   "table_comment": "コメント",
   "table_actions": "操作",
-  "table_toggle_columns": "列の表示切替",
   "table_no_activity": "取引が見つかりません。",
   "datagrid_add": "追加",
   "datagrid_delete": "削除",
@@ -325,7 +324,7 @@
     "investments": "投資",
     "spending": "支出",
     "health_filter_single": "ヘルスセンターが指摘した取引を表示しています",
-    "health_filter_multiple": "ヘルスセンターが指摘した取引を表示しています"
+    "health_filter_multiple": "ヘルスセンターが適用したフィルター"
   },
   "delete_modal": {
     "title": "取引を削除しますか?",
@@ -1043,8 +1042,8 @@
       "failedToDelete": "インポートテンプレートの削除に失敗しました。"
     },
     "importer": {
-      "mismatchTitle": "このファイルは{{name}}のエクスポートではありません",
-      "mismatchDescription": "選択した形式はそのエクスポートだけを読み込みます。別の形式を選ぶか、エクスポートをもう一度アップロードしてください。",
+      "mismatchTitle": "{{name}}インポーターはこのファイルを読み込めません",
+      "mismatchDescription": "対応している{{name}}のエクスポートだけを読み込みます。別の形式を選んで列を自分で対応付けるか、別のエクスポートをアップロードしてください。",
       "offerTitle": "{{name}}のエクスポートのようです",
       "offerDescription": "列のマッピングは不要です。組み込みのインポーターがこのファイルを読み取ります。",
       "offerAction": "{{name}}インポーターを使う",
@@ -1219,6 +1218,7 @@
       "warningsBadge_other": "{{count}}件の警告",
       "duplicatesBadge_one": "{{count}}件の重複",
       "duplicatesBadge_other": "{{count}}件の重複",
+      "duplicatesLeftOut": "重複は「強制インポート」に指定しない限りインポートされません。",
       "willBeImportedTitle": "{{all}}件中{{count}}件の取引がインポートされます",
       "excludedDescription_one": "{{count}}件の取引が除外されています。データはインポートの準備ができています。",
       "excludedDescription_other": "{{count}}件の取引が除外されています。データはインポートの準備ができています。",
@@ -1250,11 +1250,12 @@
       "duplicate": "重複",
       "forcedDuplicate": "インポートされます – 重複検出を上書きします",
       "duplicateOfLine": "このインポートバッチ内の{{line}}行目と重複",
-      "duplicateExisting": "ポートフォリオ内の既存の取引と重複"
+      "duplicateExisting": "ポートフォリオ内の既存の取引と重複",
+      "possibleDuplicate": "重複の可能性：日付、種類、値が同じ取引がすでに存在します"
     },
     "confirm": {
       "noActivitiesTitle": "インポートする取引がありません",
-      "noActivitiesDescription": "すべての取引がスキップされたか、検証エラーがあります。前に戻って問題を確認・修正してください。",
+      "noActivitiesDescription": "すべての取引がスキップされたか、重複しているか、検証エラーがあります。前に戻って問題を確認・修正してください。",
       "readyTitle": "{{count}}件の取引をインポートする準備ができました",
       "warningsDescription": "{{count}}件の取引に警告がありますが、そのままインポートされます。",
       "forcedDuplicatesDescription_one": "「強制インポート」に指定された重複{{count}}件を含みます。",

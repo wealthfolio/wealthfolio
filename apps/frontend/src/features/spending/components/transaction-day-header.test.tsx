@@ -61,6 +61,26 @@ describe("TransactionDayHeader", () => {
     expect(spanned).toBe(6);
   });
 
+  it.each([
+    // The net's cell sits at the amount's place, after the checkbox.
+    [["name", "amount", "time", "category"], 2, 6],
+    [["time", "name", "category", "amount", "balance"], 2, 7],
+    // Without the name before the amount there is no room, so the date's cell holds both.
+    [["time", "amount", "name", "category"], 1, 6],
+    [["amount", "name"], 1, 4],
+  ] as const)("places the net for the columns %j", (columns, netCell, total) => {
+    const { container } = renderHeader(group([{ id: "a" }]), { columns });
+
+    const cells = [...container.querySelectorAll("td")];
+    expect(cells.reduce((sum, cell) => sum + (cell.colSpan || 1), 0)).toBe(total);
+    expect(cells[netCell]).toHaveTextContent("-$64.97");
+    // Away from the amounts, the net says what it is.
+    expect(screen.getByText("Net").classList.contains("sr-only")).toBe(netCell === 2);
+    if (netCell === 2) {
+      expect(cells[0].colSpan + cells[1].colSpan - 1).toBe(columns.indexOf("amount" as never));
+    }
+  });
+
   it("shows the day, its count and its net", () => {
     renderHeader(group([{ id: "a" }, { id: "b", amount: "35.03", netAmount: -35.03 }]));
 

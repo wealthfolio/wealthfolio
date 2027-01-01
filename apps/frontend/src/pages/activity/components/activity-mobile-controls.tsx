@@ -4,6 +4,7 @@ import { ListDisplayMenu, ViewMenuOptions, type ListDisplayOption } from "@/comp
 import { ActivityType } from "@/lib/constants";
 import { Account, AccountScope, PortfolioWithAccounts } from "@/lib/types";
 import type { ActivityStatusFilter } from "../hooks/use-activity-search";
+import type { SymbolFilterOption } from "../utils/symbol-filter";
 import { useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import type { DateRange } from "react-day-picker";
@@ -24,6 +25,8 @@ interface ActivityMobileControlsProps {
    */
   statusFilter: ActivityStatusFilter;
   selectedInstrumentTypes: string[];
+  symbolOptions: SymbolFilterOption[];
+  selectedAssetIds: string[];
   dateRange: DateRange | undefined;
   onResetFilters: () => void;
   isCompactView: boolean;
@@ -38,6 +41,7 @@ interface ActivityMobileControlsProps {
     accountScope: AccountScope;
     statusFilter: ActivityStatusFilter;
     instrumentTypes: string[];
+    assetIds: string[];
   }) => void;
 }
 
@@ -50,6 +54,8 @@ export function ActivityMobileControls({
   selectedActivityTypes,
   statusFilter,
   selectedInstrumentTypes,
+  symbolOptions,
+  selectedAssetIds,
   dateRange,
   onResetFilters,
   isCompactView,
@@ -67,6 +73,7 @@ export function ActivityMobileControls({
     selectedActivityTypes.length > 0 ||
     statusFilter !== "all" ||
     selectedInstrumentTypes.length > 0 ||
+    selectedAssetIds.length > 0 ||
     !!dateRange?.from ||
     !!dateRange?.to;
 
@@ -118,6 +125,8 @@ export function ActivityMobileControls({
         dateRange={dateRange}
         statusFilter={statusFilter}
         selectedInstrumentTypes={selectedInstrumentTypes}
+        symbolOptions={symbolOptions}
+        selectedAssetIds={selectedAssetIds}
         setFilters={onFilterChange}
         hasActiveFilters={hasActiveFilters}
         onResetFilters={onResetFilters}

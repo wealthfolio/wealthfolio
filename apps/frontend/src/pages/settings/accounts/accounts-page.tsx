@@ -72,9 +72,12 @@ const SettingsAccountsPage = () => {
     deleteAccountMutation.mutate(account.id);
   };
 
+  // Hide and Archive leave out `meta`, so a setting stored there since this page
+  // loaded is kept.
   const handleArchiveAccount = (account: Account, archive: boolean) => {
     updateAccountMutation.mutate({
       ...account,
+      meta: undefined,
       isArchived: archive,
     });
   };
@@ -82,6 +85,7 @@ const SettingsAccountsPage = () => {
   const handleHideAccount = (account: Account, hide: boolean) => {
     updateAccountMutation.mutate({
       ...account,
+      meta: undefined,
       isActive: !hide,
     });
   };

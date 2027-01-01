@@ -8,6 +8,8 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { LogoAvatar } from "@/components/logo-avatar";
 import { SettingsListRow } from "@/components/settings-list";
+import { INCLUDE_IN_PURPOSES, isIncludedIn, type IncludeInTab } from "@/lib/account-meta";
+import { accountSupportsPurpose } from "@/lib/constants";
 import { getAccountTypeIcon } from "@/lib/account-type-icons";
 import { useAccountImage } from "@/lib/entity-image-registry";
 import { AccountOperations } from "./account-operations";
@@ -34,6 +36,8 @@ export function AccountItem({
   const isSynced = !!account.providerAccountId;
   const maskedNumber = maskAccountNumber(account.accountNumber);
   const uploaded = useAccountImage(account.id, account.platformId);
+  const isLeftOut = (tab: IncludeInTab) =>
+    accountSupportsPurpose(account, INCLUDE_IN_PURPOSES[tab]) && !isIncludedIn(account.meta, tab);
 
   return (
     <SettingsListRow
@@ -60,6 +64,16 @@ export function AccountItem({
             <Badge variant="destructive-subtle">
               <Icons.FileArchive className="me-1 h-3 w-3" />
               {t("settings:accounts.badge_archived")}
+            </Badge>
+          )}
+          {isLeftOut("investments") && (
+            <Badge variant="outline" className="text-muted-foreground">
+              {t("settings:accounts.badge_not_in_investments")}
+            </Badge>
+          )}
+          {isLeftOut("netWorth") && (
+            <Badge variant="outline" className="text-muted-foreground">
+              {t("settings:accounts.badge_not_in_net_worth")}
             </Badge>
           )}
           {!account.isActive && !account.isArchived && (

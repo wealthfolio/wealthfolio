@@ -26,6 +26,19 @@
     "reorder_groups_title": "Gruppen anordnen",
     "reorder_groups_description": "Ziehen Sie die Gruppen an ihren Platz oder verwenden Sie die Pfeile."
   },
+  "included_accounts": {
+    "title_investments": "In Anlagen berücksichtigte Konten",
+    "title_net_worth": "In Nettovermögen berücksichtigte Konten",
+    "title_spending": "In Ausgaben berücksichtigte Konten",
+    "description_investments": "Gilt für die Summe aller Konten. Portfolios bleiben unverändert.",
+    "description_net_worth": "Wähle, welche Konten zu deinem Nettovermögen zählen.",
+    "description_spending": "Wähle, welche Konten zu deinen Ausgaben zählen.",
+    "turn_all_on": "Alle einschalten",
+    "turn_all_off": "Alle ausschalten",
+    "summary": "{{included}} von {{total}} berücksichtigt",
+    "empty": "Noch keine Konten vorhanden.",
+    "no_group": "Andere Konten"
+  },
   "saving_goals": "Sparziele",
   "no_saving_goals_set": "Keine Sparziele angelegt.",
   "progress": "Fortschritt",
@@ -58,6 +71,7 @@
     "sync_devices": "Geräte synchronisieren",
     "update_prices": "Kurse aktualisieren",
     "rebuild_full_history": "Gesamten Verlauf aktualisieren",
+    "included_accounts": "Berücksichtigte Konten…",
     "data_health": "Datenzustand"
   },
   "update": {

@@ -49,7 +49,7 @@ export function AccountTypeIconTile({
       <span
         data-slot="icon-tile"
         className={cn(
-          "flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md bg-white",
+          "flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md",
           className,
         )}
         aria-hidden="true"

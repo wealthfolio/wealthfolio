@@ -265,7 +265,6 @@
   "table_currency": "Devise",
   "table_comment": "Commentaire",
   "table_actions": "Actions",
-  "table_toggle_columns": "Basculer les colonnes",
   "table_no_activity": "Aucune activité trouvée.",
   "datagrid_add": "Ajouter",
   "datagrid_delete": "Supprimer",
@@ -327,7 +326,7 @@
     "investments": "Investissements",
     "spending": "Dépenses",
     "health_filter_single": "Affichage de la transaction signalée par le Centre de santé",
-    "health_filter_multiple": "Affichage des transactions signalées par le Centre de santé"
+    "health_filter_multiple": "Filtres appliqués par le Centre de santé"
   },
   "delete_modal": {
     "title": "Supprimer l'activité ?",
@@ -1084,8 +1083,8 @@
       "failedToDelete": "Échec de la suppression du modèle d'import."
     },
     "importer": {
-      "mismatchTitle": "Ce fichier n'est pas un export {{name}}",
-      "mismatchDescription": "Le format choisi ne lit que cet export. Choisissez un autre format ou téléversez de nouveau l'export.",
+      "mismatchTitle": "L'importateur {{name}} ne peut pas lire ce fichier",
+      "mismatchDescription": "Il ne lit que les exports {{name}} qu'il connaît. Choisissez un autre format pour associer vous-même les colonnes, ou téléversez un autre export.",
       "offerTitle": "Ce fichier ressemble à un export {{name}}",
       "offerDescription": "Aucune colonne à associer : l'importateur intégré lit ce fichier pour vous.",
       "offerAction": "Utiliser l'importateur {{name}}",
@@ -1273,6 +1272,7 @@
       "warningsBadge_many": "{{count}} avertissements",
       "duplicatesBadge_one": "{{count}} doublon",
       "duplicatesBadge_other": "{{count}} doublons",
+      "duplicatesLeftOut": "Les doublons ne seront pas importés, sauf si vous les marquez « Importer quand même ».",
       "duplicatesBadge_many": "{{count}} doublons",
       "willBeImportedTitle": "{{count}} activités sur {{all}} seront importées",
       "excludedDescription_one": "{{count}} activité est exclue. Vos données sont prêtes à être importées.",
@@ -1310,11 +1310,12 @@
       "duplicate": "Doublon",
       "forcedDuplicate": "Sera importé – contourne la détection de doublons",
       "duplicateOfLine": "Doublon de la ligne {{line}} dans ce lot d'import",
-      "duplicateExisting": "Doublon d'une activité existante dans votre portefeuille"
+      "duplicateExisting": "Doublon d'une activité existante dans votre portefeuille",
+      "possibleDuplicate": "Doublon possible : une activité avec la même date, le même type et les mêmes valeurs existe déjà"
     },
     "confirm": {
       "noActivitiesTitle": "Aucune activité à importer",
-      "noActivitiesDescription": "Toutes les activités ont été ignorées ou comportent des erreurs de validation. Revenez à la vérification et corrigez les problèmes.",
+      "noActivitiesDescription": "Toutes les activités ont été ignorées, sont des doublons ou comportent des erreurs de validation. Revenez à la vérification et corrigez les problèmes.",
       "readyTitle": "{{count}} activités prêtes à être importées",
       "warningsDescription": "{{count}} activités comportent des avertissements mais seront tout de même importées.",
       "forcedDuplicatesDescription_one": "Comprend {{count}} doublon marqué « importer quand même ».",

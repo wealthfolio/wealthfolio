@@ -68,11 +68,16 @@ function contextRows(
 /**
  * The deterministic year-by-year retirement projection, one row per year, as
  * the backend calculates it: amounts in nominal currency of that year.
+ *
+ * Each of `incomeStreams` gets a column after the others with what it paid in a
+ * retirement year. Those add up to the year's income. A saving year's cells stay
+ * empty: the plan counts only some of the income arriving before retirement.
  */
 export function retirementProjectionExportRows(
   trajectory: readonly RetirementTrajectoryPoint[],
   context: GoalProjectionContext,
   labels: RetirementProjectionExportLabels,
+  incomeStreams: readonly { id: string; label: string }[] = [],
 ): ExportCell[][] {
   const amount = (label: string) => `${label} (${context.currency})`;
   const rows: ExportCell[][] = [
@@ -93,9 +98,11 @@ export function retirementProjectionExportRows(
       amount(labels.portfolioEnd),
       amount(labels.requiredCapital),
       amount(labels.pensionAssets),
+      ...incomeStreams.map((stream) => amount(`${labels.annualIncome}: ${stream.label}`)),
     ],
   ];
   for (const point of trajectory) {
+    const paid = point.phase === "fire" ? (point.incomeByStream ?? []) : [];
     rows.push([
       point.age,
       point.year,
@@ -113,6 +120,9 @@ export function retirementProjectionExportRows(
       money(point.portfolioEnd),
       money(point.requiredCapital),
       money(point.pensionAssets),
+      ...incomeStreams.map((stream) =>
+        money(paid.find((payment) => payment.streamId === stream.id)?.amount),
+      ),
     ]);
   }
   return [...rows, ...contextRows(context, labels)];

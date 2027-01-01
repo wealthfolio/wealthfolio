@@ -20,6 +20,7 @@ import { debounce } from "@/lib/debounce";
 import { QueryKeys } from "@/lib/query-keys";
 import { Account, AccountScope, ActivityDetails } from "@/lib/types";
 import { AlternativeAssetQuickAddModal } from "@/pages/asset/alternative-assets";
+import { useAssets } from "@/pages/asset/hooks/use-assets";
 import { useQuery } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
 import { Button, Icons, Page, PageContent, PageHeader, buttonVariants } from "@wealthfolio/ui";
@@ -54,6 +55,7 @@ import {
   toDateRange,
   type ActivityDateRangeFilter,
 } from "./utils/date-range-filter";
+import { buildSymbolFilterOptions, keepListedAssetIds } from "./utils/symbol-filter";
 import {
   clearActivityUrlFilters,
   resolveActivityTabFromUrlFilters,
@@ -65,6 +67,7 @@ interface InvestmentFilterOverrides {
   statusFilter?: ActivityStatusFilter;
   activityTypes?: ActivityType[];
   instrumentTypes?: string[];
+  assetIds?: string[];
   dateRange?: ActivityDateRangeFilter;
   searchQuery?: string;
 }
@@ -72,6 +75,7 @@ interface InvestmentFilterOverrides {
 const ALL_ACCOUNT_SCOPE: AccountScope = { type: "all" };
 const EMPTY_ACTIVITY_TYPES: ActivityType[] = [];
 const EMPTY_INSTRUMENT_TYPES: string[] = [];
+const EMPTY_ASSET_IDS: string[] = [];
 
 interface ActivityPageProps {
   initialAction?: "transfer-holdings";
@@ -133,6 +137,12 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     "activity-filter-instrument-types",
     [],
   );
+  const [selectedAssetIds, setSelectedAssetIds] = usePersistentState<string[]>(
+    "activity-filter-assets",
+    [],
+  );
+  const { assets, isSuccess: areAssetsLoaded } = useAssets();
+  const symbolOptions = useMemo(() => buildSymbolFilterOptions(assets), [assets]);
   const [persistedStatusFilter, setPersistedStatusFilter] =
     usePersistentState<ActivityStatusFilter>("activity-filter-status", "all");
   const [selectedDateRange, setSelectedDateRange] = usePersistentState<ActivityDateRangeFilter>(
@@ -195,6 +205,10 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     () => (hasActivityUrlFilters ? EMPTY_INSTRUMENT_TYPES : selectedInstrumentTypes),
     [hasActivityUrlFilters, selectedInstrumentTypes],
   );
+  const effectiveAssetIds = useMemo(() => {
+    if (hasActivityUrlFilters) return EMPTY_ASSET_IDS;
+    return areAssetsLoaded ? keepListedAssetIds(selectedAssetIds, symbolOptions) : selectedAssetIds;
+  }, [areAssetsLoaded, hasActivityUrlFilters, selectedAssetIds, symbolOptions]);
   const effectiveDateRange = useMemo(
     () => toDateRange({ from: effectiveDateFrom, to: effectiveDateTo }),
     [effectiveDateFrom, effectiveDateTo],
@@ -216,6 +230,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       setPersistedStatusFilter(overrides.statusFilter ?? statusFilter);
       setSelectedActivityTypes(overrides.activityTypes ?? effectiveActivityTypes);
       setSelectedInstrumentTypes(overrides.instrumentTypes ?? effectiveInstrumentTypes);
+      setSelectedAssetIds(overrides.assetIds ?? effectiveAssetIds);
       setSelectedDateRange(overrides.dateRange ?? { from: effectiveDateFrom, to: effectiveDateTo });
 
       const nextSearchQuery = overrides.searchQuery ?? displayedSearchInput;
@@ -231,6 +246,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       clearActivityUrlFilterParams,
       displayedSearchInput,
       effectiveActivityTypes,
+      effectiveAssetIds,
       effectiveDateFrom,
       effectiveDateTo,
       effectiveInstrumentTypes,
@@ -239,6 +255,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       setPersistedStatusFilter,
       setSearchInput,
       setSelectedActivityTypes,
+      setSelectedAssetIds,
       setSelectedDateRange,
       setSelectedInstrumentTypes,
       statusFilter,
@@ -285,6 +302,13 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     [materializeInvestmentFilters],
   );
 
+  const setInvestmentAssetIds = useCallback(
+    (assetIds: string[]) => {
+      materializeInvestmentFilters({ assetIds });
+    },
+    [materializeInvestmentFilters],
+  );
+
   // handle filter changes in mobile form
   const setMobileFilters = useCallback(
     (next: {
@@ -293,6 +317,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       accountScope: AccountScope;
       statusFilter: ActivityStatusFilter;
       instrumentTypes: string[];
+      assetIds: string[];
     }) => {
       materializeInvestmentFilters({
         accountScope: next.accountScope,
@@ -300,6 +325,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
         dateRange: fromDateRange(next.dateRange),
         statusFilter: next.statusFilter,
         instrumentTypes: next.instrumentTypes,
+        assetIds: next.assetIds,
       });
     },
     [materializeInvestmentFilters],
@@ -483,6 +509,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       accountIds: effectiveInvestmentAccountIds,
       activityTypes: effectiveActivityTypes,
       instrumentTypes: effectiveInstrumentTypes,
+      assetIds: effectiveAssetIds,
       status: statusFilter,
       dateFrom: effectiveDateFrom,
       dateTo: effectiveDateTo,
@@ -500,6 +527,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
       accountIds: effectiveInvestmentAccountIds,
       activityTypes: effectiveActivityTypes,
       instrumentTypes: effectiveInstrumentTypes,
+      assetIds: effectiveAssetIds,
       status: statusFilter,
       dateFrom: effectiveDateFrom,
       dateTo: effectiveDateTo,
@@ -521,6 +549,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     isDatagridView,
     effectiveActivityTypes,
     effectiveInstrumentTypes,
+    effectiveAssetIds,
     statusFilter,
     effectiveDateFrom,
     effectiveDateTo,
@@ -563,6 +592,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     accountScope.type !== "all" ||
     effectiveActivityTypes.length > 0 ||
     effectiveInstrumentTypes.length > 0 ||
+    effectiveAssetIds.length > 0 ||
     statusFilter !== "all" ||
     !!effectiveDateFrom ||
     !!effectiveDateTo ||
@@ -573,6 +603,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     setPersistedAccountScope({ type: "all" });
     setSelectedActivityTypes([]);
     setSelectedInstrumentTypes([]);
+    setSelectedAssetIds([]);
     setPersistedStatusFilter("all");
     setSelectedDateRange({});
     setSearchInput("");
@@ -584,6 +615,7 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
     setPersistedAccountScope,
     setSelectedActivityTypes,
     setSelectedInstrumentTypes,
+    setSelectedAssetIds,
     setPersistedStatusFilter,
     setSelectedDateRange,
     setSearchInput,
@@ -784,6 +816,8 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           selectedActivityTypes={effectiveActivityTypes}
           statusFilter={statusFilter}
           selectedInstrumentTypes={effectiveInstrumentTypes}
+          symbolOptions={symbolOptions}
+          selectedAssetIds={effectiveAssetIds}
           dateRange={effectiveDateRange}
           onResetFilters={clearInvestmentsFilters}
           isCompactView={isCompactView}
@@ -806,6 +840,9 @@ const ActivityPage = ({ initialAction }: ActivityPageProps) => {
           onAccountScopeChange={setAccountScope}
           selectedActivityTypes={effectiveActivityTypes}
           onActivityTypesChange={setInvestmentActivityTypes}
+          symbolOptions={symbolOptions}
+          selectedAssetIds={effectiveAssetIds}
+          onAssetIdsChange={setInvestmentAssetIds}
           selectedInstrumentTypes={effectiveInstrumentTypes}
           onInstrumentTypesChange={setInvestmentInstrumentTypes}
           statusFilter={statusFilter}

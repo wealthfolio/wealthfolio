@@ -4,12 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import IncomePage from "./income-page";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { QueryKeys } from "@/lib/query-keys";
-import type { IncomeSummary } from "@/lib/types";
+import type { IncomeReport } from "@/lib/types";
+import { testIncomeReport } from "./test-income-report";
 
-const mocks = vi.hoisted(() => ({ getIncomeSummary: vi.fn() }));
-vi.mock("@/adapters", () => ({ getIncomeSummary: mocks.getIncomeSummary }));
-vi.mock("./income-history-chart", () => ({ IncomeHistoryChart: () => null }));
+const mocks = vi.hoisted(() => ({ getIncomeReport: vi.fn() }));
+vi.mock("@/adapters", () => ({ getIncomeReport: mocks.getIncomeReport }));
+vi.mock("@/lib/settings-provider", () => ({
+  useSettingsContext: () => ({ settings: { timezone: "UTC" } }),
+}));
 vi.mock("@/hooks/use-balance-privacy", () => ({
   useBalancePrivacy: () => ({ isBalanceHidden: false }),
 }));
@@ -32,7 +34,6 @@ async function openMobileSelector() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-  client.setQueryData([QueryKeys.INCOME_SUMMARY, useAccountScopeStore.getState().scope], []);
   const { container } = render(
     <QueryClientProvider client={client}>
       <IncomePage />
@@ -50,7 +51,7 @@ function expectChecked(option: HTMLElement) {
 describe("IncomePage mobile account scope", () => {
   beforeEach(() => {
     useAccountScopeStore.setState(initialState, true);
-    mocks.getIncomeSummary.mockResolvedValue([]);
+    mocks.getIncomeReport.mockResolvedValue(testIncomeReport({ holdings: [], months: [] }));
     vi.stubGlobal(
       "ResizeObserver",
       class {
@@ -88,9 +89,9 @@ describe("IncomePage mobile account scope", () => {
   });
 
   it("keeps the selector open while a new scope loads and transitions to populated income", async () => {
-    let resolveIncome!: (value: IncomeSummary[]) => void;
-    mocks.getIncomeSummary.mockReturnValue(
-      new Promise<IncomeSummary[]>((resolve) => {
+    let resolveIncome!: (value: IncomeReport) => void;
+    mocks.getIncomeReport.mockReturnValue(
+      new Promise<IncomeReport>((resolve) => {
         resolveIncome = resolve;
       }),
     );
@@ -99,35 +100,22 @@ describe("IncomePage mobile account scope", () => {
     const dialog = screen.getByRole("dialog");
     await userEvent.click(sheet.getByRole("option", { name: /Brokerage/ }));
     await waitFor(() =>
-      expect(mocks.getIncomeSummary).toHaveBeenCalledWith({ type: "account", accountId: "b" }),
+      expect(mocks.getIncomeReport).toHaveBeenCalledWith(
+        { type: "account", accountId: "b" },
+        expect.any(String),
+        undefined,
+      ),
     );
     expect(screen.getByRole("dialog")).toBe(dialog);
     expectChecked(sheet.getByRole("option", { name: /TFSA/ }));
-    await act(async () =>
-      resolveIncome([
-        {
-          period: "ALL",
-          totalIncome: 100,
-          currency: "USD",
-          monthlyAverage: 10,
-          yoyGrowth: null,
-          byMonth: {},
-          byType: {},
-          byAsset: {},
-          byCurrency: {},
-          byCurrencyBase: {},
-          byAccount: {},
-          unconvertedCurrencies: [],
-        },
-      ]),
-    );
-    await waitFor(() => expect(screen.getByText("All Time Income")).toBeInTheDocument());
+    await act(async () => resolveIncome(testIncomeReport()));
+    await waitFor(() => expect(screen.getByText("Received, last 12 months")).toBeInTheDocument());
     expect(screen.getByRole("dialog")).toBe(dialog);
     expectChecked(sheet.getByRole("option", { name: /TFSA/ }));
   });
 
   it("keeps the selector available when a selected scope fails to load", async () => {
-    mocks.getIncomeSummary.mockRejectedValue(new Error("offline"));
+    mocks.getIncomeReport.mockRejectedValue(new Error("offline"));
     const sheet = await openMobileSelector();
     const dialog = screen.getByRole("dialog");
     await userEvent.click(sheet.getByRole("option", { name: /Brokerage/ }));

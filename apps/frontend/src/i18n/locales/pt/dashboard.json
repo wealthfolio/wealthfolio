@@ -41,6 +41,19 @@
     "reorder_groups_title": "Reordenar grupos",
     "reorder_groups_description": "Arraste os grupos para o lugar ou use as setas."
   },
+  "included_accounts": {
+    "title_investments": "Contas incluídas em Investimentos",
+    "title_net_worth": "Contas incluídas em Patrimônio líquido",
+    "title_spending": "Contas incluídas em Gastos",
+    "description_investments": "Usadas no total de todas as contas. Os portfólios não mudam.",
+    "description_net_worth": "Escolha quais contas entram no seu patrimônio líquido.",
+    "description_spending": "Escolha quais contas entram nos seus gastos.",
+    "turn_all_on": "Ativar todas",
+    "turn_all_off": "Desativar todas",
+    "summary": "{{included}} de {{total}} incluídas",
+    "empty": "Ainda não há contas para incluir.",
+    "no_group": "Outras contas"
+  },
   "saving_goals": "Metas de poupança",
   "could_not_load_goals": "Não foi possível carregar os dados das metas de poupança.",
   "please_try_again_later": "Tente novamente mais tarde.",
@@ -58,6 +71,7 @@
     "sync_devices": "Sincronizar dispositivos",
     "update_prices": "Atualizar preços",
     "rebuild_full_history": "Atualizar todo o histórico",
+    "included_accounts": "Contas incluídas…",
     "data_health": "Status dos dados"
   },
   "update": {

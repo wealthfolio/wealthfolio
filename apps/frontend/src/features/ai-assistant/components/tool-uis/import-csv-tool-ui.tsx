@@ -10,11 +10,6 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Skeleton,
   buttonVariants,
   Spinner,
@@ -29,7 +24,9 @@ import { useToolResultMark } from "../../hooks/use-tool-result-mark";
 import { ChatNotUpdated } from "./chat-not-updated";
 import type { ImportCsvArgs, ImportCsvMappingOutput } from "../../types";
 
+import { chosenAccountIds } from "../../lib/file-accounts";
 import { ChatReviewGrid } from "./chat-review-grid";
+import { ImportAccountsStep } from "./import-accounts-step";
 import { MappingBadgeStrip } from "./mapping-badge-strip";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -359,6 +356,11 @@ function ImportCsvToolUIContentImpl({
     return <ErrorCard message={session.error} />;
   }
 
+  const targetAccounts = chosenAccountIds(session.accountChoices)
+    .map((id) => mapping.availableAccounts.find((account) => account.id === id)?.name)
+    .filter(Boolean)
+    .join(", ");
+
   return (
     <Card className="bg-muted/40 border-primary/10">
       <CardHeader className="pb-3">
@@ -369,79 +371,83 @@ function ImportCsvToolUIContentImpl({
               {t("ai:importCsv.importTitle", { count: mapping.totalRows })}
             </CardTitle>
           </div>
-          <Select
-            value={session.accountId || ""}
-            items={mapping.availableAccounts.map((account) => ({
-              value: account.id,
-              label: `${account.name} (${account.currency})`,
-            }))}
-            onValueChange={(accountId) => {
-              if (accountId !== null) session.setAccountId(accountId);
-            }}
-          >
-            <SelectTrigger className="w-55" aria-label={t("ai:importCsv.selectTargetAccount")}>
-              <SelectValue placeholder={t("ai:importCsv.selectTargetAccount")} />
-            </SelectTrigger>
-            <SelectContent>
-              {mapping.availableAccounts.map((account) => (
-                <SelectItem key={account.id} value={account.id}>
-                  {account.name} ({account.currency})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {session.status !== "accounts" && (
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-muted-foreground truncate text-sm">{targetAccounts}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={session.changeAccounts}
+                disabled={session.isSubmitting}
+              >
+                {t("ai:importCsv.changeAccounts")}
+              </Button>
+            </div>
+          )}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        <MappingBadgeStrip mapping={mapping} baseCurrency={baseCurrency} />
+        {session.status === "accounts" ? (
+          <ImportAccountsStep
+            fileAccounts={session.fileAccounts}
+            initialChoices={session.accountChoices}
+            onContinue={session.chooseAccounts}
+            onCancel={session.drafts.length > 0 ? session.keepAccounts : undefined}
+          />
+        ) : (
+          <>
+            <MappingBadgeStrip mapping={mapping} baseCurrency={baseCurrency} />
 
-        {session.error && session.drafts.length > 0 && (
-          <Alert variant="destructive" className="px-3 py-2">
-            <Icons.AlertCircle />
-            <AlertDescription>{session.error}</AlertDescription>
-          </Alert>
-        )}
-
-        <ChatReviewGrid
-          filteredDrafts={session.filteredDrafts}
-          stats={session.stats}
-          filter={session.filter}
-          onFilterChange={session.setFilter}
-          onDraftUpdate={session.editDraft}
-          onBulkSkip={session.bulkSkip}
-          onBulkUnskip={session.bulkUnskip}
-          onBulkForceImport={session.bulkForceImport}
-          importProfile={session.importProfile}
-        />
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-          <div className="text-muted-foreground text-xs">
-            {t("ai:importCsv.statsSummary", {
-              valid: session.stats.valid,
-              warning: session.stats.warning,
-              errors: session.stats.errors,
-              duplicates: session.stats.duplicates,
-            })}
-          </div>
-          <div className="flex items-center gap-2">
-            {session.status === "ready" && session.error && (
-              <Button variant="outline" size="sm" onClick={session.revalidate}>
-                {t("ai:importCsv.revalidate")}
-              </Button>
+            {session.error && session.drafts.length > 0 && (
+              <Alert variant="destructive" className="px-3 py-2">
+                <Icons.AlertCircle />
+                <AlertDescription>{session.error}</AlertDescription>
+              </Alert>
             )}
-            <Button
-              onClick={session.confirm}
-              disabled={!session.canConfirm || session.isSubmitting || isStreaming}
-            >
-              {session.isSubmitting ? (
-                <Spinner className="me-2 h-4 w-4" />
-              ) : (
-                <Icons.Download className="me-2 h-4 w-4" />
-              )}
-              {t("ai:importCsv.import", { count: session.stats.toImport })}
-            </Button>
-          </div>
-        </div>
+
+            <ChatReviewGrid
+              filteredDrafts={session.filteredDrafts}
+              stats={session.stats}
+              filter={session.filter}
+              onFilterChange={session.setFilter}
+              onDraftUpdate={session.editDraft}
+              onBulkSkip={session.bulkSkip}
+              onBulkUnskip={session.bulkUnskip}
+              onBulkForceImport={session.bulkForceImport}
+              onBulkSetAccount={session.bulkSetAccount}
+              importProfile={session.importProfile}
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <div className="text-muted-foreground text-xs">
+                {t("ai:importCsv.statsSummary", {
+                  valid: session.stats.valid,
+                  warning: session.stats.warning,
+                  errors: session.stats.errors,
+                  duplicates: session.stats.duplicates,
+                })}
+              </div>
+              <div className="flex items-center gap-2">
+                {session.status === "ready" && session.error && (
+                  <Button variant="outline" size="sm" onClick={session.revalidate}>
+                    {t("ai:importCsv.revalidate")}
+                  </Button>
+                )}
+                <Button
+                  onClick={session.confirm}
+                  disabled={!session.canConfirm || session.isSubmitting || isStreaming}
+                >
+                  {session.isSubmitting ? (
+                    <Spinner className="me-2 h-4 w-4" />
+                  ) : (
+                    <Icons.Download className="me-2 h-4 w-4" />
+                  )}
+                  {t("ai:importCsv.import", { count: session.stats.toImport })}
+                </Button>
+              </div>
+            </div>
+          </>
+        )}
       </CardContent>
     </Card>
   );

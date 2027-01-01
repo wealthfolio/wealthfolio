@@ -1,7 +1,9 @@
 import { isValuationComplete } from "@/lib/valuation";
+import { useAccounts } from "@/hooks/use-accounts";
 import { useNetWorth, useNetWorthHistory } from "@/hooks/use-alternative-assets";
 import { usePortfolioAllocations } from "@/hooks/use-portfolio-allocations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import { isIncludedIn } from "@/lib/account-meta";
 import { getNetWorthCategoryLabel } from "@/lib/net-worth-category-label";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { localizeAllocation } from "@/lib/taxonomy-labels";
@@ -209,10 +211,17 @@ export function NetWorthContent() {
   // The account the investments drawer is for, kept while the drawer closes.
   const [investmentAccount, setInvestmentAccount] = useState<{ id: string; name: string }>();
   const investmentAccountId = investmentAccount?.id;
+  // Net Worth's accounts, not those of the Investments tab.
+  const { accounts } = useAccounts({ filterActive: false });
   const investmentScope = useMemo<AccountScope>(
     () =>
-      investmentAccountId ? { type: "account", accountId: investmentAccountId } : { type: "all" },
-    [investmentAccountId],
+      investmentAccountId
+        ? { type: "account", accountId: investmentAccountId }
+        : {
+            type: "accounts",
+            accountIds: accounts.filter((a) => isIncludedIn(a.meta, "netWorth")).map((a) => a.id),
+          },
+    [accounts, investmentAccountId],
   );
   const {
     allocations,
@@ -401,7 +410,7 @@ export function NetWorthContent() {
         </div>
 
         {/* Content section */}
-        <div className="grow px-4 pt-14 pb-[var(--mobile-nav-total-offset)] md:px-6 md:pt-12 md:pb-6 lg:px-10 lg:pt-14 lg:pb-8">
+        <div className="grow px-4 pt-14 pb-[calc(var(--bottom-nav-clearance)+1rem)] md:px-6 md:pt-12 md:pb-[calc(var(--bottom-nav-clearance)+1.5rem)] lg:px-10 lg:pt-14 lg:pb-[calc(var(--bottom-nav-clearance)+2rem)]">
           {/* Phones clip every grid sideways (globals.css), which cuts the cards' shadow. */}
           <div className="grid grid-cols-1 gap-8 overflow-visible! lg:grid-cols-3 lg:gap-12">
             {/* Left column: Breakdown */}

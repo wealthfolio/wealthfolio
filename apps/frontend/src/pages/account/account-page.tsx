@@ -116,6 +116,8 @@ import { format } from "date-fns";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useBackNavigation } from "@/pages/layouts/mobile-stack/use-mobile-stack";
 import { AccountEditModal } from "@/pages/settings/accounts/components/account-edit-modal";
+import { ArchiveAccountDialog } from "@/pages/settings/accounts/components/archive-account-dialog";
+import { useAccountMutations } from "@/pages/settings/accounts/components/use-account-mutations";
 import { isContributionLimitCurrent } from "@/pages/settings/contribution-limits/contribution-limit-dates";
 import { AccountContributionLimit } from "./account-contribution-limit";
 import { AccountHeaderDetails } from "./account-header-details";
@@ -206,6 +208,8 @@ const AccountPage = () => {
   const [mobileSelectorOpen, setMobileSelectorOpen] = useState(false);
   const [actionPaletteOpen, setActionPaletteOpen] = useState(false);
   const [isEditingAccount, setIsEditingAccount] = useState(false);
+  const [isArchivingAccount, setIsArchivingAccount] = useState(false);
+  const { updateAccountMutation } = useAccountMutations({});
   const [isEditingHoldings, setIsEditingHoldings] = useState(false);
   const [showSnapshotMarkers, setShowSnapshotMarkers] = useState(false);
   const [editingSnapshotDate, setEditingSnapshotDate] = useState<string | null>(null);
@@ -876,6 +880,24 @@ const AccountPage = () => {
               label: t("account:edit_account"),
               onClick: () => setIsEditingAccount(true),
             },
+            // Like Settings › Accounts, both leave out `meta` to keep the stored settings.
+            {
+              icon: account.isActive ? Icons.EyeOff : Icons.Eye,
+              label: account.isActive
+                ? t("settings:accounts.operations_hide")
+                : t("settings:accounts.operations_show"),
+              onClick: () =>
+                updateAccountMutation.mutate({
+                  ...account,
+                  meta: undefined,
+                  isActive: !account.isActive,
+                }),
+            },
+            {
+              icon: Icons.FileArchive,
+              label: t("settings:accounts.operations_archive"),
+              onClick: () => setIsArchivingAccount(true),
+            },
           ]
         : []),
       {
@@ -1393,9 +1415,17 @@ const AccountPage = () => {
         account={account}
         open={isEditingAccount}
         onClose={() => setIsEditingAccount(false)}
-        onSaved={(saved) => {
-          // This page can't show an archived account.
-          if (saved.isArchived) goBack();
+      />
+      <ArchiveAccountDialog
+        open={isArchivingAccount}
+        onOpenChange={setIsArchivingAccount}
+        onConfirm={() => {
+          if (!account) return;
+          updateAccountMutation.mutate(
+            { ...account, meta: undefined, isArchived: true },
+            // This page can't show an archived account.
+            { onSuccess: goBack },
+          );
         }}
       />
 

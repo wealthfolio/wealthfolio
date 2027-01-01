@@ -386,6 +386,7 @@ impl ActivityRepositoryTrait for InMemoryActivityRepository {
         _date_to: Option<NaiveDate>,
         _instrument_type_filter: Option<Vec<String>>,
         _activity_id_filter: Option<Vec<String>>,
+        _asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         not_needed!("ActivityRepositoryTrait::search_activities")
     }
@@ -1174,6 +1175,7 @@ impl LotRepositoryTrait for InMemoryLotRepository {
 pub struct InMemoryQuoteService {
     quotes_by_asset: RwLock<HashMap<String, Vec<Quote>>>,
     assets: HashMap<String, Asset>,
+    pub dividends: Vec<AssetDividends>,
 }
 
 impl InMemoryQuoteService {
@@ -1209,6 +1211,7 @@ impl InMemoryQuoteService {
                 .into_iter()
                 .map(|asset| (asset.id.clone(), asset))
                 .collect(),
+            dividends: Vec::new(),
         };
         service.add_quotes(quotes);
         service
@@ -1280,6 +1283,15 @@ impl InMemoryQuoteService {
 
 #[async_trait]
 impl QuoteServiceTrait for InMemoryQuoteService {
+    fn get_asset_dividends(&self, asset_ids: &[String]) -> Result<Vec<AssetDividends>> {
+        Ok(self
+            .dividends
+            .iter()
+            .filter(|kept| asset_ids.contains(&kept.asset_id))
+            .cloned()
+            .collect())
+    }
+
     fn get_latest_quote(&self, symbol: &str) -> Result<Quote> {
         self.series(symbol)
             .last()
@@ -1525,7 +1537,7 @@ impl QuoteServiceTrait for InMemoryQuoteService {
     }
 
     async fn sync(&self, _mode: SyncMode, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {
-        not_needed!("QuoteServiceTrait::sync")
+        Ok(SyncResult::default())
     }
 
     async fn resync(&self, _asset_ids: Option<Vec<String>>) -> Result<SyncResult> {

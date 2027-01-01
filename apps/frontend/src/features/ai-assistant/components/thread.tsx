@@ -61,8 +61,8 @@ export const Thread: FC<ThreadProps> = ({ composerActions }) => {
             }}
           />
           {/* Spacer to prevent last message from being hidden behind sticky composer + mobile nav */}
-          <div className="h-[var(--mobile-nav-total-offset)] shrink-0 md:h-0" />
-          <ThreadPrimitive.ViewportFooter className="aui-thread-viewport-footer bg-background sticky bottom-[var(--mobile-nav-total-offset)] z-10 mx-auto mt-auto flex w-full max-w-(--thread-max-width) flex-col gap-4 overflow-visible rounded-t-3xl pb-4 md:bottom-0 md:pb-6">
+          <div className="h-(--bottom-nav-clearance) shrink-0" />
+          <ThreadPrimitive.ViewportFooter className="aui-thread-viewport-footer bg-background sticky bottom-(--bottom-nav-clearance) z-10 mx-auto mt-auto flex w-full max-w-(--thread-max-width) flex-col gap-4 overflow-visible rounded-t-3xl pb-4 md:pb-6">
             <ThreadScrollToBottom />
             <Composer composerActions={composerActions} />
             <p className="text-muted-foreground/70 text-center text-xs">

@@ -30,6 +30,10 @@ vi.mock("./use-account-mutations", () => ({
     updateAccountMutation: { mutate: mutations.update, mutateAsync: mutations.update },
   }),
 }));
+const spending = vi.hoisted(() => ({ isEnabled: true }));
+vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
+  useSpendingSettings: () => spending,
+}));
 vi.mock("@/hooks/use-taxonomies", () => ({ useTaxonomy: () => ({ data: undefined }) }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -109,10 +113,15 @@ function renderForm(
   );
 }
 
+function openTracking() {
+  fireEvent.click(screen.getByRole("tab", { name: "settings:accounts.form_tab_tracking" }));
+}
+
 // The cost basis section's toggle: its label, and its value while collapsed.
 const toggle = () => screen.getByRole("button", { name: new RegExp(METHOD_LABEL) });
 
 function expand() {
+  openTracking();
   fireEvent.click(toggle());
 }
 
@@ -163,6 +172,7 @@ describe("AccountForm cost basis method", () => {
 
   it("stays collapsed on FIFO, the default, showing the method", () => {
     renderForm({ meta: undefined });
+    openTracking();
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(toggle()).toHaveTextContent("FIFO");
     expect(screen.queryByLabelText(METHOD_LABEL)).not.toBeInTheDocument();
@@ -173,6 +183,7 @@ describe("AccountForm cost basis method", () => {
 
   it("opens on its own for an account on another method", () => {
     renderForm({ meta: JSON.stringify({ accounting: { costBasisMethod: "WAC" } }) });
+    openTracking();
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByLabelText(METHOD_LABEL)).toHaveValue("WAC");
   });
@@ -190,6 +201,7 @@ describe("AccountForm cost basis method", () => {
   it("shows a stored method the engine does not compute as unsupported", () => {
     // Core reads codes exactly: "wac" is not WAC, and the account is refused.
     renderForm({ meta: JSON.stringify({ accounting: { costBasisMethod: "wac" } }) });
+    openTracking();
     const select = screen.getByLabelText(METHOD_LABEL);
     expect(select).toHaveValue("wac");
     expect(
@@ -219,41 +231,60 @@ describe("AccountForm cost basis method", () => {
   });
 });
 
-describe("AccountForm archive", () => {
-  beforeEach(() => mutations.update.mockClear());
-
-  const archiveSwitch = () =>
-    screen.getByRole("switch", { name: /settings:accounts\.form_archive_label/ });
-
-  it("asks before archiving, then saves", async () => {
-    renderForm();
-    fireEvent.click(archiveSwitch());
-    fireEvent.click(screen.getByTestId("account-submit-button"));
-
-    expect(await screen.findByText("settings:accounts.archive_title")).toBeInTheDocument();
-    expect(mutations.update).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "settings:accounts.operations_archive" }));
-    await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
-    expect(mutations.update.mock.calls[0][0]).toMatchObject({ isArchived: true });
+describe("AccountForm include in", () => {
+  beforeEach(() => {
+    spending.isEnabled = true;
+    mutations.update.mockClear();
+    mutations.create.mockClear();
   });
 
-  it("keeps the account as it was when archiving is cancelled", async () => {
-    renderForm();
-    fireEvent.click(archiveSwitch());
-    fireEvent.click(screen.getByTestId("account-submit-button"));
-    await screen.findByText("settings:accounts.archive_title");
+  const shown = () =>
+    ["investments", "netWorth", "spending"].filter((tab) =>
+      screen.queryByTestId(`include-in-${tab}`),
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: "common:cancel" }));
-    await waitFor(() => expect(archiveSwitch()).not.toBeChecked());
-    expect(mutations.update).not.toHaveBeenCalled();
+  it.each([
+    ["CASH", ["investments", "netWorth", "spending"]],
+    ["SECURITIES", ["investments", "netWorth"]],
+    ["CRYPTOCURRENCY", ["investments", "netWorth"]],
+    ["CREDIT_CARD", ["netWorth", "spending"]],
+  ] as const)("offers %s the tabs that can count it", (accountType, tabs) => {
+    renderForm({ accountType });
+    expect(shown()).toEqual(tabs);
   });
 
-  it("saves other edits to an archived account without asking", async () => {
-    renderForm({ isArchived: true });
+  it("offers no Spending switch while Spending is off", () => {
+    spending.isEnabled = false;
+    renderForm({ accountType: "CASH" });
+    expect(shown()).toEqual(["investments", "netWorth"]);
+  });
+
+  it("saves the one that changed and keeps the other settings", async () => {
+    renderForm({
+      accountType: "CASH",
+      meta: '{"allocation":{"cashCategoryId":"FIXED_INCOME"},"includeIn":{"spending":false}}',
+    });
+    openTracking();
+    expect(screen.getByTestId("include-in-spending")).not.toBeChecked();
+    fireEvent.click(screen.getByTestId("include-in-investments"));
     fireEvent.click(screen.getByTestId("account-submit-button"));
+
     await waitFor(() => expect(mutations.update).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText("settings:accounts.archive_title")).not.toBeInTheDocument();
+    const { meta } = mutations.update.mock.calls[0][0] as { meta: string };
+    expect(JSON.parse(meta)).toEqual({
+      allocation: { cashCategoryId: "FIXED_INCOME" },
+      includeIn: { spending: false, investments: false },
+    });
+  });
+
+  it("saves the choice with a new account", async () => {
+    renderForm({ id: undefined, accountType: "CASH" });
+    fireEvent.click(screen.getByTestId("include-in-netWorth"));
+    fireEvent.click(screen.getByTestId("account-submit-button"));
+
+    await waitFor(() => expect(mutations.create).toHaveBeenCalledTimes(1));
+    const { meta } = mutations.create.mock.calls[0][0] as { meta: string };
+    expect(JSON.parse(meta)).toEqual({ includeIn: { netWorth: false } });
   });
 });
 
@@ -522,15 +553,6 @@ describe("AccountForm account number", () => {
     expect(mutations.update.mock.calls[0][0]).toMatchObject({ accountNumber: "" });
   });
 
-  it("sends the number when creating an account", async () => {
-    renderForm({ id: undefined, accountNumber: "" });
-    fireEvent.change(numberInput(), { target: { value: "4100" } });
-    submit();
-
-    await waitFor(() => expect(mutations.create).toHaveBeenCalledTimes(1));
-    expect(mutations.create.mock.calls[0][0]).toMatchObject({ accountNumber: "4100" });
-  });
-
   it("refuses a number longer than 64 characters", async () => {
     renderForm({ accountNumber: "" });
     fireEvent.change(numberInput(), { target: { value: "9".repeat(65) } });
@@ -559,14 +581,31 @@ describe("AccountForm account number", () => {
   });
 });
 
-describe("AccountForm layout", () => {
-  it("puts Visibility after Tracking mode, so it stays last on phones", () => {
-    renderForm();
-    const trackingMode = screen.getByText("settings:accounts.form_tracking_mode_label");
-    const visibility = screen.getByText("settings:accounts.form_visibility");
-    expect(
-      trackingMode.compareDocumentPosition(visibility) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+describe("AccountForm tabs", () => {
+  beforeEach(() => mutations.update.mockClear());
+
+  const tab = (name: string) =>
+    screen.getByRole("tab", { name: `settings:accounts.form_tab_${name}` });
+
+  it("opens on General, and on Tracking for an account that needs a mode", () => {
+    const { unmount } = renderForm();
+    expect(tab("general")).toHaveAttribute("aria-selected", "true");
+    unmount();
+    renderForm({ trackingMode: "NOT_SET" });
+    expect(tab("tracking")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("shows the tab with the error when saving", async () => {
+    renderForm({ name: "A" });
+    openTracking();
+    fireEvent.click(screen.getByTestId("account-submit-button"));
+    await waitFor(() => expect(tab("general")).toHaveAttribute("aria-selected", "true"));
+    expect(mutations.update).not.toHaveBeenCalled();
+  });
+
+  it("has no tabs for a new account", () => {
+    renderForm({ id: undefined });
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   });
 });
 
@@ -577,6 +616,7 @@ describe("AccountForm documentation links", () => {
     "opens tracking-mode help through the platform adapter for %s",
     (trackingMode) => {
       renderForm({ trackingMode });
+      if (trackingMode === "HOLDINGS") openTracking();
       const link = screen.getByRole("link", { name: "settings:accounts.form_learn_more" });
       expect(link).toHaveAttribute("href", "https://wealthfolio.app/docs/concepts/tracking-modes/");
       expect(fireEvent.click(link)).toBe(false);

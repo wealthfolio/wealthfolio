@@ -24,12 +24,16 @@ function previewDraft(values: RuleFormValues): NewCategorizationRule | null {
   const id = (value: RuleFormValues["payee"]) => (value && "id" in value ? value.id : null);
   const matchPayeeId = matchesPayee ? id(values.matchPayee) : null;
   if (matchesPayee ? !matchPayeeId : !values.pattern.trim()) return null;
+  // The form keeps both IDs in one field.
+  const [taxonomyId, categoryId] = values.categoryId?.split(":") ?? [];
   return {
     name: values.name,
     pattern: matchesPayee ? "" : values.pattern,
     matchType: values.matchType,
     payeeId: matchesPayee ? null : id(values.payee),
     matchPayeeId,
+    taxonomyId: taxonomyId || null,
+    categoryId: categoryId || null,
     activityType: values.activityType || null,
     ...ruleAmountPayload(values),
     priority: values.priority,
@@ -70,6 +74,11 @@ export function RulePreview({ control }: { control: Control<RuleFormValues> }) {
       {data.otherPayeeCount > 0 && (
         <p className="text-muted-foreground text-xs">
           {t("spending:rules.previewOtherPayee", { count: data.otherPayeeCount })}
+        </p>
+      )}
+      {data.uncategorizedCount > 0 && (
+        <p className="text-muted-foreground text-xs">
+          {t("spending:rules.previewUncategorized", { count: data.uncategorizedCount })}
         </p>
       )}
       {data.examples.length > 0 && (

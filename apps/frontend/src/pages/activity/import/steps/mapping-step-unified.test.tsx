@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getAccounts, listImportTemplates, saveImportTemplate } from "@/adapters";
 import { ImportFormat } from "@/lib/constants";
-import type { ImportTemplateData } from "@/lib/types";
+import type { Account, ImportTemplateData } from "@/lib/types";
 import {
   ImportProvider,
   setMapping,
@@ -46,14 +46,33 @@ vi.mock("../components/template-picker", () => ({
 
 const originalCrypto = globalThis.crypto;
 const existingId = "legacy-user-template";
+const account: Account = {
+  id: "account-1",
+  name: "Brokerage",
+  accountType: "SECURITIES",
+  currency: "USD",
+  isDefault: false,
+  isActive: true,
+  isArchived: false,
+  trackingMode: "TRANSACTIONS",
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+};
 const noAccountMappings: Record<string, string> = {};
+interface SeedFile {
+  headers: string[];
+  rows: string[][];
+}
+const defaultFile: SeedFile = { headers: ["Date", "Amount"], rows: [["2026-10-01", "100"]] };
 
 function SeedMapping({
   template,
   accountMappings = noAccountMappings,
+  file = defaultFile,
 }: {
   template?: ImportTemplateData;
   accountMappings?: Record<string, string>;
+  file?: SeedFile;
 }) {
   const { state, dispatch } = useImportContext();
 
@@ -67,9 +86,9 @@ function SeedMapping({
         accountMappings,
       }),
     );
-    dispatch(setParsedData(["Date", "Amount"], [["2026-10-01", "100"]]));
+    dispatch(setParsedData(file.headers, file.rows));
     if (template) dispatch(setSelectedTemplate(template.id, template.scope));
-  }, [accountMappings, dispatch, template]);
+  }, [accountMappings, dispatch, file, template]);
 
   return state.parsedRows.length > 0 ? (
     <>
@@ -82,12 +101,16 @@ function SeedMapping({
   ) : null;
 }
 
-function renderMapping(template?: ImportTemplateData, accountMappings?: Record<string, string>) {
+function renderMapping(
+  template?: ImportTemplateData,
+  accountMappings?: Record<string, string>,
+  file?: SeedFile,
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <ImportProvider initialAccountId="account-1">
-        <SeedMapping template={template} accountMappings={accountMappings} />
+        <SeedMapping template={template} accountMappings={accountMappings} file={file} />
       </ImportProvider>
     </QueryClientProvider>,
   );
@@ -207,6 +230,30 @@ describe("template accounts", () => {
       expect(JSON.parse(screen.getByTestId("account-mappings").textContent ?? "")).toEqual({
         "": "account-1",
         "Old broker": "account-0",
+      }),
+    );
+  });
+
+  it("sends the file's only account to the selected account when a template is picked", async () => {
+    const template: ImportTemplateData = {
+      ...createDefaultActivityTemplate(),
+      id: "names-its-account",
+      name: "Broker export",
+      scope: "USER",
+      fieldMappings: { [ImportFormat.DATE]: "Date", [ImportFormat.ACCOUNT]: "Portfolio" },
+      accountMappings: {},
+    };
+    vi.mocked(getAccounts).mockResolvedValue([account]);
+    vi.mocked(listImportTemplates).mockResolvedValue([template]);
+    const user = renderMapping(undefined, undefined, {
+      headers: ["Date", "Portfolio"],
+      rows: [["2026-10-01", "WK1"]],
+    });
+    await user.click(await screen.findByRole("button", { name: "Use Broker export" }));
+
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByTestId("account-mappings").textContent ?? "")).toEqual({
+        WK1: "account-1",
       }),
     );
   });

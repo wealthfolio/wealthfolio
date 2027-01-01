@@ -27,13 +27,14 @@ use yahoo_finance_api as yahoo;
 use crate::errors::MarketDataError;
 use crate::models::{
     to_iso_alpha2, AssetProfile, Coverage, DividendEvent, InstrumentId, InstrumentKind,
-    ProviderInstrument, Quote, QuoteContext, SearchResult, SplitEvent,
+    ProviderInstrument, Quote, QuoteContext, SearchResult, SplitEvent, UpcomingDividend,
 };
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 use crate::resolver::{yahoo_equity_search_queries, yahoo_exchange_to_mic, ResolverChain};
 
 use models::{
-    YahooPriceDetail, YahooQuoteSummaryResponse, YahooQuoteSummaryResult, YahooTopHoldings,
+    YahooCalendarEvents, YahooPriceDetail, YahooQuoteSummaryResponse, YahooQuoteSummaryResult,
+    YahooTopHoldings,
 };
 
 // ============================================================================
@@ -298,6 +299,66 @@ impl YahooProvider {
             })?;
 
         parse_dividends_response(symbol, &text)
+    }
+
+    /// Fetch the next dividend's dates using the quoteSummary API, which does
+    /// not give its amount.
+    async fn fetch_upcoming_dividends(
+        &self,
+        symbol: &str,
+    ) -> Result<Vec<UpcomingDividend>, MarketDataError> {
+        let crumb = self.ensure_crumb().await?;
+        let url = format!(
+            "https://query1.finance.yahoo.com/v10/finance/quoteSummary/{}?modules=calendarEvents&crumb={}",
+            encode(symbol),
+            encode(&crumb.crumb)
+        );
+        let failed = |message: String| MarketDataError::ProviderError {
+            provider: "YAHOO".to_string(),
+            message,
+        };
+
+        let response = wealthfolio_http::client()
+            .get(&url)
+            .header(
+                header::USER_AGENT,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            )
+            .header(header::COOKIE, &crumb.cookie)
+            .send()
+            .await
+            .map_err(|e| failed(format!("Upcoming dividends request failed: {}", e)))?;
+
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            self.clear_crumb();
+        }
+        // Yahoo has this calendar for companies only; another provider may know
+        // the distributions of a fund.
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(MarketDataError::NotSupported {
+                operation: "upcoming_dividends".to_string(),
+                provider: "YAHOO".to_string(),
+            });
+        }
+        if !status.is_success() {
+            return Err(failed(format!("Yahoo returned {}", status)));
+        }
+
+        let data: YahooQuoteSummaryResponse = response
+            .json()
+            .await
+            .map_err(|e| failed(format!("Failed to parse upcoming dividends: {}", e)))?;
+        Ok(data
+            .quote_summary
+            .result
+            .into_iter()
+            .next()
+            .and_then(|result| result.calendar_events)
+            .and_then(|events| upcoming_dividend(&events))
+            .filter(|dividend| dividend.is_due(Utc::now().date_naive()))
+            .into_iter()
+            .collect())
     }
 
     // ========================================================================
@@ -964,6 +1025,21 @@ impl YahooProvider {
     }
 }
 
+/// The dividend Yahoo's calendar has. Its two dates are not always of the same
+/// one: a payment before the ex-date is the previous dividend's.
+fn upcoming_dividend(events: &YahooCalendarEvents) -> Option<UpcomingDividend> {
+    let date = |detail: &Option<YahooPriceDetail>| {
+        DateTime::from_timestamp(detail.as_ref()?.raw? as i64, 0).map(|date| date.date_naive())
+    };
+    let ex_date = date(&events.ex_dividend_date)?;
+    Some(UpcomingDividend {
+        ex_date,
+        payment_date: date(&events.dividend_date).filter(|payment| *payment >= ex_date),
+        amount: None,
+        currency: None,
+    })
+}
+
 /// Parses a Yahoo chart response requested with `events=div` into dividend
 /// events, each in the currency of Yahoo's chart (`meta.currency`): pence
 /// (`GBp`) for most London lines, `ZAc` for Johannesburg, `ILA` for Tel Aviv.
@@ -1097,6 +1173,7 @@ impl MarketDataProvider for YahooProvider {
             supports_search: true,
             supports_profile: true,
             supports_dividends: true,
+            supports_upcoming_dividends: true,
         }
     }
 
@@ -1292,6 +1369,21 @@ impl MarketDataProvider for YahooProvider {
         };
 
         self.fetch_dividends(&symbol, start, end).await
+    }
+
+    async fn get_upcoming_dividends(
+        &self,
+        _context: &QuoteContext,
+        instrument: ProviderInstrument,
+    ) -> Result<Vec<UpcomingDividend>, MarketDataError> {
+        let ProviderInstrument::EquitySymbol { symbol } = instrument else {
+            return Err(MarketDataError::NotSupported {
+                operation: "upcoming_dividends".to_string(),
+                provider: self.id().to_string(),
+            });
+        };
+
+        self.fetch_upcoming_dividends(&symbol).await
     }
 
     async fn search(&self, query: &str) -> Result<Vec<SearchResult>, MarketDataError> {
@@ -1864,6 +1956,7 @@ mod tests {
             supports_search: true,
             supports_profile: true,
             supports_dividends: true,
+            supports_upcoming_dividends: true,
         };
 
         assert!(capabilities
@@ -1887,6 +1980,7 @@ mod tests {
         assert!(capabilities.supports_search);
         assert!(capabilities.supports_profile);
         assert!(capabilities.supports_dividends);
+        assert!(capabilities.supports_upcoming_dividends);
     }
 
     #[tokio::test]
@@ -2098,6 +2192,40 @@ mod tests {
 
         let mapped = provider.convert_yahoo_error(err, "TEST");
         assert!(matches!(mapped, MarketDataError::NoDataForRange));
+    }
+
+    #[test]
+    fn upcoming_dividend_pairs_only_dates_of_the_same_dividend() {
+        let upcoming = |ex_date: &str, payment: &str| {
+            let raw = |text: &str| {
+                let date = text.parse::<chrono::NaiveDate>().unwrap();
+                date.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp()
+            };
+            let events = serde_json::json!({
+                "exDividendDate": { "raw": raw(ex_date), "fmt": ex_date },
+                "dividendDate": { "raw": raw(payment), "fmt": payment },
+            });
+            let dividend = upcoming_dividend(&serde_json::from_value(events).unwrap()).unwrap();
+            (
+                dividend.ex_date.to_string(),
+                dividend.payment_date.map(|date| date.to_string()),
+            )
+        };
+        assert_eq!(
+            upcoming("2027-03-12", "2027-04-01"),
+            ("2027-03-12".to_string(), Some("2027-04-01".to_string()))
+        );
+        assert_eq!(
+            upcoming("2027-03-12", "2026-12-15"),
+            ("2027-03-12".to_string(), None)
+        );
+
+        // Yahoo sends empty objects for a security that pays none.
+        let none = serde_json::json!({ "exDividendDate": {}, "dividendDate": {} });
+        assert_eq!(
+            upcoming_dividend(&serde_json::from_value(none).unwrap()),
+            None
+        );
     }
 
     /// Parsing tests for the inline chart-error detection added to `fetch_dividends`.

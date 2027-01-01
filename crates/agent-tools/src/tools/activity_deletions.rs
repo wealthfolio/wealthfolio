@@ -510,13 +510,16 @@ impl AgentTool for CommitActivityDeletions {
         if !deleted.is_empty() {
             env.health_service().clear_cache().await;
         }
-        Ok(AgentToolResult {
-            content: serde_json::to_value(CommitActivityDeletionsOutput {
+        let (saved, failed) = (deleted.len(), errors.len());
+        super::batch_result(
+            CommitActivityDeletionsOutput {
                 deleted,
                 deleted_with_pair,
                 errors,
-            })?,
-        })
+            },
+            saved,
+            failed,
+        )
     }
 }
 

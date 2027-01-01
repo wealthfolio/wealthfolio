@@ -55,20 +55,20 @@ vi.mock("@/pages/settings/accounts/components/account-edit-modal", () => ({
     account,
     open,
     onClose,
-    onSaved,
   }: {
     account?: Account;
     open?: boolean;
     onClose?: () => void;
-    onSaved?: (account: Account) => void;
-  }) =>
-    open && (
-      <>
-        <button onClick={onClose}>{`editing:${account?.id}`}</button>
-        <button onClick={() => onSaved?.({ ...account!, isArchived: true })}>archive</button>
-        <button onClick={() => onSaved?.(account!)}>save</button>
-      </>
-    ),
+  }) => open && <button onClick={onClose}>{`editing:${account?.id}`}</button>,
+}));
+
+const updateAccount = vi.hoisted(() => vi.fn());
+vi.mock("@/pages/settings/accounts/components/use-account-mutations", () => ({
+  useAccountMutations: () => ({ updateAccountMutation: { mutate: updateAccount } }),
+}));
+vi.mock("@/pages/settings/accounts/components/archive-account-dialog", () => ({
+  ArchiveAccountDialog: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) =>
+    open && <button onClick={onConfirm}>confirm-archive</button>,
 }));
 
 vi.mock("@/components/history-chart", () => ({
@@ -1022,14 +1022,30 @@ describe("AccountPage", () => {
     },
   );
 
-  it("goes back once the account is archived, and stays after any other edit", () => {
+  it("hides the account from the menu, keeping its stored settings", () => {
+    updateAccount.mockClear();
+    mockAccountPage([{ ...createAccount(), meta: '{"includeIn":{"netWorth":false}}' }]);
+    render(<AccountPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Hide$|operations_hide/ }));
+    expect(updateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "account-1", isActive: false, meta: undefined }),
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("archives from the menu after asking, then goes back", () => {
+    updateAccount.mockClear();
     mockAccountPage([createAccount()]);
     render(<AccountPage />);
 
-    fireEvent.click(screen.getByRole("button", { name: /Edit Account|edit_account/ }));
-    fireEvent.click(screen.getByText("save"));
+    fireEvent.click(screen.getByRole("button", { name: /^Archive$|operations_archive/ }));
+    expect(updateAccount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("confirm-archive"));
+    const [sent, options] = updateAccount.mock.calls[0] as [Account, { onSuccess: () => void }];
+    expect(sent).toMatchObject({ id: "account-1", isArchived: true, meta: undefined });
     expect(navigate).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("archive"));
+    options.onSuccess();
     expect(navigate).toHaveBeenCalledWith(-1);
   });
 

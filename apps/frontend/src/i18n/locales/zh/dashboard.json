@@ -41,6 +41,19 @@
     "reorder_groups_title": "调整分组顺序",
     "reorder_groups_description": "拖动分组到所需位置，或使用箭头。"
   },
+  "included_accounts": {
+    "title_investments": "计入投资的账户",
+    "title_net_worth": "计入净资产的账户",
+    "title_spending": "计入支出的账户",
+    "description_investments": "用于所有账户的合计。投资组合不受影响。",
+    "description_net_worth": "选择哪些账户计入净资产。",
+    "description_spending": "选择哪些账户计入支出。",
+    "turn_all_on": "全部打开",
+    "turn_all_off": "全部关闭",
+    "summary": "已计入 {{included}}/{{total}}",
+    "empty": "还没有可计入的账户。",
+    "no_group": "其他账户"
+  },
   "saving_goals": "储蓄目标",
   "could_not_load_goals": "无法加载储蓄目标数据。",
   "please_try_again_later": "请稍后重试。",
@@ -58,6 +71,7 @@
     "sync_devices": "同步设备",
     "update_prices": "更新价格",
     "rebuild_full_history": "刷新全部历史",
+    "included_accounts": "计入的账户…",
     "data_health": "数据健康"
   },
   "update": {

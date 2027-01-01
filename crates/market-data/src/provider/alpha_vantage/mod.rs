@@ -17,12 +17,13 @@ use serde::Deserialize;
 
 use std::collections::HashMap;
 use std::str::FromStr;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::errors::MarketDataError;
 use crate::models::{
     to_iso_alpha2, AssetProfile, Coverage, DividendEvent, InstrumentId, InstrumentKind,
-    ProviderInstrument, Quote, QuoteContext, SearchResult,
+    ProviderInstrument, Quote, QuoteContext, SearchResult, UpcomingDividend,
 };
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 use crate::resolver::ResolverChain;
@@ -52,6 +53,9 @@ fn transport_error(error: reqwest::Error) -> MarketDataError {
 pub struct AlphaVantageProvider {
     client: Client,
     api_key: String,
+    /// The last answer about paid dividends, by symbol. It has the upcoming ones
+    /// too, and a free key allows 25 requests a day.
+    last_dividends: Mutex<Option<(String, Vec<AlphaDividend>)>>,
 }
 
 // ============================================================================
@@ -254,6 +258,8 @@ struct DividendsResponse {
 #[derive(Debug, Deserialize)]
 struct AlphaDividend {
     ex_dividend_date: String,
+    /// `None` as text when it is not known, like `amount`.
+    payment_date: Option<String>,
     amount: String,
 }
 
@@ -543,7 +549,11 @@ impl AlphaVantageProvider {
             .build()
             .unwrap_or_else(|_| wealthfolio_http::client());
 
-        Self { client, api_key }
+        Self {
+            client,
+            api_key,
+            last_dividends: Mutex::new(None),
+        }
     }
 
     /// Make a request to the Alpha Vantage API.
@@ -933,18 +943,18 @@ impl AlphaVantageProvider {
             .collect()
     }
 
-    /// Fetch cash dividends using DIVIDENDS endpoint.
-    async fn fetch_dividends(
+    /// Fetch paid and announced cash dividends using DIVIDENDS endpoint.
+    async fn fetch_dividend_data(
         &self,
         symbol: &str,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
-    ) -> Result<Vec<DividendEvent>, MarketDataError> {
+    ) -> Result<Vec<AlphaDividend>, MarketDataError> {
         let params = [("function", "DIVIDENDS"), ("symbol", symbol)];
+        Self::parse_dividends(&self.fetch(&params).await?)
+    }
 
-        let text = self.fetch(&params).await?;
+    fn parse_dividends(text: &str) -> Result<Vec<AlphaDividend>, MarketDataError> {
         let response: DividendsResponse =
-            serde_json::from_str(&text).map_err(|_| MarketDataError::ProviderError {
+            serde_json::from_str(text).map_err(|_| MarketDataError::ProviderError {
                 provider: PROVIDER_ID.to_string(),
                 message: "Failed to parse dividends response.".into(),
             })?;
@@ -954,11 +964,19 @@ impl AlphaVantageProvider {
             &response.note,
             &response.information,
         )?;
+        Ok(response.data.unwrap_or_default())
+    }
 
-        let mut dividends: Vec<DividendEvent> = response
-            .data
-            .unwrap_or_default()
-            .into_iter()
+    /// Fetch cash dividends with an ex-date in the range.
+    async fn fetch_dividends(
+        &self,
+        symbol: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<Vec<DividendEvent>, MarketDataError> {
+        let data = self.fetch_dividend_data(symbol).await?;
+        let mut dividends: Vec<DividendEvent> = data
+            .iter()
             .filter_map(|d| {
                 let timestamp = Self::parse_date(&d.ex_dividend_date)?;
                 if timestamp < start || timestamp > end {
@@ -974,7 +992,25 @@ impl AlphaVantageProvider {
             .collect();
 
         dividends.sort_by_key(|d| d.date);
+        if let Ok(mut last) = self.last_dividends.lock() {
+            *last = Some((symbol.to_string(), data));
+        }
         Ok(dividends)
+    }
+
+    fn upcoming_dividends(data: Vec<AlphaDividend>, today: NaiveDate) -> Vec<UpcomingDividend> {
+        let date = |text: &str| Self::parse_date(text).map(|date| date.date_naive());
+        data.into_iter()
+            .filter_map(|d| {
+                Some(UpcomingDividend {
+                    ex_date: date(&d.ex_dividend_date)?,
+                    payment_date: d.payment_date.as_deref().and_then(date),
+                    amount: d.amount.parse().ok(),
+                    currency: None,
+                })
+            })
+            .filter(|dividend| dividend.is_due(today))
+            .collect()
     }
 
     /// Fetch company overview using OVERVIEW endpoint.
@@ -1131,6 +1167,7 @@ impl MarketDataProvider for AlphaVantageProvider {
             supports_search: true,  // Via SYMBOL_SEARCH endpoint
             supports_profile: true, // Via OVERVIEW endpoint for equities
             supports_dividends: true,
+            supports_upcoming_dividends: true,
         }
     }
 
@@ -1302,6 +1339,30 @@ impl MarketDataProvider for AlphaVantageProvider {
         self.fetch_dividends(&symbol, start, end).await
     }
 
+    async fn get_upcoming_dividends(
+        &self,
+        _context: &QuoteContext,
+        instrument: ProviderInstrument,
+    ) -> Result<Vec<UpcomingDividend>, MarketDataError> {
+        let ProviderInstrument::EquitySymbol { symbol } = instrument else {
+            return Err(MarketDataError::NotSupported {
+                operation: "upcoming_dividends".to_string(),
+                provider: PROVIDER_ID.to_string(),
+            });
+        };
+
+        let last = self
+            .last_dividends
+            .lock()
+            .ok()
+            .and_then(|mut last| last.take());
+        let data = match last {
+            Some((last_symbol, data)) if *last_symbol == *symbol => data,
+            _ => self.fetch_dividend_data(&symbol).await?,
+        };
+        Ok(Self::upcoming_dividends(data, Utc::now().date_naive()))
+    }
+
     async fn get_profile(&self, symbol: &str) -> Result<AssetProfile, MarketDataError> {
         debug!("Fetching profile for {} from Alpha Vantage", symbol);
 
@@ -1454,6 +1515,7 @@ mod tests {
         assert!(caps.supports_search); // Via SYMBOL_SEARCH endpoint
         assert!(caps.supports_profile); // Via OVERVIEW endpoint
         assert!(caps.supports_dividends);
+        assert!(caps.supports_upcoming_dividends);
     }
 
     #[test]
@@ -1910,5 +1972,38 @@ mod tests {
         assert_eq!(data[0].last.as_deref(), Some("25.50"));
         assert_eq!(data[0].mark.as_deref(), Some("25.75"));
         assert_eq!(data[0].volume.as_deref(), Some("1500"));
+    }
+
+    #[test]
+    fn upcoming_dividends_are_those_still_to_be_paid() {
+        let data = AlphaVantageProvider::parse_dividends(
+            r#"{"symbol": "IBM", "data": [
+                {"ex_dividend_date": "2027-02-10", "declaration_date": "2027-01-27",
+                 "record_date": "2027-02-10", "payment_date": "None", "amount": "None"},
+                {"ex_dividend_date": "2026-11-10", "declaration_date": "2026-10-21",
+                 "record_date": "2026-11-10", "payment_date": "2026-12-10", "amount": "1.69"},
+                {"ex_dividend_date": "2026-08-10", "declaration_date": "2026-07-22",
+                 "record_date": "2026-08-10", "payment_date": "2026-09-10", "amount": "1.69"}
+            ]}"#,
+        )
+        .unwrap();
+        let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+        assert_eq!(
+            AlphaVantageProvider::upcoming_dividends(data, day("2026-12-10")),
+            vec![
+                UpcomingDividend {
+                    ex_date: day("2027-02-10"),
+                    payment_date: None,
+                    amount: None,
+                    currency: None,
+                },
+                UpcomingDividend {
+                    ex_date: day("2026-11-10"),
+                    payment_date: Some(day("2026-12-10")),
+                    amount: Some(1.69),
+                    currency: None,
+                },
+            ]
+        );
     }
 }

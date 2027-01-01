@@ -102,7 +102,7 @@ test("Holdings keeps lifetime gains when an account closes and reopens the same 
   await gotoAppPath(page, "/holdings");
   await expect(row).toBeVisible({ timeout: 60_000 });
   await page.getByRole("button", { name: "Columns", exact: true }).click();
-  await page.getByRole("menuitemcheckbox", { name: realizedPnl, exact: true }).click();
+  await page.getByRole("checkbox", { name: realizedPnl, exact: true }).click();
   await page.keyboard.press("Escape");
   await assertLifetime(1, "20.00", "25.00", "12.50%");
 

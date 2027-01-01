@@ -313,7 +313,7 @@
     "holdingsImpact": "Balances and positions only",
     "transactionsImpact": "Every trade, full performance",
     "cardImpact": "Charges and payments",
-    "trackInSpending": "Track in Spending",
+    "trackInSpending": "Include in Spending",
     "editDetails": "Edit name and group of {{name}}",
     "keepDefaults": "Keep defaults",
     "save": "Save",

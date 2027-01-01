@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
+import { useBalancePrivacy } from "@wealthfolio/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/adapters", () => ({
@@ -189,6 +191,31 @@ describe("AddonIframeManager", () => {
       }),
       "*",
     );
+  });
+
+  it.each([
+    ["no argument", [], undefined],
+    ["false", [false], false],
+    ["true", [true], true],
+  ])("hands accounts.getAll the sandbox's %s", async (_name, args, includeArchived) => {
+    const getAccounts = vi.fn().mockResolvedValue([]);
+    const runtime = {
+      addonId: input.addonId,
+      api: createSDKHostAPIBridge({ getAccounts } as unknown as InternalHostAPI, input.addonId),
+      iframe: { contentWindow: { postMessage: vi.fn() } },
+      nonce: "nonce-1",
+    };
+    const internals = new AddonIframeManager() as unknown as {
+      dispatchMessage: (runtime: unknown, message: unknown) => Promise<void>;
+    };
+    await internals.dispatchMessage(runtime, {
+      type: "api",
+      method: "accounts.getAll",
+      args,
+      requestId: "accounts",
+    });
+    expect(getAccounts).toHaveBeenCalledOnce();
+    expect(getAccounts.mock.calls[0][0]).toBe(includeArchived);
   });
 
   it("does not forward arbitrary errorCode properties", () => {
@@ -634,6 +661,69 @@ describe("AddonIframeManager", () => {
     document.documentElement.removeAttribute("data-gain-colors");
     await manager.stopAllAddons();
     await cancelled;
+  });
+
+  it("passes the hidden balances setting into the sandbox and broadcasts changes", async () => {
+    vi.stubGlobal("fetch", successfulRuntimeFetch());
+    localStorage.setItem("privacy-settings", "true");
+    const { result: privacy } = renderHook(() => useBalancePrivacy());
+    const manager = new AddonIframeManager();
+    const starting = manager.startAddon(input);
+    const cancelled = expect(starting).rejects.toMatchObject({ name: "AddonLoadCancelled" });
+    await vi.waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+
+    const iframe = getSandboxFrame();
+    const postMessage = vi.spyOn(iframe.contentWindow!, "postMessage").mockImplementation(() => {});
+    dispatchFromSandbox(iframe, "ready", { runtimeProtocolVersion: 1 });
+    await vi.waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ balanceHidden: true, type: "loadAddon" }),
+        "*",
+      ),
+    );
+
+    act(() => privacy.current.toggleBalanceVisibility());
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ balanceHidden: false, type: "privacyUpdate" }),
+      "*",
+    );
+
+    // Another browser tab changed it.
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "privacy-settings", newValue: "true" }),
+    );
+    expect(postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ balanceHidden: true, type: "privacyUpdate" }),
+      "*",
+    );
+
+    // The setting only travels inwards: an add-on cannot change the app's.
+    dispatchFromSandbox(iframe, "privacyUpdate", { balanceHidden: true });
+    expect(localStorage.getItem("privacy-settings")).toBe("false");
+
+    localStorage.removeItem("privacy-settings");
+    await manager.stopAllAddons();
+    await cancelled;
+  });
+
+  it("keeps a hidden balances change that could not be saved", () => {
+    localStorage.setItem("privacy-settings", "false");
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    const first = renderHook(() => useBalancePrivacy());
+    act(() => first.result.current.toggleBalanceVisibility());
+    first.unmount();
+
+    const second = renderHook(() => useBalancePrivacy());
+    expect(second.result.current.isBalanceHidden).toBe(true);
+
+    setItem.mockRestore();
+    act(() => second.result.current.toggleBalanceVisibility());
+    expect(localStorage.getItem("privacy-settings")).toBe("false");
+    localStorage.setItem("privacy-settings", "true");
+    expect(renderHook(() => useBalancePrivacy()).result.current.isBalanceHidden).toBe(true);
+    localStorage.removeItem("privacy-settings");
   });
 
   it("allows a longer bootstrap window before applying the execution timeout", async () => {

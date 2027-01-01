@@ -39,6 +39,7 @@
 pub mod client;
 pub mod constants;
 pub mod custom_scraper_provider;
+mod dividends;
 pub mod errors;
 pub mod import;
 pub mod model;
@@ -53,6 +54,7 @@ pub mod types;
 mod service_tests;
 
 // Re-export commonly used types for convenience
+pub use dividends::{AssetDividend, AssetDividends};
 pub use model::{
     LatestQuotePair, ProviderHistoryResetContext, ProviderHistoryResetFailure,
     ProviderHistoryResetSkipped, Quote, ResetAllProviderHistoryResult, ResetProviderHistoryResult,
@@ -65,8 +67,8 @@ pub use types::{quote_id, AssetId, Currency, Day, ProviderId, QuoteSource};
 
 // Re-export sync state types
 pub use sync_state::{
-    MarketSyncMode, ProviderSyncStats, QuoteSyncState, QuoteSyncStateUpdate, SymbolSyncPlan,
-    SyncCategory, SyncMode, SyncStateStore,
+    MarketSyncMode, ProviderSyncStats, QuoteSyncState, QuoteSyncStateUpdate, ScheduledPass,
+    SymbolSyncPlan, SyncCategory, SyncMode, SyncStateStore,
 };
 
 // Re-export sync service types

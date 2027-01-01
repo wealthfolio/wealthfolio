@@ -140,6 +140,9 @@ pub struct AssetSpec {
     /// The host's alternative-asset fact (core derives it from the kind).
     #[serde(default)]
     pub alternative: bool,
+    /// The host's expiry fact for an option contract.
+    #[serde(default)]
+    pub option_expiration: Option<NaiveDate>,
 }
 
 fn investment() -> String {
@@ -284,6 +287,7 @@ impl Scenario {
                         .then(|| a.instrument_type.clone()),
                     contract_multiplier: a.contract_multiplier.map(|d| d.0),
                     alternative: a.alternative,
+                    option_expiration: a.option_expiration,
                 })
                 .collect(),
             activities: self

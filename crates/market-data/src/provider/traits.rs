@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use crate::errors::MarketDataError;
 use crate::models::{
     AssetProfile, DividendEvent, ProviderInstrument, Quote, QuoteContext, SearchResult, SplitEvent,
+    UpcomingDividend,
 };
 
 use super::capabilities::{ProviderCapabilities, RateLimit};
@@ -204,6 +205,22 @@ pub trait MarketDataProvider: Send + Sync {
         let _ = (context, instrument, start, end);
         Err(MarketDataError::NotSupported {
             operation: "dividends".to_string(),
+            provider: self.id().to_string(),
+        })
+    }
+
+    /// Fetch the dividends that are announced but not paid yet.
+    ///
+    /// Empty when the provider knows of none, or `NotSupported` if it has no such data.
+    /// Default implementation returns `NotSupported`.
+    async fn get_upcoming_dividends(
+        &self,
+        context: &QuoteContext,
+        instrument: ProviderInstrument,
+    ) -> Result<Vec<UpcomingDividend>, MarketDataError> {
+        let _ = (context, instrument);
+        Err(MarketDataError::NotSupported {
+            operation: "upcoming_dividends".to_string(),
             provider: self.id().to_string(),
         })
     }

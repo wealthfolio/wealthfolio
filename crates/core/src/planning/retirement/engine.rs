@@ -4,16 +4,16 @@ use chrono::Datelike;
 use rand::Rng;
 use rand_distr::{Distribution, StandardNormal};
 
+use super::dto::is_material_shortfall;
 use super::model::*;
-use super::withdrawal::{
-    add_contribution, apply_growth, apply_planned_spending_withdrawal, initial_withdrawal_buckets,
-};
+use super::timeline::{Timeline, YearDraw, YearRow};
 use crate::portfolio::fire::GlidepathSettings;
 
 // Re-export output types used by this module's public API
-use super::dto::{FireProjection, IncomeStreamExhaustion, YearlySnapshot};
+use super::dto::{FireProjection, IncomeStreamExhaustion, StreamPayment, YearlySnapshot};
 
 const MAX_REQUIRED_CAPITAL_DOUBLING_STEPS: usize = 128;
+const MAX_REQUIRED_CAPITAL_BISECTIONS: usize = 128;
 const MIN_RETURN_STD_DEV: f64 = 1e-9;
 const DEFAULT_INFLATION_STD_DEV: f64 = 0.015;
 const RETURN_INFLATION_CORRELATION: f64 = -0.25;
@@ -159,6 +159,75 @@ pub(crate) fn plan_retirement_return(plan: &RetirementPlan) -> f64 {
 
 // ─── Expense & income helpers ────────────────────────────────────────────────
 
+/// One bucket's amount in the year `years_from_now` from today. A bucket with its own
+/// rate follows it. One without follows the plan's, or on a sampled path the inflation
+/// that path has compounded so far.
+fn bucket_annual_amount(
+    bucket: &ExpenseBucket,
+    years_from_now: u32,
+    general_inflation: f64,
+    cumulative_inflation: Option<f64>,
+) -> f64 {
+    match (bucket.inflation_rate, cumulative_inflation) {
+        (None, Some(cumulative)) => bucket.monthly_amount * 12.0 * cumulative,
+        (rate, _) => {
+            bucket.monthly_amount
+                * 12.0
+                * (1.0 + rate.unwrap_or(general_inflation)).powi(years_from_now as i32)
+        }
+    }
+}
+
+/// The confirmed one-time bills dated `age`, which are paid that year even while
+/// saving. Indexed as in any other year.
+pub(crate) fn saving_year_bills(
+    budget: &ExpenseBudget,
+    age: u32,
+    years_from_now: u32,
+    general_inflation: f64,
+    cumulative_inflation: Option<f64>,
+) -> f64 {
+    budget
+        .items
+        .iter()
+        .filter(|bucket| bucket.settles_while_saving() && bucket.start_age == Some(age))
+        .map(|bucket| {
+            bucket_annual_amount(
+                bucket,
+                years_from_now,
+                general_inflation,
+                cumulative_inflation,
+            )
+        })
+        .sum()
+}
+
+/// The confirmed one-time receipts dated `age`, which are paid that year even while
+/// saving.
+pub(crate) fn saving_year_receipts(
+    streams: &[RetirementIncomeStream],
+    age: u32,
+    years_from_now: u32,
+    inflation_rate: f64,
+    cumulative_inflation: Option<f64>,
+) -> f64 {
+    // A receipt is ordinary income: its amount is its own, never a fund's payout.
+    let no_payouts = HashMap::new();
+    streams
+        .iter()
+        .filter(|s| s.settles_while_saving() && s.pays_at(age))
+        .map(|s| {
+            scheduled_stream_annual_income(
+                s,
+                &no_payouts,
+                years_from_now,
+                inflation_rate,
+                cumulative_inflation,
+            )
+        })
+        .sum()
+}
+
 /// Compute total annual expenses from expense buckets at a given simulation year.
 /// Returns `(total_expenses, essential_expenses)`.
 pub(crate) fn annual_expenses_at_year(
@@ -181,8 +250,7 @@ pub(crate) fn annual_expenses_at_year(
                 continue;
             }
         }
-        let rate = bucket.inflation_rate.unwrap_or(general_inflation);
-        let annual = bucket.monthly_amount * 12.0 * (1.0 + rate).powi(years_from_now as i32);
+        let annual = bucket_annual_amount(bucket, years_from_now, general_inflation, None);
         total += annual;
         if is_essential {
             essential += annual;
@@ -199,7 +267,7 @@ pub(crate) fn annual_expenses_at_year_stochastic(
     budget: &ExpenseBudget,
     age: u32,
     years_from_now: u32,
-    _general_inflation: f64,
+    general_inflation: f64,
     cumulative_inflation: f64,
 ) -> (f64, f64) {
     let mut total = 0.0;
@@ -215,16 +283,12 @@ pub(crate) fn annual_expenses_at_year_stochastic(
                 continue;
             }
         }
-        let annual = match bucket.inflation_rate {
-            Some(rate) => {
-                // Custom inflation rate: deterministic
-                bucket.monthly_amount * 12.0 * (1.0 + rate).powi(years_from_now as i32)
-            }
-            None => {
-                // General inflation: use stochastic cumulative factor
-                bucket.monthly_amount * 12.0 * cumulative_inflation
-            }
-        };
+        let annual = bucket_annual_amount(
+            bucket,
+            years_from_now,
+            general_inflation,
+            Some(cumulative_inflation),
+        );
         total += annual;
         if is_essential {
             essential += annual;
@@ -260,30 +324,47 @@ fn scheduled_stream_annual_income(
     }
 }
 
-/// Like `plan_income_at_age` but accepts an optional stochastic `cumulative_inflation`
-/// factor for inflation-indexed streams. When `cumulative_inflation` is `Some`, those
-/// streams use the stochastic factor instead of `(1+rate)^years`.
-pub(crate) fn plan_income_at_age_stochastic(
-    streams: &[RetirementIncomeStream],
+/// What one stream pays at `age`, taking a drawdown fund's payment out of its balance.
+///
+/// A fund's payout is a share of the balance it reaches at its start age, so it is
+/// already in that year's money and only grows from there. Other income is entered in
+/// today's money and grows from today.
+#[allow(clippy::too_many_arguments)]
+fn stream_income_at_age(
+    s: &RetirementIncomeStream,
     resolved_payouts: &HashMap<String, f64>,
+    ledger: &mut DrawdownLedger,
     age: u32,
     years_from_now: u32,
     inflation_rate: f64,
     cumulative_inflation: Option<f64>,
+    default_post_payout_return: f64,
 ) -> f64 {
-    streams
-        .iter()
-        .filter(|s| age >= s.start_age)
-        .map(|s| {
-            scheduled_stream_annual_income(
-                s,
-                resolved_payouts,
-                years_from_now,
-                inflation_rate,
-                cumulative_inflation,
-            )
-        })
-        .sum()
+    let is_fund = s.stream_type == StreamKind::DefinedContribution;
+    let (growth_years, cumulative_inflation) = if is_fund {
+        let modeled_start_age = age.saturating_sub(years_from_now);
+        (
+            age.saturating_sub(s.start_age.max(modeled_start_age)),
+            cumulative_inflation.map(|cumulative| ledger.inflation_since_start(&s.id, cumulative)),
+        )
+    } else {
+        (years_from_now, cumulative_inflation)
+    };
+    let scheduled = scheduled_stream_annual_income(
+        s,
+        resolved_payouts,
+        growth_years,
+        inflation_rate,
+        cumulative_inflation,
+    );
+    if !s.is_drawdown() {
+        return scheduled;
+    }
+    let post_payout_return = s
+        .post_payout_return
+        .unwrap_or(default_post_payout_return)
+        .max(-0.99);
+    ledger.withdraw(&s.id, scheduled, age, post_payout_return)
 }
 
 /// This year's withdrawals from the funds being drawn down, each capped at what its
@@ -305,38 +386,28 @@ pub(crate) fn drawdown_income_at_age(
 ) -> f64 {
     streams
         .iter()
-        .filter(|s| s.is_drawdown() && age >= s.start_age)
-        .map(|s| {
-            let modeled_start_age = age.saturating_sub(years_from_now);
-            let growth_years = age.saturating_sub(s.start_age.max(modeled_start_age));
-            let cumulative_inflation_since_start =
-                if s.annual_growth_rate.is_none() && s.adjust_for_inflation {
-                    cumulative_inflation
-                        .map(|cumulative| ledger.inflation_since_start(&s.id, cumulative))
-                } else {
-                    None
-                };
-            let scheduled = scheduled_stream_annual_income(
+        // Every fund that pays, not only those in drawdown: on a sampled path a fund
+        // counts inflation from the first year it is visited.
+        .filter(|s| s.stream_type == StreamKind::DefinedContribution && s.pays_at(age))
+        .filter_map(|s| {
+            let paid = stream_income_at_age(
                 s,
                 resolved_payouts,
-                growth_years,
+                ledger,
+                age,
+                years_from_now,
                 inflation_rate,
-                cumulative_inflation_since_start,
+                cumulative_inflation,
+                default_post_payout_return,
             );
-            let post_payout_return = s
-                .post_payout_return
-                .unwrap_or(default_post_payout_return)
-                .max(-0.99);
-            ledger.withdraw(&s.id, scheduled, age, post_payout_return)
+            s.is_drawdown().then_some(paid)
         })
         .sum()
 }
 
 /// Plan income at `age` where a drawdown fund pays only what its remaining balance
-/// covers, and stops for good once that balance is gone.
-///
-/// Every stream that is not in drawdown pays its scheduled amount, so a plan with no
-/// drawdown fund returns exactly what `plan_income_at_age_stochastic` would.
+/// covers, and stops for good once that balance is gone. Every other stream pays its
+/// scheduled amount.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_income_at_age_with_drawdown(
     streams: &[RetirementIncomeStream],
@@ -348,9 +419,37 @@ pub(crate) fn plan_income_at_age_with_drawdown(
     cumulative_inflation: Option<f64>,
     default_post_payout_return: f64,
 ) -> f64 {
-    let scheduled: f64 = streams
+    streams
         .iter()
-        .filter(|s| !s.is_drawdown() && age >= s.start_age)
+        .filter(|s| s.pays_at(age))
+        .map(|s| {
+            stream_income_at_age(
+                s,
+                resolved_payouts,
+                ledger,
+                age,
+                years_from_now,
+                inflation_rate,
+                cumulative_inflation,
+                default_post_payout_return,
+            )
+        })
+        .sum()
+}
+
+/// The part of this year's income that is paid once. What the year's spending leaves of
+/// it is kept in the portfolio; see `apply_planned_spending_withdrawal`.
+pub(crate) fn one_time_income_at_age(
+    streams: &[RetirementIncomeStream],
+    resolved_payouts: &HashMap<String, f64>,
+    age: u32,
+    years_from_now: u32,
+    inflation_rate: f64,
+    cumulative_inflation: Option<f64>,
+) -> f64 {
+    streams
+        .iter()
+        .filter(|s| s.is_single_year() && s.pays_at(age))
         .map(|s| {
             scheduled_stream_annual_income(
                 s,
@@ -360,18 +459,107 @@ pub(crate) fn plan_income_at_age_with_drawdown(
                 cumulative_inflation,
             )
         })
-        .sum();
-    scheduled
-        + drawdown_income_at_age(
-            streams,
-            resolved_payouts,
-            ledger,
-            age,
-            years_from_now,
-            inflation_rate,
-            cumulative_inflation,
-            default_post_payout_return,
-        )
+        .sum()
+}
+
+/// What each stream paying in the year `opening` is about to settle pays, in plan
+/// order: a fund in drawdown what its balance can still give, any other its scheduled
+/// amount.
+///
+/// Worked out on a copy of the funds, so the year itself settles as it always did.
+fn stream_payments_in_year(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+    payouts: Option<&HashMap<String, f64>>,
+) -> Vec<StreamPayment> {
+    let age = opening.age();
+    let paying = || plan.income_streams.iter().filter(|s| s.pays_at(age));
+    if paying().next().is_none() {
+        return Vec::new();
+    }
+    // A saving year brings none: each fund paying is listed at the figure its own
+    // start age fixed.
+    let resolved_here;
+    let payouts = match payouts {
+        Some(payouts) => payouts,
+        None => {
+            resolved_here = resolve_plan_dc_payouts(
+                &plan.income_streams,
+                plan.personal.current_age,
+                age,
+                plan_accumulation_return(plan),
+            );
+            &resolved_here
+        }
+    };
+    let mut funds = opening.funds().clone();
+    paying()
+        .map(|s| StreamPayment {
+            stream_id: s.id.clone(),
+            amount: stream_income_at_age(
+                s,
+                payouts,
+                &mut funds,
+                age,
+                opening.years_from_now(),
+                plan.investment.inflation_rate,
+                None,
+                opening.post_payout_return(),
+            ),
+        })
+        .collect()
+}
+
+/// What each stream already paying at `retirement_age` pays in that first year. A fund
+/// that emptied before then is listed at zero.
+pub(crate) fn plan_income_by_stream_at_retirement(
+    plan: &RetirementPlan,
+    retirement_age: u32,
+) -> Vec<(&RetirementIncomeStream, f64)> {
+    let current_age = plan.personal.current_age;
+    let inflation_rate = plan.investment.inflation_rate;
+    let accumulation_return = plan_accumulation_return(plan);
+    let post_payout_return = plan_retirement_return(plan);
+    let resolved_payouts = resolve_plan_dc_payouts(
+        &plan.income_streams,
+        current_age,
+        retirement_age,
+        accumulation_return,
+    );
+    let mut ledger = drawdown_ledger_entering_retirement(
+        &plan.income_streams,
+        &resolved_payouts,
+        current_age,
+        retirement_age,
+        accumulation_return,
+        inflation_rate,
+        post_payout_return,
+    );
+    open_due_drawdown_funds(
+        &mut ledger,
+        &plan.income_streams,
+        retirement_age,
+        current_age,
+        retirement_age,
+        accumulation_return,
+    );
+    plan.income_streams
+        .iter()
+        .filter(|s| s.pays_at(retirement_age))
+        .map(|s| {
+            let annual_income = stream_income_at_age(
+                s,
+                &resolved_payouts,
+                &mut ledger,
+                retirement_age,
+                retirement_age.saturating_sub(current_age),
+                inflation_rate,
+                None,
+                post_payout_return,
+            );
+            (s, annual_income)
+        })
+        .collect()
 }
 
 /// Fund balance projected forward to `start_age` — the figure the payout rate is
@@ -576,24 +764,6 @@ pub(crate) fn drawdown_ledger_entering_retirement(
     ledger
 }
 
-/// Compute total annual income from plan income streams at a given age.
-pub(crate) fn plan_income_at_age(
-    streams: &[RetirementIncomeStream],
-    resolved_payouts: &HashMap<String, f64>,
-    age: u32,
-    years_from_now: u32,
-    inflation_rate: f64,
-) -> f64 {
-    plan_income_at_age_stochastic(
-        streams,
-        resolved_payouts,
-        age,
-        years_from_now,
-        inflation_rate,
-        None,
-    )
-}
-
 /// Advance pre-payout pension fund balances for plan income streams.
 ///
 /// One year of `projected_dc_balance_at_start`: the same return fallback and the same
@@ -606,7 +776,10 @@ pub(crate) fn step_plan_pension_funds(
     in_fire: bool,
     default_accumulation_return: f64,
 ) {
-    for s in streams {
+    for s in streams
+        .iter()
+        .filter(|s| s.stream_type == StreamKind::DefinedContribution)
+    {
         let has_accumulation =
             s.current_value.unwrap_or(0.0) > 0.0 || s.monthly_contribution.unwrap_or(0.0) > 0.0;
         if !has_accumulation {
@@ -669,28 +842,75 @@ pub(crate) fn plan_blended_return(
 
 fn initial_required_capital_upper_bound(plan: &RetirementPlan, retirement_age: u32) -> f64 {
     let years_from_now = (retirement_age as i32 - plan.personal.current_age as i32).max(0) as u32;
-    let resolved = resolve_plan_dc_payouts(
-        &plan.income_streams,
-        plan.personal.current_age,
-        retirement_age,
-        plan_accumulation_return(plan),
-    );
     let (annual_expenses, _) = annual_expenses_at_year(
         &plan.expenses,
         retirement_age,
         years_from_now,
         plan.investment.inflation_rate,
     );
-    let annual_income = plan_income_at_age(
-        &plan.income_streams,
-        &resolved,
-        retirement_age,
-        years_from_now,
-        plan.investment.inflation_rate,
-    );
+    let annual_income: f64 = plan_income_by_stream_at_retirement(plan, retirement_age)
+        .iter()
+        .map(|(_, income)| income)
+        .sum();
     // Loose starting bound for binary search only. The final required capital
     // comes from the year-by-year feasibility ledger plus the doubling loop.
     (annual_expenses - annual_income).max(0.0) * REQUIRED_CAPITAL_SEED_MULTIPLE
+}
+
+/// Whether a retirement that has just begun pays every year to the plan's last age,
+/// on the plan's own returns.
+///
+/// Prices follow the plan's inflation from today. On a sampled path they have already
+/// moved: `inflation_so_far` is what has compounded from today to this opening, and
+/// the plan's rate carries on from there. Nothing later on the path is known here.
+fn pays_every_year(
+    plan: &RetirementPlan,
+    mut timeline: Timeline,
+    payouts: &HashMap<String, f64>,
+    inflation_so_far: Option<f64>,
+) -> bool {
+    let retirement_age = timeline.age();
+    let horizon = plan.personal.planning_horizon_age;
+    let yearly_inflation = 1.0 + plan.investment.inflation_rate;
+    for years_on in 0..=(horizon as i32 - retirement_age as i32).max(0) {
+        timeline.open_due_funds();
+        let annual_return =
+            plan_blended_return(plan, timeline.years_from_now(), true, retirement_age);
+        let row = timeline.step(
+            YearDraw {
+                annual_return,
+                cumulative_inflation: inflation_so_far
+                    .map(|so_far| so_far * yearly_inflation.powi(years_on)),
+            },
+            Some(payouts),
+        );
+        if is_material_shortfall(row.unpaid) {
+            return false;
+        }
+    }
+
+    // Every year is paid. Ending at nothing with the last year paid is enough.
+    true
+}
+
+/// Whether retiring at this opening pays every year, with `payouts` resolved for its
+/// age. The opening is left as it is: this is one future from it, not the one taken.
+///
+/// `inflation_so_far` is `None` for the plan's own prices, or what a sampled path's
+/// prices have compounded to on reaching this opening.
+pub(crate) fn opening_funds_retirement(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+    payouts: &HashMap<String, f64>,
+    inflation_so_far: Option<f64>,
+) -> bool {
+    // Past the plan's last age there is no year left to pay, as for a plan and an age.
+    if opening.age() > plan.personal.planning_horizon_age {
+        return true;
+    }
+    let mut trial = opening.clone();
+    trial.retire();
+    pays_every_year(plan, trial, payouts, inflation_so_far)
 }
 
 fn retirement_feasible_from_capital(
@@ -698,13 +918,9 @@ fn retirement_feasible_from_capital(
     retirement_age: u32,
     starting_capital: f64,
 ) -> bool {
-    let current_age = plan.personal.current_age;
-    let horizon = plan.personal.planning_horizon_age;
-    let inflation = plan.investment.inflation_rate;
-    let years_to_retirement = (retirement_age as i32 - current_age as i32).max(0) as u32;
     let resolved_payouts = resolve_plan_dc_payouts(
         &plan.income_streams,
-        current_age,
+        plan.personal.current_age,
         retirement_age,
         plan_accumulation_return(plan),
     );
@@ -712,71 +928,22 @@ fn retirement_feasible_from_capital(
     // Sizing has to see a drawdown fund's income stop, or it would size the
     // portfolio against income the fund cannot actually pay for that long. A fund
     // that started paying before this retirement age arrives already part-drawn.
-    let default_post_payout_return = plan_retirement_return(plan);
-    let mut drawdown = drawdown_ledger_entering_retirement(
-        &plan.income_streams,
-        &resolved_payouts,
-        current_age,
+    let timeline = Timeline::from_hypothetical_capital(
+        plan,
         retirement_age,
-        plan_accumulation_return(plan),
-        inflation,
-        default_post_payout_return,
+        starting_capital.max(0.0),
+        &resolved_payouts,
     );
-
-    let mut buckets = initial_withdrawal_buckets(&plan.tax, starting_capital.max(0.0));
-    for y in 0..=(horizon as i32 - retirement_age as i32).max(0) as u32 {
-        let age = retirement_age + y;
-        let years_from_now = years_to_retirement + y;
-        open_due_drawdown_funds(
-            &mut drawdown,
-            &plan.income_streams,
-            age,
-            current_age,
-            retirement_age,
-            plan_accumulation_return(plan),
-        );
-        let annual_return = plan_blended_return(plan, years_from_now, true, retirement_age);
-        let grown_buckets = apply_growth(buckets, annual_return);
-        let (expenses, _) = annual_expenses_at_year(&plan.expenses, age, years_from_now, inflation);
-        let income = plan_income_at_age_with_drawdown(
-            &plan.income_streams,
-            &resolved_payouts,
-            &mut drawdown,
-            age,
-            years_from_now,
-            inflation,
-            None,
-            default_post_payout_return,
-        );
-        // Required capital is a target-sizing problem: can the portfolio fund
-        // the planned spending schedule? This drives the dashed "need" path.
-        let outcome =
-            apply_planned_spending_withdrawal(&grown_buckets, expenses, income, &plan.tax, age);
-        let spending_gap = (expenses - income).max(0.0);
-        if outcome.spending_funded < spending_gap * FUNDING_TOLERANCE {
-            return false;
-        }
-        buckets = outcome.remaining_buckets;
-    }
-
-    let ending_portfolio = buckets.total();
-    ending_portfolio > 0.0
+    // Required capital is a target-sizing problem: can the portfolio fund
+    // the planned spending schedule? This drives the dashed "need" path.
+    pays_every_year(plan, timeline, &resolved_payouts, None)
 }
 
-/// Schedule-feasibility FI trigger computed by reusing the retirement ledger
-/// with a binary search over starting capital at `retirement_age`.
-pub fn try_compute_required_capital(plan: &RetirementPlan, retirement_age: u32) -> Option<f64> {
-    let horizon = plan.personal.planning_horizon_age;
-    if retirement_age > horizon {
-        return Some(0.0);
-    }
-    if retirement_feasible_from_capital(plan, retirement_age, 0.0) {
-        return Some(0.0);
-    }
-
-    let mut hi = initial_required_capital_upper_bound(plan, retirement_age).max(1.0);
+/// An amount that pays, found by doubling from `start`. None when no amount does.
+fn capital_that_pays(start: f64, pays: &impl Fn(f64) -> bool) -> Option<f64> {
+    let mut hi = start;
     for _ in 0..MAX_REQUIRED_CAPITAL_DOUBLING_STEPS {
-        if retirement_feasible_from_capital(plan, retirement_age, hi) {
+        if pays(hi) {
             break;
         }
         if !hi.is_finite() || hi >= f64::MAX / 2.0 {
@@ -784,26 +951,178 @@ pub fn try_compute_required_capital(plan: &RetirementPlan, retirement_age: u32) 
         }
         hi *= 2.0;
     }
-    if !retirement_feasible_from_capital(plan, retirement_age, hi) {
-        return None;
-    }
+    pays(hi).then_some(hi)
+}
 
-    let mut lo = 0.0;
-    for _ in 0..50 {
-        let mid = (lo + hi) / 2.0;
-        if retirement_feasible_from_capital(plan, retirement_age, mid) {
+/// The least amount that pays, between one that does not (`lo`) and one that does
+/// (`hi`). Narrowed until no amount lies between the two, so the result is the least
+/// that pays every year and a balance can be compared with it exactly.
+fn least_capital_that_pays(mut lo: f64, mut hi: f64, pays: &impl Fn(f64) -> bool) -> f64 {
+    for _ in 0..MAX_REQUIRED_CAPITAL_BISECTIONS {
+        let mid = lo + (hi - lo) / 2.0;
+        if mid <= lo || mid >= hi {
+            break;
+        }
+        if pays(mid) {
             hi = mid;
         } else {
             lo = mid;
         }
     }
-    Some(hi)
+    hi
+}
+
+/// What each fund pays for a retirement starting at each age from today's to the
+/// plan's last. The same for every path and every replay.
+pub(crate) fn payouts_by_age(plan: &RetirementPlan) -> Vec<HashMap<String, f64>> {
+    let current_age = plan.personal.current_age;
+    let horizon_years =
+        (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
+    (0..=horizon_years)
+        .map(|years| {
+            resolve_plan_dc_payouts(
+                &plan.income_streams,
+                current_age,
+                current_age + years,
+                plan_accumulation_return(plan),
+            )
+        })
+        .collect()
+}
+
+/// One more year of saving from this opening, settled as the projection settles it:
+/// the plan's return, its saving, any fund already paying and the year's confirmed
+/// one-time amounts.
+pub(crate) fn save_a_year(
+    plan: &RetirementPlan,
+    timeline: &mut Timeline,
+    per_age_payouts: &[HashMap<String, f64>],
+) -> YearRow {
+    let years_from_now = timeline.years_from_now();
+    timeline.open_due_funds();
+    timeline.step(
+        YearDraw {
+            annual_return: plan_accumulation_return(plan),
+            cumulative_inflation: None,
+        },
+        per_age_payouts.get(years_from_now as usize),
+    )
+}
+
+/// Whether a plan carried on from `opening` gets to a funded retirement at
+/// `retirement_age`: saving on the way pays each confirmed one-time bill, and the
+/// opening it arrives with pays every year after.
+///
+/// Suggested age, extra saving, the need line and Coast all ask this of a trial, so
+/// each trial is judged on the balances and the tax mix it would really hold.
+pub(crate) fn opening_reaches_funded_retirement(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+    retirement_age: u32,
+    per_age_payouts: &[HashMap<String, f64>],
+) -> bool {
+    let mut timeline = opening.clone();
+    while timeline.age() < retirement_age {
+        let row = save_a_year(plan, &mut timeline, per_age_payouts);
+        if is_material_shortfall(row.unpaid) {
+            return false;
+        }
+    }
+    // Past the plan's last age there is nothing left to pay, and no payouts to give.
+    let no_payouts = HashMap::new();
+    let payouts = per_age_payouts
+        .get(timeline.years_from_now() as usize)
+        .unwrap_or(&no_payouts);
+    opening_funds_retirement(plan, &timeline, payouts, None)
+}
+
+/// The least this opening could hold, in its own proportions, and still get to a
+/// funded retirement at `retirement_age`. None when no amount does.
+pub(crate) fn required_capital_to_reach(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+    retirement_age: u32,
+    per_age_payouts: &[HashMap<String, f64>],
+) -> Option<f64> {
+    let pays = |capital: f64| {
+        opening_reaches_funded_retirement(
+            plan,
+            &opening.with_total(capital),
+            retirement_age,
+            per_age_payouts,
+        )
+    };
+    if pays(0.0) {
+        return Some(0.0);
+    }
+    let hi = capital_that_pays(opening.total().max(1.0), &pays)?;
+    Some(least_capital_that_pays(0.0, hi, &pays))
+}
+
+/// What retiring at `retirement_age` would need, for a plan and an age alone: the
+/// balance is taken to be in the plan's mix and the funds as the plan expects them.
+/// A projection that has reached the age asks `required_capital_at_opening`.
+pub fn try_compute_required_capital(plan: &RetirementPlan, retirement_age: u32) -> Option<f64> {
+    let horizon = plan.personal.planning_horizon_age;
+    if retirement_age > horizon {
+        return Some(0.0);
+    }
+    let pays = |capital: f64| retirement_feasible_from_capital(plan, retirement_age, capital);
+    if pays(0.0) {
+        return Some(0.0);
+    }
+    let seed = initial_required_capital_upper_bound(plan, retirement_age).max(1.0);
+    let hi = capital_that_pays(seed, &pays)?;
+    Some(least_capital_that_pays(0.0, hi, &pays))
+}
+
+/// What this opening would need to fund retiring now, kept in its own proportions.
+///
+/// The search starts from what the opening holds, tried exactly as it is: a balance
+/// that pays is the most the answer can be, one that does not is less than it. So
+/// "holds at least this much" and "pays every year" are one verdict, for any mix.
+pub(crate) fn required_capital_at_opening(
+    plan: &RetirementPlan,
+    opening: &Timeline,
+) -> Option<f64> {
+    let payouts = resolve_plan_dc_payouts(
+        &plan.income_streams,
+        plan.personal.current_age,
+        opening.age(),
+        plan_accumulation_return(plan),
+    );
+    let held = opening.total();
+    let held_pays = opening_funds_retirement(plan, opening, &payouts, None);
+    let pays = |capital: f64| {
+        if capital == held {
+            held_pays
+        } else {
+            opening_funds_retirement(plan, &opening.with_total(capital), &payouts, None)
+        }
+    };
+    if pays(0.0) {
+        return Some(0.0);
+    }
+    if held_pays {
+        return Some(least_capital_that_pays(0.0, held, &pays));
+    }
+    let seed = initial_required_capital_upper_bound(plan, opening.age())
+        .max(1.0)
+        .max(held * 2.0);
+    let hi = capital_that_pays(seed, &pays)?;
+    Some(least_capital_that_pays(held, hi, &pays))
 }
 
 pub fn compute_required_capital(plan: &RetirementPlan, retirement_age: u32) -> Option<f64> {
     try_compute_required_capital(plan, retirement_age)
 }
 
+/// What retiring at each age needs, for one plan and one projection of it.
+///
+/// A projection records the amount for each opening it saves through, in that
+/// opening's own proportions. An age it never opens in saving has no opening to ask,
+/// and gets the plan-and-age amount. Read it after the projection has run, and never
+/// share it with a projection of other inputs.
 pub(crate) type RequiredCapitalCache = HashMap<u32, Option<f64>>;
 
 pub(crate) fn required_capital_for(
@@ -820,6 +1139,19 @@ pub(crate) fn required_capital_for(
     required
 }
 
+/// What the goal age needs for this plan and balance: the amount its own goal-age
+/// opening needs, which is the target the overview reports.
+pub(crate) fn required_capital_at_goal_age(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    as_of: chrono::NaiveDate,
+) -> Option<f64> {
+    let mut cache = RequiredCapitalCache::new();
+    project_retirement_with_mode_cached(plan, current_portfolio, mode, &mut cache, as_of);
+    required_capital_for(plan, plan.personal.target_retirement_age, &mut cache)
+}
+
 // ─── Plan-aware Deterministic Projection ────────────────────────────────────
 
 pub fn project_retirement(
@@ -830,31 +1162,21 @@ pub fn project_retirement(
     project_retirement_with_mode(plan, current_portfolio, RetirementTimingMode::Fire, as_of)
 }
 
+/// Whether retirement starts at this opening. `funded` is whether the opening pays
+/// every year of a retirement begun now.
 pub(crate) fn retirement_start_decision(
     mode: RetirementTimingMode,
     age: u32,
     target_age: u32,
-    portfolio: f64,
-    required_capital: Option<f64>,
+    funded: bool,
 ) -> Option<RetirementStartReason> {
+    if age < target_age {
+        return None;
+    }
     match mode {
-        RetirementTimingMode::Fire
-            if age >= target_age
-                && required_capital.is_some_and(|required| portfolio >= required) =>
-        {
-            Some(RetirementStartReason::Funded)
-        }
+        _ if funded => Some(RetirementStartReason::Funded),
         RetirementTimingMode::Fire => None,
-        RetirementTimingMode::Traditional
-            if age >= target_age
-                && required_capital.is_some_and(|required| portfolio >= required) =>
-        {
-            Some(RetirementStartReason::Funded)
-        }
-        RetirementTimingMode::Traditional if age >= target_age => {
-            Some(RetirementStartReason::TargetAgeForced)
-        }
-        RetirementTimingMode::Traditional => None,
+        RetirementTimingMode::Traditional => Some(RetirementStartReason::TargetAgeForced),
     }
 }
 
@@ -881,43 +1203,31 @@ pub(crate) fn project_retirement_with_mode_cached(
     required_capital_cache: &mut RequiredCapitalCache,
     as_of: chrono::NaiveDate,
 ) -> FireProjection {
-    let target_at_goal = required_capital_for(
-        plan,
-        plan.personal.target_retirement_age,
-        required_capital_cache,
-    );
-    let coast_amount = {
-        let years = plan.personal.target_retirement_age as i32 - plan.personal.current_age as i32;
-        if years <= 0 {
-            target_at_goal.unwrap_or(0.0)
-        } else {
-            target_at_goal
-                .map(|target| target / (1.0 + plan_accumulation_return(plan)).powi(years))
-                .unwrap_or(0.0)
-        }
-    };
+    project_to_retirement_opening(plan, current_portfolio, mode, required_capital_cache, as_of).0
+}
 
+/// The projection, and the opening its retirement starts from when it has one: the
+/// balances and funds as that year begins, for anything that replays the retirement.
+pub(crate) fn project_to_retirement_opening<'a>(
+    plan: &'a RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    required_capital_cache: &mut RequiredCapitalCache,
+    as_of: chrono::NaiveDate,
+) -> (FireProjection, Option<Timeline<'a>>) {
     let start_year = as_of.year() as u32;
     let current_age = plan.personal.current_age;
     let horizon_years =
         (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
-    let contrib_growth = plan
-        .personal
-        .salary_growth_rate
-        .unwrap_or(plan.investment.contribution_growth_rate);
-    let inflation = plan.investment.inflation_rate;
 
-    let mut buckets = initial_withdrawal_buckets(&plan.tax, current_portfolio);
+    let mut timeline = Timeline::from_today(plan, current_portfolio);
     let mut fire_age: Option<u32> = None;
     let mut fire_year: Option<u32> = None;
-    let mut retirement_start_age: Option<u32> = None;
     let mut retirement_start_reason: Option<RetirementStartReason> = None;
     let mut portfolio_at_fire = 0.0;
     let mut funded_at_retirement = false;
-    let mut in_fire = false;
-    let mut actual_retirement_age = plan.personal.target_retirement_age;
     let mut resolved_payouts: Option<HashMap<String, f64>> = None;
-    let mut drawdown = DrawdownLedger::default();
+    let mut retirement_opening = None;
     let mut year_by_year = Vec::new();
 
     let mut pension_balances: HashMap<String, f64> = plan
@@ -927,27 +1237,26 @@ pub(crate) fn project_retirement_with_mode_cached(
         .collect();
 
     for i in 0..=horizon_years {
-        let age = current_age + i;
+        let age = timeline.age();
         let year = start_year + i;
-        let portfolio = buckets.total();
+        let portfolio = timeline.total();
 
-        if !in_fire {
-            let required = required_capital_for(plan, age, required_capital_cache);
-            if fire_age.is_none() && required.is_some_and(|target| portfolio >= target) {
+        if timeline.retired_at().is_none() {
+            // What this opening needs, in its own proportions, and so whether it is
+            // funded. The years below are the same sums if retirement starts here.
+            let required = required_capital_at_opening(plan, &timeline);
+            required_capital_cache.insert(age, required);
+            let funded = required.is_some_and(|target| portfolio >= target);
+            if fire_age.is_none() && funded {
                 fire_age = Some(age);
                 fire_year = Some(year);
                 portfolio_at_fire = portfolio;
             }
-            if let Some(start_reason) = retirement_start_decision(
-                mode,
-                age,
-                plan.personal.target_retirement_age,
-                portfolio,
-                required,
-            ) {
-                in_fire = true;
-                actual_retirement_age = age;
-                retirement_start_age = Some(age);
+            if let Some(start_reason) =
+                retirement_start_decision(mode, age, plan.personal.target_retirement_age, funded)
+            {
+                timeline.retire();
+                retirement_opening = Some(timeline.clone());
                 retirement_start_reason = Some(start_reason);
                 if start_reason == RetirementStartReason::Funded {
                     funded_at_retirement = true;
@@ -960,19 +1269,9 @@ pub(crate) fn project_retirement_with_mode_cached(
                 ));
             }
         }
+        let retired = timeline.retired_at().is_some();
 
-        // A fund can start paying years before retirement begins, so it is handed
-        // over to the ledger at its own start age rather than at the retirement
-        // decision, at the balance accumulation left it.
-        let opened = open_due_drawdown_funds(
-            &mut drawdown,
-            &plan.income_streams,
-            age,
-            current_age,
-            retirement_start_age.unwrap_or(age),
-            plan_accumulation_return(plan),
-        );
-        if opened && !in_fire {
+        if timeline.open_due_funds() && !retired {
             // The payouts a fund reaching its start age needs, before the retirement
             // decision has a set to give it. Contributions stop at the earlier of the
             // start age and retirement, so every fund already paying gets the same
@@ -987,14 +1286,16 @@ pub(crate) fn project_retirement_with_mode_cached(
 
         // Counted after the hand-over above, because a fund that starts paying in
         // this same year is the ledger's from now on.
+        // A stream switched from a fund to income can still carry its old balance.
         let pension_assets: f64 = plan
             .income_streams
             .iter()
+            .filter(|stream| stream.stream_type == StreamKind::DefinedContribution)
             .map(|stream| {
                 if age >= stream.start_age {
                     // An annuitised pot is gone at start age; one in drawdown is
                     // still an asset, and shrinking.
-                    return drawdown.balance(&stream.id);
+                    return timeline.funds().balance(&stream.id);
                 }
                 let has_accumulation = stream.current_value.unwrap_or(0.0) > 0.0
                     || stream.monthly_contribution.unwrap_or(0.0) > 0.0;
@@ -1007,90 +1308,88 @@ pub(crate) fn project_retirement_with_mode_cached(
             })
             .sum();
 
-        let r = plan_blended_return(plan, i, in_fire, actual_retirement_age);
+        let annual_return = plan_blended_return(
+            plan,
+            i,
+            retired,
+            timeline
+                .retired_at()
+                .unwrap_or(plan.personal.target_retirement_age),
+        );
+        // A saving year is listed at payouts worked out for its own age: the set
+        // carried from when a fund in drawdown opened would price a fund starting
+        // later as if its contributions had stopped then.
+        let income_by_stream = stream_payments_in_year(
+            plan,
+            &timeline,
+            resolved_payouts.as_ref().filter(|_| retired),
+        );
+        // A saving year with a fund already paying still takes that payment out of
+        // the fund, or the pot would be whole again at retirement.
+        let row = timeline.step(
+            YearDraw {
+                annual_return,
+                cumulative_inflation: None,
+            },
+            resolved_payouts.as_ref(),
+        );
 
-        if in_fire {
-            let payouts = resolved_payouts
-                .as_ref()
-                .expect("payouts are resolved when FIRE starts");
-            let (total_expenses, _) = annual_expenses_at_year(&plan.expenses, age, i, inflation);
-            let income = plan_income_at_age_with_drawdown(
-                &plan.income_streams,
-                payouts,
-                &mut drawdown,
-                age,
-                i,
-                inflation,
-                None,
-                plan_retirement_return(plan),
-            );
-
-            let grown_buckets = apply_growth(buckets, r);
-            let outcome = apply_planned_spending_withdrawal(
-                &grown_buckets,
-                total_expenses,
-                income,
-                &plan.tax,
-                age,
-            );
-
-            let shortfall = (total_expenses - outcome.spending_funded - income).max(0.0);
-            let remaining_buckets = outcome.remaining_buckets;
-            let portfolio_end_value = remaining_buckets.total().max(0.0);
-            year_by_year.push(YearlySnapshot {
+        year_by_year.push(if retired {
+            YearlySnapshot {
                 age,
                 year,
                 phase: "fire".to_string(),
                 portfolio_value: portfolio.max(0.0),
-                portfolio_end_value,
-                annual_contribution: 0.0,
-                annual_withdrawal: outcome.spending_funded + income,
-                annual_income: income,
-                net_withdrawal_from_portfolio: outcome.spending_funded,
+                portfolio_end_value: row.close.max(0.0),
+                // The only money added in retirement: one-time income the year did not spend.
+                annual_contribution: row.one_time_income_kept,
+                annual_withdrawal: row.paid_from_portfolio + row.income,
+                annual_income: row.income,
+                net_withdrawal_from_portfolio: row.paid_from_portfolio,
                 pension_assets,
-                annual_taxes: Some(outcome.tax_amount),
-                gross_withdrawal: Some(outcome.gross_withdrawal),
-                planned_expenses: Some(total_expenses),
-                funded_expenses: Some(outcome.spending_funded + income),
-                annual_shortfall: Some(shortfall),
-            });
-
-            buckets = remaining_buckets;
-        } else {
-            // A fund can be paying while the plan is still accumulating. There is no
-            // modelled spending for that income to fund, but the withdrawal still has
-            // to leave the fund, or the pot would be whole again at retirement.
-            let income = match resolved_payouts.as_ref() {
-                Some(payouts) => drawdown_income_at_age(
-                    &plan.income_streams,
-                    payouts,
-                    &mut drawdown,
-                    age,
-                    i,
-                    inflation,
-                    None,
-                    plan_retirement_return(plan),
+                annual_taxes: Some(row.taxes),
+                gross_withdrawal: Some(row.gross_withdrawal),
+                planned_expenses: Some(row.planned_spending),
+                // Income above the budget pays for nothing in the plan.
+                funded_expenses: Some(
+                    (row.paid_from_portfolio + row.income).min(row.planned_spending),
                 ),
-                None => 0.0,
-            };
-            let monthly_contribution =
-                plan.investment.monthly_contribution * (1.0 + contrib_growth).powi(i as i32);
-            let annual_contribution = monthly_contribution * 12.0;
-            let contribution_end_value =
-                end_of_year_value_of_monthly_contributions(monthly_contribution, r);
-            let grown_buckets = apply_growth(buckets, r);
-            let next_buckets = add_contribution(grown_buckets, contribution_end_value, &plan.tax);
-            let portfolio_end_value = next_buckets.total().max(0.0);
-
-            year_by_year.push(YearlySnapshot {
+                annual_shortfall: Some(row.unpaid.max(0.0)),
+                income_by_stream,
+            }
+        } else if row.planned_spending > 0.0 || row.receipts > 0.0 {
+            // A saving year in which a confirmed one-time amount was settled.
+            YearlySnapshot {
                 age,
                 year,
                 phase: "accumulation".to_string(),
                 portfolio_value: portfolio,
-                portfolio_end_value,
-                annual_contribution,
+                portfolio_end_value: row.close.max(0.0),
+                // The year's saving, and what the bills left of the receipts.
+                annual_contribution: row.deposits + row.one_time_income_kept,
+                annual_withdrawal: row.paid_from_portfolio + row.receipts,
+                annual_income: row.income + row.receipts,
+                net_withdrawal_from_portfolio: row.paid_from_portfolio,
+                pension_assets,
+                annual_taxes: Some(row.taxes),
+                gross_withdrawal: Some(row.gross_withdrawal),
+                planned_expenses: Some(row.planned_spending),
+                funded_expenses: Some(
+                    (row.paid_from_portfolio + row.receipts).min(row.planned_spending),
+                ),
+                annual_shortfall: Some(row.unpaid.max(0.0)),
+                income_by_stream,
+            }
+        } else {
+            YearlySnapshot {
+                age,
+                year,
+                phase: "accumulation".to_string(),
+                portfolio_value: portfolio,
+                portfolio_end_value: row.close.max(0.0),
+                annual_contribution: row.deposits,
                 annual_withdrawal: 0.0,
-                annual_income: income,
+                annual_income: row.income,
                 net_withdrawal_from_portfolio: 0.0,
                 pension_assets,
                 annual_taxes: None,
@@ -1098,25 +1397,34 @@ pub(crate) fn project_retirement_with_mode_cached(
                 planned_expenses: None,
                 funded_expenses: None,
                 annual_shortfall: None,
-            });
-
-            buckets = next_buckets;
-        }
+                income_by_stream,
+            }
+        });
 
         step_plan_pension_funds(
             &plan.income_streams,
             &mut pension_balances,
             age,
-            in_fire,
+            retired,
             plan_accumulation_return(plan),
         );
+    }
+    let retirement_start_age = timeline.retired_at();
+
+    // Being funded for a while before the target age is not enough: a FIRE plan that
+    // never gets to retire has not reached it.
+    if matches!(mode, RetirementTimingMode::Fire) && retirement_start_age.is_none() {
+        fire_age = None;
+        fire_year = None;
+        portfolio_at_fire = 0.0;
     }
 
     let mut income_stream_exhaustion: Vec<IncomeStreamExhaustion> = plan
         .income_streams
         .iter()
         .filter_map(|stream| {
-            drawdown
+            timeline
+                .funds()
                 .exhausted_ages()
                 .get(&stream.id)
                 .map(|age| IncomeStreamExhaustion {
@@ -1128,18 +1436,17 @@ pub(crate) fn project_retirement_with_mode_cached(
         .collect();
     income_stream_exhaustion.sort_by_key(|entry| entry.exhausted_age);
 
-    FireProjection {
+    let projection = FireProjection {
         fire_age,
         fire_year,
         retirement_start_age,
         retirement_start_reason,
         portfolio_at_fire,
         funded_at_retirement,
-        coast_fire_amount: coast_amount,
-        coast_fire_reached: target_at_goal.is_some() && current_portfolio >= coast_amount,
         year_by_year,
         income_stream_exhaustion,
-    }
+    };
+    (projection, retirement_opening)
 }
 
 #[cfg(test)]
@@ -1161,6 +1468,7 @@ mod tests {
             },
             expenses: ExpenseBudget {
                 items: vec![ExpenseBucket {
+                    applies_while_saving: None,
                     id: None,
                     label: None,
                     monthly_amount: 3_000.0,
@@ -1325,10 +1633,12 @@ mod tests {
         // Pension starts at 60, target FIRE at 55
         p.personal.target_retirement_age = 55;
         p.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "pension".into(),
             label: "Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: Some(1_200.0),
@@ -1353,10 +1663,12 @@ mod tests {
     fn dc_payout_varies_with_retirement_age() {
         // DC fund: 10k initial, 200/mo contribution, 4% return, starts paying at 65
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "DC Fund".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1386,10 +1698,12 @@ mod tests {
     #[test]
     fn dc_payout_uses_default_accumulation_return_when_stream_return_missing() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1411,10 +1725,12 @@ mod tests {
     #[test]
     fn dc_payout_without_monthly_amount_uses_estimate_rate() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1438,10 +1754,12 @@ mod tests {
     #[test]
     fn dc_payout_uses_stream_payout_rate_override() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1465,10 +1783,12 @@ mod tests {
     #[test]
     fn already_started_dc_fallback_uses_stream_payout_rate_override() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "Active RRIF".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1492,10 +1812,12 @@ mod tests {
     #[test]
     fn already_started_dc_payout_respects_declared_monthly_amount() {
         let dc = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "Active RRIF".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: Some(1_250.0),
@@ -1521,10 +1843,12 @@ mod tests {
         plan.personal.planning_horizon_age = 68;
         plan.investment.monthly_contribution = 0.0;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1553,6 +1877,20 @@ mod tests {
         assert_eq!(age_65.pension_assets, 0.0);
     }
 
+    #[test]
+    fn a_balance_left_over_from_a_fund_is_not_a_pension_asset_once_it_is_income() {
+        let mut plan = plan_with_fund(0.05, None, 0.0, false);
+        plan.income_streams[0].stream_type = StreamKind::DefinedBenefit;
+        plan.income_streams[0].monthly_contribution = Some(500.0);
+
+        let projection = project_retirement(&plan, 500_000.0, AS_OF);
+
+        assert!(projection
+            .year_by_year
+            .iter()
+            .all(|snapshot| snapshot.pension_assets == 0.0));
+    }
+
     /// A plan whose only income is one fund, arranged so the arithmetic is exact:
     /// a 100k balance that neither grows nor receives contributions before its
     /// start age, which is also the age retirement begins.
@@ -1568,10 +1906,12 @@ mod tests {
         plan.personal.planning_horizon_age = 95;
         plan.investment.monthly_contribution = 0.0;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: indexed,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1602,6 +1942,51 @@ mod tests {
             .find(|snapshot| snapshot.age == age)
             .unwrap_or_else(|| panic!("age {age} snapshot should exist"))
             .pension_assets
+    }
+
+    #[test]
+    fn a_future_fund_payout_grows_from_its_start_age_not_from_today() {
+        for payout_mode in [None, Some(PayoutMode::Drawdown)] {
+            let mut plan = plan_with_fund(0.05, payout_mode, 0.05, true);
+            plan.personal.current_age = 45;
+            let projection = project_retirement(&plan, 5_000_000.0, AS_OF);
+
+            // The 100k fund is worth 100k at 65, so it opens at 5% of that.
+            assert!((income_at(&projection, 65) - 5_000.0).abs() < 1e-6);
+            assert!((income_at(&projection, 66) - 5_100.0).abs() < 1e-6);
+
+            plan.income_streams[0].annual_growth_rate = Some(0.1);
+            let projection = project_retirement(&plan, 5_000_000.0, AS_OF);
+            assert!((income_at(&projection, 65) - 5_000.0).abs() < 1e-6);
+            assert!((income_at(&projection, 66) - 5_500.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn simulated_inflation_indexes_a_fund_from_its_start_and_other_income_from_today() {
+        let mut plan = plan_with_fund(0.05, None, 0.0, true);
+        plan.personal.current_age = 45;
+        let payouts = resolve_plan_dc_payouts(&plan.income_streams, 45, 65, 0.0);
+        let income = |plan: &RetirementPlan, ledger: &mut DrawdownLedger, age, cumulative| {
+            plan_income_at_age_with_drawdown(
+                &plan.income_streams,
+                &payouts,
+                ledger,
+                age,
+                age - 45,
+                0.02,
+                Some(cumulative),
+                0.0,
+            )
+        };
+        let mut ledger = DrawdownLedger::default();
+        assert!((income(&plan, &mut ledger, 65, 1.5) - 5_000.0).abs() < 1e-6);
+        assert!((income(&plan, &mut ledger, 66, 1.65) - 5_500.0).abs() < 1e-6);
+
+        plan.income_streams[0].stream_type = StreamKind::DefinedBenefit;
+        plan.income_streams[0].id = "db".into();
+        plan.income_streams[0].monthly_amount = Some(1_000.0);
+        assert!((income(&plan, &mut ledger, 65, 1.5) - 18_000.0).abs() < 1e-6);
     }
 
     #[test]
@@ -1759,6 +2144,12 @@ mod tests {
             (income_at(&projection, 66) - 12_000.0).abs() < 1e-6,
             "a fund whose payouts start at 65 is paying at 66, retired or not"
         );
+        // 100,000 less eight payments of 12,000 leaves 4,000 for the ninth, at 73.
+        for (age, expected) in [(72, 12_000.0), (73, 4_000.0), (74, 0.0)] {
+            assert_eq!(income_at(&projection, age), expected, "paid at {age}");
+        }
+        assert_eq!(pension_assets_at(&projection, 73), 4_000.0);
+        assert_eq!(pension_assets_at(&projection, 74), 0.0);
         assert_eq!(
             projection.income_stream_exhaustion,
             vec![IncomeStreamExhaustion {
@@ -1805,10 +2196,12 @@ mod tests {
         plan.personal.planning_horizon_age = 95;
         plan.investment.annual_investment_fee_rate = 0.006;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1911,10 +2304,12 @@ mod tests {
         plan.personal.planning_horizon_age = 95;
         plan.investment.monthly_contribution = 0.0;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc-negative".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -1948,10 +2343,12 @@ mod tests {
         plan.investment.pre_retirement_annual_return = 0.10;
         plan.investment.annual_investment_fee_rate = 0.02;
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "dc".into(),
             label: "RRSP".into(),
             stream_type: StreamKind::DefinedContribution,
             start_age: 65,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: None,
@@ -2006,10 +2403,12 @@ mod tests {
         p.investment.monthly_contribution = 0.0;
         // Pension at 60 -- should NOT help an earlier FI check
         p.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "pension".into(),
             label: "Late Pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 60,
+            end_age: None,
             adjust_for_inflation: false,
             annual_growth_rate: None,
             monthly_amount: Some(2_000.0),
@@ -2038,6 +2437,7 @@ mod tests {
         let mut plan = base_plan();
         // Add housing that ends at age 60
         plan.expenses.items.push(ExpenseBucket {
+            applies_while_saving: None,
             id: None,
             label: None,
             monthly_amount: 1_000.0,
@@ -2074,6 +2474,7 @@ mod tests {
         let mut plan = base_plan();
         plan.expenses.items = vec![
             ExpenseBucket {
+                applies_while_saving: None,
                 id: None,
                 label: None,
                 monthly_amount: 1_000.0,
@@ -2083,6 +2484,7 @@ mod tests {
                 essential: Some(true),
             },
             ExpenseBucket {
+                applies_while_saving: None,
                 id: None,
                 label: None,
                 monthly_amount: 500.0,
@@ -2108,6 +2510,7 @@ mod tests {
     fn healthcare_inflation_isolation() {
         let mut plan = base_plan();
         plan.expenses.items.push(ExpenseBucket {
+            applies_while_saving: None,
             id: None,
             label: None,
             monthly_amount: 500.0,
@@ -2181,6 +2584,7 @@ mod tests {
         let mut p = base_plan();
         // Housing ends at 60
         p.expenses.items.push(ExpenseBucket {
+            applies_while_saving: None,
             id: None,
             label: None,
             monthly_amount: 1_500.0,
@@ -2204,11 +2608,13 @@ mod tests {
     fn deferred_pension_reduces_spending_gap_after_start_age() {
         let mut plan = base_plan();
         plan.income_streams.push(RetirementIncomeStream {
+            applies_while_saving: None,
             id: "pension".into(),
             label: "State pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             monthly_amount: Some(1500.0),
             start_age: 67,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             linked_account_id: None,
@@ -2242,6 +2648,7 @@ mod tests {
     fn housing_bucket_ends_at_specified_age() {
         let mut plan = base_plan();
         plan.expenses.items.push(ExpenseBucket {
+            applies_while_saving: None,
             id: None,
             label: None,
             monthly_amount: 1500.0,
@@ -2352,5 +2759,25 @@ mod tests {
             projection.year_by_year.iter().any(|y| y.phase == "fire"),
             "traditional mode should enter retirement at target age"
         );
+    }
+
+    #[test]
+    fn a_target_age_reached_today_retires_from_today() {
+        let mut plan = base_plan();
+        plan.personal.current_age = plan.personal.target_retirement_age;
+
+        for mode in [
+            RetirementTimingMode::Traditional,
+            RetirementTimingMode::Fire,
+        ] {
+            let projection = project_retirement_with_mode(&plan, 2_000_000.0, mode, AS_OF);
+            assert_eq!(
+                projection.retirement_start_age,
+                Some(plan.personal.current_age)
+            );
+            let first = &projection.year_by_year[0];
+            assert_eq!(first.phase, "fire");
+            assert_eq!(first.annual_contribution, 0.0);
+        }
     }
 }

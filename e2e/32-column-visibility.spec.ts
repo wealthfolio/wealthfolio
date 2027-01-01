@@ -42,18 +42,21 @@ test("Holdings and Transactions restore selected columns in a new browser sessio
   expect(activityResponse.ok()).toBeTruthy();
 
   const views = [
-    { path: "/holdings", toggle: "Columns", hiddenColumn: "Quantity" },
-    { path: "/activities", toggle: "Toggle columns", hiddenColumn: "Quantity" },
+    { path: "/holdings", hiddenColumn: "Quantity" },
+    { path: "/activities", hiddenColumn: "Quantity" },
   ];
-  for (const { path, toggle, hiddenColumn } of views) {
+  for (const { path, hiddenColumn } of views) {
     await gotoAppPath(page, path);
-    await expect(page.getByRole("button", { name: toggle, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Columns", exact: true })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Currency", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: toggle, exact: true }).click();
-    await page.getByRole("menuitemcheckbox", { name: "Currency", exact: true }).click();
+    await page.getByRole("button", { name: "Columns", exact: true }).click();
+    await page.getByRole("checkbox", { name: "Currency", exact: true }).click();
     await expect(page.getByRole("columnheader", { name: "Currency", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: toggle, exact: true }).click();
-    await page.getByRole("menuitemcheckbox", { name: hiddenColumn, exact: true }).click();
+    // The panel stays open after a change.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Columns" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Columns", exact: true }).click();
+    await page.getByRole("checkbox", { name: hiddenColumn, exact: true }).click();
     await expect(page.getByRole("columnheader", { name: hiddenColumn, exact: true })).toHaveCount(
       0,
     );
@@ -65,9 +68,11 @@ test("Holdings and Transactions restore selected columns in a new browser sessio
   const restoredContext = await browser.newContext({ storageState });
   try {
     const restoredPage = await restoredContext.newPage();
-    for (const { path, toggle, hiddenColumn } of views) {
+    for (const { path, hiddenColumn } of views) {
       await gotoAppPath(restoredPage, path);
-      await expect(restoredPage.getByRole("button", { name: toggle, exact: true })).toBeVisible();
+      await expect(
+        restoredPage.getByRole("button", { name: "Columns", exact: true }),
+      ).toBeVisible();
       await expect(
         restoredPage.getByRole("columnheader", { name: "Currency", exact: true }),
       ).toBeVisible();

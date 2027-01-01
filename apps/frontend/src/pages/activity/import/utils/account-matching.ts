@@ -24,21 +24,15 @@ function compactAccountNumber(value: string): string {
 /**
  * Index accounts by the values a CSV is likely to carry: the account id, its
  * name, and its account number, plus the number without spaces in a separate
- * index. A key claimed by more than one account resolves to `null` so an
- * ambiguous CSV value is never auto-assigned.
+ * index. A key can belong to several accounts.
  */
 function buildAccountIndexes(accounts: readonly Account[]) {
-  const byLabel = new Map<string, string | null>();
-  const byCompactNumber = new Map<string, string | null>();
+  const byLabel = new Map<string, Set<string>>();
+  const byCompactNumber = new Map<string, Set<string>>();
 
-  const add = (index: Map<string, string | null>, key: string, accountId: string) => {
+  const add = (index: Map<string, Set<string>>, key: string, accountId: string) => {
     if (!key) return;
-    const existing = index.get(key);
-    if (existing === undefined) {
-      index.set(key, accountId);
-    } else if (existing !== accountId) {
-      index.set(key, null);
-    }
+    index.set(key, (index.get(key) ?? new Set()).add(accountId));
   };
 
   for (const account of accounts) {
@@ -51,6 +45,19 @@ function buildAccountIndexes(accounts: readonly Account[]) {
   }
 
   return { byLabel, byCompactNumber };
+}
+
+/**
+ * The ids of the accounts a CSV value can mean: names, ids and numbers as
+ * written first; a number spaced differently only when nothing matched.
+ */
+function findMatchingAccountIds(
+  value: string,
+  { byLabel, byCompactNumber }: ReturnType<typeof buildAccountIndexes>,
+): string[] {
+  const ids =
+    byLabel.get(normalizeAccountKey(value)) ?? byCompactNumber.get(compactAccountNumber(value));
+  return Array.from(ids ?? []);
 }
 
 /**
@@ -98,26 +105,48 @@ export function autoMatchAccountMappings(
 ): Record<string, string> {
   if (csvAccountValues.length === 0 || accounts.length === 0) return accountMappings;
 
-  const { byLabel, byCompactNumber } = buildAccountIndexes(accounts);
+  const indexes = buildAccountIndexes(accounts);
   const matched: Record<string, string> = {};
 
   for (const rawValue of csvAccountValues) {
     const value = rawValue.trim();
     if (!value || accountMappings[value]) continue;
 
-    // Names, ids and numbers as written first; a number spaced differently
-    // only when nothing matched (an ambiguous value stays unassigned).
-    const key = normalizeAccountKey(value);
-    const accountId = byLabel.has(key)
-      ? byLabel.get(key)
-      : byCompactNumber.get(compactAccountNumber(value));
-    if (accountId) {
-      matched[value] = accountId;
+    // A value several accounts share stays unassigned.
+    const accountIds = findMatchingAccountIds(value, indexes);
+    if (accountIds.length === 1) {
+      matched[value] = accountIds[0];
     }
   }
 
   if (Object.keys(matched).length === 0) return accountMappings;
   return { ...accountMappings, ...matched };
+}
+
+/**
+ * Where a CSV's accounts go when nothing else says: as matched above, and a
+ * file that names a single unknown account goes to the account the import is
+ * for. So does one whose account matches several, if that account is among
+ * them. A file of several accounts leaves the unknown ones to the user.
+ */
+export function assignCsvAccounts(
+  csvAccountValues: readonly string[],
+  accounts: readonly Account[],
+  accountMappings: Record<string, string>,
+  selectedAccountId: string,
+): Record<string, string> {
+  const matched = autoMatchAccountMappings(csvAccountValues, accounts, accountMappings);
+  const [onlyValue] = csvAccountValues;
+  if (csvAccountValues.length !== 1 || matched[onlyValue]) return matched;
+  // Until the accounts load, a match that would win can't be ruled out.
+  if (!accounts.some((account) => account.id === selectedAccountId)) return matched;
+  // A choice saved in lower case counts too, as when the import reads it.
+  const savedAccountId = matched[onlyValue.toLowerCase()];
+  if (savedAccountId) return { ...matched, [onlyValue]: savedAccountId };
+  // The file means one of several other accounts: only the user knows which.
+  const candidates = findMatchingAccountIds(onlyValue, buildAccountIndexes(accounts));
+  if (candidates.length > 0 && !candidates.includes(selectedAccountId)) return matched;
+  return { ...matched, [onlyValue]: selectedAccountId };
 }
 
 /**

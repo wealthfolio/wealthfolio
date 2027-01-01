@@ -13,14 +13,15 @@ use axum::{
 use serde::Deserialize;
 use wealthfolio_core::{
     goals::{
-        validate_retirement_plan, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan,
-        GoalUpdate, NewGoal, SaveGoalPlan,
+        validate_retirement_plan, ApplyRetirementProposal, Goal, GoalFundingRule,
+        GoalFundingRuleInput, GoalPlan, GoalUpdate, NewGoal, PairedMarketPath,
+        RetirementComparison, RetirementProposal, SaveGoalPlan,
     },
     planning::retirement::{normalize_retirement_plan_ages, RetirementPlan, RetirementTimingMode},
     planning::{compute_save_up_overview, validate_save_up_input, SaveUpInput, SaveUpOverview},
     portfolio::fire::{
         self, DecisionSensitivityMap, DecisionSensitivityMatrix, MonteCarloResult,
-        RetirementOverview, ScenarioResult, SorrScenario, StressTestResult,
+        PairedMarketRisk, RetirementOverview, ScenarioResult, SorrScenario, StressTestResult,
     },
     utils::time_utils::{parse_user_timezone_or_default, user_today},
 };
@@ -211,6 +212,82 @@ async fn get_retirement_overview(
         .compute_retirement_overview(&id, &valuation_map)
         .await?;
     Ok(Json(overview))
+}
+
+async fn compare_retirement_proposal(
+    Path(id): Path<String>,
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(proposal): Json<RetirementProposal>,
+) -> ApiResult<Json<RetirementComparison>> {
+    let valuation_map = state.goal_service.current_valuation_map().await?;
+    let comparison = state
+        .goal_service
+        .compare_retirement_proposal(&id, &proposal, &valuation_map)
+        .await?;
+    Ok(Json(comparison))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RetirementMarketRiskRequest {
+    proposal: RetirementProposal,
+    n_sims: Option<u32>,
+}
+
+/// The saved plan and a proposal on the same market paths. Saves nothing.
+async fn compare_retirement_market_risk(
+    Path(id): Path<String>,
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(req): Json<RetirementMarketRiskRequest>,
+) -> ApiResult<Json<PairedMarketRisk>> {
+    let valuation_map = state.goal_service.current_valuation_map().await?;
+    let plans = state
+        .goal_service
+        .prepare_retirement_proposal_plans(&id, &req.proposal, &valuation_map)
+        .await?;
+    let n = normalize_sim_count(req.n_sims);
+    Ok(Json(
+        run_retirement_blocking(move || plans.market_risk(n)).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RetirementMarketPathRequest {
+    proposal: RetirementProposal,
+    path: u32,
+}
+
+/// One market path, year by year, as the saved plan and a proposal go through it.
+async fn replay_retirement_market_path(
+    Path(id): Path<String>,
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(req): Json<RetirementMarketPathRequest>,
+) -> ApiResult<Json<PairedMarketPath>> {
+    let valuation_map = state.goal_service.current_valuation_map().await?;
+    let plans = state
+        .goal_service
+        .prepare_retirement_proposal_plans(&id, &req.proposal, &valuation_map)
+        .await?;
+    Ok(Json(
+        run_retirement_blocking(move || plans.market_path(req.path)).await?,
+    ))
+}
+
+/// Saves a reviewed proposal. Refused with `GOAL_PLAN_CHANGED`, and nothing written,
+/// when the plan, its funding or the account values moved since the review.
+async fn apply_retirement_proposal(
+    Path(id): Path<String>,
+    axum::Extension(state): axum::Extension<Arc<AppState>>,
+    Json(request): Json<ApplyRetirementProposal>,
+) -> ApiResult<Json<GoalPlan>> {
+    let valuation_map = state.goal_service.current_valuation_map().await?;
+    let plan = state
+        .goal_service
+        .apply_retirement_proposal(&id, &request, &valuation_map)
+        .await?;
+    refresh_goal_summary_after_save(&state, &id).await;
+    Ok(Json(plan))
 }
 
 async fn get_save_up_overview(
@@ -492,19 +569,31 @@ async fn retirement_sequence_of_returns(
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
     ));
-    let plan = if let Some(goal_id) = &req.goal_id {
+    if let Some(goal_id) = &req.goal_id {
+        // A saved goal's crash paths start from the balances its own projection
+        // retires on. The age and total sent with the request are what the page
+        // shows, and are only checked against it.
         let valuation_map = state.goal_service.current_valuation_map().await?;
-        state
+        let prepared = state
             .goal_service
             .prepare_retirement_simulation_input(goal_id, &valuation_map)
-            .await?
-            .plan
-    } else {
-        let mut plan = req.plan;
-        normalize_retirement_plan_ages(&mut plan, as_of);
-        validate_retirement_plan(&plan)?;
-        plan
-    };
+            .await?;
+        let result = run_retirement_blocking(move || {
+            fire::run_sorr_from_projection(
+                &prepared.plan,
+                prepared.current_portfolio,
+                prepared.planner_mode,
+                as_of,
+                req.retirement_start_age,
+                req.portfolio_at_fire,
+            )
+        })
+        .await??;
+        return Ok(Json(result));
+    }
+    let mut plan = req.plan;
+    normalize_retirement_plan_ages(&mut plan, as_of);
+    validate_retirement_plan(&plan)?;
     let result = run_retirement_blocking(move || {
         fire::run_sorr(&plan, req.portfolio_at_fire, req.retirement_start_age)
     })
@@ -529,6 +618,22 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/goals/{id}/retirement/overview",
             get(get_retirement_overview),
+        )
+        .route(
+            "/goals/{id}/retirement/compare",
+            post(compare_retirement_proposal),
+        )
+        .route(
+            "/goals/{id}/retirement/apply",
+            post(apply_retirement_proposal),
+        )
+        .route(
+            "/goals/{id}/retirement/compare/market-risk",
+            post(compare_retirement_market_risk),
+        )
+        .route(
+            "/goals/{id}/retirement/compare/market-path",
+            post(replay_retirement_market_path),
         )
         .route("/goals/{id}/save-up/overview", get(get_save_up_overview))
         .route("/goals/save-up/preview", post(preview_save_up_overview))

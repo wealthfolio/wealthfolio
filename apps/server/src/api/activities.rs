@@ -59,6 +59,8 @@ struct ActivitySearchBody {
     instrument_type_filter: Option<StringOrVec>,
     #[serde(rename = "activityIdFilter")]
     activity_id_filter: Option<StringOrVec>,
+    #[serde(rename = "assetIdFilter")]
+    asset_id_filter: Option<StringOrVec>,
     /// Cash balance after each row, for one cash or credit-card account.
     #[serde(rename = "includeCashBalances")]
     include_cash_balances: Option<bool>,
@@ -94,6 +96,11 @@ async fn search_activities(
         Some(StringOrVec::Many(v)) => Some(v),
         None => None,
     };
+    let asset_ids: Option<Vec<String>> = match body.asset_id_filter {
+        Some(StringOrVec::One(s)) => Some(vec![s]),
+        Some(StringOrVec::Many(v)) => Some(v),
+        None => None,
+    };
     // Parse date filters
     let date_from_parsed = parse_date_optional(body.date_from, "dateFrom")?;
     let date_to_parsed = parse_date_optional(body.date_to, "dateTo")?;
@@ -118,6 +125,7 @@ async fn search_activities(
         date_to_utc_exclusive,
         instrument_types,
         activity_ids,
+        asset_ids,
     )?;
     if body.include_cash_balances.unwrap_or(false) {
         state

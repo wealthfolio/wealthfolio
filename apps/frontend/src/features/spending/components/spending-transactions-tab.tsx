@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { SortingState } from "@tanstack/react-table";
+import type { SortingState, VisibilityState } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { toast } from "sonner";
 import { Link, useSearchParams } from "react-router-dom";
@@ -30,6 +30,7 @@ import {
 } from "@/hooks/use-virtual-scroll-container";
 import { useHorizontalOverflow } from "@/hooks/use-horizontal-overflow";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
+import type { ListDisplayOption } from "@/components/view-menu";
 import { InfiniteScrollTrigger } from "@/components/infinite-scroll-trigger";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { QueryKeys } from "@/lib/query-keys";
@@ -41,6 +42,7 @@ import {
   Button,
   buttonVariants,
   Checkbox,
+  ColumnsPanel,
   Icons,
   Skeleton,
   Table,
@@ -90,10 +92,6 @@ import { TransactionRow } from "./transaction-row";
 import { SpendingActivityDataGrid } from "./spending-activity-data-grid";
 import { SplitTransactionSheet } from "./split-transaction-sheet";
 import { TransactionsBulkBar, TransactionsPhoneBulkBar } from "./transactions-bulk-bar";
-import {
-  TransactionsDisplayMenu,
-  type TransactionsDisplayOption,
-} from "./transactions-display-menu";
 import { TransactionsFilterBar, type FilterOption } from "./transactions-filter-bar";
 import type { QuickCategorizeScope } from "./quick-categorize-popover";
 import {
@@ -119,6 +117,10 @@ import {
 } from "../lib/transactions-helpers";
 import { payeeUndoToast } from "../lib/payee";
 import { useCashActivityPage, useCashActivitySearch } from "../hooks/use-cash-activity-search";
+import {
+  useTransactionListColumns,
+  type TransactionColumnId,
+} from "../hooks/use-transaction-list-columns";
 import { toActivityDetails } from "../lib/spending-grid";
 import { localDateBoundaryToISOString } from "../lib/timezone";
 import {
@@ -152,9 +154,21 @@ interface ListDisplay {
   account: boolean;
   balance: boolean;
 }
+/** The table saves its hidden columns with these; one not listed is shown. */
+type TableDisplay = ListDisplay & VisibilityState;
 const DEFAULT_LIST_DISPLAY: ListDisplay = { bankDescription: true, account: true, balance: true };
+const DEFAULT_TABLE_DISPLAY: TableDisplay = { ...DEFAULT_LIST_DISPLAY };
 /** A phone row keeps to two lines until the bank's text is asked for. */
 const DEFAULT_PHONE_LIST_DISPLAY: ListDisplay = { ...DEFAULT_LIST_DISPLAY, bankDescription: false };
+
+/** The heading cells of the transaction table's columns; the name takes what they leave. */
+const COLUMN_HEAD_CLASS: Record<TransactionColumnId, string> = {
+  time: "hidden w-20 px-3 md:table-cell",
+  name: "px-3",
+  category: "hidden w-44 px-3 sm:table-cell",
+  amount: "w-28 px-3 text-end",
+  balance: "hidden w-28 px-3 text-end sm:table-cell",
+};
 
 const SPENDING_TAXONOMY = "spending_categories";
 const INCOME_TAXONOMY = "income_sources";
@@ -685,22 +699,44 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
       "spending-phone-list-display",
       DEFAULT_PHONE_LIST_DISPLAY,
     );
-    const tableDisplay = usePersistentState("spending-list-display", DEFAULT_LIST_DISPLAY);
-    const [listDisplay, setListDisplay] = isMobile ? phoneDisplay : tableDisplay;
+    const [tableDisplay, setTableDisplay] = usePersistentState<TableDisplay>(
+      "spending-list-display",
+      DEFAULT_TABLE_DISPLAY,
+    );
+    const [phoneListDisplay, setPhoneListDisplay] = phoneDisplay;
+    const listDisplay: ListDisplay = isMobile ? phoneListDisplay : tableDisplay;
     const showAccount = spansAccounts && listDisplay.account;
     const showBalance = hasBalance && listDisplay.balance;
-    const displayOption = (id: keyof ListDisplay, label: string): TransactionsDisplayOption => ({
+    const displayOption = (id: keyof ListDisplay, label: string): ListDisplayOption => ({
       id,
       label,
       checked: listDisplay[id],
-      onChange: (checked) => setListDisplay((prev) => ({ ...prev, [id]: checked })),
+      onChange: (checked) =>
+        isMobile
+          ? setPhoneListDisplay((prev) => ({ ...prev, [id]: checked }))
+          : setTableDisplay((prev) => ({ ...prev, [id]: checked })),
     });
     // Account and Balance are offered only while the list has them to show.
-    const displayOptions = [
+    const nameOptions = [
       displayOption("bankDescription", t("spending:txTab.bankDescription")),
       ...(spansAccounts ? [displayOption("account", t("common:account"))] : []),
+    ];
+    const displayOptions = [
+      ...nameOptions,
       ...(hasBalance ? [displayOption("balance", t("activity:table_balance"))] : []),
     ];
+
+    const { table, columnIds, visibleColumns, hasCustomColumnOrder } = useTransactionListColumns({
+      hasBalance,
+      columnVisibility: tableDisplay,
+      onColumnVisibilityChange: (updater) =>
+        setTableDisplay((prev) => ({
+          ...prev,
+          ...(typeof updater === "function" ? updater(prev) : updater),
+        })),
+    });
+    // The checkbox and row menu columns come on top of these.
+    const columnCount = visibleColumns.length + 2;
 
     const dayGroups = useMemo(() => groupRowsByDay(rows, appTimezone), [rows, appTimezone]);
 
@@ -1398,7 +1434,6 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
         eventTypeColor: ev ? (eventTypeById.get(ev.eventTypeId)?.color ?? null) : null,
         appTimezone,
         showAccount,
-        showBalance,
         showBankDescription: listDisplay.bankDescription,
         isSelected: selectedRowIds.has(r.activity.id),
         onToggleSelect: handleToggleRow,
@@ -1445,6 +1480,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
             ) : (
               <TransactionCard
                 {...sharedRowProps(item.item)}
+                showBalance={showBalance}
                 selectionMode={selectionMode}
                 onStartSelecting={startSelecting}
                 isFirstOfDay={listItems[virtualItem.index - 1]?.kind === "header"}
@@ -1468,11 +1504,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
       <>
         {firstItemStart > 0 && (
           <TableRow aria-hidden className="hover:bg-transparent">
-            <TableCell
-              colSpan={showBalance ? 7 : 6}
-              className="p-0"
-              style={{ height: firstItemStart }}
-            />
+            <TableCell colSpan={columnCount} className="p-0" style={{ height: firstItemStart }} />
           </TableRow>
         )}
         {virtualItems.map((virtualItem) => {
@@ -1488,13 +1520,14 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
               selectionState={daySelectionState(item.group)}
               onToggleDay={handleToggleDay}
               isPartial={hasNextPage === true && item.isLastGroup}
-              showBalance={showBalance}
+              columns={visibleColumns}
             />
           ) : (
             <TransactionRow
               key={virtualItem.key}
               ref={virtualizer.measureElement}
               data-index={virtualItem.index}
+              columns={visibleColumns}
               {...sharedRowProps(item.item)}
             />
           );
@@ -1502,7 +1535,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
         {totalSize - lastItemEnd > 0 && (
           <TableRow aria-hidden className="hover:bg-transparent">
             <TableCell
-              colSpan={showBalance ? 7 : 6}
+              colSpan={columnCount}
               className="p-0"
               style={{ height: totalSize - lastItemEnd }}
             />
@@ -1779,21 +1812,30 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
                       }
                     />
                   </TableHead>
-                  <TableHead className="hidden w-20 px-3 md:table-cell">
-                    {t("spending:txTab.time")}
-                  </TableHead>
-                  <TableHead className="px-3">{t("spending:txTab.nameNotes")}</TableHead>
-                  <TableHead className="hidden w-44 px-3 sm:table-cell">
-                    {t("spending:filters.category")}
-                  </TableHead>
-                  <TableHead className="w-28 px-3 text-end">{t("common:amount")}</TableHead>
-                  {showBalance && (
-                    <TableHead className="hidden w-28 px-3 text-end sm:table-cell">
-                      {t("activity:table_balance")}
+                  {visibleColumns.map((id) => (
+                    <TableHead key={id} className={COLUMN_HEAD_CLASS[id]}>
+                      {table.getColumn(id)?.columnDef.meta?.label}
                     </TableHead>
-                  )}
+                  ))}
                   <TableHead className="w-10 px-1 text-center">
-                    <TransactionsDisplayMenu options={displayOptions} />
+                    <ColumnsPanel
+                      table={table}
+                      trigger={
+                        <Button
+                          variant="outline"
+                          size="icon-xs"
+                          className="rounded-lg"
+                          title={t("ui:dataTable.columns")}
+                          aria-label={t("ui:dataTable.columns")}
+                        >
+                          <Icons.Settings2 className="h-4 w-4" />
+                        </Button>
+                      }
+                      columnIds={columnIds}
+                      getLabel={(column) => column.columnDef.meta?.label ?? column.id}
+                      hasCustomColumnOrder={hasCustomColumnOrder}
+                      cellOptions={{ label: t("spending:txTab.nameNotes"), options: nameOptions }}
+                    />
                   </TableHead>
                 </TableRow>
               </TableHeader>

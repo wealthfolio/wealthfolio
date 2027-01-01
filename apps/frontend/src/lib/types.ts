@@ -792,6 +792,7 @@ export type StatementDiagnostic =
         | "cancelsOut"
         | "combinedIntoSplit"
         | "pending"
+        | "cancelled"
         | "summaryRow";
     }
   | { kind: "unknownType"; sourceRow: number; raw: string }
@@ -1057,6 +1058,11 @@ export interface Holding {
   totalReturn?: MonetaryValue | null;
   totalReturnPct?: number | null;
   returnBasis?: MonetaryValue | null;
+  /** Open cost with each account's long or short sign dropped before adding. */
+  grossCostBasis?: MonetaryValue | null;
+  /** `returnBasis` with each position's and each disposal's sign dropped: what
+   * the return percentages divide by, so a short and a long do not cancel. */
+  grossReturnBasis?: MonetaryValue | null;
   dayChange?: MonetaryValue | null;
   dayChangePct?: number | null;
   prevCloseValue?: MonetaryValue | null;
@@ -1367,6 +1373,83 @@ export interface IncomeSummary {
   yoyGrowth: number | null; // Changed from optional to nullable
   /** Currencies with no exchange rate to `currency`, left out of the converted totals. */
   unconvertedCurrencies: string[];
+}
+
+export interface IncomeReportHolding {
+  assetId: string;
+  symbol: string;
+  name: string;
+  /** Interest on cash rather than income of an investment. */
+  isCash: boolean;
+  received: number;
+  share: number | null;
+  nextYear: number | null;
+  yieldOnValue: number | null;
+  yieldOnCost: number | null;
+  /** Held now, but for less than a year: too short for an estimate. */
+  isShortHistory: boolean;
+}
+
+/** A month's income of one asset in one account. */
+export interface IncomeReportItem {
+  assetId: string;
+  symbol: string;
+  accountId: string;
+  /** Empty for an account that never recorded income. */
+  accountName: string;
+  received: number;
+  estimated: number;
+}
+
+/** A payment expected on one day, over every account. */
+export interface IncomeUpcomingPayment {
+  date: string;
+  assetId: string;
+  symbol: string;
+  name: string;
+  isCash: boolean;
+  amount: number;
+  /** The amount is an estimate, even of an announced dividend. */
+  isEstimate: boolean;
+  /** Present when the dividend is announced. */
+  exDate: string | null;
+}
+
+export interface IncomeReportMonth {
+  /** `YYYY-MM` */
+  month: string;
+  received: number;
+  estimated: number;
+  previous: number;
+  items: IncomeReportItem[];
+}
+
+/** Income over a period, both days included. Ratios are fractions. */
+export interface IncomeReport {
+  currency: string;
+  startDate: string | null;
+  endDate: string;
+  received: number;
+  dividends: number;
+  interest: number;
+  otherIncome: number;
+  /** The same dates a year earlier; null for all time. */
+  previous: number | null;
+  growth: number | null;
+  /** The last 12 months of payments made again on what is held now. */
+  nextYear: number | null;
+  /** The payments expected in the next 12 months, first to last, whatever the period. */
+  upcoming: IncomeUpcomingPayment[];
+  /** Holdings that paid but were held for less than a year: not in `nextYear`. */
+  shortHistoryCount: number;
+  yieldOnValue: number | null;
+  yieldOnCost: number | null;
+  holdings: IncomeReportHolding[];
+  /** Every month of the period, then of the next 12 when it reaches today. */
+  months: IncomeReportMonth[];
+  /** Currencies with no exchange rate to `currency`, left out of every amount. */
+  unconvertedCurrencies: string[];
+  incompleteAccounts: IncompleteHoldingsAccount[];
 }
 
 // Define custom DateRange type matching react-day-picker's
@@ -3062,11 +3145,16 @@ export interface RetirementOverview {
   fundedThroughAge: number | null;
   failureAge: number | null;
   spendingShortfallAge: number | null;
+  /** The first saving year that left a confirmed one-time bill unpaid. */
+  savingShortfallAge?: number | null;
   incomeStreamExhaustion?: IncomeStreamExhaustion[];
   requiredAdditionalMonthlyContribution: number;
   suggestedGoalAgeIfUnchanged: number | null;
+  sustainableMonthlySpending?: number | null;
   coastAmountToday: number;
   coastReached: boolean;
+  /** Today's portfolio already covers retiring now. */
+  fiReached: boolean;
   progress: number;
   taxBucketBalances: TaxBucketBalances;
   budgetBreakdown: BudgetBreakdown;
@@ -3098,6 +3186,85 @@ export interface RetirementTrajectoryPoint {
   plannedExpenses?: number;
   fundedExpenses?: number;
   annualShortfall?: number;
+  /**
+   * What each stream paying this year pays, in plan order. In retirement it adds up
+   * to `annualIncome`. Before retirement the plan counts only funds in drawdown and
+   * confirmed receipts among these; the rest is what retiring that year would bring.
+   */
+  incomeByStream?: RetirementStreamPayment[];
+}
+
+export interface RetirementStreamPayment {
+  streamId: string;
+  amount: number;
+}
+
+/**
+ * The changes a comparison may make to the saved retirement plan. The backend refuses
+ * any other field.
+ */
+export interface RetirementProposal {
+  /** The age to retire at, or to want to in FIRE mode. */
+  retirementAge?: number;
+  /** Ordinary monthly saving. Contributions to pension funds stay as saved. */
+  monthlyContribution?: number;
+  /** Recurring spending as a share of what is saved. One-time bills stay as entered. */
+  recurringSpendingFactor?: number;
+}
+
+/** A reviewed proposal to save, with what its comparison was worked out from. */
+export interface ApplyRetirementProposal {
+  proposal: RetirementProposal;
+  planVersion: number;
+  portfolioNow: number;
+  taxBucketBalances: RetirementOverview["taxBucketBalances"];
+}
+
+/** How a plan comes out across a set of market paths. The counts are paths. */
+export interface MarketRiskSummary {
+  paths: number;
+  onTime: number;
+  delayed: number;
+  neverStarted: number;
+  paidInFull: number;
+  withUnpaid: number;
+  typicalFirstUnpaidAge?: number | null;
+  typicalUnpaidYears?: number | null;
+  typicalUnpaidToday?: number | null;
+  unpaidPath?: number | null;
+  closeToday: { p10: number; p25: number; p50: number; p75: number; p90: number };
+}
+
+/** A saved plan and a proposal on the same market paths. */
+export interface PairedMarketRisk {
+  saved: MarketRiskSummary;
+  proposal: MarketRiskSummary;
+  gained: number;
+  lost: number;
+}
+
+/** One year of one market path, in today's money at the path's own prices. */
+export interface MarketPathYear {
+  age: number;
+  retired: boolean;
+  annualReturn: number;
+  annualInflation: number;
+  openingToday: number;
+  plannedSpendingToday: number;
+  unpaidToday: number;
+  closeToday: number;
+}
+
+export interface PairedMarketPath {
+  saved: MarketPathYear[];
+  proposal: MarketPathYear[];
+}
+
+/** The saved plan and a proposal, from one plan revision and one set of account values. */
+export interface RetirementComparison {
+  saved: RetirementOverview;
+  proposal: RetirementOverview;
+  planVersion: number;
 }
 
 export interface BudgetBreakdown {
@@ -3108,6 +3275,7 @@ export interface BudgetBreakdown {
 }
 
 export interface BudgetStreamItem {
+  streamId: string;
   label: string;
   monthlyAmount: number;
   percentageOfBudget: number;

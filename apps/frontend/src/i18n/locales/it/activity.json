@@ -265,7 +265,6 @@
   "table_currency": "Valuta",
   "table_comment": "Commento",
   "table_actions": "Azioni",
-  "table_toggle_columns": "Mostra/nascondi colonne",
   "table_no_activity": "Nessun movimento trovato.",
   "datagrid_add": "Aggiungi",
   "datagrid_delete": "Elimina",
@@ -327,7 +326,7 @@
     "investments": "Investimenti",
     "spending": "Spese",
     "health_filter_single": "Visualizzazione della transazione segnalata dal Centro salute",
-    "health_filter_multiple": "Visualizzazione delle transazioni segnalate dal Centro salute"
+    "health_filter_multiple": "Filtri applicati dal Centro salute"
   },
   "delete_modal": {
     "title": "Eliminare il movimento?",
@@ -1084,8 +1083,8 @@
       "failedToDelete": "Impossibile eliminare il modello di importazione."
     },
     "importer": {
-      "mismatchTitle": "Questo file non è un'esportazione {{name}}",
-      "mismatchDescription": "Il formato scelto legge solo quell'esportazione. Scegli un altro formato o carica di nuovo l'esportazione.",
+      "mismatchTitle": "L'importatore {{name}} non può leggere questo file",
+      "mismatchDescription": "Legge solo le esportazioni {{name}} che conosce. Scegli un altro formato per associare le colonne manualmente o carica un'altra esportazione.",
       "offerTitle": "Sembra un'esportazione {{name}}",
       "offerDescription": "Non serve mappare le colonne: l'importatore integrato legge questo file per te.",
       "offerAction": "Usa l'importatore {{name}}",
@@ -1274,6 +1273,7 @@
       "duplicatesBadge_one": "{{count}} duplicato",
       "duplicatesBadge_many": "{{count}} duplicati",
       "duplicatesBadge_other": "{{count}} duplicati",
+      "duplicatesLeftOut": "I duplicati non verranno importati, a meno che non li contrassegni come \"Importa comunque\".",
       "willBeImportedTitle": "Verranno importati {{count}} di {{all}} movimenti",
       "excludedDescription_one": "{{count}} movimento è escluso. I tuoi dati sono pronti per l'importazione.",
       "excludedDescription_many": "{{count}} movimenti sono esclusi. I tuoi dati sono pronti per l'importazione.",
@@ -1310,11 +1310,12 @@
       "duplicate": "Duplicata",
       "forcedDuplicate": "Verrà importata – ignora il rilevamento dei duplicati",
       "duplicateOfLine": "Duplicata della riga {{line}} in questo lotto di importazione",
-      "duplicateExisting": "Duplicata di un movimento esistente nel tuo portafoglio"
+      "duplicateExisting": "Duplicata di un movimento esistente nel tuo portafoglio",
+      "possibleDuplicate": "Possibile duplicato: esiste già un movimento con la stessa data, lo stesso tipo e gli stessi valori"
     },
     "confirm": {
       "noActivitiesTitle": "Nessun movimento da importare",
-      "noActivitiesDescription": "Tutti i movimenti sono stati saltati o presentano errori di convalida. Torna alla revisione e correggi eventuali problemi.",
+      "noActivitiesDescription": "Tutti i movimenti sono stati saltati, sono duplicati o presentano errori di convalida. Torna alla revisione e correggi eventuali problemi.",
       "readyTitle": "{{count}} movimenti pronti per l'importazione",
       "warningsDescription": "{{count}} movimenti presentano avvisi ma verranno comunque importati.",
       "forcedDuplicatesDescription_one": "Include {{count}} duplicato contrassegnato come \"importa comunque\".",

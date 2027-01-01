@@ -65,7 +65,7 @@ import {
   canProceedFromAssetReviewStep,
   holdingsImportHasAssets,
 } from "./utils/asset-review-utils";
-import { autoMatchAccountMappings, collectCsvAccountValues } from "./utils/account-matching";
+import { assignCsvAccounts, collectCsvAccountValues } from "./utils/account-matching";
 import { buildStatementMapping, statementAccountsResolved } from "./utils/statement-accounts";
 import { isFieldMapped } from "./utils/draft-utils";
 import {
@@ -428,13 +428,14 @@ function ImportWizardContent() {
         const existingAccountMappings = state.mapping?.accountMappings ?? {};
         // Without an account column, pre-fill accountMappings[""] with the selected account so
         // every row resolves without requiring manual per-row assignment. With one, resolve its
-        // values against existing accounts so exact matches need no manual assignment either.
+        // values against existing accounts so exact matches need no manual assignment either, and
+        // send a file's only account to the selected one.
         const accountMappings =
           !mergedFieldMappings[ImportFormat.ACCOUNT] &&
           state.accountId &&
           !existingAccountMappings[""]
             ? { ...existingAccountMappings, "": state.accountId }
-            : autoMatchAccountMappings(
+            : assignCsvAccounts(
                 collectCsvAccountValues(
                   state.parsedRows,
                   state.headers,
@@ -442,6 +443,7 @@ function ImportWizardContent() {
                 ),
                 accounts ?? [],
                 existingAccountMappings,
+                state.accountId,
               );
         dispatch(
           setMapping(

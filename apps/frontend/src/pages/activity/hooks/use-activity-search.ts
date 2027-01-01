@@ -18,6 +18,8 @@ export interface ActivitySearchFilters {
   dateTo?: string;
   /** Exact activity ids — used by Health Center deep-links to one transaction. */
   activityIds?: string[];
+  /** Exact asset ids, from the Symbol filter. */
+  assetIds?: string[];
 }
 
 interface BaseOptions {
@@ -111,6 +113,7 @@ export function useActivitySearch(options: UseActivitySearchOptions): UseActivit
       dateFrom: filters.dateFrom,
       dateTo: filters.dateTo,
       activityIds: filters.activityIds?.length ? filters.activityIds : undefined,
+      assetIds: filters.assetIds?.length ? filters.assetIds : undefined,
     } as Record<string, unknown>;
   }, [
     filters.accountIds,
@@ -120,6 +123,7 @@ export function useActivitySearch(options: UseActivitySearchOptions): UseActivit
     filters.dateFrom,
     filters.dateTo,
     filters.activityIds,
+    filters.assetIds,
   ]);
 
   const primarySort = useMemo(

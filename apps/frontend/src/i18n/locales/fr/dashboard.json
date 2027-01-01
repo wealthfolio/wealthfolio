@@ -41,6 +41,19 @@
     "reorder_groups_title": "Réorganiser les groupes",
     "reorder_groups_description": "Faites glisser les groupes à leur place ou utilisez les flèches."
   },
+  "included_accounts": {
+    "title_investments": "Comptes inclus dans Investissements",
+    "title_net_worth": "Comptes inclus dans Valeur nette",
+    "title_spending": "Comptes inclus dans Dépenses",
+    "description_investments": "Utilisés pour le total de tous vos comptes. Les portefeuilles ne changent pas.",
+    "description_net_worth": "Choisissez les comptes qui comptent dans votre valeur nette.",
+    "description_spending": "Choisissez les comptes qui comptent dans vos dépenses.",
+    "turn_all_on": "Tout activer",
+    "turn_all_off": "Tout désactiver",
+    "summary": "{{included}} sur {{total}} inclus",
+    "empty": "Aucun compte à inclure pour l'instant.",
+    "no_group": "Autres comptes"
+  },
   "saving_goals": "Objectifs d'épargne",
   "could_not_load_goals": "Impossible de charger les données des objectifs d'épargne.",
   "please_try_again_later": "Veuillez réessayer plus tard.",
@@ -58,6 +71,7 @@
     "sync_devices": "Synchroniser les appareils",
     "update_prices": "Actualiser les cours",
     "rebuild_full_history": "Actualiser tout l’historique",
+    "included_accounts": "Comptes inclus…",
     "data_health": "Santé des données"
   },
   "update": {

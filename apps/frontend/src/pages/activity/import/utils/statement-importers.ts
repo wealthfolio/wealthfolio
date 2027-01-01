@@ -15,9 +15,10 @@ const IMPORTER_BY_TEMPLATE: Record<string, string> = {
  * importer whose file names no account imports into the account chosen at
  * upload.
  */
-const IMPORTER_FIELD_MAPPINGS: Record<string, Record<string, string>> = {
+const IMPORTER_FIELD_MAPPINGS: Record<string, Record<string, string | string[]>> = {
   wealthsimple: {
-    [ImportFormat.ACCOUNT]: "account_id",
+    // The activities export's account column, else the chequing export's.
+    [ImportFormat.ACCOUNT]: ["account_id", "account_number"],
     [ImportFormat.ACTIVITY_TYPE]: "activity_type",
     [ImportFormat.SUBTYPE]: "activity_sub_type",
   },
@@ -36,7 +37,7 @@ export function templateForImporter(importerId: string): string | undefined {
   );
 }
 
-export function importerFieldMappings(importerId: string): Record<string, string> {
+export function importerFieldMappings(importerId: string): Record<string, string | string[]> {
   return IMPORTER_FIELD_MAPPINGS[importerId] ?? {};
 }
 

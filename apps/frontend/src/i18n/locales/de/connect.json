@@ -313,7 +313,7 @@
     "holdingsImpact": "Nur Salden und Positionen",
     "transactionsImpact": "Jeder Trade, vollständige Performance",
     "cardImpact": "Belastungen und Zahlungen",
-    "trackInSpending": "In Ausgaben erfassen",
+    "trackInSpending": "In Ausgaben berücksichtigen",
     "editDetails": "Name und Gruppe von {{name}} bearbeiten",
     "keepDefaults": "Standard beibehalten",
     "save": "Speichern",

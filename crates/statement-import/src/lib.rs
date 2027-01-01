@@ -235,6 +235,8 @@ pub enum SkipReason {
     CombinedIntoSplit,
     /// The transaction isn't completed yet: its amount and date can change.
     Pending,
+    /// The transaction was cancelled, so it never moved money.
+    Cancelled,
     /// The statement's total line, not an activity.
     SummaryRow,
 }

@@ -17,7 +17,7 @@ use crate::{
             CurrentValuationSummary, ValuationStatus,
         },
     },
-    quotes::{LatestQuotePair, QuoteServiceTrait},
+    quotes::{sync::market_fetch_end_date, LatestQuotePair, QuoteServiceTrait},
     utils::occ_symbol::parse_occ_symbol,
 };
 
@@ -96,7 +96,12 @@ impl<'a> CurrentAccountValuationService<'a> {
             self.latest_snapshots_with_positions(&account_ids, latest_snapshot_cutoff)?;
         let assets_by_id = self.load_assets_by_id(&snapshots).await?;
         let latest_quote_pairs = self
-            .load_latest_quotes(&snapshots, &assets_by_id, latest_snapshot_cutoff)
+            .load_latest_quotes(
+                &snapshots,
+                &assets_by_id,
+                latest_snapshot_cutoff,
+                calculated_at,
+            )
             .await?;
         let mut fx_cache = FxRateCache::new(self.fx_service);
 
@@ -153,39 +158,48 @@ impl<'a> CurrentAccountValuationService<'a> {
             .collect())
     }
 
+    /// Latest usable quote of each held asset. A quote carries its market's day,
+    /// which can start before the user's, so the limit is the later of the two.
     async fn load_latest_quotes(
         &self,
         snapshots: &HashMap<String, AccountStateSnapshot>,
         assets_by_id: &HashMap<String, Asset>,
-        latest_snapshot_cutoff: NaiveDate,
+        user_day: NaiveDate,
+        now: DateTime<Utc>,
     ) -> Result<HashMap<String, LatestQuotePair>> {
-        let asset_ids = quoted_asset_ids(snapshots, assets_by_id);
-        if asset_ids.is_empty() {
-            return Ok(HashMap::new());
+        let mut ids_by_last_day: HashMap<NaiveDate, Vec<String>> = HashMap::new();
+        for asset_id in quoted_asset_ids(snapshots, assets_by_id) {
+            let last_day = assets_by_id.get(&asset_id).map_or(user_day, |asset| {
+                user_day.max(market_fetch_end_date(
+                    now,
+                    asset.instrument_exchange_mic.as_deref(),
+                    asset.instrument_type.as_ref(),
+                ))
+            });
+            ids_by_last_day.entry(last_day).or_default().push(asset_id);
         }
 
-        let mut quotes = self
-            .quote_service
-            .get_latest_quotes_as_of(&asset_ids, latest_snapshot_cutoff)?
-            .into_iter()
-            .map(|(asset_id, latest)| {
-                (
-                    asset_id,
-                    LatestQuotePair {
-                        latest,
-                        previous: None,
-                    },
-                )
-            })
-            .collect();
-        replace_unusable_quotes(
-            &self.quote_service,
-            &asset_ids,
-            Some(latest_snapshot_cutoff),
-            &mut quotes,
-        )
-        .await?;
-        Ok(quotes)
+        let mut latest_quotes = HashMap::new();
+        for (last_day, asset_ids) in ids_by_last_day {
+            let mut quotes = self
+                .quote_service
+                .get_latest_quotes_as_of(&asset_ids, last_day)?
+                .into_iter()
+                .map(|(asset_id, latest)| {
+                    (
+                        asset_id,
+                        LatestQuotePair {
+                            latest,
+                            previous: None,
+                        },
+                    )
+                })
+                .collect();
+            replace_unusable_quotes(&self.quote_service, &asset_ids, Some(last_day), &mut quotes)
+                .await?;
+            latest_quotes.extend(quotes);
+        }
+        Ok(latest_quotes)
     }
 }
 
@@ -521,9 +535,11 @@ where
             continue;
         };
         holdings_count += 1;
+        // Daily quotes are often stamped at noon UTC of their day, which can be
+        // later than now.
         valuation.source_data_as_of = latest_datetime(
             valuation.source_data_as_of,
-            Some(quote_pair.latest.timestamp),
+            Some(quote_pair.latest.timestamp.min(calculated_at)),
         );
 
         let (normalized_price, normalized_quote_currency) =

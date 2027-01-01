@@ -29,16 +29,6 @@ const ACCOUNT_TYPES: &[&str] = &[
     account_types::CRYPTOCURRENCY,
 ];
 
-/// A field that is either left out (keep the stored value) or sent, possibly
-/// as null (clear it).
-fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Some)
-}
-
 /// One account change, as prepare and commit take it. Without `accountId`
 /// it creates an account; with it, it updates that account, and fields left
 /// out keep their stored values.
@@ -53,9 +43,9 @@ pub struct AccountChangeArgs {
     pub account_type: Option<String>,
     #[serde(default)]
     pub currency: Option<String>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "super::present")]
     pub group: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "super::present")]
     pub account_number: Option<Option<String>>,
     #[serde(default)]
     pub tracking_mode: Option<TrackingMode>,

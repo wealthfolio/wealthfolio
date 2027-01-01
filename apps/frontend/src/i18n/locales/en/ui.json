@@ -113,6 +113,7 @@
     "moveColumnUp": "Move {{column}} up",
     "moveColumnDown": "Move {{column}} down",
     "resetColumnOrder": "Reset column order",
+    "pinnedColumns": "Pinned",
     "sortAsc": "Asc",
     "sortDesc": "Desc",
     "hide": "Hide"

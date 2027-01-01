@@ -40,6 +40,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { PlanComparison } from "../components/plan-comparison";
 import { RiskLabSkeleton, StressCardSkeleton } from "../components/risk-lab-skeleton";
 import type {
   DecisionSensitivityCell,
@@ -59,6 +60,7 @@ type PlannerMode = "fire" | "traditional";
 
 interface Props {
   plan: RetirementPlan;
+  planVersion?: number;
   totalValue: number;
   isLoading: boolean;
   retirementOverview?: RetirementOverview;
@@ -115,16 +117,6 @@ function moneyLastsPrompt(t: TFunction, plannerMode: PlannerMode, horizonAge: nu
 
 function severityRank(severity: StressSeverity) {
   return severity === "high" ? 3 : severity === "medium" ? 2 : 1;
-}
-
-function stableSeed(parts: unknown[]) {
-  const input = JSON.stringify(parts);
-  let hash = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
 }
 
 function errorMessage(t: TFunction, error: unknown) {
@@ -364,14 +356,23 @@ function PlanResilienceHero({
   const desiredAge = overview?.desiredFireAge ?? plan.personal.targetRetirementAge;
   const fiAge = overview?.fiAge ?? null;
   const isFunded = overview?.fundedAtGoalAge ?? false;
-  const status = isTraditional
-    ? retirementStatusCopy(t, overview?.successStatus)
-    : baselineStatusCopy(t, isFunded, fiAge, desiredAge);
+  const hasGap = (overview?.shortfallAtGoalAge ?? 0) > 0;
+  // A one-time bill left unpaid before retirement is the status when nothing in
+  // retirement itself is wrong.
+  const billUnpaidAge = overview?.savingShortfallAge ?? null;
+  const retirementProblem = isTraditional
+    ? hasGap || overview?.failureAge != null || overview?.spendingShortfallAge != null
+    : !isFunded && (!fiAge || fiAge > desiredAge);
+  const billIsTheStatus = billUnpaidAge != null && !retirementProblem;
+  const status = billIsTheStatus
+    ? t("goals:risk_lab.status.bill_unpaid", { age: billUnpaidAge })
+    : isTraditional
+      ? retirementStatusCopy(t, overview?.successStatus)
+      : baselineStatusCopy(t, isFunded, fiAge, desiredAge);
   const topRisk = topStress(stresses);
   const risk = stressLoading
     ? t("goals:risk_lab.stress.loading_short")
     : deterministicRiskContent(t, topRisk, currency, plannerMode);
-  const hasGap = (overview?.shortfallAtGoalAge ?? 0) > 0;
   const surplus = overview?.surplusAtGoalAge ?? 0;
   const gapLabel =
     !overview || !hasGap
@@ -392,9 +393,11 @@ function PlanResilienceHero({
       ? t("goals:risk_lab.results.on_target")
       : t("goals:risk_lab.status.years_late", { count: fiAge - desiredAge })
     : t("goals:risk_lab.results.not_reached");
-  const isBaselineHealthy = isTraditional
-    ? overview?.successStatus === "on_track" || overview?.successStatus === "overfunded"
-    : isFunded;
+  const isBaselineHealthy =
+    !billIsTheStatus &&
+    (isTraditional
+      ? overview?.successStatus === "on_track" || overview?.successStatus === "overfunded"
+      : isFunded);
 
   return (
     <Card className="overflow-hidden shadow-sm">
@@ -409,7 +412,9 @@ function PlanResilienceHero({
                 {t("goals:risk_lab.hero.your_base_plan_is")}{" "}
                 <span
                   className={cn(
-                    "whitespace-nowrap font-medium",
+                    "font-medium",
+                    // The bill sentence is too long to keep on one line.
+                    !billIsTheStatus && "whitespace-nowrap",
                     isBaselineHealthy ? "text-success" : "text-destructive",
                   )}
                 >
@@ -510,6 +515,8 @@ function retirementOutcomeLabel(t: TFunction, outcome: StressTestResult["baselin
     return t("goals:risk_lab.results.runs_short_at", { age: outcome.failureAge });
   if (outcome.spendingShortfallAge)
     return t("goals:risk_lab.results.gap_starts_at", { age: outcome.spendingShortfallAge });
+  if (outcome.savingShortfallAge != null)
+    return t("goals:risk_lab.results.bill_unpaid_at", { age: outcome.savingShortfallAge });
   if (outcome.fundedAtGoalAge) return t("goals:risk_lab.results.funded");
   if (outcome.shortfallAtGoalAge > 0) return t("goals:risk_lab.results.gap");
   return t("goals:risk_lab.results.funded");
@@ -710,7 +717,13 @@ function StressTestsSection({
                       value={
                         isTraditional
                           ? retirementOutcomeLabel(t, stress.stressed)
-                          : fiAgeDeltaLabel(t, stress)
+                          : // The bill, when the stress leaves the FI age where it was
+                            // or there is none to compare.
+                            stress.stressed.savingShortfallAge != null && !stress.delta.fiAgeYears
+                            ? t("goals:risk_lab.results.bill_unpaid_at", {
+                                age: stress.stressed.savingShortfallAge,
+                              })
+                            : fiAgeDeltaLabel(t, stress)
                       }
                       from={
                         isTraditional
@@ -723,8 +736,10 @@ function StressTestsSection({
                             ? stress.stressed.shortfallAtGoalAge >
                                 stress.baseline.shortfallAtGoalAge ||
                               Boolean(stress.stressed.failureAge) ||
-                              Boolean(stress.stressed.spendingShortfallAge)
-                            : stress.delta.fiAgeYears && stress.delta.fiAgeYears > 0
+                              Boolean(stress.stressed.spendingShortfallAge) ||
+                              stress.stressed.savingShortfallAge != null
+                            : (stress.delta.fiAgeYears && stress.delta.fiAgeYears > 0) ||
+                              stress.stressed.savingShortfallAge != null
                         )
                           ? "text-destructive"
                           : undefined
@@ -1089,7 +1104,13 @@ function MonteCarloDistributionSection({
                   percentile: 10,
                   age: plan.personal.planningHorizonAge,
                 })}
-                tone={result.finalPortfolioAtHorizon.p10 > 0 ? "default" : "bad"}
+                // A path that pays every year can end at zero, so nothing left is bad
+                // only when the lower outcome is a path that ran short.
+                tone={
+                  result.finalPortfolioAtHorizon.p10 > 0 || result.successRate >= 0.9
+                    ? "default"
+                    : "bad"
+                }
               />
               <SimulationMetric
                 label={t("goals:risk_lab.montecarlo.middle_path")}
@@ -1251,6 +1272,11 @@ function isFlatColumn(matrix: DecisionSensitivityMatrix, column: number) {
   });
 }
 
+/** Ending with nothing is fine when income pays for everything. */
+function runsShort(cell: DecisionSensitivityCell) {
+  return !cell.fundedAtGoalAge && cell.portfolioAtHorizon <= 0;
+}
+
 function sensitivityCellStyle({
   cell,
   baseline,
@@ -1269,7 +1295,7 @@ function sensitivityCellStyle({
     };
   }
 
-  if (cell.shortfallAtGoalAge > 1 || cell.portfolioAtHorizon <= 0) {
+  if (cell.shortfallAtGoalAge > 1 || runsShort(cell) || cell.savingShortfallAge != null) {
     return {
       backgroundColor: tint("destructive", 0.55),
       color: "var(--foreground)",
@@ -1312,8 +1338,11 @@ function decisionCellLabel(
   if (cell.shortfallAtGoalAge > 1) {
     return `-${formatting.formatCompactAmount(cell.shortfallAtGoalAge, currency)}`;
   }
-  if (cell.portfolioAtHorizon <= 0) {
+  if (runsShort(cell)) {
     return t("goals:risk_lab.results.runs_short");
+  }
+  if (cell.savingShortfallAge != null) {
+    return t("goals:risk_lab.results.bill_unpaid_at", { age: cell.savingShortfallAge });
   }
   return formatting.formatCompactAmount(cell.portfolioAtHorizon, currency);
 }
@@ -1967,12 +1996,21 @@ function useRiskLabQueries({
   const retirementStartAge =
     retirementOverview?.retirementStartAge ?? plan.personal.targetRetirementAge;
   const planKey = useMemo(() => JSON.stringify(plan), [plan]);
+  // The backend taxes withdrawals by these, so a reclassified account changes every result.
+  const taxBuckets = retirementOverview?.taxBucketBalances;
   const canRunRiskLab = !isLoading && (!goalId || Boolean(retirementOverview));
   const [monteCarloSims, setMonteCarloSims] = useState(5_000);
   const autoMapsKeyRef = useRef<string | null>(null);
 
   const stressQuery = useQuery({
-    queryKey: ["retirement-risk-lab-stress", goalId, plannerMode, planKey, portfolioNow],
+    queryKey: [
+      "retirement-risk-lab-stress",
+      goalId,
+      plannerMode,
+      planKey,
+      portfolioNow,
+      taxBuckets,
+    ],
     queryFn: () => runRetirementStressTests(plan, portfolioNow, plannerMode, goalId),
     enabled: canRunRiskLab,
     staleTime: 5 * 60 * 1000,
@@ -1986,6 +2024,7 @@ function useRiskLabQueries({
       plannerMode,
       planKey,
       portfolioNow,
+      taxBuckets,
     ],
     queryFn: () =>
       runRetirementDecisionSensitivityMap(
@@ -2007,6 +2046,7 @@ function useRiskLabQueries({
       plannerMode,
       planKey,
       portfolioNow,
+      taxBuckets,
     ],
     queryFn: () =>
       runRetirementDecisionSensitivityMap(
@@ -2027,17 +2067,12 @@ function useRiskLabQueries({
       plannerMode,
       planKey,
       portfolioNow,
+      taxBuckets,
       monteCarloSims,
     ],
-    queryFn: () =>
-      runRetirementMonteCarlo(
-        plan,
-        portfolioNow,
-        monteCarloSims,
-        plannerMode,
-        goalId,
-        stableSeed([planKey, portfolioNow, plannerMode, goalId, monteCarloSims]),
-      ),
+    // No seed of its own: every plan runs on the same market paths, so these figures
+    // are the saved side of a proposal's market test.
+    queryFn: () => runRetirementMonteCarlo(plan, portfolioNow, monteCarloSims, plannerMode, goalId),
     enabled: canRunRiskLab,
     staleTime: 5 * 60 * 1000,
   });
@@ -2046,9 +2081,14 @@ function useRiskLabQueries({
     queryKey: [
       "retirement-risk-lab-early-crash-paths",
       goalId,
+      // A saved goal's paths start from its own projection, which the mode and
+      // today's balance change even where the retirement balance comes out the same.
+      plannerMode,
       planKey,
+      portfolioNow,
       portfolioAtRetirementStart,
       retirementStartAge,
+      taxBuckets,
     ],
     queryFn: () => runRetirementSorr(plan, portfolioAtRetirementStart, retirementStartAge, goalId),
     enabled: false,
@@ -2083,8 +2123,8 @@ function useRiskLabQueries({
   }, [canRunRiskLab, portfolioAtRetirementStart, refetchSorr]);
 
   const autoMapsKey = useMemo(
-    () => JSON.stringify([goalId, plannerMode, planKey, portfolioNow]),
-    [goalId, plannerMode, planKey, portfolioNow],
+    () => JSON.stringify([goalId, plannerMode, planKey, portfolioNow, taxBuckets]),
+    [goalId, plannerMode, planKey, portfolioNow, taxBuckets],
   );
   const mapsAlreadyStarted =
     Boolean(contributionSensitivityQuery.data) ||
@@ -2128,6 +2168,7 @@ function useRiskLabQueries({
 
 export default function RiskLabPage({
   plan,
+  planVersion,
   totalValue,
   isLoading,
   retirementOverview,
@@ -2160,6 +2201,16 @@ export default function RiskLabPage({
 
   return (
     <div className="space-y-12">
+      {goalId && (
+        <PlanComparison
+          plan={plan}
+          planVersion={planVersion}
+          plannerMode={plannerMode}
+          goalId={goalId}
+          overview={retirementOverview}
+        />
+      )}
+
       <PlanResilienceHero
         plan={plan}
         overview={retirementOverview}
@@ -2205,7 +2256,10 @@ export default function RiskLabPage({
       <AdvancedSection
         plan={plan}
         overview={retirementOverview}
-        sorrResult={sorr.data}
+        // A failed run leaves the last result in the cache, and one refused as out
+        // of date is for figures the goal no longer gives. Only the latest run that
+        // worked and has paths is shown.
+        sorrResult={sorr.isError || !sorr.data?.length ? undefined : sorr.data}
         sorrRunning={sorr.isFetching}
         sorrError={sorr.error}
         onRunSorr={runSorr}

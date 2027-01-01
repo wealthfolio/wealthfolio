@@ -101,6 +101,7 @@ impl MarketDataProvider for BymaProvider {
             supports_search: false,
             supports_profile: false,
             supports_dividends: false,
+            supports_upcoming_dividends: false,
         }
     }
 
@@ -231,6 +232,10 @@ mod tests {
             Arc::new(ResolverChain::new()),
         );
         context.preferred_provider = Some(ID.into());
+        assert!(matches!(
+            registry.fetch_upcoming_dividends(&context).await,
+            Err(MarketDataError::NoProvidersAvailable)
+        ));
         assert!(matches!(
             registry
                 .fetch_quotes_for_reset(&context, Utc::now(), Utc::now())

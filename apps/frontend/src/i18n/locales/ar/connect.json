@@ -237,7 +237,7 @@
     "holdingsImpact": "الأرصدة والمراكز فقط",
     "transactionsImpact": "كل صفقة، أداء كامل",
     "cardImpact": "المشتريات والمدفوعات",
-    "trackInSpending": "تتبّع في الإنفاق",
+    "trackInSpending": "تضمين في الإنفاق",
     "editDetails": "تعديل اسم ومجموعة {{name}}",
     "keepDefaults": "الإبقاء على الإعدادات الافتراضية",
     "save": "حفظ",

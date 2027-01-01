@@ -457,7 +457,21 @@ pub fn map_broker_activity(
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
 
+    // The leg type says which side a trade was on. On an adjustment, what closed
+    // the contract matters more: the leg would hide it, and leave it open.
+    let option_close = activity.subtype.clone().filter(|subtype| {
+        activity_type == activities::ACTIVITY_TYPE_ADJUSTMENT
+            && matches!(
+                NewActivity::canonicalize_subtype(Some(subtype)).as_deref(),
+                Some(
+                    activities::ACTIVITY_SUBTYPE_OPTION_EXPIRY
+                        | activities::ACTIVITY_SUBTYPE_OPTION_EXERCISE
+                        | activities::ACTIVITY_SUBTYPE_OPTION_ASSIGNMENT
+                )
+            )
+    });
     let subtype = activity_type_position_intent
+        .or(option_close)
         .or(option_leg_type.clone())
         .or(activity.subtype.clone())
         .or(activity.raw_type.clone());
@@ -1417,6 +1431,33 @@ mod tests {
 
         assert_eq!(mapped.activity_type, activities::ACTIVITY_TYPE_SELL);
         assert_eq!(mapped.subtype.as_deref(), Some("POSITION_OPEN"));
+    }
+
+    #[test]
+    fn test_map_broker_activity_keeps_what_closed_an_option_over_its_leg_type() {
+        let mapped_subtype = |activity_type: &str, subtype: &str| {
+            map_test_activity(&AccountUniversalActivity {
+                id: Some("act-option-close".to_string()),
+                activity_type: Some(activity_type.to_string()),
+                subtype: Some(subtype.to_string()),
+                option_type: Some("SELL_TO_CLOSE".to_string()),
+                units: Some(-1.0),
+                ..Default::default()
+            })
+            .subtype
+        };
+
+        for subtype in ["OPTION_EXPIRY", "OPTION_EXERCISE", "OPTION_ASSIGNMENT"] {
+            assert_eq!(
+                mapped_subtype("ADJUSTMENT", subtype).as_deref(),
+                Some(subtype)
+            );
+        }
+        // A trade still takes its side from the leg.
+        assert_eq!(
+            mapped_subtype("SELL", "OPTION_EXERCISE").as_deref(),
+            Some("POSITION_CLOSE")
+        );
     }
 
     #[test]

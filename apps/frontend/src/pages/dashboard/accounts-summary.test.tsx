@@ -814,6 +814,28 @@ describe("AccountsSummary", () => {
     expect(screen.getByText("Visible Account")).toBeInTheDocument();
   });
 
+  it("lists an account left out of Investments only where the user picked it", async () => {
+    const accounts = [
+      createAccount({ id: "broker", name: "Broker", group: undefined }),
+      createAccount({
+        id: "emergency",
+        name: "Emergency fund",
+        group: undefined,
+        meta: '{"includeIn":{"investments":false}}',
+      }),
+    ];
+    const valuations = accounts.map(({ id }) => createValuation({ accountId: id }));
+
+    const { unmount } = renderAccountsSummary({ accounts, valuations });
+    expect(await screen.findByText("Broker")).toBeInTheDocument();
+    expect(screen.queryByText("Emergency fund")).not.toBeInTheDocument();
+    unmount();
+
+    // A portfolio counts what it holds, so its list shows the account too.
+    renderAccountsSummary({ accounts, valuations, accountIds: ["broker", "emergency"] });
+    expect(await screen.findByText("Emergency fund")).toBeInTheDocument();
+  });
+
   it("keeps a group visible when all but one member is hidden", () => {
     renderAccountsSummary({
       accounts: [

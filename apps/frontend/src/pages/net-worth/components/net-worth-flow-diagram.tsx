@@ -2,6 +2,7 @@ import { useAccounts } from "@/hooks/use-accounts";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useCurrentAccountValuations } from "@/hooks/use-current-account-valuations";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import { isIncludedIn } from "@/lib/account-meta";
 import { useAmountFormatting } from "@wealthfolio/ui";
 import { useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -397,7 +398,10 @@ export function NetWorthFlow({ data, currency, isIncomplete, onSelect }: NetWort
   // still loading, which `buildNetWorthFlowGraph` treats as "no data" and
   // falls back to the flat Investments node.
   const { accounts } = useAccounts();
-  const accountIds = useMemo(() => accounts.map((account) => account.id), [accounts]);
+  const accountIds = useMemo(
+    () => accounts.filter((a) => isIncludedIn(a.meta, "netWorth")).map((account) => account.id),
+    [accounts],
+  );
   const { currentAccountValuations, isLoading } = useCurrentAccountValuations(accountIds);
   const investmentAccounts = useMemo((): BreakdownEntry[] | undefined => {
     if (!currentAccountValuations || isLoading) return undefined;

@@ -44,6 +44,18 @@ pub enum SyncMode {
         /// Fallback days if no activity date exists
         days: i64,
     },
+
+    /// An incremental sync the app starts by itself: only the holdings due now.
+    Scheduled(ScheduledPass),
+}
+
+/// The holdings a run of the periodic sync looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduledPass {
+    /// Every holding.
+    Full,
+    /// Only holdings whose market is open, or closed since their last sync.
+    OpenMarkets,
 }
 
 // =============================================================================
@@ -93,6 +105,10 @@ pub enum MarketSyncMode {
         /// Fallback days if no activity date exists.
         days: i64,
     },
+
+    /// The periodic sync, which reports no progress. Never part of a request.
+    #[serde(skip)]
+    Scheduled(ScheduledPass),
 }
 
 impl MarketSyncMode {
@@ -104,7 +120,7 @@ impl MarketSyncMode {
     /// Extracts the asset_ids from this mode, if any.
     pub fn asset_ids(&self) -> Option<&Vec<String>> {
         match self {
-            MarketSyncMode::None => None,
+            MarketSyncMode::None | MarketSyncMode::Scheduled(_) => None,
             MarketSyncMode::Incremental { asset_ids } => asset_ids.as_ref(),
             MarketSyncMode::RefetchRecent { asset_ids, .. } => asset_ids.as_ref(),
             MarketSyncMode::BackfillHistory { asset_ids, .. } => asset_ids.as_ref(),
@@ -123,6 +139,7 @@ impl MarketSyncMode {
             MarketSyncMode::BackfillHistory { days, .. } => {
                 Some(SyncMode::BackfillHistory { days: *days })
             }
+            MarketSyncMode::Scheduled(pass) => Some(SyncMode::Scheduled(*pass)),
         }
     }
 }
@@ -133,6 +150,7 @@ impl std::fmt::Display for SyncMode {
             SyncMode::Incremental => write!(f, "Incremental"),
             SyncMode::RefetchRecent { days } => write!(f, "RefetchRecent({}d)", days),
             SyncMode::BackfillHistory { days } => write!(f, "BackfillHistory({}d)", days),
+            SyncMode::Scheduled(pass) => write!(f, "Scheduled({:?})", pass),
         }
     }
 }

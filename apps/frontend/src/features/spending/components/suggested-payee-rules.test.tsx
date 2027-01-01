@@ -246,7 +246,13 @@ it("checks the rules again when they are reopened, with the app's cache", async 
 
   // A transaction without a payee arrives that the rule would also match.
   mocks.preview.mockResolvedValue([
-    { matchCount: 5, otherPayeeCount: 0, withoutPayeeCount: 1, examples: [] },
+    {
+      matchCount: 5,
+      otherPayeeCount: 0,
+      withoutPayeeCount: 1,
+      uncategorizedCount: 0,
+      examples: [],
+    },
   ]);
   mocks.success.mock.lastCall![1].cancel.onClick();
   dialog = await screen.findByRole("dialog", { name: "Create rules" });
@@ -408,7 +414,13 @@ it("sends again only the rules a failed create did not save", async () => {
   );
   mocks.preview.mockImplementation((rules: { payeeId: string }[]) =>
     Promise.resolve(
-      rules.map(() => ({ matchCount: 2, otherPayeeCount: 0, withoutPayeeCount: 0, examples: [] })),
+      rules.map(() => ({
+        matchCount: 2,
+        otherPayeeCount: 0,
+        withoutPayeeCount: 0,
+        uncategorizedCount: 0,
+        examples: [],
+      })),
     ),
   );
   let failed = false;
@@ -452,7 +464,13 @@ it("leaves the rule of a payee accepted from transfer texts unticked", async () 
   });
   mocks.preview.mockImplementation((rules: { payeeId: string }[]) =>
     Promise.resolve(
-      rules.map(() => ({ matchCount: 2, otherPayeeCount: 0, withoutPayeeCount: 0, examples: [] })),
+      rules.map(() => ({
+        matchCount: 2,
+        otherPayeeCount: 0,
+        withoutPayeeCount: 0,
+        uncategorizedCount: 0,
+        examples: [],
+      })),
     ),
   );
   mocks.accept.mockResolvedValue([

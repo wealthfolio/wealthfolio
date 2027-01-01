@@ -352,6 +352,16 @@ describe("AllocationWorksheetTab regeneration (§5)", () => {
     vi.unstubAllGlobals();
   });
 
+  it("leaves out an account left out of Investments, which All accounts does not cover", async () => {
+    accountsRef.current = [
+      account("acc-1", "Brokerage"),
+      { ...account("acc-2", "Retirement"), meta: '{"includeIn":{"investments":false}}' },
+    ];
+    const user = await renderWorksheet();
+    await calculateFromTarget(user);
+    expect(generateMock.mock.calls.at(-1)?.[0]).toMatchObject({ selectedAccountIds: ["acc-1"] });
+  });
+
   it("does not calculate a worksheet from a partial valuation", async () => {
     const priced = holdingsFor("acc-1")[0];
     holdingsRef.current = {

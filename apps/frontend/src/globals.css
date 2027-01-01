@@ -464,6 +464,9 @@
   --mobile-safe-area-bottom: min(env(safe-area-inset-bottom, 0px), 44px);
   --mobile-nav-bottom-offset: max(var(--mobile-nav-gap), var(--mobile-safe-area-bottom));
   --mobile-nav-total-offset: calc(var(--mobile-nav-ui-height) + var(--mobile-nav-bottom-offset));
+  /* What a page leaves free at its end for a bottom navigation bar: none with the sidebar.
+     Set below for pages that have a bar, on phones and with the desktop's floating bar. */
+  --bottom-nav-clearance: 0px;
 }
 
 .dark {
@@ -585,7 +588,7 @@
   /* Safe area support for notched devices */
   @supports (padding: max(0px)) {
     .pt-safe {
-      padding-top: max(env(safe-area-inset-top), 0.75rem);
+      padding-top: max(var(--inset-top), 0.75rem);
     }
     .pb-safe {
       padding-bottom: max(var(--inset-bottom), 1.5rem);
@@ -780,6 +783,10 @@ body.qr-scan-active > .qr-overlay {
     --mobile-nav-ui-height: 3.5rem;
     --mobile-nav-total-offset: calc(var(--mobile-nav-ui-height) + var(--mobile-nav-bottom-offset));
   }
+}
+
+[data-page-scroll-container][data-with-mobile-nav-offset="true"] {
+  --bottom-nav-clearance: var(--mobile-nav-total-offset);
 }
 
 /* Mobile optimizations for native feel */

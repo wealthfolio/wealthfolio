@@ -11,6 +11,7 @@ use diesel::RunQueryDsl;
 use rust_decimal::Decimal;
 use wealthfolio_core::assets::{AssetKind, AssetRepositoryTrait, NewAsset, QuoteMode};
 use wealthfolio_core::events::{DomainEvent, MockDomainEventSink};
+use wealthfolio_core::quotes::constants::DATA_SOURCE_MANUAL;
 use wealthfolio_core::quotes::{
     ImportValidationStatus, Quote, QuoteImportOutcome, QuoteImportRow, QuoteService,
     QuoteServiceTrait, QuoteStore,
@@ -146,6 +147,15 @@ fn row(asset_id: &str, date: &str, close: Decimal, overwrite: bool) -> QuoteImpo
         close,
         currency: "EUR".into(),
         overwrite,
+        remove: false,
+    }
+}
+
+fn removal(asset_id: &str, date: &str) -> QuoteImportRow {
+    QuoteImportRow {
+        remove: true,
+        currency: String::new(),
+        ..row(asset_id, date, Decimal::ZERO, false)
     }
 }
 
@@ -274,7 +284,7 @@ async fn preview_reports_each_rows_outcome_without_writing() {
         (4, "Asset not found"),
         (5, "is PRECIOUS_METAL priced MARKET"),
         (6, "Invalid date"),
-        (7, "in the future"),
+        (7, "the latest accepted date is"),
         (8, "greater than 0"),
         (9, "does not match the asset's quote currency 'EUR'"),
         (10, "Duplicate of row 0"),
@@ -297,6 +307,82 @@ async fn preview_reports_each_rows_outcome_without_writing() {
         fixture.effective("2026-06-26").unwrap().close,
         Decimal::new(97, 0)
     );
+}
+
+#[tokio::test]
+async fn only_manual_values_can_be_zero() {
+    let fixture = fixture().await;
+    use QuoteImportOutcome::*;
+    let rows = [
+        row(MORTGAGE, "2026-06-30", Decimal::ZERO, false),
+        row(HOUSE, "2026-06-30", Decimal::ZERO, false),
+        row(FUND, "2026-06-30", Decimal::ZERO, false),
+        row(MARKET_GOLD, "2026-06-30", Decimal::ZERO, false),
+        row(MORTGAGE, "2026-06-29", Decimal::NEGATIVE_ONE, false),
+        row(FUND, "2026-06-29", Decimal::NEGATIVE_ONE, false),
+    ];
+    let previews = fixture.quotes.preview_quote_import(&rows).unwrap();
+    let outcomes: Vec<_> = previews.iter().map(|preview| preview.outcome).collect();
+    assert_eq!(
+        outcomes,
+        vec![Create, Create, Invalid, Invalid, Invalid, Invalid]
+    );
+
+    // The save applies the same rule on its own, without the preview.
+    let saved = fixture
+        .quotes
+        .import_quotes(rows.iter().map(QuoteImportRow::to_import).collect(), false)
+        .await
+        .unwrap();
+    let valid: Vec<_> = saved
+        .iter()
+        .map(|quote| quote.validation_status == ImportValidationStatus::Valid)
+        .collect();
+    assert_eq!(valid, vec![true, true, false, false, false, false]);
+    let stored = fixture.quotes.get_historical_quotes(MORTGAGE).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].close, Decimal::ZERO);
+    assert!(fixture
+        .quotes
+        .get_historical_quotes(FUND)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_removal_names_the_manual_quote_and_leaves_provider_prices() {
+    let fixture = fixture().await;
+    for quote in [
+        stored(
+            "fund_2026-06-30_MANUAL",
+            "2026-06-30",
+            DATA_SOURCE_MANUAL,
+            100,
+        ),
+        stored("fund_2026-06-30_YAHOO", "2026-06-30", "YAHOO", 99),
+        stored("fund_2026-06-29_YAHOO", "2026-06-29", "YAHOO", 98),
+    ] {
+        fixture.quotes.add_quote(&quote).await.unwrap();
+    }
+    let rows = [
+        removal(FUND, "2026-06-30"),
+        removal(FUND, "2026-06-29"),
+        removal(FUND, "2026-06-28"),
+        removal("missing", "2026-06-30"),
+    ];
+    let previews = fixture.quotes.preview_quote_import(&rows).unwrap();
+    use QuoteImportOutcome::*;
+    let outcomes: Vec<_> = previews.iter().map(|preview| preview.outcome).collect();
+    assert_eq!(outcomes, vec![Remove, Invalid, Invalid, Invalid]);
+    assert!(previews[1].errors[0].contains("comes from YAHOO"));
+    assert!(previews[2].errors[0].contains("No price is stored"));
+    assert!(!Remove.writes());
+
+    let quote = previews[0].existing.as_ref().unwrap();
+    assert_eq!(quote.close, Decimal::new(100, 0));
+    fixture.quotes.delete_quote(&quote.id).await.unwrap();
+    let effective = fixture.effective("2026-06-30").unwrap();
+    assert_eq!(effective.data_source, "YAHOO");
 }
 
 #[tokio::test]

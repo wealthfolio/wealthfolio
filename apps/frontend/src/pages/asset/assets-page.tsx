@@ -16,7 +16,7 @@ import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { RefreshQuotesConfirmDialog } from "./refresh-quotes-confirm-dialog";
 
-import { useHoldings } from "@/hooks/use-holdings";
+import { useEveryAccountHoldings } from "@/hooks/use-holdings";
 import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useIsCompactTableViewport } from "@/hooks/use-platform";
 import { useSyncMarketDataMutation } from "@/hooks/use-sync-market-data";
@@ -41,7 +41,7 @@ export default function AssetsPage() {
   const refetchQuotesMutation = useSyncMarketDataMutation(true);
   const updateQuotesMutation = useSyncMarketDataMutation(false);
   const isCompactTableViewport = useIsCompactTableViewport();
-  const holdingsQuery = useHoldings({ type: "all" });
+  const holdingsQuery = useEveryAccountHoldings();
   const { holdings } = holdingsQuery;
   const { settings } = useSettingsContext();
   const appTimezone = settings?.timezone?.trim() || undefined;

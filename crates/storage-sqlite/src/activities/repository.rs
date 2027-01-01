@@ -909,6 +909,7 @@ impl ActivityRepository {
         date_to_utc_exclusive: Option<DateTime<Utc>>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
         include_archived: bool,
     ) -> Result<ActivitySearchResponse> {
         let mut conn = get_connection(&self.pool)?;
@@ -927,6 +928,9 @@ impl ActivityRepository {
 
             if let Some(ref activity_ids) = activity_id_filter {
                 query = query.filter(activities::id.eq_any(activity_ids));
+            }
+            if let Some(ref asset_ids) = asset_id_filter {
+                query = query.filter(activities::asset_id.eq_any(asset_ids));
             }
             if let Some(ref account_ids) = account_id_filter {
                 query = query.filter(activities::account_id.eq_any(account_ids));
@@ -1516,6 +1520,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
         date_to: Option<NaiveDate>,                  // Optional end date filter (inclusive)
         instrument_type_filter: Option<Vec<String>>, // Optional instrument_type filter
         activity_id_filter: Option<Vec<String>>,     // Optional exact activity-id filter
+        asset_id_filter: Option<Vec<String>>,        // Optional exact asset-id filter
     ) -> Result<ActivitySearchResponse> {
         let date_from_utc = date_from.map(Self::naive_date_start_utc);
         let date_to_utc_exclusive = date_to
@@ -1534,6 +1539,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
             date_to_utc_exclusive,
             instrument_type_filter,
             activity_id_filter,
+            asset_id_filter,
             false,
         )
     }
@@ -1552,6 +1558,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
         date_to_utc_exclusive: Option<DateTime<Utc>>,
         instrument_type_filter: Option<Vec<String>>,
         activity_id_filter: Option<Vec<String>>,
+        asset_id_filter: Option<Vec<String>>,
     ) -> Result<ActivitySearchResponse> {
         self.search_activities_with_utc_bounds(
             page,
@@ -1565,6 +1572,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
             date_to_utc_exclusive,
             instrument_type_filter,
             activity_id_filter,
+            asset_id_filter,
             false,
         )
     }
@@ -1588,6 +1596,7 @@ impl ActivityRepositoryTrait for ActivityRepository {
             None,
             date_from_utc,
             date_to_utc_exclusive,
+            None,
             None,
             None,
             include_archived,
@@ -4581,6 +4590,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .expect("search by effective type");
         assert_eq!(filtered.data.len(), 1);
@@ -4602,6 +4612,7 @@ mod tests {
                 None,
                 None,
                 Some(vec!["broker-dividend".to_string()]),
+                None,
             )
             .expect("search by activity id");
         assert_eq!(by_id.data.len(), 1);
@@ -4617,6 +4628,7 @@ mod tests {
                 None,
                 None,
                 Some(true),
+                None,
                 None,
                 None,
                 None,
@@ -4643,6 +4655,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .expect("sort by effective type");
         let ids: Vec<&str> = sorted
@@ -4659,6 +4672,7 @@ mod tests {
                 None,
                 None,
                 Some("InternalSecurityTransfer".to_string()),
+                None,
                 None,
                 None,
                 None,
@@ -4712,6 +4726,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .expect("search activities")
             .data
@@ -4736,6 +4751,92 @@ mod tests {
             })),
             vec!["first", "second-a", "second-b", "later"]
         );
+    }
+
+    #[tokio::test]
+    async fn search_activities_filters_by_exact_asset_id() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+
+        {
+            let mut conn = get_connection(&pool).expect("conn");
+            insert_account(&mut conn, "symbol-account");
+            // The other ids and names all contain "v", as the keyword search would match.
+            diesel::sql_query(
+                "INSERT INTO assets
+                 (id, kind, name, display_code, is_active, quote_mode, quote_ccy,
+                  instrument_type, instrument_symbol, created_at, updated_at)
+                 VALUES
+                 ('v', 'INVESTMENT', 'Visa', 'V', 1, 'MARKET', 'USD', 'EQUITY', 'V',
+                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                 ('vti', 'INVESTMENT', 'Vanguard Total', 'VTI', 1, 'MARKET', 'USD', 'EQUITY', 'VTI',
+                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                 ('nvda', 'INVESTMENT', 'Nvidia', 'NVDA', 1, 'MARKET', 'USD', 'EQUITY', 'NVDA',
+                  CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            )
+            .execute(&mut conn)
+            .expect("insert assets");
+            diesel::sql_query(
+                "INSERT INTO activities
+                 (id, account_id, asset_id, activity_type, status, activity_date, quantity,
+                  unit_price, amount, currency, is_user_modified, needs_review, created_at, updated_at)
+                 VALUES
+                 ('v-buy-1', 'symbol-account', 'v', 'BUY', 'POSTED', '2026-01-01T00:00:00Z',
+                  '1', '5', '5', 'USD', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                 ('v-buy-2', 'symbol-account', 'v', 'BUY', 'POSTED', '2026-01-02T00:00:00Z',
+                  '1', '5', '5', 'USD', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                 ('v-sell', 'symbol-account', 'v', 'SELL', 'POSTED', '2026-01-03T00:00:00Z',
+                  '2', '5', '10', 'USD', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                 ('vti-buy', 'symbol-account', 'vti', 'BUY', 'POSTED', '2026-01-04T00:00:00Z',
+                  '1', '5', '5', 'USD', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                 ('nvda-buy', 'symbol-account', 'nvda', 'BUY', 'POSTED', '2026-01-05T00:00:00Z',
+                  '1', '5', '5', 'USD', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+                 ('deposit', 'symbol-account', NULL, 'DEPOSIT', 'POSTED', '2026-01-06T00:00:00Z',
+                  NULL, NULL, '5', 'USD', 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            )
+            .execute(&mut conn)
+            .expect("insert activities");
+        }
+
+        let search = |page_size: i64, types: Option<&str>, assets: &[&str]| {
+            let found = repo
+                .search_activities(
+                    0,
+                    page_size,
+                    None,
+                    types.map(|t| vec![t.to_string()]),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(assets.iter().map(|id| id.to_string()).collect()),
+                )
+                .expect("search by asset id");
+            let ids: Vec<String> = found.data.into_iter().map(|row| row.id).collect();
+            (ids, found.meta.total_row_count)
+        };
+        let rows = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+
+        // One id matches only that asset.
+        assert_eq!(
+            search(10, None, &["v"]),
+            (rows(&["v-sell", "v-buy-2", "v-buy-1"]), 3)
+        );
+        // Several ids match any of them.
+        assert_eq!(
+            search(10, None, &["vti", "nvda"]),
+            (rows(&["nvda-buy", "vti-buy"]), 2)
+        );
+        // Other filters narrow it further.
+        assert_eq!(
+            search(10, Some("BUY"), &["v"]),
+            (rows(&["v-buy-2", "v-buy-1"]), 2)
+        );
+        // The total counts every match, not just the page.
+        assert_eq!(search(1, None, &["v"]), (rows(&["v-sell"]), 3));
     }
 
     #[tokio::test]
@@ -4778,6 +4879,7 @@ mod tests {
                 0,
                 10,
                 Some(vec!["option-account".to_string()]),
+                None,
                 None,
                 None,
                 None,
@@ -4857,7 +4959,9 @@ mod tests {
         assert_eq!(ids(ranged), vec!["open-deposit"]);
 
         let search = repo
-            .search_activities(0, 10, None, None, None, None, None, None, None, None, None)
+            .search_activities(
+                0, 10, None, None, None, None, None, None, None, None, None, None,
+            )
             .expect("search");
         assert_eq!(
             search.meta.total_row_count, 1,
@@ -4902,6 +5006,7 @@ mod tests {
                 0,
                 10,
                 Some(vec!["quote-account".to_string()]),
+                None,
                 None,
                 None,
                 None,
@@ -5026,6 +5131,7 @@ mod tests {
                 None,
                 Some(date_from_utc),
                 Some(date_to_utc_exclusive),
+                None,
                 None,
                 None,
             )
@@ -9120,6 +9226,7 @@ mod tests {
                 None,
                 None,
                 Some(vec![single.clone()]),
+                None,
             )
             .expect("search");
         assert_eq!(
@@ -9135,6 +9242,7 @@ mod tests {
                 None,
                 None,
                 Some("TESCO".to_string()),
+                None,
                 None,
                 None,
                 None,

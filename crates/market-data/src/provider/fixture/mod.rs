@@ -561,6 +561,7 @@ impl MarketDataProvider for FixtureProvider {
                 supports_search: true,
                 supports_profile: true,
                 supports_dividends: false,
+                supports_upcoming_dividends: false,
             };
         }
         if self.provider_id == "BOERSE_FRANKFURT" {
@@ -572,6 +573,7 @@ impl MarketDataProvider for FixtureProvider {
                 supports_search: false,
                 supports_profile: true,
                 supports_dividends: false,
+                supports_upcoming_dividends: false,
             };
         }
 
@@ -589,6 +591,7 @@ impl MarketDataProvider for FixtureProvider {
             supports_search: true,
             supports_profile: true,
             supports_dividends: false,
+            supports_upcoming_dividends: false,
         }
     }
 

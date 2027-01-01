@@ -33,11 +33,16 @@ const MAX_QUOTES: usize = 100;
 pub struct QuoteImportInput {
     pub asset_id: String,
     pub date: String,
-    /// A JSON number or a decimal string.
-    pub price: Decimal,
-    pub currency: String,
+    /// A JSON number or a decimal string. Required unless `remove` is set,
+    /// like `currency`.
+    #[serde(default)]
+    pub price: Option<Decimal>,
+    #[serde(default)]
+    pub currency: Option<String>,
     #[serde(default)]
     pub overwrite: bool,
+    #[serde(default)]
+    pub remove: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -96,6 +101,7 @@ pub struct QuoteImportSummary {
     pub skip: usize,
     pub conflict: usize,
     pub invalid: usize,
+    pub remove: usize,
 }
 
 /// Output for `prepare_quote_import`.
@@ -109,9 +115,9 @@ pub struct PrepareQuoteImportOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Recalculation {
-    /// Quotes were saved; valuations recalculate in the background.
+    /// Quotes were saved or removed; valuations recalculate in the background.
     Queued,
-    /// Nothing was saved.
+    /// Nothing was saved or removed.
     None,
 }
 
@@ -119,10 +125,13 @@ pub enum Recalculation {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitQuoteImportOutput {
-    /// False when an invalid or conflicting row stopped the batch.
+    /// False when nothing was written: an invalid or conflicting row stopped
+    /// the batch, or every write failed.
     pub committed: bool,
     /// Quotes written.
     pub saved: usize,
+    /// Manual quotes deleted.
+    pub removed: usize,
     pub summary: QuoteImportSummary,
     pub rows: Vec<QuoteRowResult>,
     pub recalculation: Recalculation,
@@ -146,17 +155,34 @@ fn parse_rows(args: serde_json::Value) -> Result<Vec<QuoteImportRow>, AgentToolE
             "quotes must contain at least one quote".to_string(),
         ));
     }
-    Ok(args
-        .quotes
+    args.quotes
         .into_iter()
-        .map(|row| QuoteImportRow {
-            asset_id: row.asset_id.trim().to_string(),
-            date: canonical_date(row.date.trim()),
-            close: row.price,
-            currency: row.currency.trim().to_string(),
-            overwrite: row.overwrite,
+        .enumerate()
+        .map(|(index, row)| {
+            let (close, currency) = match (row.remove, row.price, row.currency) {
+                (true, None, _) => (Decimal::ZERO, String::new()),
+                (true, Some(_), _) => {
+                    return Err(AgentToolError::InvalidInput(format!(
+                        "Row {index}: a row with remove takes no price"
+                    )))
+                }
+                (false, Some(price), Some(currency)) => (price, currency.trim().to_string()),
+                (false, _, _) => {
+                    return Err(AgentToolError::InvalidInput(format!(
+                        "Row {index}: price and currency are required, unless remove is set"
+                    )))
+                }
+            };
+            Ok(QuoteImportRow {
+                asset_id: row.asset_id.trim().to_string(),
+                date: canonical_date(row.date.trim()),
+                close,
+                currency,
+                overwrite: row.overwrite,
+                remove: row.remove,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Zero-pad a date such as 2026-6-3, so results and quote ids use one
@@ -172,8 +198,11 @@ fn row_result(index: usize, row: &QuoteImportRow, preview: &QuoteImportPreview) 
         index,
         asset_id: row.asset_id.clone(),
         date: row.date.clone(),
-        price: row.close.to_f64(),
-        currency: row.currency.clone(),
+        price: (!row.remove).then(|| row.close.to_f64()).flatten(),
+        currency: match &preview.existing {
+            Some(quote) if row.remove => quote.currency.clone(),
+            _ => row.currency.clone(),
+        },
         outcome: preview.outcome,
         asset: preview.asset.as_ref().map(|asset| QuoteAssetDto {
             symbol: asset
@@ -205,6 +234,7 @@ fn summarize(rows: &[QuoteRowResult]) -> QuoteImportSummary {
             QuoteImportOutcome::Skip => summary.skip += 1,
             QuoteImportOutcome::Conflict => summary.conflict += 1,
             QuoteImportOutcome::Invalid => summary.invalid += 1,
+            QuoteImportOutcome::Remove => summary.remove += 1,
         }
     }
     summary
@@ -239,13 +269,14 @@ fn quotes_schema() -> serde_json::Value {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "assetId": { "type": "string", "description": "Id of an existing investment asset, or of a manually priced alternative asset or liability (its value or balance). Tickers are not resolved here: get_asset_taxonomy_assignments (classification:read) returns the id for a ticker or name." },
-                        "date": { "type": "string", "description": "Quote day, YYYY-MM-DD (UTC), today or earlier." },
-                        "price": { "type": "number", "exclusiveMinimum": 0, "description": "Closing (unit) price in the asset's quote currency." },
-                        "currency": { "type": "string", "description": "The asset's quote currency, as prepare_quote_import shows it (minor units such as GBp are case-sensitive)." },
-                        "overwrite": { "type": "boolean", "description": "Replace a stored quote of that day that has a different price. Set it only on rows whose replacement the user approved." }
+                        "assetId": { "type": "string", "description": "Id of an existing investment asset, or of a manually priced alternative asset or liability (its value or balance). Tickers are not resolved here: get_asset returns the id for a ticker or name, and list_alternative_assets lists alternative assets and liabilities." },
+                        "date": { "type": "string", "description": "Quote day as a date, such as 2026-06-30 (YYYY-MM-DD, in UTC). Not a word such as 'today', and not in the future." },
+                        "price": { "type": "number", "minimum": 0, "description": "Closing (unit) price in the asset's quote currency. Above zero, except for a manually priced alternative asset or liability, whose value or balance can be 0 (a paid-off loan). Required unless remove is set." },
+                        "currency": { "type": "string", "description": "The asset's quote currency, as prepare_quote_import shows it (minor units such as GBp are case-sensitive). Required unless remove is set." },
+                        "overwrite": { "type": "boolean", "description": "Replace a stored quote of that day that has a different price. Set it only on rows whose replacement the user approved." },
+                        "remove": { "type": "boolean", "description": "Remove the manual price stored for that day, such as one saved on the wrong date, instead of saving one. Give no price. Set it only on rows whose removal the user approved." }
                     },
-                    "required": ["assetId", "date", "price", "currency"]
+                    "required": ["assetId", "date"]
                 }
             }
         },
@@ -271,14 +302,16 @@ fn quotes_for_audit(args: &serde_json::Value) -> serde_json::Value {
             })
         })
         .collect();
-    let overwrite_count = rows
-        .iter()
-        .filter(|row| row.get("overwrite").and_then(|value| value.as_bool()) == Some(true))
-        .count();
+    let count = |flag: &str| {
+        rows.iter()
+            .filter(|row| row.get(flag).and_then(|value| value.as_bool()) == Some(true))
+            .count()
+    };
     json!({
         "quotes": quotes,
         "quoteCount": rows.len(),
-        "overwriteCount": overwrite_count,
+        "overwriteCount": count("overwrite"),
+        "removeCount": count("remove"),
     })
 }
 
@@ -292,7 +325,7 @@ impl AgentTool for PrepareQuoteImport {
     }
 
     fn description(&self) -> &'static str {
-        "Preview saving closing prices (quotes) for existing assets, such as the unit prices a statement reports for its closing date, or the value of a manually priced alternative asset or liability (a gold coin, a house, a mortgage balance) on a date, WITHOUT saving them. Each row names an asset by assetId (tickers are not resolved; get_asset_taxonomy_assignments, which needs classification:read, returns the id for a ticker or name), a date (YYYY-MM-DD, today or earlier), the price and the asset's quote currency. Returns per row the asset, the quote valuations use for that day (price and source: MANUAL for an entered quote, otherwise its provider) and the outcome: create (no quote that day, or a provider price equal to the row's, which is saved as a manual quote so a later refetch cannot change it), skip (a manual quote with that price is already stored), update (a different price is stored and the row sets overwrite), conflict (a different price is stored and overwrite is not set) or invalid (see errors: unknown asset, an asset that is neither an investment nor a manually priced alternative asset, bad or future date, non-positive price, currency other than the asset's quote currency, or a second row for the same asset and date). Show the outcomes to the user, set overwrite only on rows whose replacement they approved, then pass the same rows to commit_quote_import. Up to 100 rows."
+        "Preview saving closing prices (quotes) for existing assets, such as the unit prices a statement reports for its closing date, or the value of a manually priced alternative asset or liability (a gold coin, a house, a mortgage balance) on a date, WITHOUT saving them. Each row names an asset by assetId (tickers are not resolved; get_asset returns the id for a ticker or name), a date (such as 2026-06-30, not in the future), the price and the asset's quote currency. Returns per row the asset, the quote valuations use for that day (price and source: MANUAL for an entered quote, otherwise its provider) and the outcome: create (no quote that day, or a provider price equal to the row's, which is saved as a manual quote so a later refetch cannot change it), skip (a manual quote with that price is already stored), update (a different price is stored and the row sets overwrite), conflict (a different price is stored and overwrite is not set), remove (the row sets remove: the manual price in existing is deleted, and that day falls back to a provider price or the last earlier price, and the asset has no value when none is left) or invalid (see errors: unknown asset, an asset that is neither an investment nor a manually priced alternative asset, bad or future date, a price that is not above zero (0 is allowed as the value of a manually priced alternative asset or liability), nothing manual to remove, currency other than the asset's quote currency, or a second row for the same asset and date). Show the outcomes to the user, set overwrite or remove only on rows whose replacement or removal they approved, then pass the same rows to commit_quote_import. Up to 100 rows."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -340,7 +373,7 @@ impl AgentTool for CommitQuoteImport {
     }
 
     fn description(&self) -> &'static str {
-        "Save reviewed closing prices for existing assets as manual quotes. This MUTATES data: only call it after prepare_quote_import and the user's confirmation, with the same rows. The rows are checked again; if any is invalid or a conflict, nothing is saved and committed is false. Rows whose price is already stored as a manual quote are skipped, so repeating a call is safe. A manual quote takes precedence over the provider price of its day and provider syncs do not overwrite it; creating or editing a BUY or SELL of a manually priced asset on that day replaces it with the trade price. Activities, quantities and cost basis are not changed. When quotes are saved, recalculation is queued: valuations update in the background within a few seconds; check them with get_valuation_history or get_net_worth. Up to 100 rows."
+        "Save reviewed closing prices for existing assets as manual quotes, or remove manual quotes with remove rows. This MUTATES data: only call it after prepare_quote_import and the user's confirmation, with the same rows. The rows are checked again; if any is invalid or a conflict, nothing is saved or removed and committed is false. Rows whose price is already stored as a manual quote are skipped, so repeating a call is safe. A manual quote takes precedence over the provider price of its day and provider syncs do not overwrite it; creating or editing a BUY or SELL of a manually priced asset on that day replaces it with the trade price. Activities, quantities and cost basis are not changed. When quotes are saved or removed, recalculation is queued: valuations update in the background within a few seconds; check them with get_valuation_history or get_net_worth. Up to 100 rows."
     }
 
     fn input_schema(&self) -> serde_json::Value {
@@ -368,8 +401,8 @@ impl AgentTool for CommitQuoteImport {
         let rows = parse_rows(args)?;
         let (previews, mut results) = preview(env.as_ref(), &rows)?;
 
-        let output = |committed, saved, results: Vec<QuoteRowResult>, message: &str| {
-            let recalculation = if saved > 0 {
+        let output = |committed, saved, removed, results: Vec<QuoteRowResult>, message: &str| {
+            let recalculation = if saved + removed > 0 {
                 Recalculation::Queued
             } else {
                 Recalculation::None
@@ -377,6 +410,7 @@ impl AgentTool for CommitQuoteImport {
             serde_json::to_value(CommitQuoteImportOutput {
                 committed,
                 saved,
+                removed,
                 summary: summarize(&results),
                 rows: results,
                 recalculation,
@@ -396,6 +430,7 @@ impl AgentTool for CommitQuoteImport {
                 content: output(
                     false,
                     0,
+                    0,
                     results,
                     "Nothing was saved: fix or remove invalid rows, and set overwrite only on conflicts the user approved.",
                 )?,
@@ -408,10 +443,17 @@ impl AgentTool for CommitQuoteImport {
             .filter(|(_, preview)| preview.outcome.writes())
             .map(|(index, _)| index)
             .collect();
-        if writes.is_empty() {
+        let removals: Vec<usize> = previews
+            .iter()
+            .enumerate()
+            .filter(|(_, preview)| preview.outcome == QuoteImportOutcome::Remove)
+            .map(|(index, _)| index)
+            .collect();
+        if writes.is_empty() && removals.is_empty() {
             return Ok(AgentToolResult {
                 content: output(
                     true,
+                    0,
                     0,
                     results,
                     "Every price is already stored; nothing to save.",
@@ -419,48 +461,69 @@ impl AgentTool for CommitQuoteImport {
             });
         }
 
-        // import_quotes skips any day with a stored quote unless it may
-        // overwrite: allow it only when a row lands on such a day (an approved
-        // update, or an equal provider price saved as manual). A batch of rows
-        // on empty days thus never replaces a quote stored after the check.
-        let overwrite = writes
-            .iter()
-            .any(|&index| previews[index].existing.is_some());
-        let imported = env
-            .quote_service()
-            .import_quotes(
-                writes
-                    .iter()
-                    .map(|&index| rows[index].to_import())
-                    .collect(),
-                overwrite,
-            )
-            .await
-            .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
-
         let mut saved = 0;
-        for (&index, quote) in writes.iter().zip(&imported) {
-            match &quote.validation_status {
-                ImportValidationStatus::Valid => saved += 1,
-                ImportValidationStatus::Warning(message) => {
-                    results[index].outcome = QuoteImportOutcome::Conflict;
-                    results[index].errors.push(message.clone());
-                }
-                ImportValidationStatus::Error(message) => {
-                    results[index].outcome = QuoteImportOutcome::Invalid;
-                    results[index].errors.push(message.clone());
+        if !writes.is_empty() {
+            // import_quotes skips any day with a stored quote unless it may
+            // overwrite: allow it only when a row lands on such a day (an approved
+            // update, or an equal provider price saved as manual). A batch of rows
+            // on empty days thus never replaces a quote stored after the check.
+            let overwrite = writes
+                .iter()
+                .any(|&index| previews[index].existing.is_some());
+            let imported = env
+                .quote_service()
+                .import_quotes(
+                    writes
+                        .iter()
+                        .map(|&index| rows[index].to_import())
+                        .collect(),
+                    overwrite,
+                )
+                .await
+                .map_err(|e| AgentToolError::ExecutionFailed(e.to_string()))?;
+
+            for (&index, quote) in writes.iter().zip(&imported) {
+                match &quote.validation_status {
+                    ImportValidationStatus::Valid => saved += 1,
+                    ImportValidationStatus::Warning(message) => {
+                        results[index].outcome = QuoteImportOutcome::Conflict;
+                        results[index].errors.push(message.clone());
+                    }
+                    ImportValidationStatus::Error(message) => {
+                        results[index].outcome = QuoteImportOutcome::Invalid;
+                        results[index].errors.push(message.clone());
+                    }
                 }
             }
         }
-        let message = if saved == 0 {
-            "No quote was saved; see the rows' errors."
-        } else if saved < writes.len() {
-            "Some quotes were not saved; see their errors. Recalculation is queued for the saved ones: check valuations with get_valuation_history or get_net_worth in a few seconds."
+        // Removals come after the save, so a save that fails removes nothing.
+        let mut removed = 0;
+        for &index in &removals {
+            let Some(quote) = &previews[index].existing else {
+                continue;
+            };
+            match env.quote_service().delete_quote(&quote.id).await {
+                Ok(()) => removed += 1,
+                Err(error) => {
+                    results[index].outcome = QuoteImportOutcome::Invalid;
+                    results[index].errors.push(error.to_string());
+                }
+            }
+        }
+        if removed > 0 {
+            super::recalculate_after_removal(env.as_ref()).await;
+        }
+
+        let done = saved + removed;
+        let message = if done == 0 {
+            "Nothing was saved or removed; see the rows' errors."
+        } else if done < writes.len() + removals.len() {
+            "Some rows were not saved or removed; see their errors. Recalculation is queued for the others: check valuations with get_valuation_history or get_net_worth in a few seconds."
         } else {
-            "Quotes saved. Recalculation is queued: check valuations with get_valuation_history or get_net_worth in a few seconds."
+            "Quotes saved or removed. Recalculation is queued: check valuations with get_valuation_history or get_net_worth in a few seconds."
         };
         Ok(AgentToolResult {
-            content: output(true, saved, results, message)?,
+            content: output(done > 0, saved, removed, results, message)?,
         })
     }
 }
@@ -497,6 +560,7 @@ mod tests {
                 close: Decimal::new(10125, 2),
                 currency: "EUR".to_string(),
                 overwrite: true,
+                remove: false,
             }]
         );
     }
@@ -510,6 +574,25 @@ mod tests {
         input["date"] = json!("03/06/2026");
         let parsed = parse_rows(json!({ "quotes": [input] })).unwrap();
         assert_eq!(parsed[0].date, "03/06/2026");
+    }
+
+    #[test]
+    fn a_row_saves_a_price_or_removes_one() {
+        let parsed = parse_rows(json!({ "quotes": [
+            { "assetId": "a", "date": "2026-06-30", "remove": true }
+        ] }))
+        .unwrap();
+        assert!(parsed[0].remove);
+        for row in [
+            json!({ "assetId": "a", "date": "2026-06-30" }),
+            json!({ "assetId": "a", "date": "2026-06-30", "price": 1 }),
+            json!({ "assetId": "a", "date": "2026-06-30", "price": 1, "currency": "EUR", "remove": true }),
+        ] {
+            assert!(matches!(
+                parse_rows(json!({ "quotes": [row] })),
+                Err(AgentToolError::InvalidInput(_))
+            ));
+        }
     }
 
     #[test]
@@ -541,7 +624,8 @@ mod tests {
                     { "assetId": "asset-2", "date": "2026-06-30" }
                 ],
                 "quoteCount": 2,
-                "overwriteCount": 1
+                "overwriteCount": 1,
+                "removeCount": 0
             })
         );
         assert_eq!(
@@ -561,7 +645,7 @@ mod tests {
         assert_eq!(schema, CommitQuoteImport.input_schema());
         assert_eq!(
             schema["properties"]["quotes"]["items"]["required"],
-            json!(["assetId", "date", "price", "currency"])
+            json!(["assetId", "date"])
         );
         assert_eq!(schema["properties"]["quotes"]["maxItems"], MAX_QUOTES);
     }
