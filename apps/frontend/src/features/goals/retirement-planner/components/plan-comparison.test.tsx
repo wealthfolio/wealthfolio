@@ -136,9 +136,7 @@ describe("PlanComparison", () => {
     renderComparison();
 
     expect(adapters.compareRetirementProposal).not.toHaveBeenCalled();
-    expect(
-      screen.getByText("Change a value to compare a proposal with the saved plan."),
-    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
     expect(screen.getByRole("table", { name: "Age 75, in today's money" })).toBeVisible();
     expect(cells(yearTable(), "Year")).toEqual(["Spending gap"]);
     expect(cells(yearTable(), "Planned spending")).toEqual(["$36,000.00"]);
@@ -238,9 +236,7 @@ describe("PlanComparison", () => {
     await waitFor(() =>
       expect(screen.getByRole("slider", { name: "Retirement age" })).toHaveValue("65"),
     );
-    expect(
-      screen.getByText("Change a value to compare a proposal with the saved plan."),
-    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
     expect(screen.queryByText("The first spending gap moves from age 75 to 78.")).toBeNull();
     expect(cells(yearTable(), "Year")).toEqual(["Spending gap"]);
   });
@@ -434,11 +430,7 @@ describe("PlanComparison", () => {
 
       fireEvent.click(within(dialog).getByRole("button", { name: "Apply to plan" }));
 
-      await waitFor(() =>
-        expect(
-          screen.getByText("Change a value to compare a proposal with the saved plan."),
-        ).toBeVisible(),
-      );
+      await waitFor(() => expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled());
       expect(adapters.applyRetirementProposal).toHaveBeenCalledTimes(1);
       expect(adapters.applyRetirementProposal).toHaveBeenCalledWith("goal", reviewedRequest);
       expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();

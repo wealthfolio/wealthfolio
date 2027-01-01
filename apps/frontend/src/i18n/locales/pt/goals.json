@@ -671,7 +671,6 @@
       "spend": "Gastar {{amount}} por mês"
     },
     "error": "Não foi possível calcular a comparação. Tente novamente.",
-    "prompt": "Altere um valor para comparar uma proposta com o plano salvo.",
     "headline": {
       "gap_moves": "O primeiro déficit de gastos passa dos {{from}} para os {{to}} anos.",
       "gap_closed": "O déficit de gastos a partir dos {{from}} anos é eliminado.",

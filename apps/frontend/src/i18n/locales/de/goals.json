@@ -665,7 +665,6 @@
       "spend": "{{amount}} pro Monat ausgeben"
     },
     "error": "Der Vergleich konnte nicht berechnet werden. Versuchen Sie es erneut.",
-    "prompt": "Ändern Sie einen Wert, um einen Vorschlag mit dem gespeicherten Plan zu vergleichen.",
     "headline": {
       "gap_moves": "Die erste Ausgabenlücke verschiebt sich von Alter {{from}} auf {{to}}.",
       "gap_closed": "Die Ausgabenlücke ab Alter {{from}} ist geschlossen.",

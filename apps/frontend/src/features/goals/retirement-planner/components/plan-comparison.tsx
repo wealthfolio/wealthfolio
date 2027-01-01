@@ -352,22 +352,25 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
   );
 
   return (
-    <section className="space-y-4">
-      <div>
-        <p className="text-muted-foreground/55 text-2xs leading-none font-normal tracking-[0.24em] uppercase">
-          {t("goals:comparison.eyebrow")}
-        </p>
-        <h2 className="mt-2 font-serif text-2xl leading-[1.05] font-normal tracking-[-0.02em]">
-          {t("goals:comparison.heading")}
-        </h2>
-        <p className="text-muted-foreground mt-2 max-w-2xl text-sm">
-          {t("goals:comparison.description")}
-        </p>
-      </div>
-
+    <section>
       <div
-        className={cn(cardSurfaceClassName, "grid gap-6 p-5 lg:grid-cols-[20rem_minmax(0,1fr)]")}
+        className={cn(
+          cardSurfaceClassName,
+          "grid gap-6 p-5 md:p-6 lg:grid-cols-[20rem_minmax(0,1fr)]",
+        )}
       >
+        {/* The card's header: it spans both columns and its line runs edge to edge. */}
+        <div className="-mx-5 border-b px-5 pb-5 md:-mx-6 md:px-6 md:pb-6 lg:col-span-2">
+          <p className="text-muted-foreground/60 text-2xs leading-none font-normal tracking-[0.24em] uppercase">
+            {t("goals:comparison.eyebrow")}
+          </p>
+          <h2 className="mt-2 font-serif text-2xl leading-[1.05] font-normal tracking-[-0.02em]">
+            {t("goals:comparison.heading")}
+          </h2>
+          <p className="text-muted-foreground mt-4 max-w-225 text-sm leading-relaxed">
+            {t("goals:comparison.description")}
+          </p>
+        </div>
         <div>
           <LeverRow
             label={
@@ -496,7 +499,8 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
         </div>
 
         <div className="min-w-0 space-y-4" aria-busy={comparison.isFetching || !settled}>
-          <div aria-live="polite">
+          {/* Empty until a value changes: it then takes no room above the year strip. */}
+          <div aria-live="polite" className="empty:mb-0">
             {comparison.isError && hasChanges ? (
               <p className="text-destructive text-sm">{t("goals:comparison.error")}</p>
             ) : headline ? (
@@ -510,11 +514,11 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
                   </p>
                 )}
               </>
-            ) : (
+            ) : hasChanges ? (
               <p className="text-muted-foreground text-sm">
-                {hasChanges ? t("goals:risk_lab.actions.updating") : t("goals:comparison.prompt")}
+                {t("goals:risk_lab.actions.updating")}
               </p>
-            )}
+            ) : null}
           </div>
 
           {savedRows.length > 0 && selectedAge !== undefined && (

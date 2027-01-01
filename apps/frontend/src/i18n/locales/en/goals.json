@@ -665,7 +665,6 @@
       "spend": "Spend {{amount}} a month"
     },
     "error": "The comparison could not be worked out. Try again.",
-    "prompt": "Change a value to compare a proposal with the saved plan.",
     "headline": {
       "gap_moves": "The first spending gap moves from age {{from}} to {{to}}.",
       "gap_closed": "The spending gap from age {{from}} is closed.",
