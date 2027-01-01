@@ -1167,3 +1167,58 @@ async fn an_account_left_out_of_the_holdings_is_left_out_of_the_estimate() {
         assert_eq!(report.yield_on_value, Some(dec!(0.04)));
     }
 }
+
+#[tokio::test]
+async fn interest_paid_once_a_year_is_compared_with_the_cash_of_that_year() {
+    let _clock = clock::freeze(Utc.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap());
+    let snapshot = |date: &str, cash: Decimal| AccountStateSnapshot {
+        account_id: "a".to_string(),
+        snapshot_date: date.parse().unwrap(),
+        cash_balances: HashMap::from([("USD".to_string(), cash)]),
+        ..Default::default()
+    };
+    let snapshots = InMemorySnapshotRepository::new(HashSet::new());
+    snapshots
+        .save_snapshots(&[
+            snapshot("2024-01-02", dec!(10000)),
+            snapshot("2025-07-01", dec!(50000)),
+        ])
+        .await
+        .unwrap();
+    let snapshots = SnapshotService::new(
+        Arc::new(RwLock::new("UTC".to_string())),
+        Arc::new(InMemoryAccountRepository::new(vec![Account {
+            id: "a".to_string(),
+            tracking_mode: TrackingMode::Transactions,
+            ..Default::default()
+        }])),
+        Arc::new(snapshots),
+        Arc::new(InMemoryActivityRepository::new(Vec::new(), HashSet::new())),
+    );
+    let interest = |date: &str, amount: Decimal| IncomeData {
+        asset_kind: "CASH".to_string(),
+        ..income(date, "INTEREST", "CASH:USD", "USD", amount, "a")
+    };
+    let activities = MockActivityRepository {
+        income: Mutex::new(vec![
+            interest("2025-01-01", dec!(400)),
+            // 4% on 10000 for the first half of the year, then on 50000.
+            interest("2026-01-01", dec!(1206.58)),
+        ]),
+        first_activity_date: Utc.with_ymd_and_hms(2024, 1, 2, 0, 0, 0).unwrap(),
+        splits: Vec::new(),
+    };
+    let fx = FxService::new(Arc::new(InMemoryFxRepository::new(Vec::new())));
+    fx.initialize().unwrap();
+    let quotes = crate::test_support::in_memory::InMemoryQuoteService::new(vec![], vec![]);
+    let report = IncomeService::new(
+        Arc::new(fx),
+        Arc::new(activities),
+        Arc::new(RwLock::new("USD".to_string())),
+    )
+    .with_portfolio_services(Arc::new(HoldsX), Arc::new(snapshots), Arc::new(quotes))
+    .get_income_report(&["a".to_string()], None, None)
+    .await
+    .unwrap();
+    assert_eq!(report.next_year.unwrap().round(), dec!(2000));
+}

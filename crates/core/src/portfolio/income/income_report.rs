@@ -128,6 +128,9 @@ pub(super) const EX_DATE_LEAD: Days = Days::new(21);
 /// next.
 const DATE_SHIFT: Days = Days::new(14);
 
+/// The highest yearly rate on cash taken for a real one: 15%.
+const HIGHEST_INTEREST_RATE: Decimal = Decimal::from_parts(15, 0, 0, false, 2);
+
 /// One income activity through today, with its amount in the base currency.
 #[derive(Debug, Clone)]
 pub(super) struct Payment {
@@ -140,6 +143,8 @@ pub(super) struct Payment {
     pub account_id: String,
     pub account_name: String,
     pub currency: String,
+    /// In `currency`.
+    pub original_amount: Decimal,
     /// At the rate of its day; absent without an exchange rate.
     pub amount: Option<Decimal>,
     /// At today's rate, for the estimate.
@@ -165,7 +170,7 @@ struct Balances {
     cash: HashMap<String, Decimal>,
 }
 
-/// What each account held over the last year.
+/// What each account held over the last two years.
 #[derive(Default)]
 pub(super) struct BalanceHistory {
     accounts: HashMap<String, Vec<Balances>>,
@@ -271,27 +276,53 @@ impl BalanceHistory {
             .or_else(|| units(Some(day)))
     }
 
-    /// How much of a cash interest payment to expect again: all of it, or less
-    /// when the account holds less of the currency now. Never more, as a
-    /// balance on one day says little about what the interest was earned on.
-    fn cash_ratio(&self, payment: &Payment, today: NaiveDate) -> Option<Decimal> {
+    /// How much of a cash interest payment to expect again: the cash held now
+    /// over the average held while it was earned, which is the same rate on
+    /// today's balance.
+    fn cash_ratio(
+        &self,
+        payment: &Payment,
+        dates: &PaymentDates,
+        today: NaiveDate,
+    ) -> Option<Decimal> {
         let balances = self.accounts.get(&payment.account_id)?;
-        let cash = |day| {
-            Self::on(balances, day)?
-                .cash
-                .get(&payment.currency)
-                .copied()
+        let cash = |balance: &Balances| {
+            let cash = balance.cash.get(&payment.currency).copied();
+            cash.unwrap_or_default().max(Decimal::ZERO)
         };
-        let now = cash(today).filter(|now| *now > Decimal::ZERO)?;
-        let then = payment
-            .date
-            .pred_opt()
-            .and_then(cash)
-            .filter(|then| *then > now);
-        match then {
-            Some(then) => now.checked_div(then),
-            None => Some(Decimal::ONE),
+        let now = cash(Self::on(balances, today)?);
+        if now.is_zero() {
+            return None;
         }
+        // Earned since the payment before it, over a year at most.
+        let year_before = payment.date.checked_sub_months(Months::new(12))?;
+        let since = dates
+            .get(&payment_series(payment))
+            .and_then(|dates| dates.range(..payment.date).next_back())
+            .map_or(year_before, |date| year_before.max(*date))
+            .max(balances.first()?.date);
+        let mut cash_days = Decimal::ZERO;
+        for (index, balance) in balances.iter().enumerate() {
+            let next = balances.get(index + 1).map(|next| next.date);
+            let until = next.map_or(payment.date, |next| next.min(payment.date));
+            let days = (until - balance.date.max(since)).num_days().max(0);
+            cash_days += cash(balance).checked_mul(days.into())?;
+        }
+        if cash_days.is_zero() {
+            return Some(Decimal::ONE);
+        }
+        let ratio = now
+            .checked_mul((payment.date - since).num_days().into())?
+            .checked_div(cash_days)?;
+        let a_year = payment.original_amount.checked_mul(Decimal::from(365))?;
+        // More than any bank pays: some of the cash it was earned on is not
+        // recorded, so its growth tells nothing.
+        let is_plausible = a_year <= cash_days.checked_mul(HIGHEST_INTEREST_RATE)?;
+        Some(if is_plausible {
+            ratio
+        } else {
+            ratio.min(Decimal::ONE)
+        })
     }
 }
 
@@ -558,7 +589,7 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
             continue;
         }
         let expected = if is_cash {
-            history.cash_ratio(payment, today)
+            history.cash_ratio(payment, &payment_dates, today)
         } else {
             held.get(&payment.asset_id)
                 .filter(|held| held.quantity > Decimal::ZERO && has_full_year(&payment.asset_id))

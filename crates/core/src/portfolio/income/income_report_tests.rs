@@ -30,6 +30,7 @@ fn dividend(date: &str, asset: &str, amount: Decimal) -> Payment {
         account_id: "acc".to_string(),
         account_name: "acc".to_string(),
         currency: "USD".to_string(),
+        original_amount: amount,
         amount: Some(amount),
         amount_today: Some(amount),
     }
@@ -682,7 +683,7 @@ fn an_investment_that_pays_nothing_lowers_the_yield() {
 }
 
 #[test]
-fn cash_interest_repeats_and_shrinks_with_the_balance_but_never_grows() {
+fn cash_interest_follows_the_balance() {
     let expected = |then: Decimal, now: Decimal| {
         let report = Setup {
             payments: vec![cash_interest("2026-02-10", dec!(20))],
@@ -703,8 +704,47 @@ fn cash_interest_repeats_and_shrinks_with_the_balance_but_never_grows() {
 
     assert_eq!(expected(dec!(1000), dec!(1000)), Some(dec!(20)));
     assert_eq!(expected(dec!(1000), dec!(250)), Some(dec!(5)));
+    assert_eq!(expected(dec!(1000), dec!(2500)), Some(dec!(50)));
+    // No bank pays 200%: the deposits were not recorded.
     assert_eq!(expected(dec!(10), dec!(9000)), Some(dec!(20)));
     assert_eq!(expected(dec!(1000), dec!(0)), None);
+}
+
+#[test]
+fn cash_interest_is_compared_with_the_cash_it_was_earned_on() {
+    let expected = |payments: Vec<Payment>| {
+        Setup {
+            payments,
+            accounts: vec![(
+                "acc",
+                vec![
+                    state("2025-06-20", &[], dec!(1000)),
+                    // Half of the 20 days between the two payments.
+                    state("2026-02-10", &[], dec!(3000)),
+                    // Only passing through.
+                    state("2026-02-20", &[], dec!(90000)),
+                    state("2026-02-21", &[], dec!(4000)),
+                ],
+            )],
+            ..Default::default()
+        }
+        .report()
+        .next_year
+    };
+    let january = || cash_interest("2026-01-31", dec!(5));
+    // On 1000 until then.
+    assert_eq!(expected(vec![january()]), Some(dec!(20)));
+    // Then on 2000 on average.
+    let february = cash_interest("2026-02-20", dec!(10));
+    assert_eq!(expected(vec![january(), february]), Some(dec!(40)));
+
+    // The rate is the one in the account's currency, not in the base one.
+    let in_yen = Payment {
+        amount: Some(dec!(500)),
+        amount_today: Some(dec!(500)),
+        ..january()
+    };
+    assert_eq!(expected(vec![in_yen]), Some(dec!(2000)));
 }
 
 #[test]
