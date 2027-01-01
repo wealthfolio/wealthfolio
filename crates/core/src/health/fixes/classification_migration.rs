@@ -458,38 +458,62 @@ pub fn build_country_mapping() -> HashMap<String, String> {
     mapping
 }
 
-/// Parse legacy sectors from profile JSON value.
-pub fn parse_legacy_sectors(value: &serde_json::Value) -> Result<Vec<LegacySector>, String> {
-    if let Some(s) = value.as_str() {
-        if s.is_empty() {
-            return Ok(Vec::new());
-        }
-        serde_json::from_str(s).map_err(|e| format!("Failed to parse sectors JSON: {}", e))
-    } else if value.is_array() {
-        serde_json::from_value(value.clone())
-            .map_err(|e| format!("Failed to parse sectors array: {}", e))
-    } else if value.is_null() {
-        Ok(Vec::new())
+/// The weight that stands for 100% in a legacy list: 1 or 100.
+///
+/// Providers gave fractions, but editing a list in 2.x saved all of it in percent,
+/// so one weight above 1 means the whole list is in percent.
+fn legacy_whole(mut weights: impl Iterator<Item = f64>) -> f64 {
+    if weights.any(|weight| weight > 1.0) {
+        100.0
     } else {
-        Err(format!("Unexpected sectors value type: {:?}", value))
+        1.0
     }
 }
 
-/// Parse legacy countries from profile JSON value.
-pub fn parse_legacy_countries(value: &serde_json::Value) -> Result<Vec<LegacyCountry>, String> {
-    if let Some(s) = value.as_str() {
+/// Parse legacy sectors from profile JSON value. Weights are returned as fractions.
+pub fn parse_legacy_sectors(value: &serde_json::Value) -> Result<Vec<LegacySector>, String> {
+    let mut sectors: Vec<LegacySector> = if let Some(s) = value.as_str() {
         if s.is_empty() {
             return Ok(Vec::new());
         }
-        serde_json::from_str(s).map_err(|e| format!("Failed to parse countries JSON: {}", e))
+        serde_json::from_str(s).map_err(|e| format!("Failed to parse sectors JSON: {}", e))?
     } else if value.is_array() {
         serde_json::from_value(value.clone())
-            .map_err(|e| format!("Failed to parse countries array: {}", e))
+            .map_err(|e| format!("Failed to parse sectors array: {}", e))?
     } else if value.is_null() {
-        Ok(Vec::new())
+        return Ok(Vec::new());
     } else {
-        Err(format!("Unexpected countries value type: {:?}", value))
+        return Err(format!("Unexpected sectors value type: {:?}", value));
+    };
+
+    let whole = legacy_whole(sectors.iter().map(|s| s.weight));
+    for sector in &mut sectors {
+        sector.weight /= whole;
     }
+    Ok(sectors)
+}
+
+/// Parse legacy countries from profile JSON value. Weights are returned as fractions.
+pub fn parse_legacy_countries(value: &serde_json::Value) -> Result<Vec<LegacyCountry>, String> {
+    let mut countries: Vec<LegacyCountry> = if let Some(s) = value.as_str() {
+        if s.is_empty() {
+            return Ok(Vec::new());
+        }
+        serde_json::from_str(s).map_err(|e| format!("Failed to parse countries JSON: {}", e))?
+    } else if value.is_array() {
+        serde_json::from_value(value.clone())
+            .map_err(|e| format!("Failed to parse countries array: {}", e))?
+    } else if value.is_null() {
+        return Ok(Vec::new());
+    } else {
+        return Err(format!("Unexpected countries value type: {:?}", value));
+    };
+
+    let whole = legacy_whole(countries.iter().map(|c| c.weight));
+    for country in &mut countries {
+        country.weight /= whole;
+    }
+    Ok(countries)
 }
 
 /// Find GICS category ID for a sector name.
@@ -505,4 +529,55 @@ pub fn find_country_category(
 ) -> Option<String> {
     let normalized = country_name.to_lowercase().trim().to_string();
     mapping.get(&normalized).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// Both lists hold the same shape and must read their weights the same way.
+    fn weights(list: Value) -> Vec<f64> {
+        let sectors = parse_legacy_sectors(&list).unwrap();
+        let countries = parse_legacy_countries(&list).unwrap();
+        let weights: Vec<f64> = sectors.iter().map(|s| s.weight).collect();
+        assert_eq!(
+            weights,
+            countries.iter().map(|c| c.weight).collect::<Vec<_>>()
+        );
+        weights
+    }
+
+    #[test]
+    fn reads_weights_typed_in_2x_as_percent() {
+        let typed = json!([
+            { "name": "Technology", "weight": 14.6 },
+            { "name": "Energy", "weight": 0.86 },
+            { "name": "Utilities", "weight": 1 },
+        ]);
+
+        assert_eq!(weights(typed.clone()), [0.146, 0.0086, 0.01]);
+        assert_eq!(weights(json!(typed.to_string())), [0.146, 0.0086, 0.01]);
+    }
+
+    #[test]
+    fn keeps_provider_weights_as_fractions() {
+        let fractions = json!([
+            { "name": "Technology", "weight": 0.146 },
+            { "name": "Energy", "weight": 0.0086 },
+        ]);
+
+        assert_eq!(weights(fractions), [0.146, 0.0086]);
+        assert_eq!(weights(json!([{ "name": "Japan", "weight": 1 }])), [1.0]);
+    }
+
+    #[test]
+    fn a_weight_just_above_one_makes_the_list_percent() {
+        let list = json!([
+            { "name": "Germany", "weight": 1.01 },
+            { "name": "Japan", "weight": 0.5 },
+        ]);
+
+        assert_eq!(weights(list), [0.0101, 0.005]);
+    }
 }
