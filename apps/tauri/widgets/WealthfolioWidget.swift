@@ -824,6 +824,7 @@ private struct HoldingLogo: View {
         Text(String(holding.symbol.prefix(4)))
           .font(.system(size: size * 0.3, weight: .bold))
           .foregroundStyle(Palette.muted)
+          .lineLimit(1)
           .minimumScaleFactor(0.5)
           .padding(2)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -879,7 +880,9 @@ private struct HoldingRow: View {
       }
       .lineLimit(1)
       .minimumScaleFactor(0.7)
-      Spacer(minLength: 4)
+      // Takes all the room the change leaves, so a four-letter symbol fits the
+      // small widget.
+      .frame(maxWidth: .infinity, alignment: .leading)
       HoldingChange(percent: holding.dayChangePercent, colors: colors, size: changeSize)
     }
   }
