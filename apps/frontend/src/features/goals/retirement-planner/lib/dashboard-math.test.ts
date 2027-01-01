@@ -5,14 +5,22 @@ import {
   netAnnualReturn,
   payoutPhaseReturn,
   planAccumulationReturn,
-  coverageIncomeNominalAtPoint,
-  projectedAnnualIncomeNominalAtAge,
+  coverageChartStartAge,
+  coverageChartYear,
+  coverageTimingLabel,
+  isIncomeActiveAtAge,
+  incomeStreamMonthlyAmount,
   resolveCoverageAnnualNominalValues,
   resolveFundedProgress,
   resolvePortfolioDrawRate,
+  streamIncomeAtPoint,
 } from "./dashboard-math";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "./constants";
 import { DEFAULT_RETIREMENT_PLAN } from "./plan-adapter";
+
+/** A year of the first stream's payout, as the editor previews it for a draft. */
+const yearlyPayout = (plan: RetirementPlan) =>
+  incomeStreamMonthlyAmount(plan, plan.incomeStreams[0]) * 12;
 
 function planWithFund(stream: Partial<RetirementIncomeStream>): RetirementPlan {
   return {
@@ -195,17 +203,27 @@ describe("retirement dashboard math", () => {
     );
 
     const balanceAt65 = 120_000 * Math.pow(1 + net, 20);
-    expect(projectedAnnualIncomeNominalAtAge(plan, 65, 65)).toBeCloseTo(
-      balanceAt65 * DEFAULT_DC_PAYOUT_ESTIMATE_RATE,
-      4,
-    );
+    expect(yearlyPayout(plan)).toBeCloseTo(balanceAt65 * DEFAULT_DC_PAYOUT_ESTIMATE_RATE, 4);
   });
 
   it("draws fund income at the stream's payout rate, defaulting to 3.5%/yr", () => {
-    expect(projectedAnnualIncomeNominalAtAge(planWithFund({}), 65, 65)).toBeCloseTo(4_200, 6);
-    expect(
-      projectedAnnualIncomeNominalAtAge(planWithFund({ payoutRate: 0.06 }), 65, 65),
-    ).toBeCloseTo(7_200, 6);
+    expect(yearlyPayout(planWithFund({}))).toBeCloseTo(4_200, 6);
+    expect(yearlyPayout(planWithFund({ payoutRate: 0.06 }))).toBeCloseTo(7_200, 6);
+  });
+
+  it("stops ordinary income at its end age and leaves a fund to its own rules", () => {
+    const job = planWithFund({
+      streamType: "db",
+      startAge: 60,
+      endAge: 65,
+      monthlyAmount: 1_000,
+      currentValue: undefined,
+    });
+    expect(isIncomeActiveAtAge(job.incomeStreams[0], 64)).toBe(true);
+    expect(isIncomeActiveAtAge(job.incomeStreams[0], 65)).toBe(false);
+
+    const fund = planWithFund({ endAge: 66 }).incomeStreams[0];
+    expect(isIncomeActiveAtAge(fund, 70)).toBe(true);
   });
 
   it("does not count on a portfolio that never starts paying", () => {
@@ -225,69 +243,278 @@ describe("retirement dashboard math", () => {
     });
   });
 
-  it("counts what a drawdown fund really paid before a delayed retirement", () => {
-    const plan = planWithFund({ payoutMode: "drawdown", payoutRate: 0.1 });
-    plan.incomeStreams.push({
-      id: "db",
-      label: "Pension",
-      streamType: "db",
-      startAge: 65,
-      adjustForInflation: false,
-      monthlyAmount: 1_000,
+  it("reads a saving year's settled bill as a one-time amount, not as the budget", () => {
+    // A plan that never retires, with a confirmed bill landing at its goal age: the
+    // card is still about the budget, and nothing is drawn for that.
+    expect(
+      resolveCoverageAnnualNominalValues({
+        snapshot: {
+          phase: "accumulation",
+          plannedExpenses: 5_000,
+          annualExpenses: 5_000,
+          netWithdrawalFromPortfolio: 5_000,
+          grossWithdrawal: 6_000,
+          annualTaxes: 1_000,
+        },
+        totalMonthlyBudget: 3_000,
+        fallbackMonthlyIncome: 1_000,
+        effectiveTaxRate: 0,
+      }),
+    ).toEqual({
+      annualSpendingNominal: 36_000,
+      annualIncomeNominal: 12_000,
+      annualPortfolioGapNominal: 0,
+      annualGrossWithdrawalNominal: 0,
+      annualEstimatedTaxesNominal: 0,
     });
-    const lastPayout = { age: 74, phase: "accumulation", annualIncome: 4_000 };
-    expect(coverageIncomeNominalAtPoint(plan, lastPayout, 65)).toBe(16_000);
-    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, annualIncome: 0 }, 65)).toBe(12_000);
-    expect(coverageIncomeNominalAtPoint(plan, { ...lastPayout, phase: "fire" }, 65)).toBe(4_000);
   });
 
-  it("keeps paying into a fund until a delayed retirement or its start age", () => {
-    const plan = planWithFund({
-      payoutMode: "annuity",
-      startAge: 67,
-      currentValue: 0,
-      monthlyContribution: 1_000,
-      payoutRate: 0.05,
-    });
-    plan.personal = { ...plan.personal, currentAge: 64, targetRetirementAge: 65 };
-    const waiting = { age: 67, phase: "accumulation", annualIncome: 0 };
-    // Retiring at 68, not at 65 as hoped: three years of saving before the fund pays.
-    expect(coverageIncomeNominalAtPoint(plan, waiting, 68)).toBeCloseTo(1_800, 6);
-    expect(coverageIncomeNominalAtPoint(plan, waiting, 65)).toBeCloseTo(600, 6);
+  it("starts the chart at the first bill paid while saving, not at a receipt", () => {
+    const saving = { phase: "accumulation" };
+    const retired = { age: 65, phase: "fire", plannedExpenses: 12_000 };
+    // Nothing settled while saving: the goal age.
+    expect(coverageChartStartAge([{ ...saving, age: 60 }, retired], 65)).toBe(65);
+    // A receipt with no bill settles a year with nothing planned.
+    const receipt = { ...saving, age: 61, plannedExpenses: 0 };
+    expect(coverageChartStartAge([receipt, retired], 65)).toBe(65);
+    // A bill does, and the chart starts there.
+    const bill = { ...saving, age: 62, plannedExpenses: 5_000 };
+    expect(coverageChartStartAge([receipt, bill, retired], 65)).toBe(62);
+    // A plan retiring later than its goal still starts at the goal age.
+    expect(
+      coverageChartStartAge(
+        [
+          { ...saving, age: 66 },
+          { ...retired, age: 67 },
+        ],
+        65,
+      ),
+    ).toBe(65);
   });
 
-  it.each(["annuity", "drawdown"] as const)(
-    "grows a %s payout from its start age",
-    (payoutMode) => {
-      const indexed = planWithFund({
-        payoutMode,
-        payoutRate: 0.1,
-        adjustForInflation: true,
-      });
-      expect(projectedAnnualIncomeNominalAtAge(indexed, 65, 65)).toBeCloseTo(12_000, 6);
-      expect(projectedAnnualIncomeNominalAtAge(indexed, 66, 65)).toBeCloseTo(
-        12_000 * (1 + indexed.investment.inflationRate),
-        6,
+  it("charts each kind of year from what it really settled", () => {
+    const plan: RetirementPlan = {
+      ...DEFAULT_RETIREMENT_PLAN,
+      personal: {
+        ...DEFAULT_RETIREMENT_PLAN.personal,
+        currentAge: 60,
+        targetRetirementAge: 65,
+        planningHorizonAge: 90,
+      },
+      investment: { ...DEFAULT_RETIREMENT_PLAN.investment, inflationRate: 0 },
+      expenses: {
+        items: [
+          { id: "living", label: "Living", monthlyAmount: 1_000, inflationRate: 0 },
+          {
+            id: "roof",
+            label: "Roof",
+            monthlyAmount: 500,
+            inflationRate: 0,
+            startAge: 66,
+            endAge: 67,
+            appliesWhileSaving: true,
+          },
+        ],
+      },
+      incomeStreams: [
+        {
+          id: "sale",
+          label: "Sale",
+          streamType: "db",
+          startAge: 66,
+          endAge: 67,
+          adjustForInflation: false,
+          monthlyAmount: 250,
+          appliesWhileSaving: true,
+        },
+      ],
+    };
+    const saving = { phase: "accumulation", annualIncome: 0, netWithdrawalFromPortfolio: 0 };
+
+    // A working year before the goal age with nothing confirmed: nothing to show.
+    expect(coverageChartYear(plan, { ...saving, age: 62 })).toEqual({
+      plannedSpending: 0,
+      retirementIncome: 0,
+      portfolioWithdrawal: 0,
+      shortfall: 0,
+      taxes: 0,
+    });
+    // One that settled a 10,000 bill: 3,000 from a receipt, 6,000 drawn, 1,000 unpaid.
+    expect(
+      coverageChartYear(plan, {
+        ...saving,
+        age: 62,
+        annualIncome: 3_000,
+        plannedExpenses: 10_000,
+        fundedExpenses: 9_000,
+        netWithdrawalFromPortfolio: 6_000,
+        annualShortfall: 1_000,
+        annualTaxes: 400,
+      }),
+    ).toEqual({
+      plannedSpending: 10_000,
+      retirementIncome: 3_000,
+      portfolioWithdrawal: 6_000,
+      shortfall: 1_000,
+      taxes: 400,
+    });
+    // Waiting to be funded at 66: the year's budget with the bill in it, against the
+    // receipt that arrived and what was drawn for the bill. The receipt counts once.
+    expect(
+      coverageChartYear(plan, {
+        ...saving,
+        age: 66,
+        annualIncome: 3_000,
+        plannedExpenses: 6_000,
+        fundedExpenses: 6_000,
+        netWithdrawalFromPortfolio: 3_000,
+        annualShortfall: 0,
+        incomeByStream: [{ streamId: "sale", amount: 3_000 }],
+      }),
+    ).toEqual({
+      plannedSpending: 18_000,
+      retirementIncome: 3_000,
+      portfolioWithdrawal: 3_000,
+      shortfall: 12_000,
+      taxes: 0,
+    });
+    // Waiting at 66 with the bill unpaid: nothing held, and ordinary income that would
+    // pay it in retirement is not there while saving. The income covers the living
+    // costs of the year's budget and the bill stays unpaid.
+    const withPay: RetirementPlan = {
+      ...plan,
+      incomeStreams: [
+        {
+          id: "pay",
+          label: "Pay",
+          streamType: "db",
+          startAge: 65,
+          endAge: 68,
+          adjustForInflation: false,
+          monthlyAmount: 2_500,
+        },
+      ],
+    };
+    expect(
+      coverageChartYear(withPay, {
+        ...saving,
+        age: 66,
+        plannedExpenses: 6_000,
+        fundedExpenses: 0,
+        annualShortfall: 6_000,
+        incomeByStream: [{ streamId: "pay", amount: 30_000 }],
+      }),
+    ).toEqual({
+      plannedSpending: 18_000,
+      retirementIncome: 12_000,
+      portfolioWithdrawal: 0,
+      shortfall: 6_000,
+      taxes: 0,
+    });
+    // The same year with no income, a cent short of the bill and then paying it: the
+    // living costs are short as in any waiting year, plus the cent.
+    for (const unpaid of [0.01, 0]) {
+      const year = coverageChartYear(
+        { ...plan, incomeStreams: [] },
+        {
+          ...saving,
+          age: 66,
+          plannedExpenses: 6_000,
+          fundedExpenses: 6_000 - unpaid,
+          netWithdrawalFromPortfolio: 6_000 - unpaid,
+          annualShortfall: unpaid,
+        },
       );
+      expect(year.plannedSpending).toBe(18_000);
+      expect(year.portfolioWithdrawal).toBe(6_000 - unpaid);
+      expect(year.shortfall).toBeCloseTo(12_000 + unpaid, 6);
+    }
+    // Retired: the engine's own year.
+    expect(
+      coverageChartYear(plan, {
+        age: 66,
+        phase: "fire",
+        annualIncome: 3_000,
+        plannedExpenses: 18_000,
+        netWithdrawalFromPortfolio: 14_000,
+        annualShortfall: 1_000,
+        annualTaxes: 2_000,
+      }),
+    ).toEqual({
+      plannedSpending: 18_000,
+      retirementIncome: 3_000,
+      portfolioWithdrawal: 14_000,
+      shortfall: 1_000,
+      taxes: 2_000,
+    });
+  });
 
-      const customGrowth = planWithFund({
-        payoutMode,
-        payoutRate: 0.1,
-        annualGrowthRate: 0.1,
-      });
-      expect(projectedAnnualIncomeNominalAtAge(customGrowth, 65, 65)).toBeCloseTo(12_000, 6);
-      expect(projectedAnnualIncomeNominalAtAge(customGrowth, 66, 65)).toBeCloseTo(13_200, 6);
+  it("says whether an amount over before retirement was counted", () => {
+    const key = ((k: string) => k) as unknown as Parameters<typeof coverageTimingLabel>[5];
+    expect(coverageTimingLabel(true, 60, 61, 60, true, key)).toBeNull();
+    expect(coverageTimingLabel(false, 60, 61, 65, false, key)).toBe(
+      "goals:sidebar.before_retirement",
+    );
+    expect(coverageTimingLabel(false, 60, 61, 65, true, key)).toBe(
+      "goals:sidebar.before_retirement_counted",
+    );
+    expect(coverageTimingLabel(false, 70, 71, 65, true, key)).toBe(
+      "goals:dashboard.coverage.starts_at",
+    );
+    // Shown at a later year: over in retirement is not "before retirement".
+    expect(coverageTimingLabel(false, 68, 69, 70, false, key, 65)).toBe(
+      "goals:dashboard.coverage.not_active",
+    );
+    expect(coverageTimingLabel(false, 60, 61, 70, true, key, 65)).toBe(
+      "goals:sidebar.before_retirement_counted",
+    );
+  });
 
-      const alreadyStarted = planWithFund({
-        startAge: 60,
-        payoutMode,
-        payoutRate: 0.1,
-        adjustForInflation: true,
-      });
-      alreadyStarted.personal.currentAge = 65;
-      expect(projectedAnnualIncomeNominalAtAge(alreadyStarted, 65, 65)).toBeCloseTo(12_000, 6);
-    },
-  );
+  it("names a bill left unpaid before retirement, after a gap in retirement", () => {
+    const input = {
+      plannerMode: "fire" as const,
+      isFinanciallyIndependent: false,
+      effectiveFiAge: 60,
+      desiredAge: 65,
+      horizonAge: 90,
+    };
+    expect(
+      deriveRetirementReadiness({
+        ...input,
+        overview: { requiredCapitalReachable: true, savingShortfallAge: 61 },
+      }),
+    ).toMatchObject({ tone: "watch", problem: "bill-unpaid" });
+    // A plan already off track for its timing stays so, and still names the bill.
+    expect(
+      deriveRetirementReadiness({
+        ...input,
+        effectiveFiAge: 70,
+        overview: { requiredCapitalReachable: true, savingShortfallAge: 61, status: "off_track" },
+      }),
+    ).toMatchObject({ tone: "bad", problem: "bill-unpaid" });
+    expect(
+      deriveRetirementReadiness({
+        ...input,
+        overview: {
+          requiredCapitalReachable: true,
+          savingShortfallAge: 61,
+          spendingShortfallAge: 78,
+        },
+      }),
+    ).toMatchObject({ problem: "spending-gap" });
+  });
+
+  it("adds up what core lists each stream as paying in a year", () => {
+    expect(streamIncomeAtPoint({})).toBe(0);
+    expect(
+      streamIncomeAtPoint({
+        incomeByStream: [
+          { streamId: "fund", amount: 4_000 },
+          { streamId: "db", amount: 12_000 },
+        ],
+      }),
+    ).toBe(16_000);
+  });
 
   it("compounds contributions when a fund has a negative return", () => {
     const plan = planWithFund({
@@ -304,7 +531,7 @@ describe("retirement dashboard math", () => {
       balance = balance * 0.9 + annualContributionEndValue;
     }
 
-    expect(projectedAnnualIncomeNominalAtAge(plan, 65, 65)).toBeCloseTo(balance * 0.05, 6);
+    expect(yearlyPayout(plan)).toBeCloseTo(balance * 0.05, 6);
   });
 
   it("shows portfolio draw rate only when meaningful", () => {

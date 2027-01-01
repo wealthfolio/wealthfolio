@@ -3,7 +3,7 @@ import type { SymbolSearchResult } from "@wealthfolio/ui";
 
 import { quoteModeFromSearchResult } from "@/lib/asset-utils";
 import type { DraftActivity } from "../context";
-import { formatDraftErrors } from "../utils/draft-validation-messages";
+import { formatDraftErrors, formatDraftWarnings } from "../utils/draft-validation-messages";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Phone filter
@@ -89,7 +89,7 @@ function messagesOf(
   return entries.flatMap(([field, messages]) =>
     source === "errors"
       ? formatDraftErrors(t, messages, draft.localErrorMessages?.[field])
-      : messages,
+      : formatDraftWarnings(t, field, messages),
   );
 }
 

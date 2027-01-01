@@ -2,8 +2,9 @@
 
 use crate::errors::Result;
 use crate::goals::goals_model::{
-    AccountValuationMap, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan, GoalSummaryUpdate,
-    GoalUpdate, NewGoal, PreparedRetirementSimulationInput, SaveGoalPlan,
+    AccountValuationMap, ApplyRetirementProposal, Goal, GoalFundingRule, GoalFundingRuleInput,
+    GoalPlan, GoalSummaryUpdate, GoalUpdate, NewGoal, PreparedRetirementSimulationInput,
+    RetirementComparison, RetirementProposal, RetirementProposalPlans, SaveGoalPlan,
 };
 use crate::planning::SaveUpOverview;
 use crate::portfolio::fire::RetirementOverview;
@@ -84,6 +85,34 @@ pub trait GoalServiceTrait: Send + Sync {
         goal_id: &str,
         valuation_map: &AccountValuationMap,
     ) -> Result<PreparedRetirementSimulationInput>;
+
+    /// The saved plan beside the same plan with `proposal`'s changes. Reads only: the
+    /// saved plan, its funding and the goal's summary are left as they are.
+    async fn compare_retirement_proposal(
+        &self,
+        goal_id: &str,
+        proposal: &RetirementProposal,
+        valuation_map: &AccountValuationMap,
+    ) -> Result<RetirementComparison>;
+
+    /// The saved plan and the same plan with `proposal`'s changes, read once, for a
+    /// simulation of the two. Reads only.
+    async fn prepare_retirement_proposal_plans(
+        &self,
+        goal_id: &str,
+        proposal: &RetirementProposal,
+        valuation_map: &AccountValuationMap,
+    ) -> Result<RetirementProposalPlans>;
+
+    /// Saves a reviewed proposal into the plan. Refused with `GoalPlanChanged`, and
+    /// nothing written, when the plan revision, the funding or the account values
+    /// are no longer the ones the review was worked out from.
+    async fn apply_retirement_proposal(
+        &self,
+        goal_id: &str,
+        request: &ApplyRetirementProposal,
+        valuation_map: &AccountValuationMap,
+    ) -> Result<GoalPlan>;
 
     // Save-up overview
     async fn compute_save_up_overview(

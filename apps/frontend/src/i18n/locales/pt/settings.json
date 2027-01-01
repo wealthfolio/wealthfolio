@@ -62,6 +62,8 @@
   "appearance_switch_to_light": "Mudar para claro",
   "appearance_theme_suggests": "{{theme}} sugere {{value}}",
   "appearance_use_theme_defaults": "Usar padrões do tema",
+  "appearance_haptics_title": "Feedback tátil",
+  "appearance_haptics_description": "Vibra levemente ao tocar, deslizar ou percorrer um gráfico.",
   "appearance_menu_bar": "Mostrar barra de menu",
   "appearance_menu_bar_description": "Ative para exibir a barra de menu do aplicativo.",
   "appearance_gain_colors_title": "Cores de ganhos e perdas",
@@ -157,10 +159,6 @@
   "addons_security_message": "Instale apenas extensões de fontes confiáveis. As extensões têm acesso aos dados do seu aplicativo.",
   "addons_tab_installed": "Instaladas",
   "addons_tab_available": "Disponíveis",
-  "addons_installed_title": "Extensões instaladas",
-  "addons_installed_count_one": "{{count}} extensão instalada",
-  "addons_installed_count_other": "{{count}} extensões instaladas",
-  "addons_installed_count_many": "{{count}} extensões instaladas",
   "addons_updates_available_one": "{{count}} atualização disponível",
   "addons_updates_available_other": "{{count}} atualizações disponíveis",
   "addons_updates_available_many": "{{count}} atualizações disponíveis",
@@ -170,7 +168,6 @@
   "addons_install_from_file": "Instalar a partir de arquivo",
   "addons_install_from_file_description": "Instale uma extensão a partir de um arquivo ZIP local. Instale apenas extensões de fontes confiáveis.",
   "addons_browse_button": "Explorar extensões",
-  "addons_browse_short": "Explorar",
   "addons_loading": "Carregando extensões...",
   "addons_empty_title": "Nenhuma extensão instalada",
   "addons_empty_description": "Comece instalando sua primeira extensão para ampliar a funcionalidade do Wealthfolio.",
@@ -181,8 +178,6 @@
   "addons_remove_confirm_title": "Remover extensão",
   "addons_remove_confirm_message": "Tem certeza que deseja remover <strong>{{name}}</strong>?",
   "addons_remove_confirm_description": "Esta ação não pode ser desfeita. A extensão será removida completamente do seu sistema.",
-  "addons_rating_thanks": "Obrigado!",
-  "addons_rating_success": "Sua avaliação foi enviada com sucesso.",
   "addons_install_cancelled": "Instalação cancelada",
   "addons_install_cancelled_description": "O usuário cancelou a instalação da extensão.",
   "export_title": "Exportação de dados",
@@ -401,6 +396,8 @@
   "addon_store_no_match": "Nenhuma extensão corresponde à sua busca por \"{{query}}\". Tente outras palavras-chave ou limpe a busca.",
   "addon_store_no_filters": "Nenhuma extensão corresponde aos filtros atuais. Ajuste os filtros ou atualize a loja.",
   "addon_store_clear_search_button": "Limpar busca",
+  "addon_store_community_description": "Importadores bancários, análises, ferramentas fiscais e mais. Publicadas e mantidas por seus criadores, não pelo Wealthfolio.",
+  "addon_store_community_title": "Explore as extensões da comunidade",
   "addon_store_show_all": "Mostrar todas as extensões",
   "addon_store_categories": "Categorias",
   "addon_store_clear_filter": "Limpar filtro",
@@ -414,7 +411,8 @@
   "addon_update_successful": "Atualização bem-sucedida",
   "addon_update_success_message": "{{name}} foi atualizado para a versão {{version}}.",
   "addon_update_failed": "Erro na atualização",
-  "addon_update_available": "Atualização disponível",
+  "addon_update_version_available": "A versão {{version}} está disponível",
+  "addon_update_current_version": "Você tem a {{version}}",
   "addon_update_critical": "Atualização crítica",
   "addon_update_breaking": "Mudanças importantes",
   "addon_update_release_notes": "Notas da versão",
@@ -422,6 +420,10 @@
   "addon_update_updating": "Atualizando...",
   "addon_update_update_button": "Atualizar",
   "addon_update_requires": "Requer Wealthfolio {{version}} ou posterior",
+  "addon_update_get_on_github": "Obter no GitHub",
+  "addon_update_install_zip": "Instalar ZIP",
+  "addon_update_trust": "Instale apenas extensões em que você confia.",
+  "addon_update_not_reviewed": "Esta é criada e mantida por seu autor e não é revisada pelo Wealthfolio.",
   "addon_card_by": "Por {{author}}",
   "addon_card_details": "Detalhes",
   "addon_card_screenshots": "Capturas de tela",
@@ -1016,6 +1018,7 @@
     "failed_count_other": "{{count}} falhas",
     "failed_count_many": "{{count}} falhas",
     "feature_dividends": "Dividendos",
+    "feature_upcoming_dividends": "Próximos dividendos",
     "providerDescriptions": {
       "MOEX": "O Moscow Exchange ISS fornece cotações com atraso e de fechamento para ações, certificados de depósito e ETFs negociados na MOEX. Não é necessária uma chave de API.",
       "YAHOO": "O Yahoo Finance é um fornecedor líder de dados financeiros para muitos mercados. Ele fornece dados históricos e de estoque em tempo real.",
@@ -1535,7 +1538,7 @@
       },
       "market_data_write": {
         "label": "Dados de mercado: gravar",
-        "description": "Salvar preços (cotações) revisados, atualizar ou substituir o histórico de preços de um ativo e mudar como ele é cotado: símbolo, bolsa, moeda de cotação, modo de cotação ou provedor de dados. Requer o escopo de posições (leitura)."
+        "description": "Salvar ou remover preços (cotações) revisados, atualizar ou substituir o histórico de preços de um ativo e mudar como ele é cotado: símbolo, bolsa, moeda de cotação, modo de cotação ou provedor de dados. Requer o escopo de posições (leitura)."
       },
       "spending_read": {
         "label": "Ver despesas",
@@ -1555,7 +1558,7 @@
       },
       "holdings_write": {
         "label": "Posições: gravar",
-        "description": "Salvar instantâneos de posições (posições e caixa em uma data) em contas que acompanham posições, e adicionar ativos alternativos e passivos. Requer o escopo de posições (leitura)."
+        "description": "Salvar ou excluir instantâneos de posições (posições e caixa em uma data) em contas que acompanham posições, e adicionar ou editar ativos alternativos e passivos. Requer o escopo de posições (leitura)."
       }
     },
     "preset": {

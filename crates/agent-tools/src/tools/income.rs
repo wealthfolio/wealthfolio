@@ -61,7 +61,8 @@ pub struct GetIncomeOutput {
     pub currency: String,
     /// Average monthly income.
     pub monthly_average: f64,
-    /// Year-over-year growth percentage (if available).
+    /// Year-over-year growth as a ratio (if available). YTD compares with last
+    /// year up to the same day.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy_growth: Option<f64>,
     /// Income breakdown by type (DIVIDEND, INTEREST, OTHER_INCOME).
@@ -73,8 +74,8 @@ pub struct GetIncomeOutput {
     /// Period label (YTD, LAST_YEAR, ALL).
     pub period: String,
     /// Currencies with income but no exchange rate to the base currency, in
-    /// this period or the one `yoy_growth` compares against. That income is
-    /// left out of the totals and the growth.
+    /// this period or anywhere in the year before. That income is left out of
+    /// the totals and the growth.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unconverted_currencies: Vec<String>,
 }
@@ -89,7 +90,7 @@ impl AgentTool for GetIncome {
     }
 
     fn description(&self) -> &'static str {
-        "Fetch income summary including dividends, interest, and other income. Returns total income, monthly average, year-over-year growth, breakdown by type, and top income-generating assets. unconvertedCurrencies lists currencies with no exchange rate to the base currency; their income is left out of the totals and growth, so say they are incomplete."
+        "Fetch income summary including dividends, interest, and other income. Returns total income, monthly average, year-over-year growth (for YTD, against last year up to the same day), breakdown by type, and top income-generating assets. unconvertedCurrencies lists currencies with no exchange rate to the base currency; their income is left out of the totals and growth, so say they are incomplete."
     }
 
     fn input_schema(&self) -> serde_json::Value {

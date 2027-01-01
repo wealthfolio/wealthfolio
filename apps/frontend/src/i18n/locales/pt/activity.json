@@ -326,7 +326,7 @@
     "investments": "Investimentos",
     "spending": "Gastos",
     "health_filter_single": "Exibindo a transação sinalizada pelo Centro de integridade",
-    "health_filter_multiple": "Exibindo as transações sinalizadas pelo Centro de integridade"
+    "health_filter_multiple": "Filtros aplicados pelo Centro de integridade"
   },
   "delete_modal": {
     "title": "Excluir atividade?",
@@ -1272,6 +1272,7 @@
       "warningsBadge_many": "{{count}} avisos",
       "duplicatesBadge_one": "{{count}} duplicada",
       "duplicatesBadge_other": "{{count}} duplicadas",
+      "duplicatesLeftOut": "As duplicadas não serão importadas, a menos que você as marque como \"Importar mesmo assim\".",
       "duplicatesBadge_many": "{{count}} duplicadas",
       "willBeImportedTitle": "{{count}} de {{all}} atividades serão importadas",
       "excludedDescription_one": "{{count}} atividade está excluída. Seus dados estão prontos para importar.",
@@ -1309,11 +1310,12 @@
       "duplicate": "Duplicada",
       "forcedDuplicate": "Será importada – ignora a detecção de duplicatas",
       "duplicateOfLine": "Duplicada da linha {{line}} neste lote de importação",
-      "duplicateExisting": "Duplicada de uma atividade existente na sua carteira"
+      "duplicateExisting": "Duplicada de uma atividade existente na sua carteira",
+      "possibleDuplicate": "Possível duplicata: já existe uma atividade com a mesma data, tipo e valores"
     },
     "confirm": {
       "noActivitiesTitle": "Nenhuma atividade para importar",
-      "noActivitiesDescription": "Todas as atividades foram ignoradas ou têm erros de validação. Volte para a revisão e corrija os problemas.",
+      "noActivitiesDescription": "Todas as atividades foram ignoradas, são duplicadas ou têm erros de validação. Volte para a revisão e corrija os problemas.",
       "readyTitle": "{{count}} atividades prontas para importar",
       "warningsDescription": "{{count}} atividades têm avisos, mas serão importadas mesmo assim.",
       "forcedDuplicatesDescription_one": "Inclui {{count}} duplicada marcada como \"importar mesmo assim\".",

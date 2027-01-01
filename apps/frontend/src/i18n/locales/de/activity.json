@@ -222,7 +222,7 @@
     "investments": "Investitionen",
     "spending": "Ausgaben",
     "health_filter_single": "Die vom Health Center markierte Transaktion wird angezeigt",
-    "health_filter_multiple": "Vom Health Center markierte Transaktionen werden angezeigt"
+    "health_filter_multiple": "Vom Health Center angewendete Filter"
   },
   "delete_modal": {
     "title": "Aktivität löschen?",
@@ -1229,6 +1229,7 @@
       "warningsBadge_other": "{{count}} Warnungen",
       "duplicatesBadge_one": "{{count}} Duplikat",
       "duplicatesBadge_other": "{{count}} Duplikate",
+      "duplicatesLeftOut": "Duplikate werden nicht importiert, es sei denn, Sie markieren sie als „Trotzdem importieren“.",
       "willBeImportedTitle": "{{count}} von {{all}} Aktivitäten werden importiert",
       "excludedDescription_one": "{{count}} Aktivität ist ausgeschlossen. Ihre Daten sind importbereit.",
       "excludedDescription_other": "{{count}} Aktivitäten sind ausgeschlossen. Ihre Daten sind importbereit.",
@@ -1262,11 +1263,12 @@
       "duplicate": "Duplikat",
       "forcedDuplicate": "Wird importiert – überschreibt Duplikaterkennung",
       "duplicateOfLine": "Duplikat von Zeile {{line}} in diesem Importstapel",
-      "duplicateExisting": "Duplikat einer bestehenden Aktivität in Ihrem Portfolio"
+      "duplicateExisting": "Duplikat einer bestehenden Aktivität in Ihrem Portfolio",
+      "possibleDuplicate": "Mögliches Duplikat: Eine Aktivität mit gleichem Datum, Typ und gleichen Werten ist bereits vorhanden"
     },
     "confirm": {
       "noActivitiesTitle": "Keine Aktivitäten zum Importieren",
-      "noActivitiesDescription": "Alle Aktivitäten wurden übersprungen oder weisen Validierungsfehler auf. Gehen Sie zurück zur Prüfung und beheben Sie die Probleme.",
+      "noActivitiesDescription": "Alle Aktivitäten wurden übersprungen, sind Duplikate oder weisen Validierungsfehler auf. Gehen Sie zurück zur Prüfung und beheben Sie die Probleme.",
       "readyTitle": "{{count}} Aktivitäten importbereit",
       "warningsDescription": "{{count}} Aktivitäten weisen Warnungen auf, werden aber trotzdem importiert.",
       "forcedDuplicatesDescription_one": "Enthält {{count}} als „trotzdem importieren“ markiertes Duplikat.",

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { AccountType } from "@/lib/constants";
 import type { Account } from "@/lib/types";
-import { autoMatchAccountMappings, collectCsvAccountValues } from "./account-matching";
+import {
+  assignCsvAccounts,
+  autoMatchAccountMappings,
+  collectCsvAccountValues,
+} from "./account-matching";
 
 function makeAccount(overrides: Partial<Account> & Pick<Account, "id" | "name">): Account {
   return {
@@ -130,5 +134,60 @@ describe("autoMatchAccountMappings", () => {
 
     expect(autoMatchAccountMappings(["Unknown"], accounts, existing)).toBe(existing);
     expect(autoMatchAccountMappings([], accounts, existing)).toBe(existing);
+  });
+});
+
+describe("assignCsvAccounts", () => {
+  it("sends the file's only account to the account the import is for", () => {
+    expect(assignCsvAccounts(["WK0000009CAD"], accounts, {}, "acc-2")).toEqual({
+      WK0000009CAD: "acc-2",
+    });
+  });
+
+  it("keeps an earlier choice or a matching account over the account the import is for", () => {
+    expect(assignCsvAccounts(["WK1"], accounts, { WK1: "acc-1" }, "acc-2")).toEqual({
+      WK1: "acc-1",
+    });
+    expect(assignCsvAccounts(["Z12345"], accounts, {}, "acc-2")).toEqual({ Z12345: "acc-1" });
+  });
+
+  it("leaves accounts to assign when the file names several, or no account was chosen", () => {
+    expect(assignCsvAccounts(["WK1", "WK2"], accounts, {}, "acc-2")).toEqual({});
+    expect(assignCsvAccounts(["WK1", "Retirement"], accounts, {}, "acc-1")).toEqual({
+      Retirement: "acc-2",
+    });
+    expect(assignCsvAccounts(["WK1"], accounts, {}, "")).toEqual({});
+  });
+
+  it("keeps an earlier choice saved in lower case, as the import reads it", () => {
+    expect(assignCsvAccounts(["WK1"], accounts, { wk1: "acc-1" }, "acc-2")).toEqual({
+      wk1: "acc-1",
+      WK1: "acc-1",
+    });
+  });
+
+  it.each([
+    {
+      value: "Joint",
+      shared: [
+        makeAccount({ id: "joint-1", name: "Joint" }),
+        makeAccount({ id: "joint-2", name: "JOINT" }),
+      ],
+    },
+    {
+      value: "12 3456 78",
+      shared: [
+        makeAccount({ id: "joint-1", name: "A", accountNumber: "1234 5678" }),
+        makeAccount({ id: "joint-2", name: "B", accountNumber: "12345678" }),
+      ],
+    },
+  ])("asks which account $value means unless the chosen one matches", ({ value, shared }) => {
+    const all = [...accounts, ...shared];
+    expect(assignCsvAccounts([value], all, {}, "acc-2")).toEqual({});
+    expect(assignCsvAccounts([value], all, {}, "joint-2")).toEqual({ [value]: "joint-2" });
+  });
+
+  it("assigns nothing until the accounts have loaded, when a match could still win", () => {
+    expect(assignCsvAccounts(["Retirement"], [], {}, "acc-1")).toEqual({});
   });
 });

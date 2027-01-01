@@ -766,12 +766,19 @@ async fn initialize_profile_state(
         ),
     );
 
-    let income_service = Arc::new(IncomeService::new_with_timezone(
-        fx_service.clone(),
-        activity_repository.clone(),
-        base_currency.clone(),
-        timezone.clone(),
-    ));
+    let income_service = Arc::new(
+        IncomeService::new_with_timezone(
+            fx_service.clone(),
+            activity_repository.clone(),
+            base_currency.clone(),
+            timezone.clone(),
+        )
+        .with_portfolio_services(
+            holdings_service.clone(),
+            snapshot_service.clone(),
+            quote_service.clone(),
+        ),
+    );
 
     let goal_repository = Arc::new(GoalRepository::new(pool.clone(), writer.clone()));
     let goal_service = Arc::new(

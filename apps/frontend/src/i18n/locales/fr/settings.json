@@ -62,6 +62,8 @@
   "appearance_switch_to_light": "Passer en clair",
   "appearance_theme_suggests": "{{theme}} suggère {{value}}",
   "appearance_use_theme_defaults": "Utiliser les réglages du thème",
+  "appearance_haptics_title": "Retour haptique",
+  "appearance_haptics_description": "Vibre légèrement lorsque vous touchez, balayez ou parcourez un graphique.",
   "appearance_menu_bar": "Afficher la barre de menu",
   "appearance_menu_bar_description": "Basculer pour afficher la barre de menu de l'application.",
   "appearance_gain_colors_title": "Couleurs des gains et des pertes",
@@ -157,10 +159,6 @@
   "addons_security_message": "N'installez que des extensions provenant de sources fiables. Les extensions ont accès aux données de votre application.",
   "addons_tab_installed": "Installées",
   "addons_tab_available": "Disponibles",
-  "addons_installed_title": "Extensions installées",
-  "addons_installed_count_one": "{{count}} extension installée",
-  "addons_installed_count_other": "{{count}} extensions installées",
-  "addons_installed_count_many": "{{count}} extensions installées",
   "addons_updates_available_one": "{{count}} mise à jour disponible",
   "addons_updates_available_other": "{{count}} mises à jour disponibles",
   "addons_updates_available_many": "{{count}} mises à jour disponibles",
@@ -172,7 +170,6 @@
   "addons_install_from_file": "Installer depuis un fichier",
   "addons_install_from_file_description": "Installer une extension à partir d'un fichier ZIP local. N'installez que des extensions provenant de sources fiables.",
   "addons_browse_button": "Parcourir les extensions",
-  "addons_browse_short": "Parcourir",
   "addons_loading": "Chargement des extensions...",
   "addons_empty_title": "Aucune extension installée",
   "addons_empty_description": "Commencez par installer votre première extension pour étendre les fonctionnalités de Wealthfolio.",
@@ -183,8 +180,6 @@
   "addons_remove_confirm_title": "Supprimer l'extension",
   "addons_remove_confirm_message": "Êtes-vous sûr de vouloir supprimer <strong>{{name}}</strong> ?",
   "addons_remove_confirm_description": "Cette action est irréversible. L'extension sera complètement supprimée de votre système.",
-  "addons_rating_thanks": "Merci !",
-  "addons_rating_success": "Votre évaluation a été soumise avec succès.",
   "addons_install_cancelled": "Installation annulée",
   "addons_install_cancelled_description": "L'installation de l'extension a été annulée par l'utilisateur.",
   "export_title": "Exportation des données",
@@ -403,6 +398,8 @@
   "addon_store_no_match": "Aucune extension ne correspond à votre recherche pour \"{{query}}\". Essayez des mots-clés différents ou effacez votre recherche.",
   "addon_store_no_filters": "Aucune extension ne correspond à vos filtres actuels. Essayez d'ajuster vos filtres ou d'actualiser la boutique.",
   "addon_store_clear_search_button": "Effacer la recherche",
+  "addon_store_community_description": "Imports bancaires, analyses, outils fiscaux et plus encore. Publiées et maintenues par leurs créateurs, et non par Wealthfolio.",
+  "addon_store_community_title": "Découvrir les extensions de la communauté",
   "addon_store_show_all": "Afficher toutes les extensions",
   "addon_store_categories": "Catégories",
   "addon_store_clear_filter": "Effacer le filtre",
@@ -416,7 +413,8 @@
   "addon_update_successful": "Mise à jour réussie",
   "addon_update_success_message": "{{name}} a été mis à jour vers la version {{version}}.",
   "addon_update_failed": "Échec de la mise à jour",
-  "addon_update_available": "Mise à jour disponible",
+  "addon_update_version_available": "La version {{version}} est disponible",
+  "addon_update_current_version": "Vous avez la {{version}}",
   "addon_update_critical": "Mise à jour critique",
   "addon_update_breaking": "Modifications incompatibles",
   "addon_update_release_notes": "Notes de version",
@@ -424,6 +422,10 @@
   "addon_update_updating": "Mise à jour...",
   "addon_update_update_button": "Mettre à jour",
   "addon_update_requires": "Nécessite Wealthfolio {{version}} ou ultérieur",
+  "addon_update_get_on_github": "Obtenir sur GitHub",
+  "addon_update_install_zip": "Installer le ZIP",
+  "addon_update_trust": "N'installez que des extensions auxquelles vous faites confiance.",
+  "addon_update_not_reviewed": "Celle-ci est créée et maintenue par son auteur, et n'est pas vérifiée par Wealthfolio.",
   "addon_card_by": "Par {{author}}",
   "addon_card_details": "Détails",
   "addon_card_screenshots": "Captures d'écran",
@@ -1018,6 +1020,7 @@
     "failed_count_other": "{{count}} échouées",
     "failed_count_many": "{{count}} échouées",
     "feature_dividends": "Dividendes",
+    "feature_upcoming_dividends": "Dividendes à venir",
     "providerDescriptions": {
       "MOEX": "Moscow Exchange ISS fournit des cours différés et de fin de journée pour les actions, les certificats de dépôt et les ETF négociés sur MOEX. Aucune clé API requise.",
       "YAHOO": "Yahoo Finance est l'un des principaux fournisseurs de données financières pour de nombreux marchés. Il fournit des données boursières historiques et en temps réel.",
@@ -1535,7 +1538,7 @@
       },
       "market_data_write": {
         "label": "Données de marché — écrire",
-        "description": "Enregistrer des cours révisés, actualiser ou remplacer l'historique des cours d'un actif et modifier sa cotation : symbole, bourse, devise de cotation, mode de cotation ou fournisseur de données. Nécessite la portée positions (lecture)."
+        "description": "Enregistrer ou supprimer des cours révisés, actualiser ou remplacer l'historique des cours d'un actif et modifier sa cotation : symbole, bourse, devise de cotation, mode de cotation ou fournisseur de données. Nécessite la portée positions (lecture)."
       },
       "spending_read": {
         "label": "Consulter les dépenses",
@@ -1555,7 +1558,7 @@
       },
       "holdings_write": {
         "label": "Positions — écrire",
-        "description": "Enregistrer des instantanés de positions (positions et liquidités à une date) pour les comptes qui suivent des positions, et ajouter des actifs alternatifs et des passifs. Nécessite la portée positions (lecture)."
+        "description": "Enregistrer ou supprimer des instantanés de positions (positions et liquidités à une date) pour les comptes qui suivent des positions, et ajouter ou modifier des actifs alternatifs et des passifs. Nécessite la portée positions (lecture)."
       }
     },
     "preset": {

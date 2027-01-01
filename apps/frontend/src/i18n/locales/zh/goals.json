@@ -70,6 +70,10 @@
     "years_left_one": "剩 {{count}} 年",
     "years_left_other": "剩 {{count}} 年",
     "years_months_left": "剩 {{years}} 年 {{months}} 个月",
+    "projected_fi_at_age": "预计{{age}}岁实现财务独立",
+    "fi_not_projected": "预计无法实现财务独立",
+    "desired_age": "期望年龄{{age}}岁",
+    "planned_retirement_at_age": "计划{{age}}岁退休",
     "quote_car": "为前方的旅途",
     "quote_home": "一个可以回归的地方",
     "quote_education": "为未来的学习",
@@ -102,9 +106,7 @@
       "nominal_tip": "显示计入通胀后的未来名义金额。这是您在未来那一年将看到的金额。"
     },
     "age_label": "{{age}} 岁",
-    "failed_to_load_portfolio": "加载投资组合数据失败：{{message}}",
     "recalculating": "正在重新计算退休预测……",
-    "no_portfolio_data": "未找到投资组合数据。请添加账户和持仓以查看您的退休预测。",
     "badge": {
       "runs_short": "资金不足",
       "shortfall": "缺口",
@@ -120,6 +122,8 @@
       "age": "{{age}} 岁",
       "spending_gap_prefix": "预计支出缺口开始于",
       "spending_gap_suffix": "而计划尚未到达 {{age}} 岁。",
+      "bill_unpaid_prefix": "预计有一笔一次性支出无法支付，发生在",
+      "bill_unpaid_suffix": "即退休开始之前。",
       "short_prefix": "{{age}}岁时预计缺口为",
       "short_suffix": "才能支撑退休生活至 {{age}} 岁。",
       "depleted_prefix": "预计投资组合资金不足的年龄为",
@@ -143,13 +147,14 @@
       "unavailable": "根据当前假设及<contribution>{{contribution}}</contribution>的缴款，无法估算资金目标。请在假设分析中比较假设。"
     },
     "progress": {
-      "portfolio_today": "当前投资组合",
+      "portfolio_today": "当前计入金额",
       "required_at_age": "{{age}} 岁时所需",
       "target_at_age": "{{age}} 岁时目标",
       "capital_needed_tip_traditional": "根据计划的支出、收入、税收、收益率和费用假设，估算目标退休年龄所需的资金。以{{valueLabel}}显示。",
       "capital_needed_tip_fire": "根据计划的支出、收入、税收、收益率和费用假设，估算目标退休年龄所需的资金。以{{valueLabel}}显示。",
       "not_available": "不可用",
-      "funded_pct": "已达标 {{pct}}"
+      "funded_pct": "已达标 {{pct}}",
+      "funded_pct_todays_money": "已达标 {{pct}}（按现值）"
     },
     "chart": {
       "projection_age_range": "预测 · {{start}} → {{end}} 岁",
@@ -165,8 +170,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "目前所需资金估算",
-      "coast_tip_nominal": "按假设通胀率，将目前所需资金估算换算为退休年龄时的金额。这是价值换算，并非投资增长预测。",
-      "coast_tip_real": "将退休目标按扣除费用后的退休前假设收益率折现，估算目前所需资金。养老金假设保持不变。",
+      "coast_tip": "将退休目标按扣除费用后的退休前假设收益率折现，估算目前所需资金。养老金假设保持不变。",
       "lean_fire": "Lean FIRE",
       "lean_hint": "计划支出的 70%",
       "lean_tip": "在其他假设不变的情况下，为计划支出的70%估算所需资金。这是本规划器的Lean FIRE情景。",
@@ -189,6 +193,9 @@
       "at_retirement": "退休时",
       "over_time": "随时间变化",
       "at_age_dash": "在 {{age}} 岁时 —",
+      "at_age": "在 {{age}} 岁时",
+      "previous_year": "上一年",
+      "next_year": "下一年",
       "amount_per_mo": "{{amount}}/月",
       "planned_spending": "计划支出",
       "stream_title": "{{label}}：{{pct}}",
@@ -215,7 +222,6 @@
       "projection_unavailable": "该计划的覆盖情况预测不可用。",
       "age_range": "{{start}}岁 → {{end}}岁",
       "starts_at": "{{age}}岁开始",
-      "ended_at": "{{age}}岁结束",
       "not_active": "未生效"
     },
     "disclaimer": {
@@ -226,6 +232,7 @@
       "unavailable": "当前假设下无法估算目标。请在假设分析中比较假设。",
       "depleted": "预计投资组合在{{age}}岁时出现资金不足。请在假设分析中比较假设。",
       "gap": "预计从{{age}}岁起出现支出缺口。请在假设分析中比较假设。",
+      "bill": "预计{{age}}岁的一笔一次性支出在退休开始前无法支付。请在假设分析中比较假设。",
       "fund": "预计{{label}}在{{age}}岁时耗尽，模型中的付款随后停止。请比较付款和收入假设。",
       "shortfall": "预计退休时出现缺口。请在假设分析中比较假设。",
       "reached": "当前投资组合已达到您的假设下估算的财务独立目标。",
@@ -237,6 +244,23 @@
   "sidebar": {
     "more_info_about": "关于 {{label}} 的更多信息",
     "edit_section": "编辑 {{title}}",
+    "amounts_per": "金额显示单位",
+    "period_month": "月",
+    "period_year": "年",
+    "frequency": "频率",
+    "frequency_repeats": "重复",
+    "frequency_once": "一次性",
+    "amount": "金额",
+    "at_age": "年龄",
+    "once_at_age": "{{age}} 岁时一次",
+    "last_paid_age": "最后一次支付在 {{age}} 岁",
+    "before_retirement": "退休前，不计入",
+    "count_while_saving": "退休前也计入",
+    "count_while_saving_on_spending": "无论是否已退休，都会在 {{age}} 岁时从储蓄中支付，并计入取款税。退休时间变动时仍保持在该年龄。如果每月供款或其他目标已涵盖这笔金额，请关闭。",
+    "count_while_saving_on_income": "无论是否已退休，都会在 {{age}} 岁时计入：先支付当年应付的款项，余额加入储蓄。退休时间变动时仍保持在该年龄。如果每月供款已包含这笔金额，请关闭。",
+    "count_while_saving_off": "仅当 {{age}} 岁时已退休才计入。",
+    "count_while_saving_past": "{{age}} 岁已过，这笔金额不再计入。",
+    "before_retirement_counted": "退休前，计入",
     "warnings": {
       "high_inflation": "通胀假设偏高。在该通胀率下，长期支出需求会变得更加敏感。",
       "high_fee": "费用假设偏高。费用拖累会显著降低长期收益。",
@@ -284,6 +308,7 @@
       "item_fallback": "支出项",
       "name_placeholder": "支出名称",
       "monthly_spending": "每月支出",
+      "yearly_spending": "每年支出",
       "from_age": "起始年龄",
       "from_age_placeholder": "退休",
       "to_age": "结束年龄",
@@ -324,6 +349,8 @@
       "income_type_help": "对于按月支付的养老金，使用收入。对于转换为估算支付额的余额（例如加拿大的 RRSP/RRIF、美国的 401(k)/IRA），使用基金。",
       "fund": "基金",
       "monthly_income_after_tax": "税后每月收入",
+      "yearly_income_after_tax": "税后每年收入",
+      "amount_after_tax": "税后金额",
       "current_fund_balance": "当前基金余额",
       "monthly_fund_contribution": "每月基金供款",
       "fund_return_before_payout": "支付前基金收益率",
@@ -338,6 +365,8 @@
       "monthly_payout_after_tax": "税后每月支付额",
       "payout_estimate_note": "预计领取金额按基金余额的每年 {{pct}} 估算。若已开始领取，则优先使用输入的每月领取金额。",
       "start_age": "起始年龄",
+      "until_age": "结束年龄",
+      "until_age_placeholder": "计划结束",
       "income_growth": "收入增长",
       "income_growth_help": "选择此收入是随计划通胀上涨还是保持固定。",
       "indexed": "挂钩",
@@ -475,9 +504,9 @@
     "quick_start": {
       "title": "快速入门——5 个步骤",
       "step1_title": "设置计划基础",
-      "step1_desc": "在计划输入中设置类型、出生月份、退休年龄、规划结束年龄和每月缴款。",
+      "step1_desc": "设置计划类型、出生年月、退休年龄和规划期限。输入每月投入金额及其年增长率。若每月投入固定，请填 0%。",
       "step2_title": "输入退休支出",
-      "step2_desc": "在“退休支出”中，添加您希望计划支撑的每月支出项。使用今天的金额；通胀由计划假设处理。",
+      "step2_desc": "按今天的购买力输入支出。定期支出和收入可按月或按年输入。最后一次收付发生在达到结束年龄的前一年。一次性收付请填写全额。",
       "step3_title": "添加退休收入",
       "step3_desc": "添加养老金、兼职或年金等退休收入。对于养老基金，除非输入每月付款额，否则会使用预计余额及设定的年度支付率估算月付款额。",
       "step4_title": "检查假设、税费和账户占比",
@@ -502,8 +531,10 @@
     },
     "what_if": {
       "title": "理解“假设分析”",
+      "try_change_title": "试试调整",
+      "try_change_desc": "调整退休年龄、每月供款或定期支出，逐年对照已保存的计划与方案。在您选择“检查并应用”之前不会保存任何内容。市场测试让两者经历相同的市场路径，差异因此来自您的调整，并且可以逐年查看其中任意一条路径。",
       "market_paths_title": "市场路径",
-      "market_paths_desc": "我们根据您的假设模拟不同市场路径。阴影显示各年龄的第10至第90百分位区间；线条显示各路径的中位数，并非单一路径。 统计每年都覆盖计划支出的路径；FIRE路径还必须达到财务独立。",
+      "market_paths_desc": "我们根据您的假设模拟不同市场路径。阴影显示各年龄的第10至第90百分位区间；线条显示各路径的中位数，并非单一路径。 统计每年都覆盖计划支出的路径；FIRE路径还必须达到财务独立。只要付清所有账单，期末余额可以为零。",
       "base_case_title": "基准情形",
       "base_case_desc": "显示与“概览”相同的确定性基础计划，然后指出最大的压力测试结果，让您看到最重要的因素。",
       "stress_tests_title": "压力测试",
@@ -523,6 +554,8 @@
       "inflation_desc": "通胀假设使支出及与通胀挂钩的收入随时间增长。各个项目可以使用各自的增长率。",
       "returns_title": "收益率、费用和波动率",
       "returns_desc": "退休前收益率驱动积累。退休期收益率驱动提取阶段和所需资本。两者都请按长期年复合增长率（CAGR）填写，即资金每年实际增长的速度，而不是年度收益率的简单平均值。年度投资费用从两者中扣除。波动率仅用于市场路径检查——数值越高，产生的结果分布越宽。",
+      "one_time_title": "退休前的一次性金额",
+      "one_time_desc": "一次性支出或收入有固定的年龄。开启“退休前也计入”后，即使仍在储蓄，也会在该年龄计入：支出从储蓄中支付并计入取款税；收入先用于支付当年的支出，余额加入储蓄。金额按该项目自身的通胀设置调整至对应年龄。如果每月供款或其他目标已考虑这笔金额，请保持关闭，以免重复计算。在此选项推出前保存的一次性金额保持关闭，直到您将其开启。",
       "horizon_title": "规划期限年龄",
       "horizon_desc": "退休支出及假设分析结果建模到的年龄。这是规划期间的假设，不是寿命预测。"
     },
@@ -564,6 +597,9 @@
     "no_plan_yet": "此目标尚无详细计划。"
   },
   "funding": {
+    "review_accounts": "查看账户",
+    "requested": "申请比例 {{percent}}",
+    "review_error": "无法加载账户分配比例。",
     "account_shares": "账户占比",
     "saving": "正在保存……",
     "edit_account_shares": "编辑账户占比",
@@ -604,6 +640,94 @@
     "todays_money": "今天的金额",
     "nominal_money": "名义金额",
     "showing": "显示{{label}}"
+  },
+  "comparison": {
+    "eyebrow": "比较",
+    "heading": "试试调整",
+    "description": "调整退休年龄、每月供款或定期支出，即可并排查看已保存的计划和方案。两者使用相同的账户价值。不会保存任何内容。",
+    "saved_plan": "已保存的计划",
+    "proposal": "方案",
+    "recurring_spending": "定期支出",
+    "recurring_spending_hint": "计划中所有定期支出项目的每月合计。各项目按相同比例变动；一次性支出保持输入的金额不变。",
+    "discard": "放弃",
+    "review_apply": "检查并应用",
+    "applying": "正在应用...",
+    "review_title": "将此调整应用到您的计划？",
+    "review_description": "已保存的计划将被方案替换。您可以随时再次更改。",
+    "apply": "应用到计划",
+    "plan_changed": "自这次比较以来，计划或其账户价值已更改。已重新计算：请检查后再应用。",
+    "apply_failed": "调整未保存。您的方案仍在：请重试。",
+    "quotes_heading": "以下任一调整都足以覆盖每一年的支出：",
+    "quotes_heading_fire": "以下任一调整都足以让您在期望年龄退休：",
+    "quote": {
+      "retire_at": "{{age}}岁退休",
+      "save_more": "每月多存{{amount}}",
+      "spend": "每月支出{{amount}}"
+    },
+    "error": "无法计算比较结果。请重试。",
+    "headline": {
+      "gap_moves": "首个支出缺口从{{from}}岁移到{{to}}岁。",
+      "gap_closed": "从{{from}}岁起的支出缺口已消除。",
+      "gap_opened": "{{to}}岁时出现支出缺口。",
+      "gap_stays": "首个支出缺口仍在{{age}}岁。",
+      "both_covered": "两个计划都能覆盖每一年的支出。",
+      "never_starts": "按此方案，退休不会开始。",
+      "now_starts": "按此方案，退休从{{age}}岁开始。"
+    },
+    "retirement_moves": "退休从{{to}}岁开始，而不是{{from}}岁。",
+    "year_shown": "显示的年份",
+    "state": {
+      "working": "工作中",
+      "covered": "已覆盖",
+      "gap": "支出缺口"
+    },
+    "year_heading": "{{age}} 岁，按今天的金额",
+    "year_state": "年份",
+    "whole_plan": "整个计划",
+    "retirement_starts": "退休开始",
+    "first_gap_year": "首个缺口年份",
+    "gap_years": "有缺口的年数",
+    "unfunded_total": "无资金支持的支出合计，按今天的金额",
+    "never": "不会开始",
+    "none": "无",
+    "uncounted": "因现在早于退休而未计入方案：{{items}}。",
+    "basis": "两者都从今天的{{amount}}开始，并使用已保存计划的收益率、费用、通胀率和规划期限。",
+    "risk": {
+      "heading": "市场测试",
+      "run": "运行市场测试",
+      "running": "运行中...",
+      "retry": "重试",
+      "description": "让两个计划经历相同的 {{paths}} 条市场路径，差异因此来自调整而非运气。",
+      "error": "无法运行市场测试。上面的比较不受影响。",
+      "paid_in_full": "支付所有支出",
+      "on_time": "按时退休",
+      "delayed": "推迟退休",
+      "never_started": "无法退休",
+      "with_unpaid": "存在支出缺口",
+      "first_unpaid_age": "首个缺口年份（典型）",
+      "unpaid_years": "缺口年数（典型）",
+      "unpaid_amount": "支出缺口金额（典型）",
+      "close": "期末余额（中间路径）",
+      "paired": "在 {{paths}} 条路径中，有 {{gained}} 条是方案能支付所有支出而已保存的计划不能；有 {{lost}} 条则相反。",
+      "typical_note": "典型数值是同一条路径的数值：在存在支出缺口的路径中，缺口金额居中的那一条。金额按今天的货币价值计。",
+      "show_path": "查看一条路径",
+      "hide_path": "关闭",
+      "path": "路径",
+      "path_of": "/ {{paths}}",
+      "previous_path": "上一条路径",
+      "next_path": "下一条路径",
+      "path_error": "无法加载这条路径。",
+      "path_note": "一条市场路径，逐年显示两个计划的情况。金额按这条路径的物价折算为今天的货币价值。",
+      "col_age": "年龄",
+      "col_return": "回报",
+      "col_saved_return": "已保存的计划，回报",
+      "col_proposal_return": "方案，回报",
+      "col_saved_start": "已保存的计划，年初",
+      "col_saved_unpaid": "已保存的计划，缺口",
+      "col_proposal_start": "方案，年初",
+      "col_proposal_unpaid": "方案，缺口",
+      "path_close": "期末余额"
+    }
   },
   "coverage_chart": {
     "age_value": "{{age}} 岁 · {{valueLabel}}",
@@ -732,6 +856,7 @@
     "hint_monthly_contribution": "对此目标的计划增加额",
     "hint_expected_annual_return": "纯现金目标请设为 0%",
     "per_month_suffix": "/月",
+    "per_year_suffix": "/年",
     "your_target_date": "您的目标日期",
     "status_setup_needed": "需要设置",
     "headline_setup_prefix": "设置一个目标以",
@@ -781,7 +906,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "发生了未知错误。"
+      "unknown": "发生了未知错误。",
+      "projection_changed": "页面加载后此计划已更改。请重新加载页面，然后再次运行路径。"
     },
     "actions": {
       "refresh": "刷新",
@@ -799,6 +925,7 @@
       "years_late_other": "晚 {{count}} 年",
       "projected_run_short": "预计资金不足",
       "short_at_retirement": "退休时资金不足",
+      "bill_unpaid": "在 {{age}} 岁时不足以支付一次性支出",
       "ahead_of_target": "领先于目标"
     },
     "hero": {
@@ -841,6 +968,7 @@
       "years_short_other": "{{count}} 年",
       "runs_short_at": "在 {{age}} 岁时资金不足",
       "gap_starts_at": "缺口始于 {{age}} 岁",
+      "bill_unpaid_at": "{{age}} 岁时支出未付",
       "gap": "缺口",
       "runs_short": "资金不足",
       "from": "自",
@@ -953,7 +1081,7 @@
       },
       "spending-shock": {
         "label": "支出增加",
-        "description": "所有退休支出金额增加10%。"
+        "description": "定期退休支出增加10%。一次性支出保持输入的金额不变。"
       },
       "retire-earlier": {
         "label": "提前2年退休",

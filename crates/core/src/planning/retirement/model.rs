@@ -36,6 +36,18 @@ pub struct RetirementPlan {
     pub currency: String,
 }
 
+impl RetirementPlan {
+    /// The plan without its one-time amounts, for figures that describe the
+    /// recurring budget. The projection itself always uses the whole plan.
+    pub fn recurring_only(&self) -> RetirementPlan {
+        let mut plan = self.clone();
+        plan.expenses.items.retain(|item| !item.is_single_year());
+        plan.income_streams
+            .retain(|stream| !stream.is_single_year());
+        plan
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonalProfile {
@@ -191,10 +203,12 @@ mod tests {
     #[test]
     fn a_defined_benefit_stream_is_never_a_drawdown() {
         let stream = RetirementIncomeStream {
+            applies_while_saving: None,
             id: "db".into(),
             label: "State pension".into(),
             stream_type: StreamKind::DefinedBenefit,
             start_age: 67,
+            end_age: None,
             adjust_for_inflation: true,
             annual_growth_rate: None,
             monthly_amount: Some(1_200.0),
@@ -290,9 +304,33 @@ pub struct ExpenseBucket {
     pub start_age: Option<u32>,
     pub end_age: Option<u32>,
     pub essential: Option<bool>,
+    /// Set once the user has confirmed that a one-time amount is paid at its own age,
+    /// retired or not. Absent on plans saved before this existed, and absent or false
+    /// means what it always did: the amount counts in retirement only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies_while_saving: Option<bool>,
+}
+
+impl ExpenseBucket {
+    /// Paid in a single year: a one-time amount, not part of the recurring budget.
+    pub fn is_single_year(&self) -> bool {
+        matches!((self.start_age, self.end_age), (Some(start), Some(end)) if end == start + 1)
+    }
+
+    /// A one-time bill the user has confirmed is paid at its own age, retired or not.
+    pub fn settles_while_saving(&self) -> bool {
+        self.applies_while_saving == Some(true) && self.is_single_year()
+    }
 }
 
 impl ExpenseBudget {
+    /// Scales the spending that repeats. A one-time bill stays the amount entered.
+    pub fn scale_recurring(&mut self, factor: f64) {
+        for item in self.items.iter_mut().filter(|item| !item.is_single_year()) {
+            item.monthly_amount *= factor;
+        }
+    }
+
     pub fn all_buckets(&self) -> Vec<(&ExpenseBucket, bool)> {
         self.items
             .iter()
@@ -308,6 +346,9 @@ pub struct RetirementIncomeStream {
     pub label: String,
     pub stream_type: StreamKind,
     pub start_age: u32,
+    /// The first age ordinary income no longer pays. Absent means it pays through
+    /// the plan's last age. A fund stops by its own payout rules instead.
+    pub end_age: Option<u32>,
     pub adjust_for_inflation: bool,
     pub annual_growth_rate: Option<f64>,
     /// Net monthly payout in today's money. Tax on portfolio withdrawals is modeled separately.
@@ -325,9 +366,32 @@ pub struct RetirementIncomeStream {
     /// Annual return the balance still invested earns during a `Drawdown` payout
     /// phase. Falls back to the plan's retirement return.
     pub post_payout_return: Option<f64>,
+    /// Set once the user has confirmed that a one-time receipt is paid at its own age,
+    /// retired or not. Absent or false means retirement only, as before. Never set on
+    /// a fund or on income that repeats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applies_while_saving: Option<bool>,
 }
 
 impl RetirementIncomeStream {
+    /// Whether the stream pays at `age`.
+    pub fn pays_at(&self, age: u32) -> bool {
+        age >= self.start_age
+            && (self.stream_type == StreamKind::DefinedContribution
+                || self.end_age.is_none_or(|end| age < end))
+    }
+
+    /// Paid in a single year: a one-time receipt, not part of the recurring income.
+    pub fn is_single_year(&self) -> bool {
+        self.stream_type != StreamKind::DefinedContribution
+            && self.end_age == Some(self.start_age + 1)
+    }
+
+    /// A one-time receipt the user has confirmed is paid at its own age, retired or not.
+    pub fn settles_while_saving(&self) -> bool {
+        self.applies_while_saving == Some(true) && self.is_single_year()
+    }
+
     /// A fund that keeps its balance through the payout phase, and can therefore
     /// run out. Only a defined-contribution stream has a balance to draw against.
     pub fn is_drawdown(&self) -> bool {

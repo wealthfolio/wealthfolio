@@ -17,6 +17,7 @@ import {
 } from "../components/import-review-list";
 import {
   countReviewPhoneFilters,
+  countReviewReady,
   filterReviewDraftsForPhone,
   type ReviewPhoneFilter,
 } from "../components/import-review-list-utils";
@@ -492,12 +493,14 @@ export function ReviewStep({
     );
   }
 
-  const validCount = filterStats.valid + filterStats.warnings + filterStats.duplicates;
+  // Duplicates count only when marked "import anyway", as the import adds them.
+  const { ready: importCount } = countReviewReady(draftActivities);
+  const leavesOutDuplicates =
+    importCount < filterStats.valid + filterStats.warnings + filterStats.duplicates;
   const hasErrors = filterStats.errors > 0;
   const hasWarnings = filterStats.warnings > 0 || filterStats.duplicates > 0;
   const hasIssues = hasErrors || hasWarnings;
   const hasSkipped = filterStats.skipped > 0;
-  const importCount = validCount; // skipped are excluded
   const isStale = state.lastValidatedRevision !== state.draftRevision;
   const warningCount = filterStats.warnings + filterStats.duplicates;
 
@@ -589,12 +592,18 @@ export function ReviewStep({
           description={
             hasErrors
               ? t("activity:import.review.errorsDescription", {
-                  valid: validCount,
+                  valid: importCount,
                   all: filterStats.all,
                 })
-              : t("activity:import.review.warningsDescription", { all: filterStats.all })
+              : importCount < filterStats.all
+                ? t("activity:import.review.willBeImportedTitle", {
+                    count: importCount,
+                    all: filterStats.all,
+                  })
+                : t("activity:import.review.warningsDescription", { all: filterStats.all })
           }
         >
+          {leavesOutDuplicates && <p>{t("activity:import.review.duplicatesLeftOut")}</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             {filterStats.errors > 0 && (
               <Badge

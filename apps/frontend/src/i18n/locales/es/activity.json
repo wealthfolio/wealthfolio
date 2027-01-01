@@ -326,7 +326,7 @@
     "investments": "Inversiones",
     "spending": "Gastos",
     "health_filter_single": "Se muestra la transacción marcada por el Centro de salud",
-    "health_filter_multiple": "Se muestran las transacciones marcadas por el Centro de salud"
+    "health_filter_multiple": "Filtros aplicados por el Centro de salud"
   },
   "delete_modal": {
     "title": "¿Eliminar actividad?",
@@ -1272,6 +1272,7 @@
       "warningsBadge_many": "{{count}} advertencias",
       "duplicatesBadge_one": "{{count}} duplicada",
       "duplicatesBadge_other": "{{count}} duplicadas",
+      "duplicatesLeftOut": "Las duplicadas no se importarán a menos que las marques como \"Importar de todos modos\".",
       "duplicatesBadge_many": "{{count}} duplicadas",
       "willBeImportedTitle": "Se importarán {{count}} de {{all}} actividades",
       "excludedDescription_one": "{{count}} actividad está excluida. Tus datos están listos para importar.",
@@ -1309,11 +1310,12 @@
       "duplicate": "Duplicada",
       "forcedDuplicate": "Se importará – anula la detección de duplicados",
       "duplicateOfLine": "Duplicada de la línea {{line}} en este lote de importación",
-      "duplicateExisting": "Duplicada de una actividad existente en tu cartera"
+      "duplicateExisting": "Duplicada de una actividad existente en tu cartera",
+      "possibleDuplicate": "Posible duplicado: ya existe una actividad con la misma fecha, tipo y valores"
     },
     "confirm": {
       "noActivitiesTitle": "No hay actividades para importar",
-      "noActivitiesDescription": "Todas las actividades se han omitido o tienen errores de validación. Vuelve a la revisión y corrige los problemas.",
+      "noActivitiesDescription": "Todas las actividades se han omitido, están duplicadas o tienen errores de validación. Vuelve a la revisión y corrige los problemas.",
       "readyTitle": "{{count}} actividades listas para importar",
       "warningsDescription": "{{count}} actividades tienen advertencias pero se importarán de todos modos.",
       "forcedDuplicatesDescription_one": "Incluye {{count}} duplicada marcada como \"importar de todos modos\".",

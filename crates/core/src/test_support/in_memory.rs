@@ -1179,6 +1179,7 @@ pub struct InMemoryQuoteService {
     symbol_fetches: Mutex<Vec<String>>,
     sync_calls: AtomicUsize,
     fail_stored_daily_quotes: AtomicBool,
+    pub dividends: Vec<AssetDividends>,
 }
 
 impl InMemoryQuoteService {
@@ -1217,6 +1218,7 @@ impl InMemoryQuoteService {
             symbol_fetches: Mutex::default(),
             sync_calls: AtomicUsize::default(),
             fail_stored_daily_quotes: AtomicBool::default(),
+            dividends: Vec::new(),
         };
         service.add_quotes(quotes);
         service
@@ -1305,6 +1307,15 @@ impl InMemoryQuoteService {
 
 #[async_trait]
 impl QuoteServiceTrait for InMemoryQuoteService {
+    fn get_asset_dividends(&self, asset_ids: &[String]) -> Result<Vec<AssetDividends>> {
+        Ok(self
+            .dividends
+            .iter()
+            .filter(|kept| asset_ids.contains(&kept.asset_id))
+            .cloned()
+            .collect())
+    }
+
     fn get_latest_quote(&self, symbol: &str) -> Result<Quote> {
         self.series(symbol)
             .last()

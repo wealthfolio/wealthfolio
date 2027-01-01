@@ -37,6 +37,7 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "@wealthfolio/ui/components/ui/item";
+import { useHapticFeedbackSetting } from "@/hooks/use-haptic-feedback";
 import { usePlatform } from "@/hooks/use-platform";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { requiredError } from "@/lib/zod-errors";
@@ -55,6 +56,7 @@ export function AppearanceForm() {
   const { settings, updateSettings } = useSettingsContext();
   const { isMobile, isMacOS, isTauri } = usePlatform();
   const { mode: navigationMode, setMode: setNavigationMode } = useNavigationMode();
+  const [hapticFeedback, setHapticFeedback] = useHapticFeedbackSetting();
   const appearanceFormSchema = z.object({
     theme: z.enum(["light", "dark", "system"], {
       error: requiredError(t("settings:appearance_theme_required")),
@@ -168,6 +170,24 @@ export function AppearanceForm() {
             />
           </CardContent>
         </Card>
+
+        {isMobile && isTauri && (
+          <Card>
+            <CardHeader>
+              <CardTitle role="heading" aria-level={2} className="text-lg">
+                {t("settings:appearance_haptics_title")}
+              </CardTitle>
+              <CardDescription>{t("settings:appearance_haptics_description")}</CardDescription>
+              <CardAction>
+                <Switch
+                  aria-label={t("settings:appearance_haptics_title")}
+                  checked={hapticFeedback}
+                  onCheckedChange={setHapticFeedback}
+                />
+              </CardAction>
+            </CardHeader>
+          </Card>
+        )}
 
         {!isMobile && (
           <Card>

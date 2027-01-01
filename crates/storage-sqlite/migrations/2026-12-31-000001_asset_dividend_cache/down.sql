@@ -1,0 +1,2 @@
+DROP TRIGGER asset_dividend_cache_instrument_changed;
+DROP TABLE asset_dividend_cache;

@@ -106,8 +106,8 @@ test("a bank statement imports once, and an overlapping statement adds only new 
   });
   await clickWhenEnabled(page, /Review Transactions/i);
   await expect(page.getByText("1 duplicate")).toBeVisible({ timeout: 30_000 });
-  // Confirm counts a duplicate it will send; the import drops it by its id.
-  await importReviewed(page, 3);
+  // Confirm counts only the new rows: the import drops the duplicate by its id.
+  await importReviewed(page, 2);
 
   const stored = await storedActivities(page, account.id);
   expect(stored).toHaveLength(5);

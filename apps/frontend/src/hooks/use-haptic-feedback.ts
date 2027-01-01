@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { readProfilePreference, usePersistentState } from "./use-persistent-state";
 import { usePlatform } from "./use-platform";
 
 type HapticsModule = typeof import("@tauri-apps/plugin-haptics");
@@ -10,6 +11,22 @@ async function loadHapticsModule(): Promise<HapticsModule> {
   return hapticsModulePromise;
 }
 
+const HAPTIC_FEEDBACK_KEY = "haptic-feedback";
+
+/** Settings → Appearance: whether the app vibrates on this device. On until switched off. */
+export function useHapticFeedbackSetting() {
+  return usePersistentState(HAPTIC_FEEDBACK_KEY, true);
+}
+
+/** Read at each use, so that the many callers don't all follow the setting. */
+export function isHapticFeedbackOff() {
+  try {
+    return readProfilePreference(HAPTIC_FEEDBACK_KEY) === "false";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Hook to trigger haptic feedback on mobile devices
  * @returns A function to trigger haptic feedback
@@ -18,7 +35,7 @@ export function useHapticFeedback() {
   const { isMobile, isTauri } = usePlatform();
 
   const triggerHaptic = useCallback(() => {
-    if (!isMobile || !isTauri) {
+    if (!isMobile || !isTauri || isHapticFeedbackOff()) {
       return;
     }
 
@@ -43,7 +60,7 @@ export function useHapticFeedback() {
 
   const triggerHapticPattern = useCallback(
     (count = 3, intervalMs = 80) => {
-      if (!isMobile || !isTauri) {
+      if (!isMobile || !isTauri || isHapticFeedbackOff()) {
         return;
       }
 

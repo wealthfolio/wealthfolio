@@ -21,6 +21,16 @@ export function formatDraftErrors(
   });
 }
 
+/** The import check's key for a row stored with other text (see core's import check). */
+export const POSSIBLE_DUPLICATE_WARNING = "_possible_duplicate";
+
+/** A field's warnings as shown: the check's own text, except where a key names a translation. */
+export function formatDraftWarnings(t: TFunction, field: string, messages: string[]): string[] {
+  return field === POSSIBLE_DUPLICATE_WARNING
+    ? [t("activity:import.status.possibleDuplicate")]
+    : messages;
+}
+
 /** Backend replacements own their text, even when it equals a local English message. */
 export function omitLocalDraftErrors(
   messages: LocalDraftErrorMessages | undefined,

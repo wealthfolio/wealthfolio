@@ -31,7 +31,7 @@ export const QueryKeys = {
   ASSET_LOTS: "assetLots",
   PORTFOLIO_ALLOCATIONS: "portfolioAllocations",
   HOLDINGS_BY_ALLOCATION: "holdingsByAllocation",
-  INCOME_SUMMARY: "incomeSummary",
+  INCOME_REPORT: "incomeReport",
   PORTFOLIO_SUMMARY: "portfolioSummary",
   QUOTE_HISTORY: "quoteHistory",
 
@@ -48,6 +48,9 @@ export const QueryKeys = {
   SAVE_UP_OVERVIEW: "saveUpOverview",
   saveUpOverview: (id: string) => [QueryKeys.SAVE_UP_OVERVIEW, id],
   SAVE_UP_PREVIEW: "saveUpPreview",
+  RETIREMENT_COMPARISON: "retirementComparison",
+  RETIREMENT_MARKET_RISK: "retirementMarketRisk",
+  RETIREMENT_MARKET_PATH: "retirementMarketPath",
 
   // Settings related keys
   SETTINGS: "settings",

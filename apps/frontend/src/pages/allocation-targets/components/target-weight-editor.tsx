@@ -227,7 +227,7 @@ export function TargetWeightEditor({
         </div>
 
         {/* Category rows */}
-        <div className="divide-y">
+        <div className="max-w-none! divide-y">
           {rows.map((row) => {
             const tone = driftTone(row.drift, row.bandPct, t, numbers);
             return (
@@ -337,7 +337,7 @@ export function TargetWeightEditor({
                     "flex h-6 w-6 items-center justify-center rounded transition-colors",
                     row.isLocked
                       ? "text-foreground"
-                      : "text-muted-foreground/40 hover:text-foreground opacity-0 group-hover:opacity-100",
+                      : "text-muted-foreground/40 pointer-coarse:text-muted-foreground hover:text-foreground opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
                   )}
                   title={row.isLocked ? t("allocation:editor.unlock") : t("allocation:editor.lock")}
                 >
@@ -353,7 +353,7 @@ export function TargetWeightEditor({
         </div>
 
         {/* Total row */}
-        <div className="border-t pt-3">
+        <div className="max-w-none! border-t pt-3">
           <div className="grid grid-cols-[minmax(8rem,1fr)_minmax(12rem,2fr)_4.25rem_5rem_6rem_1.75rem] gap-4 px-1">
             <span className="text-sm font-medium">{t("allocation:editor.total")}</span>
             <span />

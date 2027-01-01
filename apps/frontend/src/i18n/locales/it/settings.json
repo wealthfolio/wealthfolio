@@ -62,6 +62,8 @@
   "appearance_switch_to_light": "Passa a chiaro",
   "appearance_theme_suggests": "{{theme}} suggerisce {{value}}",
   "appearance_use_theme_defaults": "Usa le impostazioni del tema",
+  "appearance_haptics_title": "Feedback aptico",
+  "appearance_haptics_description": "Vibra leggermente quando tocchi, scorri o esplori un grafico.",
   "appearance_menu_bar": "Mostra barra dei menu",
   "appearance_menu_bar_description": "Attiva per visualizzare la barra dei menu dell'applicazione.",
   "appearance_gain_colors_title": "Colori di guadagni e perdite",
@@ -157,10 +159,6 @@
   "addons_security_message": "Installa solo add-on da fonti affidabili. Gli add-on hanno accesso ai dati della tua applicazione.",
   "addons_tab_installed": "Installati",
   "addons_tab_available": "Disponibili",
-  "addons_installed_title": "Add-on installati",
-  "addons_installed_count_one": "{{count}} add-on installato",
-  "addons_installed_count_many": "{{count}} add-on installati",
-  "addons_installed_count_other": "{{count}} add-on installati",
   "addons_updates_available_one": "{{count}} aggiornamento disponibile",
   "addons_updates_available_many": "{{count}} aggiornamenti disponibili",
   "addons_updates_available_other": "{{count}} aggiornamenti disponibili",
@@ -170,7 +168,6 @@
   "addons_install_from_file": "Installa da file",
   "addons_install_from_file_description": "Installa un add-on da un file ZIP locale. Installa solo add-on da fonti affidabili.",
   "addons_browse_button": "Sfoglia add-on",
-  "addons_browse_short": "Sfoglia",
   "addons_loading": "Caricamento add-on...",
   "addons_empty_title": "Nessun add-on installato",
   "addons_empty_description": "Inizia installando il tuo primo add-on per estendere le funzionalità di Wealthfolio.",
@@ -181,8 +178,6 @@
   "addons_remove_confirm_title": "Rimuovi add-on",
   "addons_remove_confirm_message": "Sei sicuro di voler rimuovere <strong>{{name}}</strong>?",
   "addons_remove_confirm_description": "Questa azione non può essere annullata. L'add-on verrà rimosso completamente dal tuo sistema.",
-  "addons_rating_thanks": "Grazie!",
-  "addons_rating_success": "La tua valutazione è stata inviata correttamente.",
   "addons_install_cancelled": "Installazione annullata",
   "addons_install_cancelled_description": "L'installazione dell'add-on è stata annullata dall'utente.",
   "export_title": "Esportazione dati",
@@ -401,6 +396,8 @@
   "addon_store_no_match": "Nessun add-on corrisponde alla tua ricerca per \"{{query}}\". Prova parole chiave diverse o cancella la ricerca.",
   "addon_store_no_filters": "Nessun add-on corrisponde ai filtri attuali. Prova a modificare i filtri o ad aggiornare lo store.",
   "addon_store_clear_search_button": "Cancella ricerca",
+  "addon_store_community_description": "Importazioni bancarie, analisi, strumenti fiscali e altro. Pubblicati e supportati dai loro autori, non da Wealthfolio.",
+  "addon_store_community_title": "Esplora gli add-on della community",
   "addon_store_show_all": "Mostra tutti gli add-on",
   "addon_store_categories": "Categorie",
   "addon_store_clear_filter": "Cancella filtro",
@@ -414,7 +411,8 @@
   "addon_update_successful": "Aggiornamento riuscito",
   "addon_update_success_message": "{{name}} è stato aggiornato alla versione {{version}}.",
   "addon_update_failed": "Aggiornamento non riuscito",
-  "addon_update_available": "Aggiornamento disponibile",
+  "addon_update_version_available": "La versione {{version}} è disponibile",
+  "addon_update_current_version": "Hai la {{version}}",
   "addon_update_critical": "Aggiornamento critico",
   "addon_update_breaking": "Modifiche incompatibili",
   "addon_update_release_notes": "Note di rilascio",
@@ -422,6 +420,10 @@
   "addon_update_updating": "Aggiornamento in corso...",
   "addon_update_update_button": "Aggiorna",
   "addon_update_requires": "Richiede Wealthfolio {{version}} o successiva",
+  "addon_update_get_on_github": "Scarica da GitHub",
+  "addon_update_install_zip": "Installa ZIP",
+  "addon_update_trust": "Installa solo add-on di cui ti fidi.",
+  "addon_update_not_reviewed": "Questo è creato e supportato dal suo autore e non è verificato da Wealthfolio.",
   "addon_card_by": "Di {{author}}",
   "addon_card_details": "Dettagli",
   "addon_card_screenshots": "Screenshot",
@@ -1016,6 +1018,7 @@
     "failed_count_many": "{{count}} non riuscite",
     "failed_count_other": "{{count}} non riuscite",
     "feature_dividends": "Dividendi",
+    "feature_upcoming_dividends": "Dividendi in arrivo",
     "providerDescriptions": {
       "MOEX": "Moscow Exchange ISS fornisce prezzi ritardati e di fine giornata per azioni, certificati di deposito ed ETF negoziati su MOEX. Non è richiesta una chiave API.",
       "YAHOO": "Yahoo Finance è un fornitore leader di dati finanziari per molti mercati. Fornisce dati azionari storici e in tempo reale.",
@@ -1535,7 +1538,7 @@
       },
       "market_data_write": {
         "label": "Dati di mercato — scrittura",
-        "description": "Salva prezzi (quotazioni) revisionati, aggiorna o sostituisce lo storico prezzi di un asset e cambia come viene quotato: simbolo, borsa, valuta di quotazione, modalità di quotazione o provider di dati. Richiede l'ambito posizioni (lettura)."
+        "description": "Salva o rimuove prezzi (quotazioni) revisionati, aggiorna o sostituisce lo storico prezzi di un asset e cambia come viene quotato: simbolo, borsa, valuta di quotazione, modalità di quotazione o provider di dati. Richiede l'ambito posizioni (lettura)."
       },
       "spending_read": {
         "label": "Visualizza spese",
@@ -1555,7 +1558,7 @@
       },
       "holdings_write": {
         "label": "Posizioni — scrittura",
-        "description": "Salva istantanee delle posizioni (posizioni e liquidità a una data) per i conti che monitorano le posizioni, e aggiungi asset alternativi e passività. Richiede l'ambito posizioni (lettura)."
+        "description": "Salva o elimina istantanee delle posizioni (posizioni e liquidità a una data) per i conti che monitorano le posizioni, e aggiungi o modifica asset alternativi e passività. Richiede l'ambito posizioni (lettura)."
       }
     },
     "preset": {

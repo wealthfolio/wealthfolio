@@ -393,8 +393,11 @@ jobs:
           printf '<!DOCTYPE html><html></html>' > dist/index.html
           cargo check --locked -p wealthfolio-app --target aarch64-linux-android
 
-  ios-check:
-    name: iOS compile check
+  # One job per target lets both run at once. One cargo run for both isn't safe:
+  # Tauri plugin build scripts rewrite a folder in the plugin's source. Separate
+  # jobs, not a matrix, let Build Status see each result.
+  ios-check-device:
+    name: iOS compile check (device)
     needs: changes
     if: needs.changes.outputs.ios == 'true'
     runs-on: macos-latest
@@ -404,21 +407,47 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
-      - name: Install iOS targets for the repository toolchain
+      - name: Install iOS device target for the repository toolchain
         run: |
           rustup show active-toolchain
-          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          rustup target add aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           # Restore only: a PR's copy is readable only by that PR and competes
           # with the shared caches cache-warm.yml seeds on main.
           key: ios
           save-if: false
-      - name: Check iOS device and simulator compilation
+      - name: Check iOS device compilation
         run: |
           mkdir -p dist
           printf '<!DOCTYPE html><html></html>' > dist/index.html
           cargo check --locked -p wealthfolio-app --target aarch64-apple-ios
+
+  ios-check-simulator:
+    name: iOS compile check (simulator)
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install iOS simulator target for the repository toolchain
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Restore only: a PR's copy is readable only by that PR and competes
+          # with the shared caches cache-warm.yml seeds on main.
+          key: ios
+          save-if: false
+      - name: Check iOS simulator compilation
+        run: |
+          mkdir -p dist
+          printf '<!DOCTYPE html><html></html>' > dist/index.html
           cargo check --locked -p wealthfolio-app --target aarch64-apple-ios-sim
 
   build-status:
@@ -437,7 +466,8 @@ jobs:
         rust-tests-storage-server,
         rust-tests-workspace,
         android-check,
-        ios-check,
+        ios-check-device,
+        ios-check-simulator,
       ]
     if: always()
 
@@ -450,7 +480,8 @@ jobs:
           ANDROID_REQUIRED: ${{ needs.changes.outputs.android }}
           ANDROID_RESULT: ${{ needs.android-check.result }}
           IOS_REQUIRED: ${{ needs.changes.outputs.ios }}
-          IOS_RESULT: ${{ needs.ios-check.result }}
+          IOS_DEVICE_RESULT: ${{ needs.ios-check-device.result }}
+          IOS_SIMULATOR_RESULT: ${{ needs.ios-check-simulator.result }}
           FRONTEND_REQUIRED: ${{ needs.changes.outputs.frontend }}
           ADDON_SANDBOX_REQUIRED: ${{ needs.changes.outputs.addon_sandbox }}
           RUST_REQUIRED: ${{ needs.changes.outputs.rust }}
@@ -483,6 +514,7 @@ jobs:
             test "$ANDROID_RESULT" = success
           fi
           if [ "$IOS_REQUIRED" = true ]; then
-            test "$IOS_RESULT" = success
+            test "$IOS_DEVICE_RESULT" = success
+            test "$IOS_SIMULATOR_RESULT" = success
           fi
           echo "All required checks passed."

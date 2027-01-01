@@ -28,8 +28,9 @@ use wealthfolio_core::{
     },
     errors::DatabaseError,
     goals::{
-        AccountValuationMap, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan,
-        GoalServiceTrait, GoalUpdate, NewGoal, PreparedRetirementSimulationInput, SaveGoalPlan,
+        AccountValuationMap, ApplyRetirementProposal, Goal, GoalFundingRule, GoalFundingRuleInput,
+        GoalPlan, GoalServiceTrait, GoalUpdate, NewGoal, PreparedRetirementSimulationInput,
+        RetirementComparison, RetirementProposal, RetirementProposalPlans, SaveGoalPlan,
     },
     health::{
         checks::{
@@ -1023,6 +1024,39 @@ impl GoalServiceTrait for MockGoalService {
     ) -> CoreResult<PreparedRetirementSimulationInput> {
         Err(CoreError::Unexpected(
             "MockGoalService::prepare_retirement_simulation_input is not implemented".to_string(),
+        ))
+    }
+
+    async fn compare_retirement_proposal(
+        &self,
+        _goal_id: &str,
+        _proposal: &RetirementProposal,
+        _valuation_map: &AccountValuationMap,
+    ) -> CoreResult<RetirementComparison> {
+        Err(CoreError::Unexpected(
+            "MockGoalService::compare_retirement_proposal is not implemented".to_string(),
+        ))
+    }
+
+    async fn prepare_retirement_proposal_plans(
+        &self,
+        _goal_id: &str,
+        _proposal: &RetirementProposal,
+        _valuation_map: &AccountValuationMap,
+    ) -> CoreResult<RetirementProposalPlans> {
+        Err(CoreError::Unexpected(
+            "MockGoalService::prepare_retirement_proposal_plans is not implemented".to_string(),
+        ))
+    }
+
+    async fn apply_retirement_proposal(
+        &self,
+        _goal_id: &str,
+        _request: &ApplyRetirementProposal,
+        _valuation_map: &AccountValuationMap,
+    ) -> CoreResult<GoalPlan> {
+        Err(CoreError::Unexpected(
+            "MockGoalService::apply_retirement_proposal is not implemented".to_string(),
         ))
     }
 

@@ -20,9 +20,17 @@ import {
   useDateFormatting,
 } from "@wealthfolio/ui";
 import { motion } from "motion/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { useFormContext, type FieldPath, type FieldValues } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+
+export type OptionPremiumState = undefined | "edited" | { contract: string };
+
+export interface OptionCurrencyConfirmation {
+  needsConfirmation: boolean;
+  provisionalCurrency?: string;
+  confirmed?: boolean;
+}
 
 interface OptionContractFieldsProps<TFieldValues extends FieldValues = FieldValues> {
   underlyingName: FieldPath<TFieldValues>;
@@ -37,6 +45,8 @@ interface OptionContractFieldsProps<TFieldValues extends FieldValues = FieldValu
   quoteCcyName?: FieldPath<TFieldValues>;
   /** Field name for unit price — pre-filled with option premium from provider */
   unitPriceName?: FieldPath<TFieldValues>;
+  premiumMarker: RefObject<OptionPremiumState>;
+  currencyConfirmation?: RefObject<OptionCurrencyConfirmation>;
 }
 
 export function OptionContractFields<TFieldValues extends FieldValues = FieldValues>({
@@ -48,6 +58,8 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
   exchangeMicName,
   quoteCcyName,
   unitPriceName,
+  premiumMarker,
+  currencyConfirmation,
 }: OptionContractFieldsProps<TFieldValues>) {
   const amountFormatting = useAmountFormatting();
   const dateFormatting = useDateFormatting();
@@ -56,15 +68,17 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
   const { control, setValue, getValues, watch } = useFormContext<TFieldValues>();
   const optionTypeId = useId();
   const [isExpirationFocused, setIsExpirationFocused] = useState(false);
-  const latestResolveRequestId = useRef(0);
-  const needsCurrencyConfirmation = useRef(false);
-  const provisionalCurrency = useRef<string | undefined>(undefined);
+  const localCurrencyConfirmation = useRef<OptionCurrencyConfirmation>({
+    needsConfirmation: false,
+  });
+  const activeCurrencyConfirmation = currencyConfirmation ?? localCurrencyConfirmation;
 
   // Watch contract fields for summary display and OCC resolve
   const underlying = watch(underlyingName) as string | undefined;
   const strikePrice = watch(strikePriceName) as number | undefined;
   const expirationDate = watch(expirationDateName) as string | undefined;
   const optionType = watch(optionTypeName) as string | undefined;
+  const exchangeMic = exchangeMicName ? (watch(exchangeMicName) as string | undefined) : undefined;
   const quoteCcy = quoteCcyName ? (watch(quoteCcyName) as string | undefined) : undefined;
   const currency = currencyName ? (watch(currencyName) as string | undefined) : undefined;
 
@@ -123,33 +137,53 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
     }
 
     // Track whether currency needs provider confirmation (used by OCC resolve effect)
-    needsCurrencyConfirmation.current =
-      !!currencyName &&
-      !!searchResult &&
-      searchResult.currencySource === "exchange_inferred" &&
-      !searchResult.isExisting;
-    provisionalCurrency.current = searchResult?.currency?.trim();
+    activeCurrencyConfirmation.current = {
+      needsConfirmation:
+        !!currencyName &&
+        !!searchResult &&
+        searchResult.currencySource === "exchange_inferred" &&
+        !searchResult.isExisting,
+      provisionalCurrency: searchCurrency,
+    };
   };
 
   // Resolve option contract quote when all contract fields are filled.
   // Builds OCC symbol → resolves via provider → sets currency + pre-fills premium.
   useEffect(() => {
-    latestResolveRequestId.current += 1;
-    if (isExpirationFocused) return;
-    if (!underlying || !strikePrice || !isValidOptionExpiration(expirationDate) || !optionType)
-      return;
-    if (optionType !== "CALL" && optionType !== "PUT") return;
+    let cancelled = false;
+    const contractKey =
+      underlying &&
+      strikePrice &&
+      isValidOptionExpiration(expirationDate) &&
+      (optionType === "CALL" || optionType === "PUT")
+        ? buildOccSymbol(underlying, expirationDate, optionType, strikePrice)
+        : undefined;
+    const marker = premiumMarker.current;
+    if (
+      unitPriceName &&
+      contractKey &&
+      marker &&
+      marker !== "edited" &&
+      marker.contract !== contractKey
+    ) {
+      premiumMarker.current = undefined;
+      // oxlint-disable-next-line typescript/no-explicit-any
+      setValue(unitPriceName, undefined as any, { shouldDirty: true });
+    }
 
-    const requestId = latestResolveRequestId.current;
+    if (isExpirationFocused || !contractKey) return;
 
-    const occSymbol = buildOccSymbol(underlying, expirationDate, optionType, strikePrice);
-    const exchangeMic = exchangeMicName
-      ? (getValues(exchangeMicName) as string | undefined)
-      : undefined;
-
-    resolveSymbolQuote(occSymbol, exchangeMic, "OPTION")
+    resolveSymbolQuote(contractKey, exchangeMic, "OPTION")
       .then((resolved) => {
-        if (requestId !== latestResolveRequestId.current) return;
+        if (
+          cancelled ||
+          getValues(underlyingName) !== underlying ||
+          getValues(strikePriceName) !== strikePrice ||
+          getValues(expirationDateName) !== expirationDate ||
+          getValues(optionTypeName) !== optionType ||
+          (exchangeMicName && getValues(exchangeMicName) !== exchangeMic)
+        )
+          return;
 
         const confirmedCurrency = resolved?.currency?.trim();
         if (confirmedCurrency && quoteCcyName) {
@@ -158,9 +192,12 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
         }
 
         // Update activity currency if it was exchange-inferred and user hasn't changed it
-        if (needsCurrencyConfirmation.current && confirmedCurrency && currencyName) {
-          const current = getValues(currencyName);
-          if (current === provisionalCurrency.current) {
+        if (confirmedCurrency && activeCurrencyConfirmation.current.needsConfirmation) {
+          activeCurrencyConfirmation.current.confirmed = true;
+          if (
+            currencyName &&
+            getValues(currencyName) === activeCurrencyConfirmation.current.provisionalCurrency
+          ) {
             // oxlint-disable-next-line typescript/no-explicit-any
             setValue(currencyName, confirmedCurrency as any, {
               shouldDirty: true,
@@ -170,19 +207,24 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
         }
 
         // Pre-fill premium if not already set by user
-        if (resolved?.price != null && unitPriceName) {
+        if (resolved?.price != null && unitPriceName && premiumMarker.current !== "edited") {
           const currentPrice = getValues(unitPriceName);
           if (!currentPrice) {
             // oxlint-disable-next-line typescript/no-explicit-any
             setValue(unitPriceName, resolved.price as any, { shouldDirty: true });
+            premiumMarker.current = { contract: contractKey };
           }
         }
       })
       .catch(() => {
         // Ignore — provisional currency from search result is already set
       });
+
+    return () => {
+      cancelled = true;
+    };
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [underlying, strikePrice, expirationDate, optionType, isExpirationFocused]);
+  }, [underlying, strikePrice, expirationDate, optionType, exchangeMic, isExpirationFocused]);
 
   return (
     <div className="space-y-4">

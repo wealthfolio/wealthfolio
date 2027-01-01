@@ -325,7 +325,7 @@
     "investments": "Investments",
     "spending": "Spending",
     "health_filter_single": "Showing the transaction flagged by Health Center",
-    "health_filter_multiple": "Showing transactions flagged by Health Center"
+    "health_filter_multiple": "Filters applied by Health Center"
   },
   "delete_modal": {
     "title": "Delete activity?",
@@ -1229,6 +1229,7 @@
       "warningsBadge_other": "{{count}} warnings",
       "duplicatesBadge_one": "{{count}} duplicate",
       "duplicatesBadge_other": "{{count}} duplicates",
+      "duplicatesLeftOut": "Duplicates won't be imported unless you mark them \"Import Anyway\".",
       "willBeImportedTitle": "{{count}} of {{all}} activities will be imported",
       "excludedDescription_one": "{{count}} activity is excluded. Your data is ready for import.",
       "excludedDescription_other": "{{count}} activities are excluded. Your data is ready for import.",
@@ -1262,11 +1263,12 @@
       "duplicate": "Duplicate",
       "forcedDuplicate": "Will be imported – overrides duplicate detection",
       "duplicateOfLine": "Duplicate of line {{line}} in this import batch",
-      "duplicateExisting": "Duplicate of an existing activity in your portfolio"
+      "duplicateExisting": "Duplicate of an existing activity in your portfolio",
+      "possibleDuplicate": "Possible duplicate: an activity with the same date, type and values already exists"
     },
     "confirm": {
       "noActivitiesTitle": "No Activities to Import",
-      "noActivitiesDescription": "All activities have been skipped or have validation errors. Go back to review and fix any issues.",
+      "noActivitiesDescription": "All activities have been skipped, are duplicates or have validation errors. Go back to review and fix any issues.",
       "readyTitle": "{{count}} activities ready to import",
       "warningsDescription": "{{count}} activities have warnings but will still be imported.",
       "forcedDuplicatesDescription_one": "Includes {{count}} duplicate marked \"import anyway\".",

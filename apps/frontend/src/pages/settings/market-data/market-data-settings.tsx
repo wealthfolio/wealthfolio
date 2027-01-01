@@ -201,6 +201,8 @@ function ProviderSettings({
     }
     if (normalized === "dividends")
       return { icon: null, label: t("settings:market_data_page.feature_dividends") };
+    if (normalized === "upcoming dividends")
+      return { icon: null, label: t("settings:market_data_page.feature_upcoming_dividends") };
     if (normalized === "no api key")
       return { icon: null, label: t("settings:market_data_page.feature_no_api_key") };
     return { icon: null, label: feature };

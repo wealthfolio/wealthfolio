@@ -15,6 +15,7 @@ vi.mock("@/pages/layouts/navigation/navigation-mode-context", () => ({
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 beforeEach(() => {
+  localStorage.clear();
   platform.isMobile = false;
   platform.isMacOS = false;
   platform.isTauri = true;
@@ -80,3 +81,23 @@ it.each([false, true])(
     expect(screen.queryByText("settings:appearance_menu_bar")).not.toBeInTheDocument();
   },
 );
+
+it("switches haptic feedback off in the phone apps", () => {
+  platform.isMobile = true;
+  render(<AppearanceForm />);
+  const haptics = screen.getByRole("switch", { name: "settings:appearance_haptics_title" });
+  expect(haptics).toBeChecked();
+
+  fireEvent.click(haptics);
+  expect(haptics).not.toBeChecked();
+  expect(localStorage.getItem("haptic-feedback")).toBe("false");
+});
+
+it.each([
+  { isMobile: false, isTauri: true },
+  { isMobile: true, isTauri: false },
+])("has no haptic feedback switch where the app never vibrates: %o", (where) => {
+  Object.assign(platform, where);
+  render(<AppearanceForm />);
+  expect(screen.queryByText("settings:appearance_haptics_title")).not.toBeInTheDocument();
+});

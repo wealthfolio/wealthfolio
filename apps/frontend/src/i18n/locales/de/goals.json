@@ -70,6 +70,10 @@
     "years_left_one": "Noch {{count}} Jahr",
     "years_left_other": "Noch {{count}} Jahre",
     "years_months_left": "Noch {{years}} J {{months}} M",
+    "projected_fi_at_age": "FU voraussichtlich mit {{age}} Jahren",
+    "fi_not_projected": "FU nicht prognostiziert",
+    "desired_age": "gewünschtes Alter {{age}}",
+    "planned_retirement_at_age": "Geplanter Ruhestand mit {{age}} Jahren",
     "quote_car": "für den Weg voraus",
     "quote_home": "ein Ort zum Nachhausekommen",
     "quote_education": "für das Lernen von morgen",
@@ -102,9 +106,7 @@
       "nominal_tip": "Zeigt den künftigen Betrag nach Inflation. Das ist der Betrag, den Sie in jenem künftigen Jahr sehen würden."
     },
     "age_label": "Alter {{age}}",
-    "failed_to_load_portfolio": "Portfoliodaten konnten nicht geladen werden: {{message}}",
     "recalculating": "Ruhestandsprognose wird neu berechnet…",
-    "no_portfolio_data": "Keine Portfoliodaten gefunden. Fügen Sie Konten und Positionen hinzu, um Ihre Ruhestandsprognose zu sehen.",
     "badge": {
       "runs_short": "Reicht nicht",
       "shortfall": "Fehlbetrag",
@@ -120,6 +122,8 @@
       "age": "Alter {{age}}",
       "spending_gap_prefix": "Eine Ausgabenlücke wird prognostiziert ab",
       "spending_gap_suffix": "bevor der Plan das Alter von {{age}} erreicht.",
+      "bill_unpaid_prefix": "Eine einmalige Ausgabe bleibt voraussichtlich unbezahlt im",
+      "bill_unpaid_suffix": "vor Beginn des Ruhestands.",
       "short_prefix": "Mit {{age}} Jahren beträgt Ihre prognostizierte Lücke",
       "short_suffix": "um den Ruhestand bis zum Alter von {{age}} zu finanzieren.",
       "depleted_prefix": "Das Portfolio reicht voraussichtlich nicht mehr ab",
@@ -143,13 +147,14 @@
       "unavailable": "Bei Ihren aktuellen Annahmen und einem Beitrag von <contribution>{{contribution}}</contribution> lässt sich das Kapitalziel nicht schätzen. Vergleichen Sie Annahmen unter Was wäre wenn."
     },
     "progress": {
-      "portfolio_today": "Portfolio heute",
+      "portfolio_today": "Heute berücksichtigt",
       "required_at_age": "Erforderlich mit {{age}}",
       "target_at_age": "Ziel mit {{age}}",
       "capital_needed_tip_traditional": "Geschätzter Kapitalbedarf im Zielrentenalter anhand der Annahmen zu Ausgaben, Einkommen, Steuern, Renditen und Gebühren. Angezeigt in {{valueLabel}}.",
       "capital_needed_tip_fire": "Geschätzter Kapitalbedarf im Zielrentenalter anhand der Annahmen zu Ausgaben, Einkommen, Steuern, Renditen und Gebühren. Angezeigt in {{valueLabel}}.",
       "not_available": "Nicht verfügbar",
-      "funded_pct": "{{pct}} finanziert"
+      "funded_pct": "{{pct}} finanziert",
+      "funded_pct_todays_money": "{{pct}} finanziert, in heutigem Wert"
     },
     "chart": {
       "projection_age_range": "Prognose · Alter {{start}} → {{end}}",
@@ -165,8 +170,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "Geschätztes Kapital heute",
-      "coast_tip_nominal": "Das heute benötigte geschätzte Kapital, ausgedrückt im Geldwert zum Rentenalter anhand der angenommenen Inflation. Dies ist eine Wertumrechnung, kein prognostiziertes Anlagewachstum.",
-      "coast_tip_real": "Geschätztes heutiges Kapital: Das Rentenziel wird mit der angenommenen Rendite vor dem Ruhestand nach Gebühren abgezinst. Die Rentenannahmen bleiben unverändert.",
+      "coast_tip": "Geschätztes heutiges Kapital: Das Rentenziel wird mit der angenommenen Rendite vor dem Ruhestand nach Gebühren abgezinst. Die Rentenannahmen bleiben unverändert.",
       "lean_fire": "Lean FIRE",
       "lean_hint": "70 % der geplanten Ausgaben",
       "lean_tip": "Geschätztes Kapital für 70 % Ihrer geplanten Ausgaben bei unveränderten übrigen Annahmen. Dies ist das Lean-FIRE-Szenario des Planers.",
@@ -189,6 +193,9 @@
       "at_retirement": "Bei Ruhestand",
       "over_time": "Im Zeitverlauf",
       "at_age_dash": "Mit {{age}} —",
+      "at_age": "Mit {{age}}",
+      "previous_year": "Vorheriges Jahr",
+      "next_year": "Nächstes Jahr",
       "amount_per_mo": "{{amount}}/Mon.",
       "planned_spending": "geplante Ausgaben",
       "stream_title": "{{label}}: {{pct}}",
@@ -215,7 +222,6 @@
       "projection_unavailable": "Die Deckungsprognose ist für diesen Plan nicht verfügbar.",
       "age_range": "Alter {{start}} → {{end}}",
       "starts_at": "Ab Alter {{age}}",
-      "ended_at": "Endete mit {{age}}",
       "not_active": "Nicht aktiv"
     },
     "disclaimer": {
@@ -226,6 +232,7 @@
       "unavailable": "Das Ziel lässt sich mit den aktuellen Annahmen nicht schätzen. Vergleichen Sie Annahmen unter Was wäre wenn.",
       "depleted": "Das Portfolio reicht voraussichtlich ab Alter {{age}} nicht mehr aus. Vergleichen Sie Annahmen unter Was wäre wenn.",
       "gap": "Ab Alter {{age}} wird eine Ausgabenlücke prognostiziert. Vergleichen Sie Annahmen unter Was wäre wenn.",
+      "bill": "Eine einmalige Ausgabe im Alter {{age}} bleibt voraussichtlich vor Beginn des Ruhestands unbezahlt. Vergleichen Sie Annahmen unter Was wäre wenn.",
       "fund": "{{label}} ist voraussichtlich mit {{age}} aufgebraucht; die modellierten Zahlungen enden dann. Vergleichen Sie Auszahlungs- und Einkommensannahmen.",
       "shortfall": "Zum Ruhestand wird eine Lücke prognostiziert. Vergleichen Sie Annahmen unter Was wäre wenn.",
       "reached": "Das aktuelle Portfolio erreicht unter Ihren Annahmen das geschätzte Ziel für finanzielle Unabhängigkeit.",
@@ -237,6 +244,23 @@
   "sidebar": {
     "more_info_about": "Mehr Infos zu {{label}}",
     "edit_section": "{{title}} bearbeiten",
+    "amounts_per": "Beträge anzeigen pro",
+    "period_month": "Monat",
+    "period_year": "Jahr",
+    "frequency": "Wie oft",
+    "frequency_repeats": "Wiederkehrend",
+    "frequency_once": "Einmalig",
+    "amount": "Betrag",
+    "at_age": "Im Alter",
+    "once_at_age": "Einmalig mit {{age}}",
+    "last_paid_age": "Letzte Zahlung mit {{age}}",
+    "before_retirement": "Vor dem Ruhestand, nicht berücksichtigt",
+    "count_while_saving": "Vor dem Ruhestand berücksichtigen",
+    "count_while_saving_on_spending": "Wird mit {{age}} Jahren aus Ihrem Ersparten bezahlt, ob im Ruhestand oder nicht, einschließlich Steuern auf die Entnahme. Bleibt bei diesem Alter, auch wenn sich der Ruhestand verschiebt. Schalten Sie dies aus, wenn Ihr monatlicher Beitrag oder ein anderes Ziel den Betrag bereits abdeckt.",
+    "count_while_saving_on_income": "Wird mit {{age}} Jahren berücksichtigt, ob im Ruhestand oder nicht: Der Betrag deckt zuerst, was in diesem Jahr fällig ist, der Rest wird Ihrem Ersparten hinzugefügt. Bleibt bei diesem Alter, auch wenn sich der Ruhestand verschiebt. Schalten Sie dies aus, wenn Ihr monatlicher Beitrag den Betrag bereits enthält.",
+    "count_while_saving_off": "Wird nur berücksichtigt, wenn Sie mit {{age}} Jahren bereits im Ruhestand sind.",
+    "count_while_saving_past": "Das Alter {{age}} ist bereits vorbei, daher wird dieser Betrag nicht mehr berücksichtigt.",
+    "before_retirement_counted": "Vor dem Ruhestand, berücksichtigt",
     "warnings": {
       "high_inflation": "Hohe Inflationsannahme. Langfristige Ausgabenbedarfe reagieren bei diesem Satz empfindlicher.",
       "high_fee": "Hohe Gebührenannahme. Der Gebühreneffekt verringert die langfristigen Renditen erheblich.",
@@ -284,6 +308,7 @@
       "item_fallback": "Ausgabenposten",
       "name_placeholder": "Name der Ausgabe",
       "monthly_spending": "Monatliche Ausgaben",
+      "yearly_spending": "Jährliche Ausgaben",
       "from_age": "Ab Alter",
       "from_age_placeholder": "Ruhestand",
       "to_age": "Bis Alter",
@@ -324,6 +349,8 @@
       "income_type_help": "Verwenden Sie Einkommen für monatlich gezahlte Renten. Verwenden Sie Fonds für Salden, die in eine geschätzte Auszahlung umgewandelt werden (z. B. RRSP/RRIF in Kanada, 401(k)/IRA in den USA).",
       "fund": "Fonds",
       "monthly_income_after_tax": "Monatliches Einkommen nach Steuern",
+      "yearly_income_after_tax": "Jährliches Einkommen nach Steuern",
+      "amount_after_tax": "Betrag nach Steuern",
       "current_fund_balance": "Aktueller Fondssaldo",
       "monthly_fund_contribution": "Monatlicher Fondsbeitrag",
       "fund_return_before_payout": "Fondsrendite vor Auszahlung",
@@ -338,6 +365,8 @@
       "monthly_payout_after_tax": "Monatliche Auszahlung nach Steuern",
       "payout_estimate_note": "Die geschätzte Auszahlung beträgt {{pct}} des Fondsguthabens pro Jahr. Bei bereits laufenden Auszahlungen hat ein eingegebener Monatsbetrag Vorrang.",
       "start_age": "Startalter",
+      "until_age": "Bis Alter",
+      "until_age_placeholder": "Planende",
       "income_growth": "Einkommenswachstum",
       "income_growth_help": "Wählen Sie, ob dieses Einkommen mit der Plan-Inflation steigt oder fest bleibt.",
       "indexed": "Indexiert",
@@ -475,9 +504,9 @@
     "quick_start": {
       "title": "Schnellstart — 5 Schritte",
       "step1_title": "Grundlagen des Plans festlegen",
-      "step1_desc": "Legen Sie in den Planeingaben Plantyp, Geburtsmonat, Rentenalter, Planungshorizont und monatlichen Beitrag fest.",
+      "step1_desc": "Legen Sie den Plantyp, Ihren Geburtsmonat, das Rentenalter und den Planungshorizont fest. Geben Sie Ihren monatlichen Beitrag und die jährliche Steigerung ein. Bei 0 % bleibt der Beitrag gleich.",
       "step2_title": "Ausgaben im Ruhestand eingeben",
-      "step2_desc": "Fügen Sie unter Ausgaben im Ruhestand die monatlichen Ausgabenposten hinzu, die der Plan finanzieren soll. Verwenden Sie heutiges Geld; die Inflation wird durch die Plan-Annahmen berücksichtigt.",
+      "step2_desc": "Geben Sie Ihre Ausgaben in heutiger Kaufkraft an. Wählen Sie für regelmäßige Ausgaben und Einnahmen Monats- oder Jahresbeträge. Die letzte Zahlung erfolgt im Jahr vor dem Endalter. Geben Sie Einmalzahlungen in voller Höhe an.",
       "step3_title": "Renteneinkommen hinzufügen",
       "step3_desc": "Fügen Sie Ruhestandseinkommen wie Renten, Teilzeitarbeit oder Leibrenten hinzu. Bei einem Pensionsfonds basiert die geschätzte monatliche Auszahlung auf dem prognostizierten Guthaben und dem eingestellten jährlichen Auszahlungssatz, sofern kein Monatsbetrag eingegeben wird.",
       "step4_title": "Annahmen, Steuern und Kontoanteile prüfen",
@@ -502,8 +531,10 @@
     },
     "what_if": {
       "title": "Was-wäre-wenn verstehen",
+      "try_change_title": "Eine Änderung ausprobieren",
+      "try_change_desc": "Ändern Sie das Ruhestandsalter, den monatlichen Beitrag oder die regelmäßigen Ausgaben und sehen Sie den gespeicherten Plan Jahr für Jahr neben dem Vorschlag. Gespeichert wird erst, wenn Sie „Prüfen und anwenden“ wählen. Der Markttest lässt beide dieselben Marktverläufe durchlaufen, sodass ein Unterschied von Ihrer Änderung kommt, und zeigt jeden einzelnen Verlauf Jahr für Jahr.",
       "market_paths_title": "Marktpfade",
-      "market_paths_desc": "Wir modellieren verschiedene Marktverläufe anhand Ihrer Annahmen. Die Schattierung zeigt das 10.–90. Perzentil je Alter; die Linie zeigt den Median aller Verläufe, keinen einzelnen Verlauf. Gezählt werden Verläufe, die die geplanten Ausgaben in jedem Jahr decken; FIRE-Verläufe müssen auch finanzielle Unabhängigkeit erreichen.",
+      "market_paths_desc": "Wir modellieren verschiedene Marktverläufe anhand Ihrer Annahmen. Die Schattierung zeigt das 10.–90. Perzentil je Alter; die Linie zeigt den Median aller Verläufe, keinen einzelnen Verlauf. Gezählt werden Verläufe, die die geplanten Ausgaben in jedem Jahr decken; FIRE-Verläufe müssen auch finanzielle Unabhängigkeit erreichen. Ein Verlauf kann mit einem Saldo von null enden, wenn alle Ausgaben gedeckt sind.",
       "base_case_title": "Basisfall",
       "base_case_desc": "Zeigt denselben deterministischen Basisplan wie die Übersicht und verweist dann auf das größte Stresstest-Ergebnis, damit Sie sehen, was am wichtigsten ist.",
       "stress_tests_title": "Stresstests",
@@ -523,6 +554,8 @@
       "inflation_desc": "Die Inflationsannahme erhöht Ausgaben und inflationsgebundene Einnahmen im Zeitverlauf. Einzelne Posten können eigene Raten verwenden.",
       "returns_title": "Renditen, Gebühren und Volatilität",
       "returns_desc": "Die Rendite vor dem Ruhestand bestimmt die Ansparphase. Die Rendite während des Ruhestands bestimmt die Entnahmephase und das erforderliche Kapital. Geben Sie beide als langfristige jährliche Wachstumsraten (CAGR) ein: die Rate, mit der Ihr Geld tatsächlich jedes Jahr wächst, nicht den einfachen Durchschnitt der Jahresrenditen. Jährliche Anlagegebühren werden von beiden abgezogen. Die Volatilität wird nur bei Marktpfad-Prüfungen verwendet — höhere Werte erzeugen eine breitere Spanne von Ergebnissen.",
+      "one_time_title": "Einmalbeträge vor dem Ruhestand",
+      "one_time_desc": "Eine einmalige Ausgabe oder Einnahme hat ein festes Alter. Ist „Vor dem Ruhestand berücksichtigen“ eingeschaltet, zählt sie in diesem Alter auch dann, wenn Sie noch sparen: Eine Ausgabe wird aus Ihrem Ersparten bezahlt, einschließlich Steuern auf die Entnahme; eine Einnahme deckt zuerst die Ausgaben dieses Jahres und fließt danach in Ihr Erspartes. Der Betrag wird bis zu seinem Alter nach der Inflationseinstellung des Postens angepasst. Lassen Sie den Schalter aus, wenn Ihr monatlicher Beitrag oder ein anderes Ziel den Betrag bereits berücksichtigt, damit er nicht doppelt zählt. Einmalbeträge, die vor Einführung dieser Option gespeichert wurden, bleiben aus, bis Sie sie einschalten.",
       "horizon_title": "Alter des Planungshorizonts",
       "horizon_desc": "Das Alter, bis zu dem Ruhestandsausgaben und Was-wäre-wenn-Ergebnisse modelliert werden. Eine Annahme über den Planungszeitraum, keine Vorhersage der Lebensdauer."
     },
@@ -564,6 +597,9 @@
     "no_plan_yet": "Dieses Ziel hat noch keinen detaillierten Plan."
   },
   "funding": {
+    "review_accounts": "Konten prüfen",
+    "requested": "Vorgesehen: {{percent}}",
+    "review_error": "Die Kontoanteile konnten nicht geladen werden.",
     "account_shares": "Kontoanteile",
     "saving": "Wird gespeichert...",
     "edit_account_shares": "Kontoanteile bearbeiten",
@@ -604,6 +640,94 @@
     "todays_money": "in heutigem Geld",
     "nominal_money": "in nominalem Geld",
     "showing": "Anzeige: {{label}}"
+  },
+  "comparison": {
+    "eyebrow": "Vergleichen",
+    "heading": "Eine Änderung ausprobieren",
+    "description": "Ändern Sie das Ruhestandsalter, den monatlichen Beitrag oder die regelmäßigen Ausgaben, um den gespeicherten Plan neben einem Vorschlag zu sehen. Beide verwenden dieselben Kontowerte. Es wird nichts gespeichert.",
+    "saved_plan": "Gespeicherter Plan",
+    "proposal": "Vorschlag",
+    "recurring_spending": "Regelmäßige Ausgaben",
+    "recurring_spending_hint": "Summe aller regelmäßigen Ausgabenposten des Plans pro Monat. Jeder Posten ändert sich um denselben Anteil; einmalige Ausgaben bleiben wie eingegeben.",
+    "discard": "Verwerfen",
+    "review_apply": "Prüfen und anwenden",
+    "applying": "Wird angewendet...",
+    "review_title": "Diese Änderung auf Ihren Plan anwenden?",
+    "review_description": "Der gespeicherte Plan wird durch den Vorschlag ersetzt. Sie können ihn jederzeit wieder ändern.",
+    "apply": "Auf Plan anwenden",
+    "plan_changed": "Der Plan oder seine Kontowerte haben sich seit diesem Vergleich geändert. Er wurde neu berechnet: Prüfen Sie ihn und wenden Sie ihn dann an.",
+    "apply_failed": "Die Änderung wurde nicht gespeichert. Ihr Vorschlag ist noch da: Versuchen Sie es erneut.",
+    "quotes_heading": "Jede dieser Änderungen allein deckt die Ausgaben in jedem Jahr:",
+    "quotes_heading_fire": "Jede dieser Änderungen allein finanziert den Ruhestand im gewünschten Alter:",
+    "quote": {
+      "retire_at": "Mit {{age}} in den Ruhestand",
+      "save_more": "{{amount}} mehr pro Monat sparen",
+      "spend": "{{amount}} pro Monat ausgeben"
+    },
+    "error": "Der Vergleich konnte nicht berechnet werden. Versuchen Sie es erneut.",
+    "headline": {
+      "gap_moves": "Die erste Ausgabenlücke verschiebt sich von Alter {{from}} auf {{to}}.",
+      "gap_closed": "Die Ausgabenlücke ab Alter {{from}} ist geschlossen.",
+      "gap_opened": "Ab Alter {{to}} entsteht eine Ausgabenlücke.",
+      "gap_stays": "Die erste Ausgabenlücke bleibt bei Alter {{age}}.",
+      "both_covered": "Beide Pläne decken die Ausgaben in jedem Jahr.",
+      "never_starts": "Mit diesem Vorschlag beginnt der Ruhestand nie.",
+      "now_starts": "Mit diesem Vorschlag beginnt der Ruhestand mit {{age}}."
+    },
+    "retirement_moves": "Der Ruhestand beginnt mit {{to}} statt mit {{from}}.",
+    "year_shown": "Angezeigtes Jahr",
+    "state": {
+      "working": "Erwerbstätig",
+      "covered": "Gedeckt",
+      "gap": "Ausgabenlücke"
+    },
+    "year_heading": "Alter {{age}}, in heutigem Geld",
+    "year_state": "Jahr",
+    "whole_plan": "Gesamter Plan",
+    "retirement_starts": "Beginn des Ruhestands",
+    "first_gap_year": "Erstes Jahr mit Lücke",
+    "gap_years": "Jahre mit Lücke",
+    "unfunded_total": "Nicht finanzierte Ausgaben insgesamt, in heutigem Geld",
+    "never": "Nie",
+    "none": "Keine",
+    "uncounted": "Im Vorschlag nicht berücksichtigt, weil sie jetzt vor dem Ruhestand liegen: {{items}}.",
+    "basis": "Beide beginnen mit {{amount}} heute und verwenden Renditen, Gebühren, Inflation und Planungshorizont des gespeicherten Plans.",
+    "risk": {
+      "heading": "Markttest",
+      "run": "Markttest starten",
+      "running": "Läuft...",
+      "retry": "Erneut versuchen",
+      "description": "Beide Pläne durchlaufen dieselben {{paths}} Marktverläufe. Ein Unterschied kommt so von der Änderung und nicht vom Zufall.",
+      "error": "Der Markttest konnte nicht ausgeführt werden. Der Vergleich oben ist davon nicht betroffen.",
+      "paid_in_full": "Bezahlt jede Ausgabe",
+      "on_time": "Ruhestand beginnt pünktlich",
+      "delayed": "Ruhestand beginnt später",
+      "never_started": "Ruhestand beginnt nie",
+      "with_unpaid": "Hat ungedeckte Ausgaben",
+      "first_unpaid_age": "Erstes Jahr mit Lücke, typisch",
+      "unpaid_years": "Jahre mit Lücke, typisch",
+      "unpaid_amount": "Ungedeckte Ausgaben, typisch",
+      "close": "Rest am Ende, Median-Verlauf",
+      "paired": "In {{gained}} von {{paths}} Verläufen bezahlt der Vorschlag jede Ausgabe, der gespeicherte Plan aber nicht. In {{lost}} ist es umgekehrt.",
+      "typical_note": "Typische Werte sind die eines Verlaufs: desjenigen mit dem Median-Betrag unter den Verläufen mit ungedeckten Ausgaben. Beträge in heutiger Kaufkraft.",
+      "show_path": "Einen Verlauf ansehen",
+      "hide_path": "Schließen",
+      "path": "Verlauf",
+      "path_of": "von {{paths}}",
+      "previous_path": "Vorheriger Verlauf",
+      "next_path": "Nächster Verlauf",
+      "path_error": "Dieser Verlauf konnte nicht geladen werden.",
+      "path_note": "Ein Marktverlauf, Jahr für Jahr, für beide Pläne. Beträge in heutiger Kaufkraft zu den Preisen dieses Verlaufs.",
+      "col_age": "Alter",
+      "col_return": "Rendite",
+      "col_saved_return": "Gespeicherter Plan, Rendite",
+      "col_proposal_return": "Vorschlag, Rendite",
+      "col_saved_start": "Gespeicherter Plan, Jahresbeginn",
+      "col_saved_unpaid": "Gespeicherter Plan, ungedeckt",
+      "col_proposal_start": "Vorschlag, Jahresbeginn",
+      "col_proposal_unpaid": "Vorschlag, ungedeckt",
+      "path_close": "Rest am Ende"
+    }
   },
   "coverage_chart": {
     "age_value": "Alter {{age}} · {{valueLabel}}",
@@ -732,6 +856,7 @@
     "hint_monthly_contribution": "Geplante Einzahlungen für dieses Ziel",
     "hint_expected_annual_return": "Auf 0 % setzen für reine Bargeldziele",
     "per_month_suffix": "/Mon.",
+    "per_year_suffix": "/Jahr",
     "your_target_date": "Ihrem Zieldatum",
     "status_setup_needed": "Einrichtung erforderlich",
     "headline_setup_prefix": "Legen Sie ein Ziel fest, um",
@@ -781,7 +906,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "Ein unbekannter Fehler ist aufgetreten."
+      "unknown": "Ein unbekannter Fehler ist aufgetreten.",
+      "projection_changed": "Dieser Plan hat sich seit dem Laden der Seite geändert. Laden Sie die Seite neu und führen Sie die Pfade erneut aus."
     },
     "actions": {
       "refresh": "Aktualisieren",
@@ -799,6 +925,7 @@
       "years_late_other": "{{count}} Jahre zu spät",
       "projected_run_short": "voraussichtlich zu knapp",
       "short_at_retirement": "im Ruhestand unzureichend",
+      "bill_unpaid": "mit {{age}} für eine einmalige Ausgabe unzureichend",
       "ahead_of_target": "dem Ziel voraus"
     },
     "hero": {
@@ -842,6 +969,7 @@
       "years_short_other": "{{count}} J.",
       "runs_short_at": "Wird knapp mit {{age}}",
       "gap_starts_at": "Lücke beginnt mit {{age}}",
+      "bill_unpaid_at": "Ausgabe unbezahlt mit {{age}}",
       "gap": "Lücke",
       "runs_short": "Wird knapp",
       "from": "von",
@@ -956,7 +1084,7 @@
       },
       "spending-shock": {
         "label": "Höhere Ausgaben",
-        "description": "Alle Ruhestandsausgaben sind 10 % höher."
+        "description": "Regelmäßige Ruhestandsausgaben sind 10 % höher. Einmalige Ausgaben bleiben wie eingegeben."
       },
       "retire-earlier": {
         "label": "Ruhestand 2 Jahre früher",
