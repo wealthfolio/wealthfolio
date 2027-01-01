@@ -400,6 +400,13 @@ impl<'a> TransferCandidatePool<'a> {
 /// import still adds such a row; the review screen translates the warning.
 const POSSIBLE_DUPLICATE_WARNING: &str = "_possible_duplicate";
 
+/// What the import check keeps of an asset it loaded, to derive a row's total.
+#[derive(Clone, Copy)]
+struct ImportCashTerms {
+    multiplier: Decimal,
+    is_crypto: bool,
+}
+
 /// A file row with an import key, as the check and the import both see it:
 /// its position in the file and the asset it resolved to, if any.
 struct KeyedImportRow<'a> {
@@ -4439,9 +4446,9 @@ impl ActivityService {
         &self,
         rows: &[(usize, &ActivityImport)],
         default_account_id: &str,
+        cash_terms: &HashMap<String, ImportCashTerms>,
         claimed: HashSet<String>,
     ) -> Result<Vec<usize>> {
-        let mut assets: HashMap<String, Option<Asset>> = HashMap::new();
         let mut keyed: Vec<(usize, String)> = Vec::new();
         let mut account_ids: HashSet<String> = HashSet::new();
         let mut dates: Vec<DateTime<Utc>> = Vec::new();
@@ -4453,17 +4460,12 @@ impl ActivityService {
             {
                 continue;
             }
-            let asset = asset_id.and_then(|id| {
-                assets
-                    .entry(id.to_string())
-                    .or_insert_with(|| self.asset_service.get_asset_by_id(id).ok())
-                    .as_ref()
-            });
+            let terms = asset_id.and_then(|id| cash_terms.get(id)).copied();
             let mut values = (*row).clone();
             values.payee = None;
             values.description = None;
             values.comment = None;
-            values.amount = Self::imported_final_amount(row, asset);
+            values.amount = Self::imported_final_amount(row, asset_id, terms);
             values.quantity = values.quantity.filter(|value| !value.is_zero());
             values.unit_price = values.unit_price.filter(|value| !value.is_zero());
             let (Some(key), Some(date)) = (
@@ -4524,17 +4526,21 @@ impl ActivityService {
 
     /// The final cash the import would store for a row: a missing total is
     /// derived and a trade's total before charges gains them.
-    fn imported_final_amount(row: &ActivityImport, asset: Option<&Asset>) -> Option<Decimal> {
+    fn imported_final_amount(
+        row: &ActivityImport,
+        asset_id: Option<&str>,
+        terms: Option<ImportCashTerms>,
+    ) -> Option<Decimal> {
         let mut activity = NewActivity::from(row.clone());
         Self::normalize_new_activity_economic_signs(&mut activity);
         let cash_scale = Self::derived_cash_scale(
             &activity.currency,
-            asset.is_some_and(|asset| asset.instrument_type == Some(InstrumentType::Crypto)),
+            terms.is_some_and(|terms| terms.is_crypto),
         );
         Self::ensure_new_activity_final_amount(
             &mut activity,
-            asset.map(|asset| asset.id.as_str()),
-            asset.map_or(Decimal::ONE, Asset::contract_multiplier),
+            asset_id,
+            terms.map_or(Decimal::ONE, |terms| terms.multiplier),
             cash_scale,
             false,
         );
@@ -6873,6 +6879,7 @@ impl ActivityService {
         }
         let mut quote_ccy_cache: QuoteCcyCache = HashMap::new();
         let mut activities_with_status: Vec<ActivityImport> = Vec::new();
+        let mut cash_terms: HashMap<String, ImportCashTerms> = HashMap::new();
 
         for mut activity in activities {
             // Recomputed below: a marker from an earlier check may be stale.
@@ -7157,6 +7164,13 @@ impl ActivityService {
             if let Some(ref id) = existing_id {
                 activity.asset_id = Some(id.clone());
                 if let Some(asset) = existing_asset {
+                    cash_terms.insert(
+                        id.clone(),
+                        ImportCashTerms {
+                            multiplier: asset.contract_multiplier(),
+                            is_crypto: asset.instrument_type == Some(InstrumentType::Crypto),
+                        },
+                    );
                     activity.symbol_name = asset.name;
                     asset_currency = Some(asset.quote_ccy.clone());
                     if activity.quote_mode.is_none() {
@@ -7410,7 +7424,7 @@ impl ActivityService {
                 .cloned()
                 .collect();
             // Only advice: a failed read must not make the rows invalid.
-            self.find_possible_duplicates(&unmatched, &account_id, claimed)
+            self.find_possible_duplicates(&unmatched, &account_id, &cash_terms, claimed)
                 .await
                 .unwrap_or_else(|error| {
                     warn!("Import check could not look for possible duplicates: {error}");
