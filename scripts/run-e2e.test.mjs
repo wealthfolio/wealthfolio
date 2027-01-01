@@ -70,7 +70,7 @@ test(
   async (t) => {
     const childScript = `
       process.stdin.on("end", () => process.exit(0)).resume();
-      console.log(process.pid);
+      console.log(String(process.pid));
     `;
     const server = spawnServer(process.execPath, ["-e", handoff(childScript)], {
       stdio: ["pipe", "pipe", "inherit"],
@@ -97,7 +97,7 @@ test(
   async (t) => {
     const childScript = `
       process.on("SIGTERM", () => process.stdout.write("stopped\\n", () => process.exit(0)));
-      console.log(process.pid);
+      console.log(String(process.pid));
       setTimeout(() => process.exit(1), 15000);
     `;
     const server = spawnServer(process.execPath, ["-e", handoff(childScript)], {
