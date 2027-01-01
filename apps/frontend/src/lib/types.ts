@@ -1602,6 +1602,8 @@ export interface ContributionLimitDetails {
 
 // Renamed from CumulativeReturn to match Rust struct ReturnData
 export interface ReturnData {
+  /** Measurement date of a return carried across idle or unvalued days. */
+  effectiveDate?: string;
   date: string; // Changed from CumulativeReturn
   value: number;
 }
@@ -1700,6 +1702,8 @@ export interface PerformanceSummary {
 
 /** One way of measuring return; `period` is missing when the scope cannot support it. */
 export interface PerformanceReturnView {
+  /** Dates measured by the return can differ from the requested window. */
+  measurementPeriod?: PerformancePeriod;
   period?: number | null;
   /** Yearly rate: the same return over a year, from one year of history. ROI has none. */
   annualized?: number | null;

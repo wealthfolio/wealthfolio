@@ -73,6 +73,7 @@ export const QueryKeys = {
 
   PERFORMANCE_SUMMARY: "performanceSummary",
   PERFORMANCE_HISTORY: "performanceHistory",
+  US_CPI: "usCpi",
   REALIZED_SALES: "realizedSales",
 
   HISTORY_VALUATION: "historyValuation",

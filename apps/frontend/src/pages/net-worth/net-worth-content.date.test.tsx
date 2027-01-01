@@ -1,15 +1,18 @@
 import type { useNetWorthHistory } from "@/hooks/use-alternative-assets";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render as renderView, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const queryMocks = vi.hoisted(() => ({
+  cpi: vi.fn(),
   useNetWorth: vi.fn(),
   useNetWorthHistory: vi.fn<(options: Parameters<typeof useNetWorthHistory>[0]) => unknown>(),
 }));
 const settingsMock = vi.hoisted(() => ({ timezone: "Asia/Shanghai" }));
 const intervalMocks = vi.hoisted(() => ({ period: "ALL" as "ALL" | "1M" | "YTD" }));
 
+vi.mock("@/adapters", () => ({ getUsCpi: queryMocks.cpi }));
 vi.mock("@/hooks/use-alternative-assets", () => queryMocks);
 const accounts = vi.hoisted(() => [
   { id: "acc-1", meta: '{"includeIn":{"investments":false}}' },
@@ -147,6 +150,15 @@ vi.mock("react-i18next", () => ({
 
 import { NetWorthContent } from "./net-worth-content";
 
+function render(view: React.ReactElement) {
+  const client = new QueryClient();
+  return renderView(view, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+}
+
 function latestEnabledHistoryCall() {
   return queryMocks.useNetWorthHistory.mock.calls
     .filter(([options]) => options.enabled)
@@ -189,6 +201,56 @@ describe("NetWorthContent current-date queries", () => {
     vi.useRealTimers();
     vi.clearAllMocks();
   });
+
+  it("does not request CPI offline or offer US CPI for another currency", () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const history = (currency: string) => ({
+      data: [{ date: "2026-01-01", currency, netWorth: 100 }],
+    });
+    try {
+      queryMocks.useNetWorthHistory.mockReturnValue(history("USD"));
+      const { rerender } = render(<NetWorthContent />);
+      fireEvent.click(screen.getByText("performance:inflation.real"));
+      expect(screen.getByText("performance:inflation.unavailable")).toBeInTheDocument();
+      online.mockReturnValue(true);
+      queryMocks.useNetWorthHistory.mockReturnValue(history("EUR"));
+      rerender(<NetWorthContent />);
+      expect(screen.queryByText("performance:inflation.real")).not.toBeInTheDocument();
+      expect(queryMocks.cpi).not.toHaveBeenCalled();
+    } finally {
+      online.mockRestore();
+    }
+  });
+
+  it.each([true, false])(
+    "keeps the nominal history usable with CPI success=%s",
+    async (success) => {
+      vi.useRealTimers();
+      if (success) queryMocks.cpi.mockResolvedValue({ "2026-01": 100, "2026-02": 105 });
+      else queryMocks.cpi.mockRejectedValue(new Error("offline"));
+      queryMocks.useNetWorthHistory.mockReturnValue({
+        data: [100, 110].map((netWorth, i) => ({
+          date: i ? "2026-03-01" : "2026-01-01",
+          currency: "USD",
+          netWorth,
+          totalAssets: netWorth,
+          totalLiabilities: 0,
+        })),
+      });
+      render(<NetWorthContent />);
+      expect(queryMocks.cpi).not.toHaveBeenCalled();
+      const amount = screen.getByTestId("change-amount");
+      expect(amount).toHaveTextContent("10");
+      fireEvent.click(screen.getByText("performance:inflation.real"));
+      await screen.findByText(
+        success ? "performance:inflation.balances" : "performance:inflation.unavailable",
+      );
+      expect(amount).toHaveTextContent(success ? "5" : "10");
+      fireEvent.click(screen.getByText("performance:inflation.nominal"));
+      expect(amount).toHaveTextContent("10");
+      expect(queryMocks.cpi).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each([
     { current: "unavailable", history: "complete", attention: true },

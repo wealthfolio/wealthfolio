@@ -16,7 +16,7 @@ use super::{PeriodFlow, MIN_RETURN_BASE};
 /// base); a withdrawal counts until the close of the day it leaves.
 pub(super) struct MoneyWeighted {
     /// The interval used in the solve, excluding idle days after a full exit.
-    interval: Option<(NaiveDate, NaiveDate)>,
+    pub(super) interval: Option<DateRange>,
     pub(super) period: Option<Decimal>,
     pub(super) reason: Option<QualityNote>,
     pub(super) series: Vec<SeriesPoint>,
@@ -34,7 +34,7 @@ pub(super) struct DietzPoint {
 
 impl MoneyWeighted {
     pub(super) fn annualized(&self) -> Option<Decimal> {
-        let (start, end) = self.interval?;
+        let DateRange { start, end } = self.interval?;
         annualize(start, end, self.period)
     }
 
@@ -425,25 +425,33 @@ pub(super) fn money_weighted_return(
     // holds the last value; a close the solve cannot answer has no point.
     let mut series = Vec::new();
     let mut current = Decimal::ZERO;
-    let mut plot =
-        |series: &mut Vec<SeriesPoint>, date: NaiveDate, solved: &Result<Decimal, QualityNote>| {
-            if !include_series {
-                return;
+    let mut measured_on = None;
+    let mut plot = |series: &mut Vec<SeriesPoint>,
+                    date: NaiveDate,
+                    effective_date: Option<NaiveDate>,
+                    solved: &Result<Decimal, QualityNote>| {
+        if !include_series {
+            return;
+        }
+        match solved {
+            Ok(value) => {
+                current = value.round_dp(STORED_PRECISION);
+                measured_on = Some(effective_date.unwrap_or(date));
             }
-            match solved {
-                Ok(value) => current = value.round_dp(STORED_PRECISION),
-                Err(QualityNote::MoneyWeightedNoCapital) => {}
-                Err(_) => return,
-            }
-            series.push(SeriesPoint {
-                date,
-                value: current,
-            });
-        };
+            Err(QualityNote::MoneyWeightedNoCapital) => {}
+            Err(_) => return,
+        }
+        series.push(SeriesPoint {
+            effective_date: measured_on.filter(|day| *day != date),
+            date,
+            value: current,
+        });
+    };
     for day in &history[..start_index] {
         plot(
             &mut series,
             day.date,
+            None,
             &Err(QualityNote::MoneyWeightedNoCapital),
         );
     }
@@ -454,7 +462,7 @@ pub(super) fn money_weighted_return(
             &points[1..],
         ),
     };
-    plot(&mut series, first.date, &last);
+    plot(&mut series, first.date, None, &last);
     let mut exited_on =
         (!opening_outflow.is_zero() && first.total_value_base.is_zero()).then_some(first.date);
     for (index, (pair, flow)) in scoped.windows(2).zip(scoped_flows).enumerate() {
@@ -468,7 +476,7 @@ pub(super) fn money_weighted_return(
             exited_on = exit_date(exited_on, curr, flow);
         }
         if exited_on.is_some_and(|exit| exit < curr.date) {
-            plot(&mut series, curr.date, &last);
+            plot(&mut series, curr.date, exited_on, &last);
             continue;
         }
         push(&mut terms, day_of(prev.date), flow.inflow);
@@ -480,11 +488,12 @@ pub(super) fn money_weighted_return(
             plot(
                 &mut series,
                 curr.date,
+                None,
                 &Err(QualityNote::MoneyWeightedNoCapital),
             );
         } else if include_series || is_last || exited_on.is_some() {
             last = solve_at(&terms, curr, seed_of(step_points.get(index)));
-            plot(&mut series, curr.date, &last);
+            plot(&mut series, curr.date, None, &last);
         }
     }
 
@@ -493,7 +502,10 @@ pub(super) fn money_weighted_return(
         Err(reason) => (None, Some(reason)),
     };
     MoneyWeighted {
-        interval: Some((origin, exited_on.unwrap_or(scoped[scoped.len() - 1].date))),
+        interval: Some(DateRange {
+            start: origin,
+            end: exited_on.unwrap_or(scoped[scoped.len() - 1].date),
+        }),
         period,
         reason,
         series: if period.is_some() { series } else { Vec::new() },

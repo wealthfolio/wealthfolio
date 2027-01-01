@@ -65,6 +65,7 @@ export const COMMANDS: CommandMap = {
   recalculate_portfolio: { method: "POST", path: "/portfolio/recalculate" },
   // Performance
   calculate_accounts_simple_performance: { method: "POST", path: "/performance/accounts/simple" },
+  get_us_cpi: { method: "GET", path: "/performance/us-cpi" },
   calculate_performance_history: { method: "POST", path: "/performance/history" },
   calculate_performance_summary: { method: "POST", path: "/performance/summary" },
   get_performance_summaries: { method: "POST", path: "/performance/summaries" },

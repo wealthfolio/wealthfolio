@@ -52,6 +52,7 @@ async fn connect_test_app() -> (
         .unwrap();
     let app = Router::new()
         .merge(crate::api::holdings::router())
+        .merge(crate::api::performance::router())
         .merge(crate::api::settings::router())
         .merge(crate::api::accounts::router())
         .merge(crate::api::institutions::router());
@@ -500,4 +501,28 @@ async fn expired_protected_grant_clears_pairing_session_on_rejected_admit() {
         state.device_sync_runtime.pairing_generation().unwrap() > gen_before,
         "expired protected grant must still clear pairing sessions on the cached runtime"
     );
+}
+
+#[tokio::test]
+async fn cpi_rejects_implicit_profiles_and_cross_site_requests() {
+    use tower::ServiceExt;
+    let (_directory, _root, state, grant, app) = connect_test_app().await;
+    // Even a regression must not contact FRED during this test.
+    for provider in state.quote_service.get_providers_info().await.unwrap() {
+        state
+            .quote_service
+            .update_provider_settings(&provider.id, provider.priority, false)
+            .await
+            .unwrap();
+    }
+    let path = "/performance/us-cpi";
+    let implicit = Request::builder().uri(path).body(Body::empty()).unwrap();
+    let mut cross_site = profile_request(&grant, path, "GET", Value::Null);
+    cross_site
+        .headers_mut()
+        .insert("sec-fetch-site", "cross-site".parse().unwrap());
+    for request in [implicit, cross_site] {
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
 }

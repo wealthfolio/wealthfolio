@@ -785,6 +785,14 @@ fn a_replay_counts_the_first_days_money_in_and_out_apart() {
             Some(dec!(0.21)),
             "{money_in} in, {money_out} out"
         );
+        assert_eq!(result.returns.twr.measurement_period, None);
+        assert_eq!(
+            result.returns.money_weighted.measurement_period,
+            Some(DateRange {
+                start: earlier.0,
+                end: prices[1].0
+            })
+        );
         // The replay curve opens on the scope's first day, not on the
         // synthetic day-before anchor.
         assert_eq!(
@@ -1296,18 +1304,24 @@ fn an_unvalued_close_in_the_middle_puts_no_dip_in_a_curve() {
     let mut history = vec![
         dated("2026-01-01", dec!(1000), z, z),
         dated("2026-01-02", dec!(1050), z, z),
-        dated("2026-01-03", z, z, z),
-        dated("2026-01-04", dec!(1100), z, z),
+        dated("2026-02-01", z, z, z),
+        dated("2026-02-02", z, z, z),
+        dated("2026-02-03", dec!(1100), z, z),
     ];
     history[2].value_status = ValueStatus::Unavailable;
+    history[3].value_status = ValueStatus::Unavailable;
     let values = |series: &[SeriesPoint]| series.iter().map(|p| p.value).collect::<Vec<_>>();
-    let held = vec![dec!(0), dec!(0.05), dec!(0.05), dec!(0.1)];
+    let held = vec![dec!(0), dec!(0.05), dec!(0.05), dec!(0.05), dec!(0.1)];
 
     let money_weighted = measured(&history, MeasureProfile::Full)
         .returns
         .money_weighted;
     assert_eq!(money_weighted.period, Some(dec!(0.1)));
     assert_eq!(values(&money_weighted.series), held);
+    for point in &money_weighted.series[2..4] {
+        assert_eq!(point.effective_date, Some(history[1].date));
+    }
+    assert_eq!(money_weighted.series[4].effective_date, None);
 
     for day in &mut history {
         day.book_basis_base = dec!(1000);
@@ -1332,6 +1346,41 @@ fn a_return_on_cost_curve_ends_on_its_headline_for_a_small_book_cost() {
     let roi = holdings_measured(&history, None).returns.return_on_cost;
     assert_eq!(roi.period, Some(dec!(0.5)));
     assert_eq!(roi.series.last().map(|p| p.value), roi.period);
+}
+
+#[test]
+fn holdings_twr_dates_start_at_the_first_positive_close() {
+    let z = Decimal::ZERO;
+    let history = [
+        dated("2026-01-01", z, z, z),
+        dated("2026-02-01", dec!(100), dec!(100), z),
+        dated("2026-03-01", dec!(110), z, z),
+    ];
+    let twr = holdings_measured(&history, Some("2026-01-01")).returns.twr;
+    assert_eq!(twr.period, Some(dec!(0.1)));
+    assert_eq!(twr.measurement_period.unwrap().start, history[1].date);
+}
+
+#[test]
+fn account_twr_dates_freeze_at_exit_and_resume_on_reinvestment() {
+    let z = Decimal::ZERO;
+    let history = [
+        dated("2026-01-01", dec!(100), z, z),
+        dated("2026-01-15", dec!(110), z, z),
+        dated("2026-01-31", z, z, dec!(110)),
+        dated("2026-02-28", z, z, z),
+        dated("2026-03-01", dec!(200), dec!(200), z),
+    ];
+    let exit = history[2].date;
+    let idle = measured(&history[..4], MeasureProfile::Full).returns.twr;
+    assert_eq!(idle.period, Some(dec!(0.1)));
+    assert_eq!(idle.measurement_period.unwrap().end, exit);
+    assert_eq!(idle.series[3].effective_date, Some(exit));
+
+    let resumed = measured(&history, MeasureProfile::Full).returns.twr;
+    assert_eq!(resumed.measurement_period.unwrap().end, history[4].date);
+    assert_eq!(resumed.series[3], idle.series[3]);
+    assert_eq!(resumed.series[4].effective_date, None);
 }
 
 #[test]

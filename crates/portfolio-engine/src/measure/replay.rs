@@ -43,6 +43,7 @@ fn price_returns(
     series: Vec<SeriesPoint>,
 ) -> Returns {
     let view = ReturnView {
+        measurement_period: None,
         period: Some(total_return.round_dp(STORED_PRECISION)),
         annualized: annualize_price_series(start, end, total_return),
         series,
@@ -93,6 +94,7 @@ pub fn measure_price_series(
     let mut cumulative = Decimal::ONE;
     let mut previous = start_price;
     series.push(SeriesPoint {
+        effective_date: None,
         date: start_date,
         value: Decimal::ZERO,
     });
@@ -130,6 +132,7 @@ pub fn measure_price_series(
         };
         cumulative = next;
         series.push(SeriesPoint {
+            effective_date: None,
             date,
             value: (cumulative - Decimal::ONE).round_dp(STORED_PRECISION),
         });
@@ -365,6 +368,7 @@ pub fn measure_price_series_replayed(
                 series.retain(|point| point.date >= cash.opening_date);
             }
             ReturnView {
+                measurement_period: replayed.interval,
                 period: replayed.period.map(|v| v.round_dp(STORED_PRECISION)),
                 annualized,
                 series,

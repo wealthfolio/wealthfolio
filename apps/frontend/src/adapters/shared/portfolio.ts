@@ -1,4 +1,5 @@
 // Portfolio Commands
+import type { MonthlyIndex } from "@/lib/inflation";
 import type {
   AccountScope,
   Holding,
@@ -22,6 +23,8 @@ import type {
 } from "@/lib/types";
 
 import { invoke, logger } from "./platform";
+
+export const getUsCpi = () => invoke<MonthlyIndex>("get_us_cpi");
 
 export const updatePortfolio = async (): Promise<void> => {
   return invoke<void>("update_portfolio");

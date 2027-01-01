@@ -29,7 +29,8 @@ mod tests;
 use attribution::{finalize_attribution, gate_breakdown, scoped_unrealized_effects};
 use mixed::mixed_scope_performance;
 use money_weighted::{
-    funded_opening, money_weighted_return, opening_capital, opening_money, MoneyWeighted, Opening,
+    exit_date, funded_opening, money_weighted_return, opening_capital, opening_money,
+    MoneyWeighted, Opening,
 };
 pub use replay::{
     measure_price_series, measure_price_series_replayed, measure_price_series_unreplayed,
@@ -671,16 +672,19 @@ fn performance_core(
     let mut series = Vec::new();
     if include_series {
         series.push(SeriesPoint {
+            effective_date: None,
             date: actual_start,
             value: Decimal::ZERO,
         });
     }
 
+    // Report the dates used for inflation separately from nominal annualization and risk.
+    let mut twr_start = twr.start;
+    let mut twr_exit = None;
     let mut holdings_chained: Option<Decimal> = None;
     let mut holdings_out_of_range = false;
     if holdings && !holdings_flows_unavailable {
         let mut factor = Decimal::ONE;
-        let mut has_base = false;
         for (index, pair) in history.windows(2).enumerate() {
             let prev_value = pair[0].total_value_base;
             let curr_value = pair[1].total_value_base;
@@ -692,7 +696,7 @@ fn performance_core(
             };
             let day_gain = curr_value + outflow - prev_value - inflow;
             if prev_value > Decimal::ZERO {
-                has_base = true;
+                twr_start.get_or_insert(pair[0].date);
                 let step = arith::div(day_gain, prev_value).and_then(|daily_return| {
                     arith::mul(factor, Decimal::ONE + daily_return).map(|next| (daily_return, next))
                 });
@@ -709,21 +713,24 @@ fn performance_core(
                     });
                 }
             }
+            twr_exit = exit_date(twr_exit, &pair[1], &flow);
             if include_series {
                 series.push(SeriesPoint {
+                    effective_date: twr_exit.filter(|exit| *exit < pair[1].date),
                     date: pair[1].date,
                     value: (factor - Decimal::ONE).round_dp(STORED_PRECISION),
                 });
             }
         }
-        if has_base && !holdings_out_of_range {
+        if twr_start.is_some() && !holdings_out_of_range {
             holdings_chained = Some(factor - Decimal::ONE);
         }
     } else if !holdings {
         // Each sample covers one window step: the previous sample's date (or
         // the first row's) opens its period.
         let mut period_start = actual_start;
-        for (date, sample) in &twr.samples {
+        for (index, (date, sample)) in twr.samples.iter().enumerate() {
+            twr_exit = exit_date(twr_exit, &history[index + 1], &flows[index]);
             if full && !sample.excluded {
                 risk_samples.push(RiskSample {
                     date: *date,
@@ -734,6 +741,7 @@ fn performance_core(
             period_start = *date;
             if include_series {
                 series.push(SeriesPoint {
+                    effective_date: twr_exit.filter(|exit| exit < date),
                     date: *date,
                     value: sample.cumulative.round_dp(STORED_PRECISION),
                 });
@@ -915,6 +923,10 @@ fn performance_core(
         method,
         Returns {
             twr: ReturnView {
+                measurement_period: twr_start.map(|start| DateRange {
+                    start,
+                    end: twr_exit.unwrap_or(actual_end),
+                }),
                 period: twr_period.map(|v| v.round_dp(STORED_PRECISION)),
                 annualized: twr_annualized,
                 series: if twr_period.is_some() {
@@ -925,6 +937,7 @@ fn performance_core(
                 unavailable_reason: twr_reason,
             },
             money_weighted: ReturnView {
+                measurement_period: money_weighted.interval,
                 period: money_weighted.period.map(|v| v.round_dp(STORED_PRECISION)),
                 // The same rate over a year, counted from the day the
                 // measurement opens, so the two never disagree.
@@ -937,6 +950,7 @@ fn performance_core(
                 unavailable_reason: money_weighted.reason,
             },
             return_on_cost: ReturnView {
+                measurement_period: None,
                 period: return_on_cost.map(|v| v.round_dp(STORED_PRECISION)),
                 // How long the positions were held is not known: no yearly rate.
                 annualized: None,
@@ -1180,6 +1194,7 @@ pub(super) fn return_on_cost_series(history: &[DailyValuation]) -> Vec<SeriesPoi
                 }
             }
             SeriesPoint {
+                effective_date: None,
                 date: day.date,
                 value: current,
             }
