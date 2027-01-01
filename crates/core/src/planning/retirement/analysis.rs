@@ -218,8 +218,9 @@ pub(super) fn simulate_path_years(
             0.0
         };
         unpaid_today += unpaid;
-        // A year's amounts stand at that year's prices, as its spending does.
-        close_today = timeline.total().max(0.0) / cumulative_inflation;
+        // A year's spending stands at that year's prices. What is left after it is the
+        // next year's opening money, so it stands at prices after this year's rise.
+        close_today = timeline.total().max(0.0) / (cumulative_inflation * (1.0 + annual_inflation));
         record(MarketPathYear {
             age,
             retired: timeline.retired_at().is_some(),

@@ -220,7 +220,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
       ? result
       : undefined;
   const apply = () => {
-    if (!reviewed || applyProposalMutation.isPending) return;
+    if (!reviewed || applyProposalMutation.isPending || hiddenAmountChange) return;
     // Worked out again while the review was open, on other account values: what was
     // reviewed is not what would be saved.
     if (reviewed !== reviewing) {
@@ -701,7 +701,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
           )}
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={apply} disabled={!reviewed}>
+            <AlertDialogAction onClick={apply} disabled={!reviewed || hiddenAmountChange}>
               {t("goals:comparison.apply")}
             </AlertDialogAction>
           </AlertDialogFooter>

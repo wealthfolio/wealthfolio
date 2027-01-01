@@ -362,6 +362,17 @@ describe("PlanComparison", () => {
       expect(screen.getByRole("button", { name: "Retire at 68" })).toBeVisible();
       expect(screen.queryByRole("button", { name: /more a month$/ })).toBeNull();
       expect(screen.queryByRole("button", { name: /^Spend / })).toBeNull();
+
+      // Nor confirmed, when they are hidden with the review already open.
+      privacy.hidden = false;
+      show({ overview: quoted });
+      fireEvent.click(screen.getByRole("button", { name: "Review and apply" }));
+      const dialog = await screen.findByRole("alertdialog");
+      privacy.hidden = true;
+      show({ overview: quoted });
+      expect(within(dialog).getByRole("button", { name: "Apply to plan" })).toBeDisabled();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Apply to plan" }));
+      expect(adapters.applyRetirementProposal).not.toHaveBeenCalled();
     } finally {
       privacy.hidden = false;
     }
