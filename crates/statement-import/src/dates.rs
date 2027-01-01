@@ -312,22 +312,21 @@ fn is_in_range(date: &StatementDate) -> bool {
     (1900..=2100).contains(&year)
 }
 
-/// Reads the dates of an export that writes midnight on every row as days:
-/// such a file holds no times. One row with a time, or one that names an
-/// instant, leaves every row as read.
-pub(crate) fn midnights_as_days<'a>(dates: impl Iterator<Item = &'a mut StatementDate>) {
-    let dates: Vec<&mut StatementDate> = dates.collect();
-    let holds_no_time = dates.iter().all(|date| match date {
-        StatementDate::Day(_) => true,
-        StatementDate::Local(local) => local.time() == NaiveTime::MIN,
-        StatementDate::Instant(_) => false,
-    });
-    if holds_no_time {
-        for date in dates {
-            if let StatementDate::Local(local) = date {
-                *date = StatementDate::Day(local.date());
-            }
-        }
+/// Whether a date shows that its file writes times. Midnight alone does not:
+/// some exports write it on every row.
+pub(crate) fn shows_a_time(date: StatementDate) -> bool {
+    match date {
+        StatementDate::Day(_) => false,
+        StatementDate::Local(local) => local.time() != NaiveTime::MIN,
+        StatementDate::Instant(_) => true,
+    }
+}
+
+/// A date of a file where none `shows_a_time`, which makes it a day.
+pub(crate) fn without_time(date: StatementDate) -> StatementDate {
+    match date {
+        StatementDate::Local(local) => StatementDate::Day(local.date()),
+        date => date,
     }
 }
 
@@ -1355,29 +1354,6 @@ mod tests {
             let parsed = parse_date_value(Some(text), format, None, reference());
             assert_eq!(parsed.date, expected, "{text}");
         }
-    }
-
-    #[test]
-    fn a_file_that_writes_midnight_on_every_row_holds_days() {
-        let read = |cells: &[&str]| {
-            let mut dates: Vec<StatementDate> =
-                cells.iter().filter_map(|cell| auto(cell)).collect();
-            midnights_as_days(dates.iter_mut());
-            dates.into_iter().map(Some).collect::<Vec<_>>()
-        };
-        assert_eq!(
-            read(&["2024-05-01 00:00", "2024-05-02T00:00:00", "2024-05-03"]),
-            [day(2024, 5, 1), day(2024, 5, 2), day(2024, 5, 3)]
-        );
-        // One real time shows that the file writes them, so midnight is one.
-        assert_eq!(
-            read(&["2024-05-01 00:00", "2024-05-02 14:05"]),
-            [local(2024, 5, 1, 0, 0, 0), local(2024, 5, 2, 14, 5, 0)]
-        );
-        assert_eq!(
-            read(&["2024-05-01 00:00", "2024-05-02T00:00:00Z"]),
-            [local(2024, 5, 1, 0, 0, 0), instant("2024-05-02T00:00:00Z")]
-        );
     }
 
     #[test]

@@ -438,7 +438,17 @@ fn interpret_table(
         diagnostics: Vec::new(),
     };
 
+    // Every row tells whether the file writes times, also one left out: that
+    // must not change how the others are read.
+    let mut holds_times = false;
     for (row_index, row) in table.rows.iter().enumerate() {
+        let date = dates::parse_date_value(
+            columns.value(row, fields::DATE),
+            date_format,
+            date_order,
+            reference,
+        );
+        holds_times |= date.date.is_some_and(dates::shows_a_time);
         if skipped.contains(&row_index) {
             interpretation.diagnostics.push(Diagnostic::Skipped {
                 source_row: row_index,
@@ -455,7 +465,6 @@ fn interpret_table(
             }
         };
 
-        let raw_date = value(fields::DATE);
         let raw_type = value(fields::ACTIVITY_TYPE);
         let mapped_type = map_activity_type(raw_type, mappings);
         if mapped_type == Some(ACTIVITY_SKIP) {
@@ -488,7 +497,6 @@ fn interpret_table(
         let raw_subtype = value(fields::SUBTYPE);
         let raw_instrument_type = asset_value(fields::INSTRUMENT_TYPE);
 
-        let date = dates::parse_date_value(raw_date, date_format, date_order, reference);
         let signed_amount =
             numbers::parse_signed(raw_amount, decimal_for(fields::AMOUNT), thousands_separator);
         let signed_quantity = numbers::parse_signed(
@@ -710,11 +718,10 @@ fn interpret_table(
             source_record_id: None,
         });
     }
-    dates::midnights_as_days(
-        interpretation
-            .rows
-            .iter_mut()
-            .filter_map(|row| row.date.as_mut()),
-    );
+    if !holds_times {
+        for row in &mut interpretation.rows {
+            row.date = row.date.map(dates::without_time);
+        }
+    }
     interpretation
 }

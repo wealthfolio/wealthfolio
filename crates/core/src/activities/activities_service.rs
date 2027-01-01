@@ -4095,6 +4095,7 @@ impl ActivityService {
             return Ok(());
         }
 
+        let timezone = self.configured_timezone();
         let candidates =
             self.check_existing_duplicates(keys_by_legacy_key.keys().cloned().collect())?;
         let candidate_ids: Vec<String> = candidates.into_values().collect();
@@ -4115,12 +4116,19 @@ impl ActivityService {
             // The amount-less key is only a lookup hint, not proof of a duplicate.
             // Require the current stored fields, including final cash, to match.
             // This also avoids matching an edited row using its stale legacy key.
-            let current_key = compute_activity_idempotency_key(
-                &stored,
-                payees.get(&stored.id).map(String::as_str),
-            );
-            if requested_keys.contains(&current_key) {
-                existing.insert(current_key, stored.id);
+            // A row stored under the key of its local day is compared under it.
+            let payee = payees.get(&stored.id).map(String::as_str);
+            let day = activity_day(stored.activity_date, timezone);
+            let local_day_date = local_day_key_date(day, stored.activity_date.date_naive());
+            let mut on_local_day = stored.clone();
+            if let Some(date) = local_day_date {
+                on_local_day.activity_date = date.and_time(NaiveTime::MIN).and_utc();
+            }
+            for current in [&stored, &on_local_day] {
+                let current_key = compute_activity_idempotency_key(current, payee);
+                if requested_keys.contains(&current_key) {
+                    existing.insert(current_key, stored.id.clone());
+                }
             }
         }
         Ok(())

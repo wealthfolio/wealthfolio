@@ -28541,6 +28541,43 @@ pub(crate) mod tests {
         }
     }
 
+    /// A file without amounts keys its trades without one. A later export with
+    /// amounts, or with record IDs too, finds them all the same, also when the
+    /// old import of the 29th holds the key of the 28th.
+    #[tokio::test]
+    async fn trades_stored_without_an_amount_are_found_when_the_file_gives_it() {
+        let days = ["2026-12-28", "2026-12-29"];
+        for timezone in IMPORT_ZONES {
+            for with_ids in [false, true] {
+                let (service, repository) = msft_service();
+                let zone = Arc::new(std::sync::RwLock::new(timezone.to_string()));
+                let service = service.with_timezone(zone);
+                let trade = |date: String, amount| ActivityImport {
+                    date,
+                    amount,
+                    asset_id: Some("qa-msft".to_string()),
+                    ..msft_buy(1, Some("Bought 2 MSFT"))
+                };
+                let old = trade(old_card_payment(days[1], timezone).date, None);
+                import_rows(&service, &repository, vec![old]).await;
+                let file = |amount| -> Vec<ActivityImport> {
+                    card_payments(&days, timezone)
+                        .into_iter()
+                        .map(|row| trade(row.date, amount))
+                        .collect()
+                };
+                let first = import_rows(&service, &repository, file(None)).await;
+                assert_eq!(first, [2], "{timezone}");
+                let mut export = file(Some(dec!(800)));
+                for (row, id) in export.iter_mut().zip(["T-1", "T-2"]) {
+                    row.source_record_id = with_ids.then(|| id.to_string());
+                }
+                let again = import_rows(&service, &repository, export).await;
+                assert_eq!(again, [1, 2], "{timezone} {with_ids}");
+            }
+        }
+    }
+
     /// An import the user forces still stores one key per activity, and both
     /// copies are found the next time where a key is left for them.
     #[tokio::test]

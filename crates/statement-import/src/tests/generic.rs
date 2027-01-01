@@ -8,13 +8,15 @@
 //! CREDIT rows, asset candidate keys and `draftToActivityImport` stay in
 //! TypeScript.
 
+use chrono::NaiveDate;
+
 use super::interpret;
 use crate::generic::fields::{
     ACTIVITY_TYPE, AMOUNT, CURRENCY, DATE, DESCRIPTION, FEE, ISIN, NOTES, QUANTITY, SUBTYPE,
     SYMBOL, TAX, UNIT_PRICE,
 };
 use crate::generic::{find_mapped_activity_type, OrderedMap};
-use crate::{ActivityKind, Interpretation, StatementRow};
+use crate::{ActivityKind, Interpretation, StatementDate, StatementRow};
 
 /// The test file's `headers`: date, activity type, amount, currency.
 const BASE: [&str; 4] = [DATE, ACTIVITY_TYPE, AMOUNT, CURRENCY];
@@ -97,6 +99,36 @@ fn leaves_out_rows_skipped_in_mapping_and_keeps_the_other_rows_indexes() {
         .map(|row| (row.source_row, row.amount.as_deref()))
         .collect();
     assert_eq!(rows, [(0, Some("100.00")), (2, Some("300.00"))]);
+}
+
+/// A file that writes midnight on every row holds no times, so its rows are
+/// days. A row with a time shows that midnight is one, also when the row is
+/// left out: that must not move the others.
+#[test]
+fn midnight_is_a_day_only_in_a_file_without_times() {
+    let day = |day| StatementDate::Day(NaiveDate::from_ymd_opt(2024, 5, day).unwrap());
+    let midnight = StatementDate::Local(
+        NaiveDate::from_ymd_opt(2024, 5, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap(),
+    );
+    let first = |second: [&str; 2], extra: &str| {
+        let rows: [&[&str]; 2] = [
+            &["2024-05-01 00:00", "WITHDRAWAL", "1.00", "USD"],
+            &[second[0], second[1], "1.00", "USD"],
+        ];
+        run_with(&BASE, &rows, r#"{ "_SKIP_": ["IGNORE"] }"#, extra).rows[0].date
+    };
+    let skipped = r#""skippedRowIndexes": [1]"#;
+    for no_time in ["2024-05-02T00:00:00", "2024-05-02", "total"] {
+        assert_eq!(first([no_time, "WITHDRAWAL"], ""), Some(day(1)));
+    }
+    for time in ["2024-05-02 14:05", "2024-05-02T00:00:00Z"] {
+        assert_eq!(first([time, "WITHDRAWAL"], ""), Some(midnight));
+        assert_eq!(first([time, "WITHDRAWAL"], skipped), Some(midnight));
+        assert_eq!(first([time, "IGNORE"], ""), Some(midnight));
+    }
 }
 
 // ---------------------------------------------------------------------------
