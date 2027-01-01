@@ -217,6 +217,7 @@ export {
   recalculatePortfolio,
   saveManualHoldings,
   updatePortfolio,
+  updatePortfolioOnLoad,
 } from "../shared/portfolio";
 
 // Market Data Commands
@@ -482,6 +483,7 @@ export {
   listenGoalSummariesUpdated,
   listenPortfolioUpdateError,
   listenPortfolioUpdateStart,
+  waitForEventStream,
 } from "./events";
 
 // File Dialogs (web-specific implementations)

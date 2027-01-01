@@ -563,6 +563,10 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify(portfolio);
       break;
     }
+    case "update_portfolio": {
+      if (payload) body = JSON.stringify(payload);
+      break;
+    }
     case "update_portfolio_entry": {
       const { portfolio } = payload as { portfolio: { id: string } & Record<string, unknown> };
       url += `/${encodeURIComponent(portfolio.id)}`;

@@ -69,3 +69,43 @@ it("forwards goal summary IDs through the existing SSE bridge", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("waits for the event stream to open, but not forever", async () => {
+  const sources: FakeEventSource[] = [];
+  class FakeEventSource extends EventTarget {
+    static OPEN = 1;
+    readyState = 0;
+    constructor() {
+      super();
+      sources.push(this);
+    }
+    close() {}
+  }
+  vi.stubGlobal("EventSource", FakeEventSource);
+  vi.useFakeTimers();
+  try {
+    const { listenPortfolioUpdateStart, waitForEventStream } = await import("./events");
+    const unlisten = await listenPortfolioUpdateStart(() => {});
+    const waited = vi.fn();
+
+    void waitForEventStream().then(waited);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(waited).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(waited).toHaveBeenCalledTimes(1);
+
+    void waitForEventStream().then(waited);
+    sources[0].readyState = 1;
+    sources[0].dispatchEvent(new Event("open"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(waited).toHaveBeenCalledTimes(2);
+
+    void waitForEventStream().then(waited);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(waited).toHaveBeenCalledTimes(3);
+    await unlisten();
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

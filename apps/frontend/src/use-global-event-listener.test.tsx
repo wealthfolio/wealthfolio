@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   calculatePerformanceHistory: vi.fn(),
   calculatePerformanceSummary: vi.fn(),
   updatePortfolio: vi.fn(),
+  updatePortfolioOnLoad: vi.fn(),
+  waitForEventStream: vi.fn(async () => {}),
   getAccounts: vi.fn(async (): Promise<unknown[]> => []),
   error: vi.fn(),
   toast: {
@@ -38,6 +40,8 @@ vi.mock("@/adapters", () => {
     calculatePerformanceSummary: mocks.calculatePerformanceSummary,
     isTauri: false,
     updatePortfolio: mocks.updatePortfolio,
+    updatePortfolioOnLoad: mocks.updatePortfolioOnLoad,
+    waitForEventStream: mocks.waitForEventStream,
     getAccounts: mocks.getAccounts,
     logger: { error: mocks.error },
     ...Object.fromEntries(
@@ -92,9 +96,9 @@ async function setup() {
     ),
   });
   await waitFor(() => expect(hook.result.current).toBe(true));
-  expect(mocks.updatePortfolio).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(1));
+  expect(mocks.updatePortfolio).not.toHaveBeenCalled();
   fire("listenPortfolioUpdateComplete");
-  mocks.updatePortfolio.mockClear();
   return { client, ...hook };
 }
 
@@ -103,6 +107,7 @@ describe("day-advance recovery through the existing portfolio job", () => {
     vi.clearAllMocks();
     mocks.listeners.clear();
     mocks.updatePortfolio.mockResolvedValue(undefined);
+    mocks.updatePortfolioOnLoad.mockResolvedValue(undefined);
   });
 
   it("refreshes uncached account reads when completion beats the pending responses", async () => {
@@ -212,11 +217,127 @@ describe("day-advance recovery through the existing portfolio job", () => {
   });
 });
 
+describe("refetching after a portfolio update", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listeners.clear();
+    mocks.updatePortfolio.mockResolvedValue(undefined);
+    mocks.updatePortfolioOnLoad.mockResolvedValue(undefined);
+  });
+
+  async function openPage() {
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const hook = renderHook(() => useGlobalEventListener(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(hook.result.current).toBe(true));
+    return invalidate;
+  }
+  const sincePageOpened = () => Date.now() - performance.timeOrigin;
+
+  it("keeps what the page read when nothing changed since it opened", async () => {
+    const invalidate = await openPage();
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: sincePageOpened() + 60_000 });
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith("portfolio-update-start");
+  });
+
+  it("refetches a change it was not told about, once", async () => {
+    const invalidate = await openPage();
+    // A job ended after the first reads began and before the page was listening.
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: 0 });
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: 60_000 });
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it("refetches once when its request waited for a running job", async () => {
+    const invalidate = await openPage();
+    // The running job ends, then the request that waited for it finds nothing to do.
+    fire("listenPortfolioUpdateComplete", null);
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: 0 });
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    // The next job is news again.
+    fire("listenPortfolioUpdateComplete", null);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
+  it("refetches a change it may have missed while the event stream was down", async () => {
+    const invalidate = await openPage();
+    fire("listenPortfolioUpdateComplete", null);
+    window.dispatchEvent(new Event("wealthfolio:event-stream-error"));
+    fire("listenPortfolioUpdateComplete", { unchangedForMs: 0 });
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
+  it("refetches once after returning to the page, even if no job had anything to do", async () => {
+    const invalidate = await openPage();
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const clock = vi.spyOn(Date, "now");
+    const start = performance.timeOrigin + 60_000;
+    const showAfter = (minutes: number) => {
+      clock.mockReturnValue(start);
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      clock.mockReturnValue(start + minutes * 60_000);
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const unchanged = { unchangedForMs: 60 * 60_000 };
+    try {
+      showAfter(1);
+      expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(1);
+      fire("listenPortfolioUpdateComplete", unchanged);
+      expect(invalidate).not.toHaveBeenCalled();
+
+      showAfter(6);
+      await waitFor(() => expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(2));
+      fire("listenPortfolioUpdateComplete", unchanged);
+      fire("listenPortfolioUpdateComplete", unchanged);
+      expect(invalidate).toHaveBeenCalledTimes(1);
+    } finally {
+      visibility.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it.each([true, false])(
+    "asks for the update once the event stream is open, if still mounted (%s)",
+    async (mounted) => {
+      let open!: () => void;
+      mocks.waitForEventStream.mockReturnValueOnce(
+        new Promise<void>((resolve) => (open = resolve)),
+      );
+      const { result, unmount } = renderHook(() => useGlobalEventListener(), {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+        ),
+      });
+      await waitFor(() => expect(result.current).toBe(true));
+      expect(mocks.updatePortfolioOnLoad).not.toHaveBeenCalled();
+      if (!mounted) unmount();
+      await act(async () => open());
+      expect(mocks.updatePortfolioOnLoad).toHaveBeenCalledTimes(mounted ? 1 : 0);
+    },
+  );
+
+  it("refetches after every update that ran", async () => {
+    const invalidate = await openPage();
+    fire("listenPortfolioUpdateComplete", null);
+    fire("listenPortfolioUpdateComplete", null);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("broker sync toast lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.listeners.clear();
     mocks.updatePortfolio.mockResolvedValue(undefined);
+    mocks.updatePortfolioOnLoad.mockResolvedValue(undefined);
   });
 
   it("shows loading toast on broker:sync-start and dismisses it on complete or error", async () => {
@@ -266,6 +387,7 @@ describe("new accounts after a broker sync", () => {
     vi.clearAllMocks();
     mocks.listeners.clear();
     mocks.updatePortfolio.mockResolvedValue(undefined);
+    mocks.updatePortfolioOnLoad.mockResolvedValue(undefined);
   });
 
   it.each(["/connect", "/settings/connect"])("opens the review from %s", async (pathname) => {

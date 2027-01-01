@@ -27,6 +27,14 @@ export const updatePortfolio = async (): Promise<void> => {
   return invoke<void>("update_portfolio");
 };
 
+/**
+ * The update for opening the app, or returning to it. Unlike `updatePortfolio`, the
+ * web server leaves out what is already up to date.
+ */
+export const updatePortfolioOnLoad = async (): Promise<void> => {
+  return invoke<void>("update_portfolio", { onLoad: true });
+};
+
 export const recalculatePortfolio = async (): Promise<void> => {
   return invoke<void>("recalculate_portfolio");
 };
