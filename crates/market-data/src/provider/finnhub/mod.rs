@@ -22,6 +22,7 @@ use crate::models::{
     AssetProfile, Coverage, DividendEvent, InstrumentKind, ProviderInstrument, Quote, QuoteContext,
     SearchResult,
 };
+use crate::provider::candle_series::CandleSeries;
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 use crate::resolver::yahoo_suffix_to_mic;
 use crate::resolver::ResolverChain;
@@ -47,31 +48,6 @@ struct QuoteResponse {
     /// Timestamp (Unix)
     t: Option<i64>,
     // Note: d (change), dp (percent change), pc (previous close) exist but not used
-}
-
-/// Response from /stock/candle endpoint
-#[derive(Debug, Deserialize)]
-struct CandleResponse {
-    /// Status: "ok" or "no_data"
-    s: String,
-    /// Close prices
-    #[serde(default)]
-    c: Vec<f64>,
-    /// High prices
-    #[serde(default)]
-    h: Vec<f64>,
-    /// Low prices
-    #[serde(default)]
-    l: Vec<f64>,
-    /// Open prices
-    #[serde(default)]
-    o: Vec<f64>,
-    /// Volume
-    #[serde(default)]
-    v: Vec<f64>,
-    /// Timestamps (Unix)
-    #[serde(default)]
-    t: Vec<i64>,
 }
 
 /// Response from /search endpoint
@@ -369,7 +345,7 @@ impl FinnhubProvider {
 
         let text = self.fetch("/stock/candle", &params).await?;
 
-        let response: CandleResponse =
+        let response: CandleSeries<f64> =
             serde_json::from_str(&text).map_err(|e| MarketDataError::ProviderError {
                 provider: PROVIDER_ID.to_string(),
                 message: format!("Failed to parse candle response: {}", e),
@@ -387,12 +363,11 @@ impl FinnhubProvider {
             });
         }
 
-        // Validate array lengths match
-        let len = response.t.len();
-        if response.c.len() != len
-            || response.o.len() != len
-            || response.h.len() != len
-            || response.l.len() != len
+        // Finnhub's candle endpoint promises complete OHLC arrays.
+        let len = response.t.as_ref().map_or(0, Vec::len);
+        if [&response.c, &response.o, &response.h, &response.l]
+            .iter()
+            .any(|values| values.as_ref().map_or(0, Vec::len) != len)
         {
             return Err(MarketDataError::ProviderError {
                 provider: PROVIDER_ID.to_string(),
@@ -400,48 +375,10 @@ impl FinnhubProvider {
             });
         }
 
-        if len == 0 {
+        let quotes = response.quotes(PROVIDER_ID, currency, 1.0)?;
+        if quotes.is_empty() {
             return Err(MarketDataError::NoDataForRange);
         }
-
-        let mut quotes = Vec::with_capacity(len);
-
-        for i in 0..len {
-            let timestamp = match Utc.timestamp_opt(response.t[i], 0).single() {
-                Some(ts) => ts,
-                None => {
-                    warn!("Invalid timestamp at index {}: {}", i, response.t[i]);
-                    continue;
-                }
-            };
-
-            let close = match Decimal::try_from(response.c[i]) {
-                Ok(d) => d,
-                Err(_) => {
-                    warn!("Invalid close price at index {}: {}", i, response.c[i]);
-                    continue;
-                }
-            };
-
-            let open = Decimal::try_from(response.o[i]).ok();
-            let high = Decimal::try_from(response.h[i]).ok();
-            let low = Decimal::try_from(response.l[i]).ok();
-            let volume = response.v.get(i).and_then(|&v| Decimal::try_from(v).ok());
-
-            quotes.push(Quote {
-                timestamp,
-                open,
-                high,
-                low,
-                close,
-                volume,
-                currency: currency.to_string(),
-                source: PROVIDER_ID.to_string(),
-            });
-        }
-
-        // Sort by timestamp ascending
-        quotes.sort_by_key(|a| a.timestamp);
 
         debug!(
             "Finnhub: fetched {} historical quotes for {} ({} to {})",
@@ -829,19 +766,24 @@ mod tests {
             "t": [1704067200, 1704153600, 1704240000]
         }"#;
 
-        let response: CandleResponse = serde_json::from_str(json).unwrap();
+        let response: CandleSeries<f64> = serde_json::from_str(json).unwrap();
         assert_eq!(response.s, "ok");
-        assert_eq!(response.c.len(), 3);
-        assert_eq!(response.t.len(), 3);
+        assert_eq!(response.c.as_ref().unwrap().len(), 3);
+        assert_eq!(response.t.as_ref().unwrap().len(), 3);
+        let quotes = response.quotes(PROVIDER_ID, "USD", 1.0).unwrap();
+        assert_eq!(quotes.len(), 3);
+        assert_eq!(quotes[1].close, Decimal::from(151));
+        assert_eq!(quotes[1].timestamp.timestamp(), 1704153600);
+        assert_eq!(quotes[1].volume, Some(Decimal::from(1100000)));
     }
 
     #[test]
     fn test_candle_response_no_data() {
         let json = r#"{"s": "no_data"}"#;
 
-        let response: CandleResponse = serde_json::from_str(json).unwrap();
+        let response: CandleSeries<f64> = serde_json::from_str(json).unwrap();
         assert_eq!(response.s, "no_data");
-        assert!(response.c.is_empty());
+        assert!(response.quotes(PROVIDER_ID, "USD", 1.0).unwrap().is_empty());
     }
 
     #[test]
