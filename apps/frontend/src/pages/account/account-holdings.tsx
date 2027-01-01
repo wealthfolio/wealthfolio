@@ -6,6 +6,8 @@ import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useIsMobileViewport } from "@/hooks/use-platform";
 import { AccountType, isLiabilityAccountType } from "@/lib/constants";
 import { canAddHoldings } from "@/lib/activity-restrictions";
+import { useHoldingCurrency } from "@/pages/holdings/components/holding-currency";
+import { useExchangeRatesQuery } from "@/hooks/use-exchange-rates-query";
 import { HoldingsTable } from "@/pages/holdings/components/holdings-table";
 import { HoldingsTableMobile } from "@/pages/holdings/components/holdings-table-mobile";
 import {
@@ -116,6 +118,12 @@ const AccountHoldings = ({
     ) : null;
 
   const filteredHoldings = filterHoldingsByVisibility(holdings ?? [], effectiveVisibilityFilters);
+  const { data: exchangeRates } = useExchangeRatesQuery();
+  const holdingCurrency = useHoldingCurrency(
+    holdings[0]?.baseCurrency,
+    filteredHoldings,
+    exchangeRates ?? [],
+  );
   const hasHiddenPositions =
     hasHiddenClosedPositions || (holdings.length > 0 && filteredHoldings.length === 0);
 
@@ -306,6 +314,7 @@ const AccountHoldings = ({
       )}
       {isMobile ? (
         <HoldingsTableMobile
+          holdingCurrency={holdingCurrency}
           holdings={filteredHoldings ?? []}
           isLoading={isLoading}
           selectedTypes={selectedTypes}
@@ -323,6 +332,7 @@ const AccountHoldings = ({
         />
       ) : (
         <HoldingsTable
+          holdingCurrency={holdingCurrency}
           holdings={filteredHoldings ?? []}
           accountFilter={{ type: "account", accountId }}
           accounts={accounts}
