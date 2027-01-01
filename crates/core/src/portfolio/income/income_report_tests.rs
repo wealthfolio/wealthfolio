@@ -702,12 +702,39 @@ fn cash_interest_follows_the_balance() {
         report.next_year
     };
 
-    assert_eq!(expected(dec!(1000), dec!(1000)), Some(dec!(20)));
-    assert_eq!(expected(dec!(1000), dec!(250)), Some(dec!(5)));
-    assert_eq!(expected(dec!(1000), dec!(2500)), Some(dec!(50)));
+    assert_eq!(expected(dec!(10000), dec!(10000)), Some(dec!(20)));
+    assert_eq!(expected(dec!(10000), dec!(2500)), Some(dec!(5)));
+    assert_eq!(expected(dec!(10000), dec!(25000)), Some(dec!(50)));
     // No bank pays 200%: the deposits were not recorded.
     assert_eq!(expected(dec!(10), dec!(9000)), Some(dec!(20)));
-    assert_eq!(expected(dec!(1000), dec!(0)), None);
+    assert_eq!(expected(dec!(10000), dec!(0)), None);
+}
+
+#[test]
+fn the_first_interest_was_not_earned_on_the_cash_of_the_months_before() {
+    let expected = |dates: &[&str]| {
+        Setup {
+            payments: dates
+                .iter()
+                .map(|date| cash_interest(date, dec!(4)))
+                .collect(),
+            accounts: vec![(
+                "acc",
+                vec![
+                    state("2024-01-01", &[], dec!(5)),
+                    state("2025-12-31", &[], dec!(1000)),
+                ],
+            )],
+            ..Default::default()
+        }
+        .report()
+        .next_year
+    };
+    assert_eq!(expected(&["2026-01-31"]), Some(dec!(4)));
+    assert_eq!(
+        expected(&["2026-01-31", "2026-02-28", "2026-03-31"]),
+        Some(dec!(12))
+    );
 }
 
 #[test]
