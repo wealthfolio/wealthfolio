@@ -294,12 +294,15 @@ impl BalanceHistory {
         if now.is_zero() {
             return None;
         }
-        // Earned since the payment before it, over a year at most.
-        let year_before = payment.date.checked_sub_months(Months::new(12))?;
-        let since = dates
-            .get(&payment_series(payment))
-            .and_then(|dates| dates.range(..payment.date).next_back())
-            .map_or(year_before, |date| year_before.max(*date))
+        // Earned since the payment before it. The first one is taken to cover as
+        // long as the next, or a month.
+        let dates = dates.get(&payment_series(payment))?;
+        let previous = dates.range(..payment.date).next_back().copied();
+        let next = dates.range(payment.date.succ_opt()?..).next();
+        let since = previous
+            .or_else(|| next.map(|next| payment.date - (*next - payment.date)))
+            .or_else(|| payment.date.checked_sub_months(Months::new(1)))?
+            .max(payment.date.checked_sub_months(Months::new(12))?)
             .max(balances.first()?.date);
         let mut cash_days = Decimal::ZERO;
         for (index, balance) in balances.iter().enumerate() {
