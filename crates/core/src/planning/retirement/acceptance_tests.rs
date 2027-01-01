@@ -2396,6 +2396,21 @@ fn a_close_is_ranked_in_its_own_paths_money() {
     assert_eq!(summary.close_today.p90, 100.0);
 }
 
+/// What is left after a year has been through that year's prices. 100 that earns 10%
+/// in a year when prices rise 10% is worth the same 100, as it would be as the next
+/// year's opening.
+#[test]
+fn a_close_counts_its_own_years_inflation() {
+    let mut plan = flat_plan(64, 65, 65);
+    plan.expenses.items = vec![];
+    let mode = RetirementTimingMode::Traditional;
+    let (path, years) = path_with_years(&plan, 100.0, mode, &[(0.10, 0.10), (0.10, 0.10)]);
+    assert!((path.close - 121.0).abs() < 1e-9);
+    assert!((path.close_today - 100.0).abs() < 1e-9);
+    // A year closes on what the next one opens with.
+    assert!((years[0].close_today - years[1].opening_today).abs() < 1e-9);
+}
+
 /// The typical short path's figures are that path's own, so opening it shows them.
 /// Spending lines that move apart leave gaps of different shapes: here the path with
 /// the middle amount is not the one with the middle number of short years.
