@@ -773,7 +773,8 @@
       "timezone": "America/Argentina/Buenos_Aires",
       "close": [17, 0],
       "providers": {
-        "YAHOO": { "suffix": ".BA", "codes": ["BUE"] }
+        "YAHOO": { "suffix": ".BA", "codes": ["BUE"] },
+        "BYMA": { "bare": true }
       }
     },
     {

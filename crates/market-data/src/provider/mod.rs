@@ -18,6 +18,7 @@
 //! from canonical `InstrumentId` to provider-specific parameters happens in the
 //! resolver module, not in the providers themselves.
 
+mod candle_series;
 mod capabilities;
 mod traits;
 
@@ -25,6 +26,7 @@ mod traits;
 pub mod alpha_vantage;
 pub mod amfi;
 pub mod boerse_frankfurt;
+pub mod byma;
 pub mod finnhub;
 pub mod fixture;
 pub mod marketdata_app;
