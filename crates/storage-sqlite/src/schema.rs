@@ -119,9 +119,9 @@ diesel::table! {
 }
 
 diesel::table! {
-    asset_dividends (asset_id) {
+    asset_dividend_cache (asset_id) {
         asset_id -> Text,
-        dividends -> Text,
+        dividends_json -> Text,
         fetched_at -> Text,
         refresh_at -> Text,
     }
@@ -952,7 +952,7 @@ diesel::joinable!(activities -> assets (asset_id));
 diesel::joinable!(activities -> import_runs (import_run_id));
 diesel::joinable!(ai_messages -> ai_threads (thread_id));
 diesel::joinable!(ai_thread_tags -> ai_threads (thread_id));
-diesel::joinable!(asset_dividends -> assets (asset_id));
+diesel::joinable!(asset_dividend_cache -> assets (asset_id));
 diesel::joinable!(asset_taxonomy_assignments -> assets (asset_id));
 diesel::joinable!(brokers_sync_state -> accounts (account_id));
 diesel::joinable!(brokers_sync_state -> import_runs (last_run_id));
@@ -999,7 +999,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     ai_thread_tags,
     ai_threads,
     app_settings,
-    asset_dividends,
+    asset_dividend_cache,
     asset_taxonomy_assignments,
     assets,
     brokers_sync_state,
