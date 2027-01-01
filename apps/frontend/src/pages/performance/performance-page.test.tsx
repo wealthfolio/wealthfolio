@@ -5,6 +5,7 @@ import zhPerformance from "@/i18n/locales/zh/performance.json";
 import enCommon from "@/i18n/locales/en/common.json";
 import enSpending from "@/i18n/locales/en/spending.json";
 import zhCommon from "@/i18n/locales/zh/common.json";
+import { PrivacyProvider } from "@/context/privacy-context";
 import { useAccountScopeStore } from "@/lib/account-scope-store";
 import { QueryKeys } from "@/lib/query-keys";
 import type { Account, AccountScope, DateRange, TrackedItem } from "@/lib/types";
@@ -292,7 +293,9 @@ function renderPage(seedAccounts = true, i18n?: i18n) {
     ...render(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <PerformancePage />
+          <PrivacyProvider>
+            <PerformancePage />
+          </PrivacyProvider>
         </QueryClientProvider>
       </StrictMode>,
       {
@@ -816,7 +819,9 @@ describe("PerformancePage comparisons", () => {
     rerender(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <PerformancePage />
+          <PrivacyProvider>
+            <PerformancePage />
+          </PrivacyProvider>
         </QueryClientProvider>
       </StrictMode>,
     );
@@ -2592,6 +2597,20 @@ describe("PerformancePage chart cards", () => {
       // The tiles still measure the selected account's return.
       expect(card.getByText("+10.00%")).toBeInTheDocument();
       expect(card.getByText("Max drawdown", { selector: "button, span" })).toBeInTheDocument();
+    });
+
+    it("hides and shows its amounts with the page's privacy button", async () => {
+      renderPage();
+      const card = within(await valuationCard());
+      expect(await card.findByText("$700.00")).toBeInTheDocument();
+
+      // One for phones and one for wider screens; CSS shows only one.
+      await userEvent.click(screen.getAllByRole("button", { name: "Hide Balance" })[0]);
+      expect(card.queryByText("$700.00")).toBeNull();
+      expect(card.getByText("+10.00%")).toBeInTheDocument();
+
+      await userEvent.click(screen.getAllByRole("button", { name: "Show Balance" })[0]);
+      expect(card.getByText("$700.00")).toBeInTheDocument();
     });
 
     it("asks for nothing while far from the screen", async () => {
