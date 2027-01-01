@@ -473,8 +473,10 @@ id, latest value and date, type, purchase details and the asset a liability
 finances, from `AlternativeAssetServiceTrait::get_alternative_holdings`, the
 call behind the app's own list, so a scheduled loan shows its calculated
 balance. That balance is as of today, so it has no `valueDate`; an asset with no
-stored value has a null `value`, not zero. Notes are left out;
-`prepare_alternative_asset` shows them when an edit changes them.
+stored value has a null `value`, not zero. `value` is for the whole asset or
+debt; `ownershipPct` gives the user's share when one is stored, which is all
+`get_net_worth` counts. Notes are left out; `prepare_alternative_asset` shows
+them when an edit changes them.
 
 `get_allocation_targets` returns the non-archived targets as the user defined
 them: settings, weights in percent with category names from the target's

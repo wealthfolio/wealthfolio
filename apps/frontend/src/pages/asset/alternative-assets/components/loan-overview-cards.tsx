@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { RENEWAL_SOON_DAYS, loanMilestones } from "../lib/loan-presentation";
 import { readLoanEvents, readLoanProjectionMetadata } from "../lib/loan-events";
 import { getLoanRenewalSummary } from "../lib/loan-renewal-summary";
+import { partialOwnershipPct } from "../lib/ownership";
 import { useLoanFormat } from "../hooks/use-loan-format";
 import { useLoanToday } from "../hooks/use-loan-calculation";
 
@@ -183,6 +184,7 @@ export function LoanFactsCard({
   const { t, money, date, rate } = useLoanFormat(currency);
   const startRate =
     readLoanProjectionMetadata(metadata)?.annualRate ?? Number(metadata.interest_rate);
+  const ownershipPct = partialOwnershipPct(metadata);
   const property = linkedAsset?.kind.toLowerCase() === "property" ? linkedAsset : undefined;
   const { data: linkedLoans = [] } = useLinkedLiabilities({
     assetId: property?.id ?? "",
@@ -206,6 +208,9 @@ export function LoanFactsCard({
     >
       <Rows
         rows={[
+          ...(ownershipPct != null
+            ? [{ label: t("asset:detailsSheet.ownership_pct"), value: rate(ownershipPct) }]
+            : []),
           ...(typeof metadata.origination_date === "string"
             ? [{ label: t("asset:loanOverview.started"), value: date(metadata.origination_date) }]
             : []),

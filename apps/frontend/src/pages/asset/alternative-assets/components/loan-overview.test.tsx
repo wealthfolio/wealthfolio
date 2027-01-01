@@ -107,6 +107,22 @@ describe("loan overview", () => {
     expect(screen.queryByRole("button", { name: "Add renewal date" })).not.toBeInTheDocument();
   });
 
+  it("shows the user's share only when they owe part of the loan", () => {
+    const overview = (extra?: Record<string, unknown>) => (
+      <LoanOverview
+        holding={holding(extra)}
+        calculation={calculation()}
+        quotes={[]}
+        actions={actions}
+        onEdit={vi.fn()}
+      />
+    );
+    const { rerender } = render(overview({ ownership_pct: "50" }), { wrapper: TooltipProvider });
+    expect(screen.getByTestId("loan-facts-card")).toHaveTextContent("Ownership %50%");
+    rerender(overview());
+    expect(screen.getByTestId("loan-facts-card")).not.toHaveTextContent("Ownership %");
+  });
+
   it("shows the original payoff only when the estimate differs from it", () => {
     const view = (payoff?: string) => (
       <LoanOverview
