@@ -666,7 +666,7 @@
     "quotes_heading": "Qualquer uma destas mudanças, sozinha, paga todos os anos:",
     "quotes_heading_fire": "Qualquer uma destas mudanças, sozinha, financia a aposentadoria na idade desejada:",
     "quote": {
-      "retire_at": "Aposentar aos {{age}}",
+      "retire_at": "Aposentar-se aos {{age}}",
       "save_more": "Poupar {{amount}} a mais por mês",
       "spend": "Gastar {{amount}} por mês"
     },
@@ -707,8 +707,8 @@
       "description": "Passa os dois planos pelas mesmas {{paths}} trajetórias de mercado, assim uma diferença vem da mudança e não do acaso.",
       "error": "Não foi possível executar o teste de mercado. A comparação acima não é afetada.",
       "paid_in_full": "Paga todas as despesas",
-      "on_time": "Aposenta no prazo",
-      "delayed": "Aposenta mais tarde",
+      "on_time": "Aposenta-se no prazo",
+      "delayed": "Aposenta-se mais tarde",
       "never_started": "Nunca se aposenta",
       "with_unpaid": "Tem gastos sem cobertura",
       "first_unpaid_age": "Primeiro ano com déficit, típico",
