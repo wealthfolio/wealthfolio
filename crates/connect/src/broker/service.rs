@@ -886,7 +886,7 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
 
         let existing_activities = self
             .activity_repository
-            .get_activities_by_account_id(target_account_id)?;
+            .get_activities_by_account_ids_including_archived(&[target_account_id.to_string()])?;
 
         // Holdings mode or not-ready provider: report preserved local history without reconciling activities.
         if !provider_ready || target.tracking_mode == TrackingMode::Holdings {
@@ -1067,10 +1067,8 @@ impl BrokerSyncServiceTrait for BrokerSyncService {
     }
 
     fn has_local_activities(&self, account_id: &str) -> Result<bool> {
-        Ok(!self
-            .activity_repository
-            .get_activities_by_account_id(account_id)?
-            .is_empty())
+        self.activity_repository
+            .has_activities_for_account(account_id)
     }
 
     fn get_activity_sync_state(&self, account_id: &str) -> Result<Option<BrokerSyncState>> {
@@ -1909,10 +1907,6 @@ impl BrokerSyncService {
             ));
         }
 
-        let existing_activities = self
-            .activity_repository
-            .get_activities_by_account_id(&account_id)?;
-
         let mut upserts_for_bulk: Vec<ActivityUpsert> = Vec::new();
         let mut reassociations: Vec<BrokerActivitySourceReassociation> = Vec::new();
         let mut quote_data: Vec<(String, Decimal, DateTime<Utc>, String)> = Vec::new();
@@ -1920,6 +1914,11 @@ impl BrokerSyncService {
         let counts: ReconciliationCounts;
 
         if reconcile_mode {
+            let existing_activities = self
+                .activity_repository
+                .get_activities_by_account_ids_including_archived(std::slice::from_ref(
+                    &account_id,
+                ))?;
             let incoming: Vec<ReconcileIncomingActivity> = prepared_items
                 .iter()
                 .map(|(upsert, _)| ReconcileIncomingActivity::from_upsert(upsert))
@@ -2008,14 +2007,17 @@ impl BrokerSyncService {
                 }
             }
         } else {
-            // Incremental sync: protect any staged `DRAFT` relink duplicates from having
-            // their `relink_candidate_activity_id` metadata overwritten by `bulk_upsert`.
-            let staged_draft_ids: HashSet<&str> = existing_activities
+            // Incremental sync: query only staged `DRAFT` review rows (never full history)
+            // to protect relink drafts from having `relink_candidate_activity_id` overwritten.
+            let staged_drafts = self
+                .activity_repository
+                .get_staged_relink_drafts_by_account_id(&account_id)?;
+            let staged_draft_ids: HashSet<&str> = staged_drafts
                 .iter()
                 .filter(|act| is_staged_relink_draft_activity(act))
                 .map(|act| act.id.as_str())
                 .collect();
-            let staged_draft_sources: HashSet<(String, String)> = existing_activities
+            let staged_draft_sources: HashSet<(String, String)> = staged_drafts
                 .iter()
                 .filter(|act| is_staged_relink_draft_activity(act))
                 .filter_map(|act| {
@@ -2563,6 +2565,8 @@ fn resolve_existing_asset_readonly<'a>(
         .unwrap_or(activity_currency);
 
     // 1. Exact (symbol, canonical exchange_mic) match (preferring matching currency).
+    // When the incoming activity specifies a venue MIC, only match assets on that same
+    // canonical venue (or assets with no venue recorded yet), mirroring `AssetSpec::instrument_key`.
     if let Some(ref mic) = canonical_mic {
         let mut mic_matches = local_assets.iter().filter(|asset| {
             asset_matches_resolution_hint(asset, input)
@@ -2587,6 +2591,8 @@ fn resolve_existing_asset_readonly<'a>(
             }
             return Some(first);
         }
+        // Do not cross-match an asset pinned to a different canonical venue MIC.
+        return None;
     }
 
     // 2. Symbol + currency match (respecting instrument type / kind hint).
@@ -3610,10 +3616,10 @@ mod tests {
             "asset-aapl",
             AssetKind::Investment,
             "AAPL",
-            Some("XNAS"),
+            Some("NEOE"),
             Some(InstrumentType::Equity),
         );
-        let alt_aapl = make_asset("asset-alt", AssetKind::Property, "AAPL", Some("XNAS"), None);
+        let alt_aapl = make_asset("asset-alt", AssetKind::Property, "AAPL", Some("NEOE"), None);
         let btc_crypto = make_asset(
             "asset-btc-crypto",
             AssetKind::Investment,
@@ -3630,10 +3636,10 @@ mod tests {
         );
         let assets = vec![alt_aapl, aapl, btc_crypto, btc_etf];
 
-        // Raw provider venue code "NMS" canonicalizes to "XNAS" and skips Alternative asset.
+        // Legacy venue alias "XNEO" canonicalizes to "NEOE" and skips Alternative asset.
         let aapl_input = AssetResolutionInput {
             symbol: Some("AAPL".to_string()),
-            exchange_mic: Some("NMS".to_string()),
+            exchange_mic: Some("XNEO".to_string()),
             instrument_type: Some("EQUITY".to_string()),
             ..Default::default()
         };
@@ -3641,6 +3647,17 @@ mod tests {
             super::resolve_existing_asset_readonly(&assets, &aapl_input, "USD")
                 .map(|a| a.id.as_str()),
             Some("asset-aapl")
+        );
+
+        // A genuinely different venue MIC must NOT cross-match asset-aapl.
+        let other_venue_input = AssetResolutionInput {
+            symbol: Some("AAPL".to_string()),
+            exchange_mic: Some("XNYS".to_string()),
+            instrument_type: Some("EQUITY".to_string()),
+            ..Default::default()
+        };
+        assert!(
+            super::resolve_existing_asset_readonly(&assets, &other_venue_input, "USD").is_none()
         );
 
         // Crypto BTC vs Equity ETF BTC disambiguated via instrument_type.
