@@ -110,9 +110,7 @@ test("a retirement proposal is compared, tested on market paths, replayed and ap
     const applied = posted("apply");
     await review.getByRole("button", { name: "Apply to plan" }).click();
     const appliedRequest = (await applied).request().postDataJSON();
-    await expect(
-      page.getByText("Change a value to compare a proposal with the saved plan."),
-    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Discard" })).toBeDisabled();
     const after = await storedPlan();
     expect(after.version).toBe(before.version + 1);
     expect(JSON.parse(after.settingsJson).personal.targetRetirementAge).toBe(57);
