@@ -72,6 +72,7 @@ describe("account currency change through validated desktop submission", () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     adapter.updateActivity.mockResolvedValue({ id: "synthetic-activity" });
     adapter.reviewActivitiesSplitEffects.mockImplementation(async (updates: unknown[]) =>
       updates.map(() => []),

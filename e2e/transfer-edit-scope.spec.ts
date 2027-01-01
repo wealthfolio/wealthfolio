@@ -85,7 +85,10 @@ for (const mobile of [false, true]) {
       await day.click();
       await day.press("ArrowUp");
       await day.press("Tab");
-      await page.getByText(/Advanced.*Notes/i).click();
+      await expect(page.getByTestId("advanced-options-button")).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
       const notes = page.locator('textarea[name="comment"]');
       await expect(notes).toHaveValue(selected.notes!);
       await notes.fill("Corrected selected record");

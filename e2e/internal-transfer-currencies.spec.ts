@@ -60,7 +60,8 @@ for (const mobile of [false, true]) {
         await selectAccountOption(page, account, "USD", control);
       }
     }
-    await page.getByText(/Advanced.*Notes/i).click();
+    const advanced = page.getByTestId("advanced-options-button");
+    if ((await advanced.getAttribute("aria-expanded")) !== "true") await advanced.click();
     await selectCurrency(page, "sourceCurrency", "HKD", mobile);
     if (!mobile) await selectCurrency(page, "destinationCurrency", "HKD", false);
     const amount = mobile ? 780 : 1000;
@@ -107,7 +108,8 @@ for (const mobile of [false, true]) {
         .click();
       await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
     }
-    await page.getByText(/Advanced.*Notes/i).click();
+    const editAdvanced = page.getByTestId("advanced-options-button");
+    if ((await editAdvanced.getAttribute("aria-expanded")) !== "true") await editAdvanced.click();
     await expect(page.getByTestId("sourceCurrency")).toContainText(/HKD|Hong Kong/);
     await page.locator('textarea[name="comment"]').fill("Currency round trip");
     const updated = await save();

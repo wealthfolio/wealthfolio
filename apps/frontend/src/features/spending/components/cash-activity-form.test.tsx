@@ -226,6 +226,27 @@ describe("CashActivityForm currency", () => {
     });
   });
 
+  it("keeps domestic spending text outside Advanced & notes from opening it", () => {
+    localStorage.clear();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{
+          ...foreignCharge,
+          currency: "CAD",
+          fxRate: undefined,
+          description: "Stored description",
+          notes: "Stored note",
+        }}
+      />,
+      { wrapper },
+    );
+    expect(screen.getByDisplayValue("Stored description")).toBeVisible();
+    expect(screen.getByDisplayValue("Stored note")).toBeVisible();
+    expect(screen.getByTestId("advanced-options-button")).toHaveAttribute("aria-expanded", "false");
+  });
+
   it.each([
     ["drops a note that repeats the description", undefined, ""],
     ["keeps it on a linked row", "pair", "CARD TESCO 3021"],
