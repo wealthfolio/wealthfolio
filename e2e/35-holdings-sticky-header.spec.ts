@@ -3,6 +3,7 @@ import { BASE_URL, completeOnboardingIfNeeded, gotoAppPath } from "./helpers";
 
 const api = `${BASE_URL}/api/v1`;
 const HOLDING_COUNT = 15;
+const runId = Date.now().toString(36).toUpperCase();
 let holdingsAccountId: string | undefined;
 
 // One account with enough manually priced holdings that its tables are taller than the window,
@@ -10,7 +11,6 @@ let holdingsAccountId: string | undefined;
 async function createHoldings(page: Page) {
   await completeOnboardingIfNeeded(page);
   if (holdingsAccountId) return holdingsAccountId;
-  const runId = Date.now().toString(36).toUpperCase();
   const accountResponse = await page.request.post(`${api}/accounts`, {
     data: {
       name: `Sticky holdings ${runId}`,
@@ -232,4 +232,40 @@ test("Shift+Tab back through the Holdings and Securities rows keeps each focus o
       }
     }).toPass({ timeout: 60_000 });
   }
+});
+
+// An unfolded foldable or a tablet: wide enough for the table, with the phone's bottom bar.
+test.describe("wide Android screen", () => {
+  test.use({
+    viewport: { width: 800, height: 760 },
+    hasTouch: true,
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 16; Pixel Fold) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+  });
+
+  test("the Holdings table ends above the bottom navigation bar", async ({ page }) => {
+    test.setTimeout(180_000);
+    await createHoldings(page);
+    const table = await openTable(page, "/holdings", "Position");
+    // The page lists every account, so make sure this run's holdings are among the rows.
+    await expect(table.getByText(`STICKY0X${runId}`).first()).toBeAttached();
+    const nav = page.getByRole("navigation", { name: "Primary navigation" });
+    await expect(nav).toBeVisible();
+
+    await table.locator("xpath=../..").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    // Only the table scrolled, so its last row has to fit between the header and the bar
+    // without moving the page.
+    const lastRow = table.locator("tbody tr").last();
+    await expect
+      .poll(async () => {
+        const row = (await lastRow.boundingBox())!;
+        const header = (await table.locator("thead").boundingBox())!;
+        const bar = (await nav.boundingBox())!;
+        return {
+          pxUnderHeader: Math.max(0, Math.round(header.y + header.height - row.y)),
+          pxUnderBar: Math.max(0, Math.round(row.y + row.height - bar.y)),
+        };
+      })
+      .toEqual({ pxUnderHeader: 0, pxUnderBar: 0 });
+  });
 });
