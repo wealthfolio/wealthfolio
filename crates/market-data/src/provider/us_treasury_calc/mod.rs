@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{
     AssetProfile, BondProfile, Coverage, InstrumentKind, ProviderInstrument, Quote, QuoteContext,
 };
@@ -181,21 +181,12 @@ impl UsTreasuryCalcProvider {
             "https://www.treasurydirect.gov/TA_WS/securities/search?cusip={}&format=json",
             cusip
         );
-        let resp = self
-            .client
-            .get(&url)
-            .timeout(Duration::from_millis(
-                wealthfolio_http::timeouts::policy().provider.request_ms,
-            ))
-            .send()
-            .await
-            .map_err(|_| treasury_details_error("Treasury details request failed"))?
-            .error_for_status()
-            .map_err(|_| treasury_details_error("Treasury details request failed"))?;
-        let items: Vec<TdSecurityItem> = resp
-            .json()
-            .await
-            .map_err(|_| treasury_details_error("Invalid Treasury details response"))?;
+        let request = self.client.get(&url).timeout(Duration::from_millis(
+            wealthfolio_http::timeouts::policy().provider.request_ms,
+        ));
+        let resp = http::send(PROVIDER_ID, request).await?;
+        let items: Vec<TdSecurityItem> =
+            http::json(PROVIDER_ID, http::success(PROVIDER_ID, resp)?).await?;
         let item = items
             .into_iter()
             .find(|item| item.cusip == cusip)
@@ -236,30 +227,8 @@ impl UsTreasuryCalcProvider {
 
         debug!("Fetching Treasury yield curve for year {}", year);
 
-        let resp =
-            self.client
-                .get(&url)
-                .send()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("HTTP request failed: {}", e),
-                })?;
-
-        if !resp.status().is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("HTTP {}", resp.status()),
-            });
-        }
-
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("Failed to read response: {}", e),
-            })?;
+        let resp = http::send(PROVIDER_ID, self.client.get(&url)).await?;
+        let body = http::text(PROVIDER_ID, http::success(PROVIDER_ID, resp)?).await?;
 
         parse_yield_curve_xml(&body)
     }

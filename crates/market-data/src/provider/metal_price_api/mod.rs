@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use tracing::warn;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{Coverage, InstrumentKind, ProviderInstrument, Quote, QuoteContext};
 use crate::provider::{MarketDataProvider, ProviderCapabilities, RateLimit};
 
@@ -197,27 +197,13 @@ impl MarketDataProvider for MetalPriceApiProvider {
             quote_currency, base_code
         );
 
-        // Make the API request
-        let response = self
-            .client
-            .get(&url)
-            .header("X-API-KEY", &self.api_key)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: e.to_string(),
-            })?;
-
-        // Parse the response
+        let response = http::send(
+            PROVIDER_ID,
+            self.client.get(&url).header("X-API-KEY", &self.api_key),
+        )
+        .await?;
         let metal_resp: MetalPriceResponse =
-            response
-                .json()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: e.to_string(),
-                })?;
+            http::json(PROVIDER_ID, http::success(PROVIDER_ID, response)?).await?;
 
         // Check if the API request was successful
         if !metal_resp.success {
@@ -287,54 +273,17 @@ impl MarketDataProvider for MetalPriceApiProvider {
             quote_currency, base_code, start_date, end_date
         );
 
-        let response = self
-            .client
-            .get(&url)
-            .header("X-API-KEY", &self.api_key)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: e.to_string(),
-            })?;
-
-        // Read as text first so we can include the body in error messages
-        // (the API returns error details that don't match the success schema).
-        let response_text = response
-            .text()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: PROVIDER_ID.to_string(),
-                message: format!("Failed to read response: {}", e),
-            })?;
-
+        let response = http::send(
+            PROVIDER_ID,
+            self.client.get(&url).header("X-API-KEY", &self.api_key),
+        )
+        .await?;
         let tf_resp: MetalPriceTimeframeResponse =
-            serde_json::from_str(&response_text).map_err(|e| {
-                warn!(
-                    provider = PROVIDER_ID,
-                    error = %e,
-                    body = %&response_text[..response_text.floor_char_boundary(300)],
-                    "Failed to parse timeframe response"
-                );
-                MarketDataError::ProviderError {
-                    provider: PROVIDER_ID.to_string(),
-                    message: format!("Failed to parse timeframe response: {}", e),
-                }
-            })?;
-
+            http::json(PROVIDER_ID, http::success(PROVIDER_ID, response)?).await?;
         if !tf_resp.success || tf_resp.rates.is_empty() {
-            warn!(
-                provider = PROVIDER_ID,
-                symbol = %raw_symbol,
-                body = %&response_text[..response_text.floor_char_boundary(300)],
-                "Metal Price API timeframe request failed"
-            );
             return Err(MarketDataError::ProviderError {
                 provider: PROVIDER_ID.to_string(),
-                message: format!(
-                    "Timeframe API request failed (body: {})",
-                    &response_text[..response_text.floor_char_boundary(300)]
-                ),
+                message: "Timeframe API request failed".to_string(),
             });
         }
 

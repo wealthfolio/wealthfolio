@@ -24,7 +24,7 @@ use time::OffsetDateTime;
 use urlencoding::encode;
 use yahoo_finance_api as yahoo;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{
     to_iso_alpha2, AssetProfile, Coverage, DividendEvent, InstrumentId, InstrumentKind,
     ProviderInstrument, Quote, QuoteContext, SearchResult, SplitEvent,
@@ -126,6 +126,10 @@ impl YahooProvider {
 
     /// Convert a Yahoo error to a MarketDataError, detecting rate limits.
     fn convert_yahoo_error(&self, e: yahoo::YahooError, symbol: &str) -> MarketDataError {
+        if let yahoo::YahooError::ConnectionFailed(error) = e {
+            return http::request_error("YAHOO", error);
+        }
+
         let error_msg = e.to_string();
 
         // Detect no-data boundary from Yahoo API error message
@@ -152,7 +156,7 @@ impl YahooProvider {
 
         MarketDataError::ProviderError {
             provider: "YAHOO".to_string(),
-            message: error_msg,
+            message: "Yahoo request failed.".into(),
         }
     }
 
@@ -180,15 +184,8 @@ impl YahooProvider {
     async fn fetch_crumb(&self) -> Result<CrumbData, MarketDataError> {
         let client = wealthfolio_http::client();
 
-        // Step 1: Get cookie from fc.yahoo.com
-        let response = client
-            .get("https://fc.yahoo.com")
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Failed to get cookie: {}", e),
-            })?;
+        // The cookie endpoint may set a cookie on a non-success response.
+        let response = http::send("YAHOO", client.get("https://fc.yahoo.com")).await?;
 
         let cookie = response
             .headers()
@@ -201,25 +198,15 @@ impl YahooProvider {
             })?;
 
         // Step 2: Get crumb using cookie
-        let crumb = client
+        let request = client
             .get("https://query1.finance.yahoo.com/v1/test/getcrumb")
             .header(
                 header::USER_AGENT,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             )
-            .header(header::COOKIE, &cookie)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Failed to get crumb: {}", e),
-            })?
-            .text()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Failed to read crumb: {}", e),
-            })?;
+            .header(header::COOKIE, &cookie);
+        let response = http::send("YAHOO", request).await?;
+        let crumb = http::text("YAHOO", http::success("YAHOO", response)?).await?;
 
         let crumb_data = CrumbData { cookie, crumb };
 
@@ -263,39 +250,21 @@ impl YahooProvider {
         );
 
         let client = wealthfolio_http::client();
-        let resp = client
+        let request = client
             .get(&url)
             .header(header::ACCEPT, "application/json")
             .header(
                 header::USER_AGENT,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             )
-            .header(header::COOKIE, &crumb_data.cookie)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Failed to fetch dividends: {}", e),
-            })?;
+            .header(header::COOKIE, &crumb_data.cookie);
+        let resp = http::send("YAHOO", request).await?;
 
         let status = resp.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
             self.clear_crumb();
         }
-        if !status.is_success() {
-            return Err(MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Yahoo returned {}", status),
-            });
-        }
-
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Failed to read dividends response: {}", e),
-            })?;
+        let text = http::text("YAHOO", http::success("YAHOO", resp)?).await?;
 
         parse_dividends_response(symbol, &text)
     }
@@ -521,24 +490,12 @@ impl YahooProvider {
             encoded_query
         );
 
-        let payload = wealthfolio_http::client()
-            .get(&url)
-            .header(
-                header::USER_AGENT,
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            )
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Yahoo raw search request failed: {}", e),
-            })?
-            .text()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Yahoo raw search body read failed: {}", e),
-            })?;
+        let request = wealthfolio_http::client().get(&url).header(
+            header::USER_AGENT,
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        );
+        let response = http::send("YAHOO", request).await?;
+        let payload = http::text("YAHOO", response).await?;
 
         Self::parse_raw_search_payload(&payload)
     }
@@ -589,19 +546,14 @@ impl YahooProvider {
         );
 
         let client = wealthfolio_http::client();
-        let response = client
+        let request = client
             .get(&url)
             .header(
                 header::USER_AGENT,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             )
-            .header(header::COOKIE, &crumb.cookie)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Backup quote request failed: {}", e),
-            })?;
+            .header(header::COOKIE, &crumb.cookie);
+        let response = http::send("YAHOO", request).await?;
 
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             self.clear_crumb();
@@ -611,14 +563,7 @@ impl YahooProvider {
             });
         }
 
-        let data: YahooQuoteSummaryResponse =
-            response
-                .json()
-                .await
-                .map_err(|e| MarketDataError::ProviderError {
-                    provider: "YAHOO".to_string(),
-                    message: format!("Failed to parse backup quote response: {}", e),
-                })?;
+        let data: YahooQuoteSummaryResponse = http::json("YAHOO", response).await?;
 
         let price = data
             .quote_summary
@@ -706,19 +651,14 @@ impl YahooProvider {
         );
 
         let client = wealthfolio_http::client();
-        let response = client
+        let request = client
             .get(&url)
             .header(
                 header::USER_AGENT,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
             )
-            .header(header::COOKIE, &crumb.cookie)
-            .send()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Profile request failed: {}", e),
-            })?;
+            .header(header::COOKIE, &crumb.cookie);
+        let response = http::send("YAHOO", request).await?;
 
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             self.clear_crumb();
@@ -728,28 +668,7 @@ impl YahooProvider {
             });
         }
 
-        // Get response text first for debugging
-        let response_text = response
-            .text()
-            .await
-            .map_err(|e| MarketDataError::ProviderError {
-                provider: "YAHOO".to_string(),
-                message: format!("Failed to read profile response: {}", e),
-            })?;
-
-        let data: YahooQuoteSummaryResponse =
-            serde_json::from_str(&response_text).map_err(|e| {
-                warn!(
-                    "[YAHOO] Failed to parse quoteSummary for {}: {}. Response: {}",
-                    symbol,
-                    e,
-                    &response_text[..response_text.floor_char_boundary(1000)]
-                );
-                MarketDataError::ProviderError {
-                    provider: "YAHOO".to_string(),
-                    message: format!("Failed to parse profile response: {}", e),
-                }
-            })?;
+        let data: YahooQuoteSummaryResponse = http::json("YAHOO", response).await?;
 
         let result = data
             .quote_summary

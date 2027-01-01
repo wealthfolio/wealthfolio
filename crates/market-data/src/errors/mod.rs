@@ -4,6 +4,7 @@
 //! - [`MarketDataError`]: The main error enum for all market data operations
 //! - [`RetryClass`]: Classification for determining retry behavior
 
+pub(crate) mod http;
 mod retry;
 
 pub use retry::RetryClass;

@@ -32,7 +32,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::errors::MarketDataError;
+use crate::errors::{http, MarketDataError};
 use crate::models::{
     AssetProfile, Coverage, InstrumentKind, ProviderId, ProviderInstrument, Quote, QuoteContext,
     SearchResult,
@@ -319,14 +319,9 @@ impl AmfiProvider {
     async fn send(&self, request: RequestBuilder) -> Result<(StatusCode, String), MarketDataError> {
         let provider_id: ProviderId = Cow::Borrowed(PROVIDER_ID);
         self.request_limiter.acquire(&provider_id).await;
-        let response = request.send().await.map_err(request_error)?;
+        let response = http::send(PROVIDER_ID, request).await?;
         let status = response.status();
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            return Err(MarketDataError::RateLimited {
-                provider: PROVIDER_ID.to_string(),
-            });
-        }
-        let body = response.text().await.map_err(request_error)?;
+        let body = http::text(PROVIDER_ID, response).await?;
         Ok((status, body))
     }
 
@@ -479,16 +474,6 @@ fn provider_error(message: String) -> MarketDataError {
     MarketDataError::ProviderError {
         provider: PROVIDER_ID.to_string(),
         message,
-    }
-}
-
-fn request_error(error: reqwest::Error) -> MarketDataError {
-    if error.is_timeout() {
-        MarketDataError::Timeout {
-            provider: PROVIDER_ID.to_string(),
-        }
-    } else {
-        provider_error(format!("HTTP request failed: {error}"))
     }
 }
 
