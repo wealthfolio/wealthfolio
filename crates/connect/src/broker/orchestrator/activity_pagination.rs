@@ -1,7 +1,7 @@
 use chrono::{NaiveDate, Utc};
 use log::{debug, info};
 
-use super::super::models::AccountUniversalActivity;
+use super::super::models::{AccountUniversalActivity, PaginationDetails};
 use super::super::progress::{SyncProgressPayload, SyncProgressReporter, SyncStatus};
 use super::super::traits::BrokerAccountContext;
 use super::super::traits::BrokerApiClient;
@@ -11,6 +11,52 @@ use super::{ActivityQueryWindow, ActivitySyncOutcome, SyncOrchestrator};
 pub(super) struct FetchedActivityPages {
     pub activities: Vec<AccountUniversalActivity>,
     pub inconsistent_empty_page: bool,
+}
+
+fn check_stuck_pagination(
+    data: &[AccountUniversalActivity],
+    offset: i64,
+    last_page_first_id: &mut Option<String>,
+) -> Result<(), String> {
+    if let Some(first_id) = data.first().and_then(|a| a.id.clone()) {
+        if offset > 0 && last_page_first_id.as_deref() == Some(first_id.as_str()) {
+            return Err(
+                "Pagination appears stuck (same first activity id returned for multiple pages)."
+                    .to_string(),
+            );
+        }
+        *last_page_first_id = Some(first_id);
+    }
+    Ok(())
+}
+
+fn is_inconsistent_empty_page(pagination: Option<&PaginationDetails>, offset: i64) -> bool {
+    pagination
+        .is_some_and(|p| p.has_more == Some(true) || p.total.is_some_and(|total| offset < total))
+}
+
+fn page_has_more(
+    pagination: Option<&PaginationDetails>,
+    received: i64,
+    next_offset: i64,
+    limit: i64,
+) -> bool {
+    match pagination {
+        Some(p) => match p.has_more {
+            Some(true) => true,
+            Some(false) => false,
+            None => {
+                if let Some(total) = p.total {
+                    next_offset < total
+                } else if let Some(page_limit) = p.limit {
+                    received >= page_limit
+                } else {
+                    received >= limit
+                }
+            }
+        },
+        None => received >= limit,
+    }
 }
 
 impl<P: SyncProgressReporter> SyncOrchestrator<P> {
@@ -63,19 +109,7 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
             let next_offset = offset + received;
 
             if !data.is_empty() {
-                if let Some(first_id) = data.first().and_then(|a| a.id.clone()) {
-                    if offset > 0 {
-                        if let Some(prev) = &last_page_first_id {
-                            if prev == &first_id {
-                                return Err(
-                                    "Pagination appears stuck (same first activity id returned for multiple pages)."
-                                        .to_string(),
-                                );
-                            }
-                        }
-                    }
-                    last_page_first_id = Some(first_id);
-                }
+                check_stuck_pagination(&data, offset, &mut last_page_first_id)?;
                 all_activities.extend(data);
             }
 
@@ -93,29 +127,12 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
             }
 
             if received == 0 {
-                inconsistent_empty_page = page.pagination.as_ref().is_some_and(|p| {
-                    p.has_more == Some(true) || p.total.is_some_and(|total| offset < total)
-                });
+                inconsistent_empty_page =
+                    is_inconsistent_empty_page(page.pagination.as_ref(), offset);
                 break;
             }
 
-            let has_more = match page.pagination.as_ref() {
-                Some(p) => match p.has_more {
-                    Some(true) => true,
-                    Some(false) => false,
-                    None => {
-                        if let Some(total) = p.total {
-                            next_offset < total
-                        } else if let Some(page_limit) = p.limit {
-                            received >= page_limit
-                        } else {
-                            received >= limit
-                        }
-                    }
-                },
-                None => received >= limit,
-            };
-
+            let has_more = page_has_more(page.pagination.as_ref(), received, next_offset, limit);
             offset = next_offset;
             if !has_more {
                 break;
@@ -256,19 +273,7 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
             );
 
             if !data.is_empty() {
-                if let Some(first_id) = data.first().and_then(|a| a.id.clone()) {
-                    if offset > 0 {
-                        if let Some(prev) = &last_page_first_id {
-                            if prev == &first_id {
-                                return Err(
-                                    "Pagination appears stuck (same first activity id returned for multiple pages)."
-                                        .to_string(),
-                                );
-                            }
-                        }
-                    }
-                    last_page_first_id = Some(first_id);
-                }
+                check_stuck_pagination(&data, offset, &mut last_page_first_id)?;
 
                 debug!(
                     "Upserting {} activities for account '{}'...",
@@ -301,29 +306,12 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
             let next_offset = offset + received;
 
             if received == 0 {
-                inconsistent_empty_page = page.pagination.as_ref().is_some_and(|p| {
-                    p.has_more == Some(true) || p.total.is_some_and(|total| offset < total)
-                });
+                inconsistent_empty_page =
+                    is_inconsistent_empty_page(page.pagination.as_ref(), offset);
                 break;
             }
 
-            let has_more = match page.pagination.as_ref() {
-                Some(p) => match p.has_more {
-                    Some(true) => true,
-                    Some(false) => false,
-                    None => {
-                        if let Some(total) = p.total {
-                            next_offset < total
-                        } else if let Some(page_limit) = p.limit {
-                            received >= page_limit
-                        } else {
-                            received >= limit
-                        }
-                    }
-                },
-                None => received >= limit,
-            };
-
+            let has_more = page_has_more(page.pagination.as_ref(), received, next_offset, limit);
             offset = next_offset;
 
             if !has_more {

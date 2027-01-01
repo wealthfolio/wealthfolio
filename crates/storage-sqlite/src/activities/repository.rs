@@ -1943,6 +1943,30 @@ impl ActivityRepositoryTrait for ActivityRepository {
         Ok(activities_db.into_iter().map(Activity::from).collect())
     }
 
+    fn has_activities_for_account(&self, account_id: &str) -> Result<bool> {
+        let mut conn = get_connection(&self.pool)?;
+        let found = activities::table
+            .filter(activities::account_id.eq(account_id))
+            .select(activities::id)
+            .limit(1)
+            .first::<String>(&mut conn)
+            .optional()
+            .map_err(StorageError::from)?;
+        Ok(found.is_some())
+    }
+
+    fn get_staged_relink_drafts_by_account_id(&self, account_id: &str) -> Result<Vec<Activity>> {
+        let mut conn = get_connection(&self.pool)?;
+        let rows = activities::table
+            .filter(activities::account_id.eq(account_id))
+            .filter(activities::status.eq("DRAFT"))
+            .filter(activities::needs_review.eq(1))
+            .select(ActivityDB::as_select())
+            .load::<ActivityDB>(&mut conn)
+            .map_err(StorageError::from)?;
+        Ok(rows.into_iter().map(Activity::from).collect())
+    }
+
     fn get_split_activities_by_asset_ids(&self, asset_ids: &[String]) -> Result<Vec<Activity>> {
         if asset_ids.is_empty() {
             return Ok(Vec::new());
@@ -10503,5 +10527,95 @@ mod tests {
                 .len(),
             3
         );
+    }
+
+    #[tokio::test]
+    async fn narrow_relink_activity_queries_include_archived_accounts_and_filter_staged_drafts() {
+        let (pool, writer, _dir) = setup_db();
+        let repo = ActivityRepository::new(pool.clone(), writer);
+        let mut conn = get_connection(&pool).expect("conn");
+        insert_account(&mut conn, "acc-archived");
+
+        repo.bulk_upsert(vec![
+            ActivityUpsert {
+                id: "arch-posted".to_string(),
+                account_id: "acc-archived".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-01-05T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(100, 0)),
+                status: Some(ActivityStatus::Posted),
+                notes: None,
+                fx_rate: None,
+                metadata: None,
+                needs_review: Some(false),
+                source_system: Some("SNAPTRADE".to_string()),
+                source_record_id: Some("old-1".to_string()),
+                source_group_id: None,
+                idempotency_key: Some("arch-k1".to_string()),
+                import_run_id: None,
+            },
+            ActivityUpsert {
+                id: "arch-draft".to_string(),
+                account_id: "acc-archived".to_string(),
+                asset_id: None,
+                activity_type: "DEPOSIT".to_string(),
+                subtype: None,
+                activity_date: "2026-01-06T00:00:00Z".to_string(),
+                quantity: None,
+                unit_price: None,
+                currency: "USD".to_string(),
+                fee: Some(Decimal::ZERO),
+                tax: None,
+                amount: Some(Decimal::new(100, 0)),
+                status: Some(ActivityStatus::Draft),
+                notes: None,
+                fx_rate: None,
+                metadata: Some(format!(
+                    r#"{{"{}":"arch-posted"}}"#,
+                    RELINK_CANDIDATE_ACTIVITY_ID_META_KEY
+                )),
+                needs_review: Some(true),
+                source_system: Some("SNAPTRADE".to_string()),
+                source_record_id: Some("new-1".to_string()),
+                source_group_id: None,
+                idempotency_key: Some("arch-k2".to_string()),
+                import_run_id: None,
+            },
+        ])
+        .await
+        .expect("seed archived account activities");
+
+        diesel::update(accounts::table.find("acc-archived"))
+            .set(accounts::is_archived.eq(true))
+            .execute(&mut conn)
+            .expect("archive account");
+
+        // Standard portfolio query excludes archived accounts.
+        assert!(repo
+            .get_activities_by_account_id("acc-archived")
+            .unwrap()
+            .is_empty());
+
+        // Archived-inclusive relink queries still see the history and staged draft.
+        assert!(repo.has_activities_for_account("acc-archived").unwrap());
+        assert!(!repo.has_activities_for_account("acc-missing").unwrap());
+
+        let all_archived = repo
+            .get_activities_by_account_ids_including_archived(&["acc-archived".to_string()])
+            .unwrap();
+        assert_eq!(all_archived.len(), 2);
+
+        let staged_drafts = repo
+            .get_staged_relink_drafts_by_account_id("acc-archived")
+            .unwrap();
+        assert_eq!(staged_drafts.len(), 1);
+        assert_eq!(staged_drafts[0].id, "arch-draft");
     }
 }

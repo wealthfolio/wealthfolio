@@ -55,6 +55,21 @@ pub trait ActivityRepositoryTrait: Send + Sync {
         activities.retain(|activity| requested.contains(activity.account_id.as_str()));
         Ok(activities)
     }
+    /// Returns true if the account has at least one persisted activity row,
+    /// archived accounts included (without loading the account's full history).
+    fn has_activities_for_account(&self, account_id: &str) -> Result<bool> {
+        Ok(!self
+            .get_activities_by_account_ids_including_archived(&[account_id.to_string()])?
+            .is_empty())
+    }
+    /// Returns only staged `DRAFT` review rows for `account_id`, archived
+    /// accounts included, so incremental sync avoids scanning full history.
+    fn get_staged_relink_drafts_by_account_id(&self, account_id: &str) -> Result<Vec<Activity>> {
+        let mut rows =
+            self.get_activities_by_account_ids_including_archived(&[account_id.to_string()])?;
+        rows.retain(|activity| activity.status == ActivityStatus::Draft && activity.needs_review);
+        Ok(rows)
+    }
     /// Every activity of the transfer groups, archived accounts included.
     fn get_activities_by_source_group_ids(&self, group_ids: &[String]) -> Result<Vec<Activity>> {
         let wanted: HashSet<&str> = group_ids.iter().map(String::as_str).collect();
