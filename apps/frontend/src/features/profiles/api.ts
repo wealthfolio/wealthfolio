@@ -50,6 +50,12 @@ export interface ProfileSummary {
   /** Prior Connect association, independent of the current sign-in session. */
   hasConnectBinding?: boolean;
 }
+/** What Face ID or Touch ID offers for one profile on this device (native apps only). */
+export interface BiometricUnlock {
+  /** Null where the device has neither. */
+  kind: "faceId" | "touchId" | null;
+  enabled: boolean;
+}
 export interface ProfileState {
   profiles: ProfileSummary[];
   pendingDeletions?: ProfileSummary[];

@@ -121,3 +121,9 @@
 .profile-centering > div > :not(.profile-selection-list) {
   visibility: hidden;
 }
+/* Buttons animate every property, so they would stay on screen for the length
+   of that animation. Hide them at once, like the fields beside them. */
+.profile-centering > div > :not(.profile-selection-list),
+.profile-centering > div > :not(.profile-selection-list) * {
+  transition: none;
+}

@@ -115,6 +115,7 @@ teardown does not guarantee memory erasure.
 | Profile password               | Salted Argon2id verifier in the profile secret store    |
 | Recovery code                  | Domain-separated SHA-256 hash in the same lock record   |
 | Failed attempts                | Persisted counter and cooldown in the lock record       |
+| Face ID or Touch ID setting    | One flag in the lock record, on this device only        |
 | Native database key            | Independent random key in native credential storage     |
 | Web database key               | Operator master-key derivation, scoped for new profiles |
 | Connect and device credentials | Profile-scoped secret store                             |
@@ -155,6 +156,42 @@ can follow a saved change.
   database, reset device sync, or sign out Connect.
 - Neither the password nor the recovery code can recover a lost database key.
   Losing both access proofs provides no supported password-reset bypass.
+
+### Face ID and Touch ID
+
+On iPhone, iPad and Mac, a password-protected profile can also be opened with
+Face ID or Touch ID. It is a shortcut past the password, not a replacement: the
+profile keeps its password and recovery code, and there are no biometric-only
+profiles. Other platforms and the web server do not offer it.
+
+- The setting is one flag in the profile's lock record. Turning it on requires
+  the current password or recovery code, verified like any other attempt;
+  turning it off does not. A changed, recovered or removed password writes a new
+  lock record, which turns it off.
+- The check is Apple's LocalAuthentication with the biometrics-only policy, so
+  the fallback is the profile password, not the device passcode. It runs in
+  native code called from Rust
+  ([biometrics.rs](../../apps/tauri/src/biometrics.rs)), and Rust issues the
+  session. The WebView supplies only the prompt's text and cannot report a
+  result. A Mac finishes its own sentence with that text ("… is trying to unlock
+  your profile"); a phone or tablet shows it alone as the prompt's title, so
+  there it is "Unlock" and the profile's name.
+- A pass issues the same protected session as the password, with the same idle
+  lock. It neither consults nor changes the password's failure count and
+  cooldown; the system limits failed biometric tries itself. The prompt is
+  answered before the profile switch begins, so locking or quitting never waits
+  behind it, and a lock during the prompt refuses the unlock.
+- The shell reads the setting for each password-protected profile as the
+  profiles load (one keychain read each, on Apple devices only), so picking a
+  profile goes straight to the system prompt and the password form and keyboard
+  never show first. A cancelled or failed check leaves the password form, with a
+  button to ask again.
+- With a single profile there is nothing to choose, so it is asked once as its
+  chooser appears, while the app is in front: at launch and after an idle lock.
+  It is not asked right after the user locks by hand, which would only unlock
+  again; it then waits for a tap.
+- No secret is stored for it: no keychain access-control item and no bypass
+  token. Changes to the enrolled faces or fingerprints are left to the system.
 
 Generic secret APIs cannot read or overwrite lock records, database keys, or
 internal Connect credentials. Existing pairing identity operations use narrowly
@@ -315,10 +352,10 @@ lock.
 | Entry                                | Behavior                                                                    |
 | ------------------------------------ | --------------------------------------------------------------------------- |
 | Cold launch, one unprotected profile | Backend auto-admission, then opening surface and portfolio                  |
-| Cold launch, one protected profile   | Chooser with that profile selected; click to enter password                 |
+| Cold launch, one protected profile   | Chooser with that profile selected; biometric prompt or click for password  |
 | Cold launch, multiple profiles       | Chooser after authoritative status resolves                                 |
 | Switch profile                       | Cover and teardown, chooser, optional password, destination dashboard       |
-| Manual or automatic lock             | Retain selected profile in the chooser; click to continue or enter password |
+| Manual or automatic lock             | Retain selected profile in the chooser; biometric prompt, click or password |
 | Resume same profile                  | Preserve route through document reload                                      |
 | Create profile                       | Open its dashboard; existing onboarding handles first setup                 |
 | Database or initial settings failure | Explicit error with retry and permitted recovery/switch actions             |
@@ -486,12 +523,11 @@ profile, and browser locking does not revoke independent PAT authorization.
 
 ## Scope and verification boundaries
 
-Biometrics, a new web-user ownership system, and cloud household enrollment
-changes are outside this feature. This app targets the separately implemented
-cloud user-scoped sync adaptation: enrollment, pairing, cursors and snapshots
-belong to `(teamId, userId)`. Deploy that cloud adaptation before relying on
-separation between members of the same team. No cloud code is changed by this
-app feature.
+A new web-user ownership system and cloud household enrollment changes are
+outside this feature. This app targets the separately implemented cloud
+user-scoped sync adaptation: enrollment, pairing, cursors and snapshots belong
+to `(teamId, userId)`. Deploy that cloud adaptation before relying on separation
+between members of the same team. No cloud code is changed by this app feature.
 
 Regression coverage belongs with the core registry/session tests, native
 lifecycle tests, server profile integration tests, frontend profile/startup
