@@ -153,6 +153,7 @@ fn read_payments(
             }
             Some(Payment {
                 date,
+                original_amount: income.amount,
                 amount: fx
                     .convert_currency_for_date(income.amount, &income.currency, base, date)
                     .ok(),
@@ -255,7 +256,11 @@ fn read_balance_history(
     timezone: Tz,
     today: NaiveDate,
 ) -> Result<(BalanceHistory, HashSet<String>)> {
+    // Interest paid once a year was earned over the year before.
     let from = today
+        .checked_sub_months(Months::new(24))
+        .unwrap_or(NaiveDate::MIN);
+    let splits_from = today
         .checked_sub_months(Months::new(12))
         .and_then(|year_ago| year_ago.checked_sub_days(EX_DATE_LEAD))
         .unwrap_or(NaiveDate::MIN);
@@ -295,7 +300,7 @@ fn read_balance_history(
     }
     let split_assets = shared_splits
         .iter()
-        .filter(|split| from <= split.split_date && split.split_date <= today)
+        .filter(|split| splits_from <= split.split_date && split.split_date <= today)
         .map(|split| split.asset.as_str().to_string())
         .collect();
     Ok((history, split_assets))
