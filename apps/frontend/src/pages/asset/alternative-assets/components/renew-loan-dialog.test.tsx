@@ -167,4 +167,14 @@ describe("renewal", () => {
     fireEvent.change(payment, { target: { value: "" } });
     expect(submit).toBeEnabled();
   });
+
+  it("keeps every decimal of the current rate", () => {
+    const client = new QueryClient();
+    render(<RenewLoanDialog {...props} interestRate={5.0625} />, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    expect(screen.getByLabelText("Interest rate", { selector: "input" })).toHaveValue("5.0625");
+  });
 });

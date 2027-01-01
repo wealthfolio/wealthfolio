@@ -2,7 +2,11 @@ import { addYears, parseISO } from "date-fns";
 import { LoanInterestMethodSelect } from "./loan-interest-method-select";
 import { LoanFieldInfo } from "./loan-field-info";
 import { loanErrorText } from "./loan-error-text";
-import type { LoanInterestMethod, LoanPaymentFrequency } from "../lib/loan-events";
+import {
+  LOAN_RATE_DECIMALS,
+  type LoanInterestMethod,
+  type LoanPaymentFrequency,
+} from "../lib/loan-events";
 import {
   Button,
   DatePickerInput,
@@ -293,7 +297,7 @@ export function RenewLoanDialog({
                   id={rateInputId}
                   value={newRate}
                   onValueChange={(value) => setNewRate(value == null ? "" : String(value))}
-                  maxDecimalPlaces={3}
+                  maxDecimalPlaces={LOAN_RATE_DECIMALS}
                   className="pe-8"
                 />
                 <span className="text-muted-foreground pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-sm">

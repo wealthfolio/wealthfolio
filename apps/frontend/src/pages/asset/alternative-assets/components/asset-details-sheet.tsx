@@ -70,6 +70,7 @@ import {
   LIABILITY_TYPES,
   liabilityLoanSetup,
 } from "./asset-details-sheet-schema";
+import { LOAN_RATE_DECIMALS } from "../lib/loan-events";
 import { paymentAccounts } from "../lib/loan-payments";
 import { type LinkableAsset } from "./alternative-asset-quick-add-modal";
 import { AlternativeAssetKind, ALTERNATIVE_ASSET_KIND_DISPLAY_NAMES } from "@/lib/types";
@@ -948,7 +949,7 @@ function LiabilityFields({
                       name={field.name}
                       value={field.value}
                       onValueChange={(value) => field.onChange(value ?? null)}
-                      maxDecimalPlaces={2}
+                      maxDecimalPlaces={LOAN_RATE_DECIMALS}
                       className="pe-8"
                       {...describedBy("interestRate", "interestRate")}
                     />
