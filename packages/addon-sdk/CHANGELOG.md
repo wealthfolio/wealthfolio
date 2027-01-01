@@ -12,6 +12,9 @@ and this project adheres to
   which have `isArchived: true`. An add-on that keeps a link to an account can
   then tell an archived account from a deleted one. Without the argument,
   archived accounts are left out, as before.
+- Sidebar `icon` also accepts an SVG data URL (`data:image/svg+xml,...`) of up
+  to 8,192 characters. The host draws its shape as a single-color mask in the
+  sidebar text color. New types: `AddonIcon`, `AddonSvgIconUrl`.
 
 ### Changed
 
