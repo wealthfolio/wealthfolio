@@ -6,6 +6,7 @@ mod activities_model;
 mod activities_service;
 mod activities_traits;
 mod activity_cash_migration;
+mod activity_days;
 mod cash_balances;
 mod charges;
 mod compiler;

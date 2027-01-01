@@ -739,8 +739,10 @@ export interface StatementMapping {
 export interface InterpretStatementRequest {
   parseConfig: ParseConfig;
   mapping: StatementMapping;
-  /** The user's IANA timezone; dates without a zone are placed in it. */
+  /** The device's IANA timezone; times without a zone are placed in it. */
   timezone?: string;
+  /** The timezone set in the app, if any; dates without a time keep their day in it. */
+  appTimezone?: string;
   /** A built-in importer to read the file with, instead of the mapping. */
   importer?: string;
 }

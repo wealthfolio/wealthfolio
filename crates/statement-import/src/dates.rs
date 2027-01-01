@@ -5,7 +5,9 @@
 //! A date's value goes into core's duplicate key, so this module reproduces
 //! date-fns's behaviour, quirks included, rather than improving on it. Where
 //! JavaScript works on a local `Date`, this module works on wall-clock fields
-//! ([`StatementDate::Local`]); core places them in the user's timezone.
+//! ([`StatementDate::Local`]); core places them in the device's timezone. Unlike
+//! a `Date`, it tells a day without a time ([`StatementDate::Day`]) from
+//! midnight.
 //!
 //! Not ported: date-fns tokens no built-in format uses (eras, quarters, weeks,
 //! day of year, ordinals, `K`/`k`/`b`/`B` hours, timestamps `t`/`T`, the
@@ -303,10 +305,30 @@ fn collapse_spaces(value: &str) -> String {
 /// within hours of 1 January 1900 or 31 December 2100.
 fn is_in_range(date: &StatementDate) -> bool {
     let year = match date {
+        StatementDate::Day(day) => day.year(),
         StatementDate::Local(local) => local.year(),
         StatementDate::Instant(instant) => instant.year(),
     };
     (1900..=2100).contains(&year)
+}
+
+/// Reads the dates of an export that writes midnight on every row as days:
+/// such a file holds no times. One row with a time, or one that names an
+/// instant, leaves every row as read.
+pub(crate) fn midnights_as_days<'a>(dates: impl Iterator<Item = &'a mut StatementDate>) {
+    let dates: Vec<&mut StatementDate> = dates.collect();
+    let holds_no_time = dates.iter().all(|date| match date {
+        StatementDate::Day(_) => true,
+        StatementDate::Local(local) => local.time() == NaiveTime::MIN,
+        StatementDate::Instant(_) => false,
+    });
+    if holds_no_time {
+        for date in dates {
+            if let StatementDate::Local(local) = date {
+                *date = StatementDate::Day(local.date());
+            }
+        }
+    }
 }
 
 /// `detectDateOrder`: one unambiguous numeric date settles the column.
@@ -748,7 +770,13 @@ fn parse_tokens(value: &str, tokens: &[Token], reference: NaiveDateTime) -> Opti
         fields.millisecond,
     )?;
     let local = NaiveDateTime::new(date, time);
+    // Without a year, month or day the time comes from `reference`.
+    let sets_day = used.iter().any(|field| matches!(field, 'y' | 'M' | 'd'));
+    let sets_time = used
+        .iter()
+        .any(|field| matches!(field, 'a' | 'h' | 'H' | 'm' | 's' | 'S'));
     Some(match offset {
+        None if sets_day && !sets_time => StatementDate::Day(date),
         None => StatementDate::Local(local),
         Some(millis) => {
             StatementDate::Instant(Utc.from_utc_datetime(&(local - Duration::milliseconds(millis))))
@@ -1165,6 +1193,7 @@ pub(crate) fn parse_iso(value: &str) -> Option<StatementDate> {
                 &(midnight + Duration::milliseconds(total)),
             )))
         }
+        None if time_text.is_empty() => Some(StatementDate::Day(date)),
         None => Some(StatementDate::Local(
             midnight + Duration::milliseconds(millis.trunc() as i64),
         )),
@@ -1283,6 +1312,10 @@ mod tests {
         ))
     }
 
+    fn day(y: i32, m: u32, d: u32) -> Option<StatementDate> {
+        NaiveDate::from_ymd_opt(y, m, d).map(StatementDate::Day)
+    }
+
     fn instant(text: &str) -> Option<StatementDate> {
         Some(StatementDate::Instant(text.parse().unwrap()))
     }
@@ -1292,8 +1325,8 @@ mod tests {
     }
 
     #[test]
-    fn reads_iso_dates_as_local_and_offsets_as_instants() {
-        assert_eq!(auto("2024-05-01"), local(2024, 5, 1, 0, 0, 0));
+    fn reads_iso_days_and_times_and_offsets_as_instants() {
+        assert_eq!(auto("2024-05-01"), day(2024, 5, 1));
         assert_eq!(auto("2024-05-01T10:30:00"), local(2024, 5, 1, 10, 30, 0));
         assert_eq!(auto("2024-05-01 10:30"), local(2024, 5, 1, 10, 30, 0));
         assert_eq!(
@@ -1304,19 +1337,57 @@ mod tests {
             auto("2024-05-01T10:30:00-04:00"),
             instant("2024-05-01T14:30:00Z")
         );
-        assert_eq!(auto("20240501"), local(2024, 5, 1, 0, 0, 0));
-        assert_eq!(auto("2024-122"), local(2024, 5, 1, 0, 0, 0));
-        assert_eq!(auto("2024-W18-3"), local(2024, 5, 1, 0, 0, 0));
+        assert_eq!(auto("20240501"), day(2024, 5, 1));
+        assert_eq!(auto("2024-122"), day(2024, 5, 1));
+        assert_eq!(auto("2024-W18-3"), day(2024, 5, 1));
+    }
+
+    #[test]
+    fn midnight_is_a_time_and_a_date_alone_is_a_day() {
+        let midnight = local(2024, 5, 1, 0, 0, 0);
+        assert_eq!(auto("2024-05-01 00:00"), midnight);
+        assert_eq!(auto("2024-05-01T00:00:00"), midnight);
+        for (text, format, expected) in [
+            ("01/05/2024", "DD/MM/YYYY", day(2024, 5, 1)),
+            ("01/05/2024 00:00", "DD/MM/YYYY HH:mm", midnight),
+            ("2024-05-01 12:00 AM", "YYYY-MM-DD hh:mm A", midnight),
+        ] {
+            let parsed = parse_date_value(Some(text), format, None, reference());
+            assert_eq!(parsed.date, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_writes_midnight_on_every_row_holds_days() {
+        let read = |cells: &[&str]| {
+            let mut dates: Vec<StatementDate> =
+                cells.iter().filter_map(|cell| auto(cell)).collect();
+            midnights_as_days(dates.iter_mut());
+            dates.into_iter().map(Some).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            read(&["2024-05-01 00:00", "2024-05-02T00:00:00", "2024-05-03"]),
+            [day(2024, 5, 1), day(2024, 5, 2), day(2024, 5, 3)]
+        );
+        // One real time shows that the file writes them, so midnight is one.
+        assert_eq!(
+            read(&["2024-05-01 00:00", "2024-05-02 14:05"]),
+            [local(2024, 5, 1, 0, 0, 0), local(2024, 5, 2, 14, 5, 0)]
+        );
+        assert_eq!(
+            read(&["2024-05-01 00:00", "2024-05-02T00:00:00Z"]),
+            [local(2024, 5, 1, 0, 0, 0), instant("2024-05-02T00:00:00Z")]
+        );
     }
 
     #[test]
     fn reads_a_two_digit_century_like_date_fns() {
-        assert_eq!(auto("20"), local(2000, 1, 1, 0, 0, 0));
+        assert_eq!(auto("20"), day(2000, 1, 1));
     }
 
     #[test]
     fn numeric_dates_follow_the_column_order() {
-        assert_eq!(auto("05/01/2024"), local(2024, 5, 1, 0, 0, 0));
+        assert_eq!(auto("05/01/2024"), day(2024, 5, 1));
         assert_eq!(
             parse_date_value(
                 Some("05/01/2024"),
@@ -1325,18 +1396,18 @@ mod tests {
                 reference()
             )
             .date,
-            local(2024, 1, 5, 0, 0, 0)
+            day(2024, 1, 5)
         );
-        assert_eq!(auto("13/01/2024"), local(2024, 1, 13, 0, 0, 0));
-        assert_eq!(auto("01.05.2024"), local(2024, 5, 1, 0, 0, 0));
-        assert_eq!(auto("05/01/24"), local(2024, 5, 1, 0, 0, 0));
+        assert_eq!(auto("13/01/2024"), day(2024, 1, 13));
+        assert_eq!(auto("01.05.2024"), day(2024, 5, 1));
+        assert_eq!(auto("05/01/24"), day(2024, 5, 1));
     }
 
     #[test]
     fn reads_month_names_and_meridiems() {
-        assert_eq!(auto("May 1, 2024"), local(2024, 5, 1, 0, 0, 0));
-        assert_eq!(auto("01-MAY-24"), local(2024, 5, 1, 0, 0, 0));
-        assert_eq!(auto("1 September 2024"), local(2024, 9, 1, 0, 0, 0));
+        assert_eq!(auto("May 1, 2024"), day(2024, 5, 1));
+        assert_eq!(auto("01-MAY-24"), day(2024, 5, 1));
+        assert_eq!(auto("1 September 2024"), day(2024, 9, 1));
         assert_eq!(auto("2024-05-01 01:15:00 PM"), local(2024, 5, 1, 13, 15, 0));
         assert_eq!(auto("2024-05-01 12:00 AM"), local(2024, 5, 1, 0, 0, 0));
     }
@@ -1345,7 +1416,7 @@ mod tests {
     fn explicit_formats_skip_the_range_check() {
         assert_eq!(
             parse_date_value(Some("05/01/24"), "MM/DD/YYYY", None, reference()).date,
-            local(24, 5, 1, 0, 0, 0)
+            day(24, 5, 1)
         );
         assert_eq!(
             parse_date_value(
@@ -1368,7 +1439,7 @@ mod tests {
             reference(),
         );
         assert_eq!(parsed.text, "09/16/2026 as of 09/15/2026");
-        assert_eq!(parsed.date, local(2026, 9, 16, 0, 0, 0));
+        assert_eq!(parsed.date, day(2026, 9, 16));
         let parsed = parse_date_value(Some("not a date"), "auto", None, reference());
         assert_eq!(parsed.text, "not a date");
         assert_eq!(parsed.date, None);

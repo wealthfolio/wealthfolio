@@ -6,7 +6,14 @@ import type { Account, ImportMappingData } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
-import { AlertFeedback, Page, PageContent, PageHeader, useNumberFormatting } from "@wealthfolio/ui";
+import {
+  AlertFeedback,
+  Page,
+  PageContent,
+  PageHeader,
+  useLocalizationSettings,
+  useNumberFormatting,
+} from "@wealthfolio/ui";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Card, CardHeader } from "@wealthfolio/ui/components/ui/card";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -219,6 +226,7 @@ function ImportWizardContent() {
   const goBack = useBackNavigation();
   const { t } = useTranslation();
   const { formatDecimal } = useNumberFormatting();
+  const { timezone } = useLocalizationSettings();
   const { isMobile } = usePlatform();
   // Phones get their own layout: one page scroll, a thin progress bar and the
   // actions in a bar kept above the tab bar.
@@ -512,6 +520,7 @@ function ImportWizardContent() {
               defaultAccountId: state.accountId,
               validAccountIds,
               accountTypeById,
+              timezone,
             },
             importer,
           );
@@ -607,6 +616,7 @@ function ImportWizardContent() {
     importProfile,
     importer,
     fieldMappings,
+    timezone,
     validateDrafts,
     previewAssets,
     t,

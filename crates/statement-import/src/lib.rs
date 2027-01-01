@@ -12,7 +12,7 @@
 //! such as [`wealthsimple`] and [`schwab`]. The OFX normalizer
 //! ([`ofx::OfxImporter`]) reads bank and credit card statements.
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde::Serialize;
 
 pub mod builtin;
@@ -128,8 +128,9 @@ impl ActivityKind {
 /// A date as the statement gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum StatementDate {
-    /// Wall-clock time with no zone, such as a date-only value. Core places it
-    /// in the user's timezone.
+    /// A calendar day: the value carries no time of day.
+    Day(NaiveDate),
+    /// Wall-clock time with no zone. Core places it in the device's timezone.
     Local(NaiveDateTime),
     /// An instant: the value carried an offset, or was a Unix timestamp.
     Instant(DateTime<Utc>),

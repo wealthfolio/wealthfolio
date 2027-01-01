@@ -72,9 +72,9 @@ fn detects_the_activities_export_by_its_header() {
     assert_eq!(detect(&upper), vec![ID]);
 }
 
-/// A day without a time; core places it at midnight in the user's timezone.
+/// A day without a time.
 fn day(y: i32, m: u32, d: u32) -> Option<StatementDate> {
-    at(y, m, d, 0, 0, 0)
+    NaiveDate::from_ymd_opt(y, m, d).map(StatementDate::Day)
 }
 
 #[test]
@@ -252,7 +252,7 @@ fn reads_the_chequing_export() {
     );
 
     let transfer = &result.rows[1];
-    assert_eq!(transfer.date, at(2026, 2, 2, 0, 0, 0));
+    assert_eq!(transfer.date, day(2026, 2, 2));
     assert_eq!(transfer.account.as_deref(), Some("10000001"));
     assert_eq!(transfer.currency.as_deref(), Some("CAD"));
     assert_eq!(transfer.comment.as_deref(), Some("Holiday fund"));
@@ -916,7 +916,7 @@ fn reads_the_date_alone_when_the_time_is_missing() {
     let result = interpret(&export(&[
         "2026-03-05,,,WK0000001CAD,My TFSA,TFSA,Interest,-,Interest,,,,,CAD,1.00,,,1.00",
     ]));
-    assert_eq!(result.rows[0].date, at(2026, 3, 5, 0, 0, 0));
+    assert_eq!(result.rows[0].date, day(2026, 3, 5));
 }
 
 #[test]

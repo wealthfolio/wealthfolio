@@ -232,8 +232,7 @@ fn row(source_row: usize, statement: &OfxStatement, transaction: &OfxTransaction
     StatementRow {
         source_row,
         date_text: transaction.posted.trim().to_string(),
-        date: posted_date(&transaction.posted)
-            .map(|date| StatementDate::Local(date.and_hms_opt(0, 0, 0).unwrap_or_default())),
+        date: posted_date(&transaction.posted).map(StatementDate::Day),
         kind: Some(kind),
         subtype: subtype.map(str::to_string),
         amount: amount.map(|(_, magnitude)| magnitude),

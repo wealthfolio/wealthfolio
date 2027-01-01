@@ -25536,7 +25536,7 @@ pub(crate) mod tests {
             .into_iter()
             .filter(|row| !corrections.contains(&row.source_row))
             .map(|row| {
-                let (mut activity, invalid) = to_activity_import(row, Some(tz));
+                let (mut activity, invalid) = to_activity_import(row, Some(tz), Some(tz));
                 assert!(invalid.is_empty());
                 activity.account_id = Some("qa-acc".to_string());
                 activity.is_draft = false;
@@ -25660,6 +25660,7 @@ pub(crate) mod tests {
                 "parseConfig": {},
                 "importer": "wealthsimple",
                 "timezone": timezone,
+                "appTimezone": timezone,
             }))
             .expect("request deserializes");
             let statement =
@@ -25808,7 +25809,7 @@ pub(crate) mod tests {
 
         /// Importer, importer again, then reordered, subset and overlapping
         /// statements: nothing already imported comes in again. Date-only rows
-        /// are keyed by the user's local midnight, so the run is repeated west
+        /// keep their day in the user's timezone, so the run is repeated west
         /// and east of UTC, where a UTC-only run would pass trivially.
         async fn reimports_nothing_already_imported(timezone: &str) {
             let january = fixture("activities-january.csv");
@@ -26067,6 +26068,7 @@ pub(crate) mod tests {
                 "parseConfig": {},
                 "importer": "schwab",
                 "timezone": timezone,
+                "appTimezone": timezone,
             }))
             .expect("request deserializes");
             let statement =
@@ -26178,9 +26180,9 @@ pub(crate) mod tests {
         }
 
         /// Importer, the same file again, then a later file that overlaps it:
-        /// nothing already imported comes in again. Date-only rows are keyed
-        /// by the user's local midnight, so the run is repeated west and east
-        /// of UTC, where a UTC-only run would pass trivially.
+        /// nothing already imported comes in again. Date-only rows keep their
+        /// day in the user's timezone, so the run is repeated west and east of
+        /// UTC, where a UTC-only run would pass trivially.
         async fn reimports_nothing_already_imported(timezone: &str) {
             let earlier = fixture("history-overlap-a.csv");
             let later = fixture("history-overlap-b.csv");
@@ -27873,5 +27875,855 @@ pub(crate) mod tests {
         let result = service.import_activities(checked).await.unwrap();
         assert_eq!(result.summary.imported, 2);
         assert_eq!(stored_rows(&repository).len(), 3);
+    }
+
+    /// The rows the wizard sends for a bank CSV of `date` cells, each a card
+    /// payment with the same text and amount, read in `timezone`.
+    fn card_payments(dates: &[&str], timezone: &str) -> Vec<ActivityImport> {
+        use crate::activities::statement_import::{interpret_statement, InterpretStatementRequest};
+
+        let mut content = "Date,Type,Amount,Text\n".to_string();
+        for date in dates {
+            content.push_str(&format!("{date},Card,4.50,CAFE\n"));
+        }
+        let request: InterpretStatementRequest = serde_json::from_value(json!({
+            "parseConfig": { "dateFormat": "auto" },
+            "mapping": {
+                "fieldMappings": {
+                    "date": "Date",
+                    "activityType": "Type",
+                    "amount": "Amount",
+                    "description": "Text"
+                },
+                "activityMappings": { "WITHDRAWAL": ["Card"] },
+                "symbolMappings": {}
+            },
+            "timezone": timezone,
+            "appTimezone": timezone
+        }))
+        .expect("request deserializes");
+        interpret_statement(content.as_bytes(), request)
+            .expect("statement interprets")
+            .activities
+            .into_iter()
+            .map(|row| ActivityImport {
+                date: row.date,
+                amount: row.amount,
+                ..statement_row(
+                    row.line_number.unwrap_or(1),
+                    row.description.as_deref(),
+                    None,
+                )
+            })
+            .collect()
+    }
+
+    /// The same card payment as another source sends it, at `date`.
+    fn card_payment_at(date: &str) -> ActivityImport {
+        ActivityImport {
+            date: date.to_string(),
+            amount: Some(dec!(4.50)),
+            ..statement_row(1, Some("CAFE"), None)
+        }
+    }
+
+    fn statement_service_in(timezone: &str) -> (ActivityService, Arc<MockActivityRepository>) {
+        let (service, repository) = statement_service();
+        let timezone = Arc::new(std::sync::RwLock::new(timezone.to_string()));
+        (service.with_timezone(timezone), repository)
+    }
+
+    /// The payment as a CSV import stored it before dates without a time kept
+    /// their day: at local midnight.
+    fn old_card_payment(day: &str, timezone: &str) -> ActivityImport {
+        let midnight = crate::utils::time_utils::local_date_start_utc(
+            day.parse().expect("day"),
+            timezone.parse().expect("timezone"),
+        )
+        .expect("midnight");
+        card_payment_at(&midnight.to_rfc3339())
+    }
+
+    /// Imports the rows, numbered from line 1, and returns the lines left out
+    /// as duplicates. The check must have found the same ones, and no two
+    /// stored activities may share a key, which the database refuses.
+    async fn import_rows(
+        service: &ActivityService,
+        repository: &MockActivityRepository,
+        mut rows: Vec<ActivityImport>,
+    ) -> Vec<i32> {
+        for (line, row) in (1..).zip(&mut rows) {
+            row.line_number = Some(line);
+        }
+        let duplicates = |rows: &[ActivityImport]| -> Vec<(i32, Option<String>)> {
+            rows.iter()
+                .filter(|row| {
+                    row.duplicate_of_id.is_some() || row.duplicate_of_line_number.is_some()
+                })
+                .map(|row| (row.line_number.expect("line"), row.duplicate_of_id.clone()))
+                .collect()
+        };
+        let checked = service
+            .check_activities_import(rows.clone())
+            .await
+            .expect("check");
+        let imported = service.import_activities(rows).await.expect("import");
+        assert!(imported.summary.success, "{:?}", imported.summary);
+        let left_out = duplicates(&imported.activities);
+        assert_eq!(duplicates(&checked), left_out);
+
+        let mut keys: Vec<String> = stored_rows(repository)
+            .into_iter()
+            .filter_map(|row| row.idempotency_key)
+            .collect();
+        let stored = keys.len();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), stored, "two activities share a key");
+        left_out.into_iter().map(|(line, _)| line).collect()
+    }
+
+    const IMPORT_ZONES: [&str; 7] = [
+        "America/Los_Angeles",
+        "America/New_York",
+        "Europe/London",
+        "Europe/Paris",
+        "Asia/Kolkata",
+        "Asia/Tokyo",
+        "Pacific/Auckland",
+    ];
+
+    /// A day of winter and one of summer, each with the day before it.
+    const IMPORT_DAYS: [(&str, &str); 2] =
+        [("2026-12-28", "2026-12-29"), ("2026-07-13", "2026-07-14")];
+
+    /// A CSV date without a time names a day. Another source's row of that day
+    /// with the same values is the same payment, in every timezone and in
+    /// either order, and the same payment a day earlier is another one.
+    #[tokio::test]
+    async fn a_csv_day_matches_another_source_on_that_day_only() {
+        for timezone in IMPORT_ZONES {
+            for (day_before, day) in IMPORT_DAYS {
+                let csv = || card_payments(&[day], timezone);
+                let other = |day: &str| {
+                    let noon = day.parse::<chrono::NaiveDate>().expect("day");
+                    let noon = noon.and_hms_opt(12, 0, 0).expect("noon");
+                    let tz: chrono_tz::Tz = timezone.parse().expect("timezone");
+                    let noon = noon.and_local_timezone(tz).single().expect("noon");
+                    vec![card_payment_at(&noon.to_rfc3339())]
+                };
+                for (first, second, left_out) in [
+                    (csv(), other(day), vec![1]),
+                    (other(day), csv(), vec![1]),
+                    (csv(), other(day_before), vec![]),
+                    (other(day_before), csv(), vec![]),
+                ] {
+                    let (service, repository) = statement_service_in(timezone);
+                    import_rows(&service, &repository, first).await;
+                    let second = import_rows(&service, &repository, second).await;
+                    assert_eq!(second, left_out, "{timezone} {day}");
+                }
+            }
+        }
+    }
+
+    /// Activities created one by one only compare the UTC day, so the day a
+    /// CSV date is stored on is what they find.
+    #[tokio::test]
+    async fn a_csv_day_is_found_by_an_activity_created_on_that_day() {
+        for timezone in IMPORT_ZONES {
+            for (day_before, day) in IMPORT_DAYS {
+                let (service, repository) = statement_service_in(timezone);
+                import_rows(&service, &repository, card_payments(&[day], timezone)).await;
+                let create = |day: &str| {
+                    let mut payment =
+                        NewActivity::from(card_payment_at(&format!("{day}T10:00:00Z")));
+                    payment.source_system = Some("ADDON".to_string());
+                    service.create_activity(payment)
+                };
+                assert!(create(day).await.is_err(), "{timezone} {day}");
+                assert!(create(day_before).await.is_ok(), "{timezone} {day}");
+            }
+        }
+    }
+
+    /// A CSV imported before its dates kept their day is found again, with the
+    /// same payment on two days in a row: neither takes the other's place.
+    #[tokio::test]
+    async fn an_old_csv_import_is_found_again_in_every_timezone() {
+        for timezone in IMPORT_ZONES {
+            for (day_before, day) in IMPORT_DAYS {
+                let (service, repository) = statement_service_in(timezone);
+                let old = [day_before, day].map(|day| old_card_payment(day, timezone));
+                import_rows(&service, &repository, old.to_vec()).await;
+                for file in [[day_before, day], [day, day_before]] {
+                    let csv = card_payments(&file, timezone);
+                    let left_out = import_rows(&service, &repository, csv).await;
+                    assert_eq!(left_out, [1, 2], "{timezone} {file:?}");
+                }
+                assert_eq!(stored_rows(&repository).len(), 2);
+            }
+        }
+    }
+
+    /// East of UTC, the old import of the 29th has the key of the 28th. A
+    /// payment of the 28th is added all the same, and found the next time.
+    #[tokio::test]
+    async fn a_day_whose_key_an_old_import_holds_is_still_imported_once() {
+        for timezone in IMPORT_ZONES {
+            for (day_before, day) in IMPORT_DAYS {
+                let (service, repository) = statement_service_in(timezone);
+                let old = vec![old_card_payment(day, timezone)];
+                import_rows(&service, &repository, old).await;
+                let csv = || card_payments(&[day_before, day], timezone);
+                let first = import_rows(&service, &repository, csv()).await;
+                assert_eq!(first, [2], "{timezone} {day}");
+                let again = import_rows(&service, &repository, csv()).await;
+                assert_eq!(again, [1, 2], "{timezone} {day}");
+                // The same payment from a source that sends a time.
+                let noon = card_payment_at(&format!("{day_before}T10:00:00Z"));
+                let timed = import_rows(&service, &repository, vec![noon]).await;
+                assert_eq!(timed, [1], "{timezone} {day}");
+                assert_eq!(stored_rows(&repository).len(), 2);
+            }
+        }
+    }
+
+    /// A time of day near midnight falls on another UTC day than its date:
+    /// the evening in America, the first hours of the day east of UTC. A file
+    /// with the day before or after too does not take the wrong one.
+    #[tokio::test]
+    async fn a_time_near_midnight_matches_the_date_it_falls_on() {
+        for (timezone, instant, day, neighbour) in [
+            (
+                "America/New_York",
+                "2026-12-30T01:00:00Z",
+                "2026-12-29",
+                "2026-12-30",
+            ),
+            (
+                "America/Los_Angeles",
+                "2026-07-15T06:59:59Z",
+                "2026-07-14",
+                "2026-07-15",
+            ),
+            (
+                "Europe/Paris",
+                "2026-12-28T23:30:00Z",
+                "2026-12-29",
+                "2026-12-28",
+            ),
+            (
+                "Europe/London",
+                "2026-07-13T23:30:00Z",
+                "2026-07-14",
+                "2026-07-13",
+            ),
+            (
+                "Asia/Tokyo",
+                "2026-12-28T23:00:00Z",
+                "2026-12-29",
+                "2026-12-28",
+            ),
+        ] {
+            let timed = || vec![card_payment_at(instant)];
+            for (first, second, left_out) in [
+                (timed(), card_payments(&[day], timezone), vec![1]),
+                (card_payments(&[day], timezone), timed(), vec![1]),
+                (timed(), card_payments(&[day, neighbour], timezone), vec![1]),
+                (timed(), card_payments(&[neighbour, day], timezone), vec![2]),
+            ] {
+                let (service, repository) = statement_service_in(timezone);
+                import_rows(&service, &repository, first).await;
+                let second = import_rows(&service, &repository, second).await;
+                assert_eq!(second, left_out, "{timezone} {instant}");
+            }
+        }
+    }
+
+    /// Two times of day keep comparing their UTC day, as they always did. A
+    /// date without a time is its local day, except for a time that can be
+    /// the same date at midnight elsewhere, as a broker sends it.
+    #[tokio::test]
+    async fn times_of_day_and_dates_from_elsewhere_match_as_before() {
+        for (timezone, stored, sent, left_out) in [
+            (
+                "Europe/Paris",
+                "2026-12-28T10:00:00Z",
+                "2026-12-28T23:30:00Z",
+                vec![1],
+            ),
+            (
+                "Europe/Paris",
+                "2026-12-28T23:30:00Z",
+                "2026-12-29T10:00:00Z",
+                vec![],
+            ),
+            (
+                "America/New_York",
+                "2026-12-29T19:00:00Z",
+                "2026-12-30T01:00:00Z",
+                vec![],
+            ),
+            // The evening of the 29th is not the 30th, and a morning in Tokyo
+            // or in Auckland is not the day before it.
+            (
+                "America/New_York",
+                "2026-12-30T01:07:00Z",
+                "2026-12-30",
+                vec![],
+            ),
+            ("Europe/Paris", "2026-12-28T23:30:00Z", "2026-12-28", vec![]),
+            ("Asia/Tokyo", "2026-12-28T23:30:00Z", "2026-12-28", vec![]),
+            (
+                "Pacific/Auckland",
+                "2026-12-28T23:30:00Z",
+                "2026-12-28",
+                vec![],
+            ),
+            // Midnight of the 28th in Toronto, sent by a broker.
+            (
+                "America/Los_Angeles",
+                "2026-12-28T05:00:00Z",
+                "2026-12-28",
+                vec![1],
+            ),
+            // UTC midnight is a bare date, not the evening before it.
+            (
+                "America/New_York",
+                "2026-12-29T00:00:00Z",
+                "2026-12-29",
+                vec![1],
+            ),
+            (
+                "America/New_York",
+                "2026-12-29T00:00:00Z",
+                "2026-12-28",
+                vec![],
+            ),
+        ] {
+            let (service, repository) = statement_service_in(timezone);
+            import_rows(&service, &repository, vec![card_payment_at(stored)]).await;
+            let sent_rows = vec![card_payment_at(sent)];
+            let second = import_rows(&service, &repository, sent_rows).await;
+            assert_eq!(second, left_out, "{timezone} {stored} {sent}");
+        }
+    }
+
+    /// Each stored activity stands for one row of a file: the old import of
+    /// the 29th matches the 29th, and not its evening or the day after too.
+    #[tokio::test]
+    async fn a_stored_activity_matches_one_row_of_a_file() {
+        for timezone in IMPORT_ZONES {
+            let (service, repository) = statement_service_in(timezone);
+            let old = vec![old_card_payment("2026-12-29", timezone)];
+            import_rows(&service, &repository, old).await;
+            let days = ["2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30"];
+            let csv = card_payments(&days, timezone);
+            let left_out = import_rows(&service, &repository, csv).await;
+            assert_eq!(left_out, [3], "{timezone}");
+            assert_eq!(stored_rows(&repository).len(), 4, "{timezone}");
+        }
+    }
+
+    /// Two rows can have the same key on their other UTC day. Only the one of
+    /// the stored activity's day matches it, whatever their order.
+    #[tokio::test]
+    async fn rows_with_one_key_on_their_other_utc_day_keep_their_own_day() {
+        let early = || card_payment_at("2026-12-27T23:30:00Z");
+        let next = || card_payment_at("2026-12-29T00:00:00Z");
+        for (file, left_out) in [
+            (vec![early(), next()], vec![2]),
+            (vec![next(), early()], vec![1]),
+        ] {
+            let (service, repository) = statement_service_in("Europe/Paris");
+            let old = vec![old_card_payment("2026-12-29", "Europe/Paris")];
+            import_rows(&service, &repository, old).await;
+            assert_eq!(import_rows(&service, &repository, file).await, left_out);
+        }
+    }
+
+    /// Two times of a file that share a UTC day but not a local one are two
+    /// payments: a stored activity of one day does not stand for the other.
+    #[tokio::test]
+    async fn two_times_of_a_file_on_two_local_days_are_two_payments() {
+        for (timezone, earlier, later) in [
+            // 20:00 on the 28th, then 10:00 on the 29th.
+            (
+                "America/New_York",
+                "2026-12-29T01:00:00Z",
+                "2026-12-29T15:00:00Z",
+            ),
+            // 10:00 on the 28th, then 07:30 on the 29th.
+            ("Asia/Tokyo", "2026-12-28T01:00:00Z", "2026-12-28T22:30:00Z"),
+        ] {
+            for (stored, left_out) in [
+                (vec![], vec![]),
+                (vec![old_card_payment("2026-12-28", timezone)], vec![1]),
+                (vec![card_payment_at("2026-12-28T00:00:00Z")], vec![1]),
+                (vec![old_card_payment("2026-12-29", timezone)], vec![2]),
+                (vec![card_payment_at("2026-12-29T00:00:00Z")], vec![2]),
+                (vec![card_payment_at(earlier)], vec![1]),
+                (vec![card_payment_at(later)], vec![2]),
+            ] {
+                let case = format!("{timezone} {:?}", stored.first().map(|row| &row.date));
+                let (service, repository) = statement_service_in(timezone);
+                if !stored.is_empty() {
+                    import_rows(&service, &repository, stored).await;
+                }
+                let file = || vec![card_payment_at(earlier), card_payment_at(later)];
+                let first = import_rows(&service, &repository, file()).await;
+                assert_eq!(first, left_out, "{case}");
+                let again = import_rows(&service, &repository, file()).await;
+                assert_eq!(again, [1, 2], "{case}");
+                assert_eq!(stored_rows(&repository).len(), 2, "{case}");
+            }
+        }
+    }
+
+    /// Two times of one local day on two UTC days are two payments, even when
+    /// activities of other days hold both their keys.
+    #[tokio::test]
+    async fn two_times_of_a_day_whose_keys_are_held_are_both_imported() {
+        let (service, repository) = statement_service_in("Asia/Tokyo");
+        let stored = vec![
+            card_payment_at("2026-12-28T00:00:00Z"),
+            old_card_payment("2026-12-30", "Asia/Tokyo"),
+        ];
+        import_rows(&service, &repository, stored).await;
+        // 08:00 and 10:07 on the 29th.
+        let file = || {
+            vec![
+                card_payment_at("2026-12-28T23:00:00Z"),
+                card_payment_at("2026-12-29T01:07:00Z"),
+            ]
+        };
+        let first = import_rows(&service, &repository, file()).await;
+        assert!(first.is_empty());
+        let again = import_rows(&service, &repository, file()).await;
+        assert_eq!(again, [1, 2]);
+        assert_eq!(stored_rows(&repository).len(), 4);
+        // Their date alone finds one of them.
+        let day = card_payments(&["2026-12-29"], "Asia/Tokyo");
+        assert_eq!(import_rows(&service, &repository, day).await, [1]);
+    }
+
+    /// Two identical old trades a day apart, the first stored under its asset
+    /// and the second under its symbol, or keyed before amounts were derived.
+    #[tokio::test]
+    async fn old_trades_a_day_apart_in_two_forms_are_both_found() {
+        for before_amounts in [false, true] {
+            let (service, repository) = msft_service();
+            let zone = Arc::new(std::sync::RwLock::new("Europe/Paris".to_string()));
+            let service = service.with_timezone(zone);
+            let buy = |date: String, asset_id: Option<&str>| ActivityImport {
+                date,
+                asset_id: asset_id.map(str::to_string),
+                ..msft_buy(1, Some("Bought 2 MSFT"))
+            };
+            let old = |day| old_card_payment(day, "Europe/Paris").date;
+            let second_form = before_amounts.then_some("qa-msft");
+            for row in [
+                buy(old("2026-12-28"), Some("qa-msft")),
+                buy(old("2026-12-29"), second_form),
+            ] {
+                import_rows(&service, &repository, vec![row]).await;
+            }
+            if before_amounts {
+                let mut stored = repository.activities.lock().unwrap();
+                let before = Activity {
+                    amount: None,
+                    ..stored[1].clone()
+                };
+                stored[1].idempotency_key = Some(
+                    crate::activities::compute_activity_idempotency_key(&before, None),
+                );
+            }
+            let file = ["2026-12-28", "2026-12-29"]
+                .map(|day| buy(day.to_string(), Some("qa-msft")))
+                .to_vec();
+            let left_out = import_rows(&service, &repository, file).await;
+            assert_eq!(left_out, [1, 2], "{before_amounts}");
+        }
+    }
+
+    /// A stored payment from before its source sent payees goes to the row of
+    /// its day, not to the first row of the file that has its key.
+    #[tokio::test]
+    async fn a_row_of_another_day_leaves_the_activity_to_the_next_one() {
+        let (service, repository) = statement_service_in("Europe/Paris");
+        let old = vec![old_card_payment("2026-12-29", "Europe/Paris")];
+        import_rows(&service, &repository, old).await;
+        let mut file = card_payments(&["2026-12-28 14:30", "2026-12-29 00:00"], "Europe/Paris");
+        for row in &mut file {
+            row.payee = Some("Cafe".to_string());
+        }
+        assert_eq!(import_rows(&service, &repository, file).await, [2]);
+    }
+
+    /// A file that writes 00:00 on every row has no times, so it gives the
+    /// same activities as the file with dates alone. Real times never move.
+    #[tokio::test]
+    async fn midnight_on_every_row_is_a_date_and_real_times_stay() {
+        for timezone in IMPORT_ZONES {
+            let (service, repository) = statement_service_in(timezone);
+            let dates = card_payments(&["2026-12-28", "2026-12-29"], timezone);
+            let midnights = card_payments(&["2026-12-28 00:00", "2026-12-29 00:00"], timezone);
+            for (date, midnight) in dates.iter().zip(&midnights) {
+                assert_eq!(date.date, midnight.date, "{timezone}");
+            }
+            import_rows(&service, &repository, dates).await;
+            let left_out = import_rows(&service, &repository, midnights).await;
+            assert_eq!(left_out, [1, 2], "{timezone}");
+        }
+        let timed = card_payments(&["2026-12-29 00:00", "2026-12-29 14:30"], "Europe/Paris");
+        let dates: Vec<&str> = timed.iter().map(|row| row.date.as_str()).collect();
+        assert_eq!(
+            dates,
+            ["2026-12-28T23:00:00.000Z", "2026-12-29T13:30:00.000Z"]
+        );
+    }
+
+    /// Midnight in a file with times is one, and it starts its day: it does
+    /// not repeat a row of the day before, in the file or stored.
+    #[tokio::test]
+    async fn midnight_among_times_is_not_the_day_before() {
+        let (service, repository) = statement_service_in("Europe/Paris");
+        let csv = || card_payments(&["2026-12-28 14:30", "2026-12-29 00:00"], "Europe/Paris");
+        let first = import_rows(&service, &repository, csv()).await;
+        assert!(first.is_empty());
+        let again = import_rows(&service, &repository, csv()).await;
+        assert_eq!(again, [1, 2]);
+    }
+
+    /// The days around each clock change, for an old import and a new one.
+    #[tokio::test]
+    async fn days_of_a_clock_change_match_their_own_day() {
+        for (timezone, days) in [
+            ("Europe/Paris", ["2026-03-28", "2026-03-29", "2026-03-30"]),
+            ("Europe/Paris", ["2026-10-24", "2026-10-25", "2026-10-26"]),
+            ("Europe/London", ["2026-03-28", "2026-03-29", "2026-03-30"]),
+            ("Europe/London", ["2026-10-24", "2026-10-25", "2026-10-26"]),
+            (
+                "America/New_York",
+                ["2026-03-07", "2026-03-08", "2026-03-09"],
+            ),
+            (
+                "America/New_York",
+                ["2026-10-31", "2026-11-01", "2026-11-02"],
+            ),
+            (
+                "Pacific/Auckland",
+                ["2026-09-26", "2026-09-27", "2026-09-28"],
+            ),
+        ] {
+            for stored in 0..3 {
+                let (service, repository) = statement_service_in(timezone);
+                let old = vec![old_card_payment(days[stored], timezone)];
+                import_rows(&service, &repository, old).await;
+                let csv = card_payments(&days, timezone);
+                let left_out = import_rows(&service, &repository, csv).await;
+                assert_eq!(left_out, [stored as i32 + 1], "{timezone} {}", days[stored]);
+            }
+        }
+    }
+
+    /// A row whose date was edited keeps the key it was imported with, so the
+    /// file still finds it, and the payment of the day before its own.
+    #[tokio::test]
+    async fn an_old_import_with_an_edited_date_is_still_found() {
+        for timezone in IMPORT_ZONES {
+            let (service, repository) = statement_service_in(timezone);
+            let old = ["2026-12-28", "2026-12-29"].map(|day| old_card_payment(day, timezone));
+            import_rows(&service, &repository, old.to_vec()).await;
+            repository.activities.lock().unwrap()[1].activity_date =
+                "2027-01-15T12:00:00Z".parse().unwrap();
+            let csv = card_payments(&["2026-12-28", "2026-12-29"], timezone);
+            let left_out = import_rows(&service, &repository, csv).await;
+            assert_eq!(left_out, [1, 2], "{timezone}");
+        }
+    }
+
+    /// A row that its source identifies is found in an old CSV import on its
+    /// day, and not in the one of the day after, whose key it would have.
+    #[tokio::test]
+    async fn a_row_with_a_record_id_matches_an_old_csv_row_of_its_day() {
+        for timezone in IMPORT_ZONES {
+            for (stored, left_out) in [
+                ("2026-12-28", vec![]),
+                ("2026-12-29", vec![1]),
+                ("2026-12-30", vec![]),
+            ] {
+                let (service, repository) = statement_service_in(timezone);
+                let old = vec![old_card_payment(stored, timezone)];
+                import_rows(&service, &repository, old).await;
+                let mut row = card_payments(&["2026-12-29"], timezone).remove(0);
+                row.source_record_id = Some("FITID-1".to_string());
+                let second = import_rows(&service, &repository, vec![row]).await;
+                assert_eq!(second, left_out, "{timezone} {stored}");
+            }
+        }
+    }
+
+    /// Two rows with their own record IDs are two payments, so one stored
+    /// without an ID stands for the first alone, wherever its day is stored.
+    #[tokio::test]
+    async fn a_row_stored_without_a_record_id_matches_one_record() {
+        for timezone in IMPORT_ZONES {
+            for stored in [
+                old_card_payment("2026-12-29", timezone),
+                card_payment_at("2026-12-29T00:00:00Z"),
+            ] {
+                let (service, repository) = statement_service_in(timezone);
+                import_rows(&service, &repository, vec![stored]).await;
+                let file = || {
+                    let mut rows = card_payments(&["2026-12-29"; 3], timezone);
+                    for (row, id) in rows.iter_mut().zip(["FITID-1", "FITID-2", "FITID-1"]) {
+                        row.source_record_id = Some(id.to_string());
+                    }
+                    rows
+                };
+                let first = import_rows(&service, &repository, file()).await;
+                assert_eq!(first, [1, 3], "{timezone}");
+                let again = import_rows(&service, &repository, file()).await;
+                assert_eq!(again, [1, 2, 3], "{timezone}");
+                assert_eq!(stored_rows(&repository).len(), 2, "{timezone}");
+            }
+        }
+    }
+
+    /// A purchase of the 29th in an old import is found on that day alone in
+    /// each form an import key takes: a symbol, an asset, a key from before
+    /// amounts were derived, and a text from before payees were sent.
+    #[tokio::test]
+    async fn an_old_trade_is_found_on_its_day_in_every_form() {
+        let sent = |day: &str, timezone: &str| ActivityImport {
+            date: card_payments(&[day], timezone).remove(0).date,
+            ..msft_buy(1, Some("Bought 2 MSFT"))
+        };
+        for timezone in IMPORT_ZONES {
+            for form in ["as sent", "asset known", "before amounts", "payee added"] {
+                let (service, repository) = msft_service();
+                let zone = Arc::new(std::sync::RwLock::new(timezone.to_string()));
+                let service = service.with_timezone(zone);
+                let old = ActivityImport {
+                    date: old_card_payment("2026-12-29", timezone).date,
+                    ..sent("2026-12-29", timezone)
+                };
+                import_rows(&service, &repository, vec![old]).await;
+                if form == "before amounts" {
+                    let mut stored = repository.activities.lock().unwrap();
+                    let before = Activity {
+                        amount: None,
+                        ..stored[0].clone()
+                    };
+                    stored[0].idempotency_key = Some(
+                        crate::activities::compute_activity_idempotency_key(&before, None),
+                    );
+                }
+                let file = || {
+                    ["2026-12-28", "2026-12-29", "2026-12-30"]
+                        .map(|day| {
+                            let mut row = sent(day, timezone);
+                            row.asset_id = ["asset known", "before amounts"]
+                                .contains(&form)
+                                .then(|| "qa-msft".to_string());
+                            row.payee = (form == "payee added").then(|| "Broker".to_string());
+                            row
+                        })
+                        .to_vec()
+                };
+                let first = import_rows(&service, &repository, file()).await;
+                assert_eq!(first, [2], "{timezone} {form}");
+                let again = import_rows(&service, &repository, file()).await;
+                assert_eq!(again, [1, 2, 3], "{timezone} {form}");
+            }
+        }
+    }
+
+    /// An import the user forces still stores one key per activity, and both
+    /// copies are found the next time where a key is left for them.
+    #[tokio::test]
+    async fn a_forced_row_never_takes_a_key_twice() {
+        for timezone in IMPORT_ZONES {
+            let (service, repository) = statement_service_in(timezone);
+            let old = ["2026-12-28", "2026-12-29"].map(|day| old_card_payment(day, timezone));
+            import_rows(&service, &repository, old.to_vec()).await;
+            let mut csv = card_payments(&["2026-12-28", "2026-12-28", "2026-12-29"], timezone);
+            for row in &mut csv {
+                row.force_import = true;
+            }
+            let forced = service.import_activities(csv).await.expect("import");
+            assert_eq!(forced.summary.imported, 3, "{timezone}");
+            let csv = card_payments(&["2026-12-28", "2026-12-29"], timezone);
+            let left_out = import_rows(&service, &repository, csv).await;
+            assert_eq!(left_out, [1, 2], "{timezone}");
+
+            // The 28th stored under the key of its local day, then forced.
+            let (service, repository) = statement_service_in(timezone);
+            let old = vec![old_card_payment("2026-12-29", timezone)];
+            import_rows(&service, &repository, old).await;
+            let csv = || card_payments(&["2026-12-28"], timezone);
+            import_rows(&service, &repository, csv()).await;
+            let mut again = csv();
+            again[0].force_import = true;
+            let forced = service.import_activities(again).await.expect("import");
+            assert_eq!(forced.summary.imported, 1, "{timezone}");
+            let left_out = import_rows(&service, &repository, csv()).await;
+            assert_eq!(left_out, [1], "{timezone}");
+        }
+    }
+
+    /// The key of a local day can be held by an activity other than the one
+    /// the row matches: a forced row is not stored under it either.
+    #[tokio::test]
+    async fn a_forced_row_leaves_a_held_local_day_key_alone() {
+        let (service, repository) = msft_service();
+        let zone = Arc::new(std::sync::RwLock::new("Europe/Paris".to_string()));
+        let service = service.with_timezone(zone);
+        let buy = |date: &str, asset_id: Option<&str>| ActivityImport {
+            date: date.to_string(),
+            asset_id: asset_id.map(str::to_string),
+            ..msft_buy(1, Some("Bought 2 MSFT"))
+        };
+        // The 28th under its symbol, the old 29th under its asset, which has
+        // the key of the 28th, and the 28th again under its local day.
+        for row in [
+            buy("2026-12-28", None),
+            buy("2026-12-28T23:00:00Z", Some("qa-msft")),
+            buy("2026-12-28", Some("qa-msft")),
+        ] {
+            let row = ActivityImport {
+                force_import: true,
+                ..row
+            };
+            let stored = service.import_activities(vec![row]).await.expect("import");
+            assert_eq!(stored.summary.imported, 1);
+        }
+        let mut forced = buy("2026-12-28", Some("qa-msft"));
+        forced.force_import = true;
+        let forced = service
+            .import_activities(vec![forced])
+            .await
+            .expect("import");
+        assert_eq!(forced.summary.imported, 1);
+        let keys: Vec<String> = stored_rows(&repository)
+            .into_iter()
+            .filter_map(|row| row.idempotency_key)
+            .collect();
+        let distinct: std::collections::HashSet<&String> = keys.iter().collect();
+        assert_eq!(distinct.len(), keys.len(), "two activities share a key");
+    }
+
+    /// Without a timezone in the app, days stay at the device's midnight, so
+    /// nothing changes: the service has no timezone to read them in.
+    #[tokio::test]
+    async fn without_a_timezone_in_the_app_nothing_changes() {
+        use crate::activities::statement_import::{interpret_statement, InterpretStatementRequest};
+
+        let request: InterpretStatementRequest = serde_json::from_value(json!({
+            "parseConfig": { "dateFormat": "auto" },
+            "mapping": {
+                "fieldMappings": { "date": "Date", "activityType": "Type", "amount": "Amount" },
+                "activityMappings": { "WITHDRAWAL": ["Card"] },
+                "symbolMappings": {}
+            },
+            "timezone": "Europe/Paris"
+        }))
+        .expect("request deserializes");
+        let content = b"Date,Type,Amount\n2026-12-29,Card,4.50\n";
+        let statement = interpret_statement(content, request).expect("statement interprets");
+        assert_eq!(statement.activities[0].date, "2026-12-28T23:00:00.000Z");
+
+        let (service, repository) = statement_service_in("");
+        let old = ["2026-12-28", "2026-12-29"].map(|day| old_card_payment(day, "Europe/Paris"));
+        import_rows(&service, &repository, old.to_vec()).await;
+        let left_out = import_rows(&service, &repository, old.to_vec()).await;
+        assert_eq!(left_out, [1, 2]);
+    }
+
+    /// The warning about a row stored with another text follows the same
+    /// days as duplicates do.
+    #[tokio::test]
+    async fn possible_duplicate_is_on_the_same_day_in_every_timezone() {
+        for timezone in IMPORT_ZONES {
+            for (day_before, day) in IMPORT_DAYS {
+                for (stored, expected) in [
+                    (old_card_payment(day, timezone), vec![2]),
+                    (card_payments(&[day], timezone).remove(0), vec![2]),
+                    (card_payment_at(&format!("{day}T10:00:00Z")), vec![2]),
+                    (old_card_payment(day_before, timezone), vec![1]),
+                ] {
+                    let (service, repository) = statement_service_in(timezone);
+                    let mut stored = stored;
+                    let stored_date = stored.date.clone();
+                    stored.description = Some("Coffee".to_string());
+                    import_rows(&service, &repository, vec![stored]).await;
+                    let mut csv = card_payments(&[day_before, day], timezone);
+                    csv[0].line_number = Some(1);
+                    csv[1].line_number = Some(2);
+                    let checked = service.check_activities_import(csv).await.expect("check");
+                    assert_eq!(
+                        possible_duplicate_lines(&checked),
+                        expected,
+                        "{timezone} {stored_date}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A time near midnight warns the row of its local day first, and a stored
+    /// activity warns one row only.
+    #[tokio::test]
+    async fn possible_duplicate_near_midnight_is_the_row_of_its_day() {
+        for (timezone, instant, days) in [
+            (
+                "Europe/Paris",
+                "2026-12-28T23:30:00Z",
+                ["2026-12-28", "2026-12-29"],
+            ),
+            (
+                "America/New_York",
+                "2026-12-30T01:00:00Z",
+                ["2026-12-30", "2026-12-29"],
+            ),
+        ] {
+            let (service, repository) = statement_service_in(timezone);
+            let mut stored = card_payment_at(instant);
+            stored.description = Some("Coffee".to_string());
+            import_rows(&service, &repository, vec![stored]).await;
+            let mut csv = card_payments(&days, timezone);
+            for (line, row) in (1..).zip(&mut csv) {
+                row.line_number = Some(line);
+            }
+            let checked = service.check_activities_import(csv).await.expect("check");
+            assert_eq!(possible_duplicate_lines(&checked), [2], "{timezone}");
+        }
+    }
+
+    /// A device set to another timezone than the app stored the date at its
+    /// own midnight. That cannot be told from a time of day, so the row is
+    /// imported, with a warning.
+    #[tokio::test]
+    async fn a_date_stored_from_a_device_elsewhere_is_a_possible_duplicate() {
+        let (service, repository) = statement_service_in("Europe/Paris");
+        let old = vec![old_card_payment("2026-12-29", "Asia/Tokyo")];
+        import_rows(&service, &repository, old).await;
+        let checked = service
+            .check_activities_import(card_payments(&["2026-12-29"], "Europe/Paris"))
+            .await
+            .expect("check");
+        assert_eq!(possible_duplicate_lines(&checked).len(), 1);
+
+        // Not a midnight anywhere: 18:07 in Paris on the 28th.
+        let (service, repository) = statement_service_in("Europe/Paris");
+        let timed = vec![card_payment_at("2026-12-28T17:07:00Z")];
+        import_rows(&service, &repository, timed).await;
+        let checked = service
+            .check_activities_import(card_payments(&["2026-12-29"], "Europe/Paris"))
+            .await
+            .expect("check");
+        assert!(possible_duplicate_lines(&checked).is_empty());
     }
 }

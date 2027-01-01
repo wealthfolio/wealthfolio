@@ -199,9 +199,22 @@ describe("buildInterpretStatementRequest", () => {
   const mapping = { fieldMappings: {}, activityMappings: {}, symbolMappings: {} };
 
   it("names the importer only when one reads the file", () => {
-    expect(buildInterpretStatementRequest(parseConfig, mapping, "wealthsimple").importer).toBe(
-      "wealthsimple",
-    );
+    expect(
+      buildInterpretStatementRequest(parseConfig, mapping, undefined, "wealthsimple").importer,
+    ).toBe("wealthsimple");
     expect(buildInterpretStatementRequest(parseConfig, mapping)).not.toHaveProperty("importer");
+  });
+
+  it("sends the app's timezone beside the device's, and only when one is set", () => {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(buildInterpretStatementRequest(parseConfig, mapping, "Asia/Tokyo")).toMatchObject({
+      timezone,
+      appTimezone: "Asia/Tokyo",
+    });
+    for (const unset of [undefined, ""]) {
+      const request = buildInterpretStatementRequest(parseConfig, mapping, unset);
+      expect(request.timezone).toBe(timezone);
+      expect(request).not.toHaveProperty("appTimezone");
+    }
   });
 });

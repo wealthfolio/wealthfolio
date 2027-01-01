@@ -710,5 +710,11 @@ fn interpret_table(
             source_record_id: None,
         });
     }
+    dates::midnights_as_days(
+        interpretation
+            .rows
+            .iter_mut()
+            .filter_map(|row| row.date.as_mut()),
+    );
     interpretation
 }

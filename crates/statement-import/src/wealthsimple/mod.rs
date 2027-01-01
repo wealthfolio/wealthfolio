@@ -11,7 +11,7 @@
 //! What the importer reads, and why:
 //!
 //! - **Date:** `effective_date` at `effective_time`, a wall-clock time core
-//!   places in the user's timezone. In a real export the times are local:
+//!   places in the device's timezone. In a real export the times are local:
 //!   trades fall in market hours, and the UTC date in a description's
 //!   "executed at" is the next day only for times from 19:00.
 //! - **Type:** `activity_sub_type` first, then `activity_type`, as the retired
@@ -564,16 +564,18 @@ fn read_date(date: &str, time: &str) -> Option<StatementDate> {
         return None;
     }
     let read = dates::parse_iso(date)?;
-    let StatementDate::Local(midnight) = read else {
-        return Some(read);
+    let day = match read {
+        StatementDate::Day(day) => day,
+        StatementDate::Local(local) => local.date(),
+        StatementDate::Instant(_) => return Some(read),
     };
     let time = ["%H:%M:%S", "%H:%M"]
         .iter()
         .find_map(|format| chrono::NaiveTime::parse_from_str(time, format).ok());
-    Some(StatementDate::Local(match time {
-        Some(time) => midnight.date().and_time(time),
-        None => midnight,
-    }))
+    Some(match time {
+        Some(time) => StatementDate::Local(day.and_time(time)),
+        None => read,
+    })
 }
 
 /// The price per unit from the cash that moved, when the stated price

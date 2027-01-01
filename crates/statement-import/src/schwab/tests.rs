@@ -72,10 +72,8 @@ fn interpret(csv: &str) -> Interpretation {
     with_table(csv, |input| SchwabImporter.interpret(input))
 }
 
-fn local(y: i32, m: u32, d: u32) -> Option<StatementDate> {
-    NaiveDate::from_ymd_opt(y, m, d)
-        .and_then(|date| date.and_hms_opt(0, 0, 0))
-        .map(StatementDate::Local)
+fn day(y: i32, m: u32, d: u32) -> Option<StatementDate> {
+    NaiveDate::from_ymd_opt(y, m, d).map(StatementDate::Day)
 }
 
 fn text(value: &str) -> Option<String> {
@@ -436,7 +434,7 @@ fn reads_a_trade_row() {
         &StatementRow {
             source_row: sale.source_row,
             date_text: "11/25/2026".to_string(),
-            date: local(2026, 11, 25),
+            date: day(2026, 11, 25),
             kind: Some(ActivityKind::Sell),
             symbol: text("SMPL"),
             name: text("SAMPLE CORP"),
@@ -489,7 +487,7 @@ fn dates_a_row_on_the_day_schwab_posted_it() {
         "BANK INT 031626-041526 SCHWAB BANK",
     );
     assert_eq!(interest.date_text, "04/17/2026 as of 04/15/2026");
-    assert_eq!(interest.date, local(2026, 4, 17));
+    assert_eq!(interest.date, day(2026, 4, 17));
     // A date no format reads stays as written, for review.
     let broken = CURRENT.replacen("\"11/25/2026\"", "\"25.11.2026\"", 1);
     let result = interpret(&broken);
@@ -570,7 +568,7 @@ fn closes_expired_and_assigned_contracts() {
     assert_eq!(assigned.amount, None);
     let shares = row(&result, CURRENT, "Buy", "EXAMPLE INC");
     assert_eq!(shares.kind, Some(ActivityKind::Buy));
-    assert_eq!(shares.date, local(2026, 11, 16));
+    assert_eq!(shares.date, day(2026, 11, 16));
     // An adjusted contract's root carries a digit: it doesn't cover 100
     // shares, so even a trade in it stays in review.
     let adjusted = CURRENT.replace("SMPL 12/18/2026 45.00 C", "SMPL1 12/18/2026 45.00 C");
@@ -743,7 +741,7 @@ fn a_split_states_shares_added_and_waits_for_its_ratio() {
     assert_eq!(split.quantity.as_deref(), Some("30"));
     // No ratio: review asks for it.
     assert_eq!(split.amount, None);
-    assert_eq!(split.date, local(2026, 10, 26));
+    assert_eq!(split.date, day(2026, 10, 26));
     // A consolidation written as a negative split stays in review.
     let negative = CURRENT.replace(
         "\"Stock Split\",\"SMPL\",\"SAMPLE CORP\",\"30\"",
@@ -764,9 +762,9 @@ fn reads_the_2014_layout() {
     assert_eq!(result.rows.len(), 3);
     assert_eq!(result.rows[0].kind, Some(ActivityKind::Buy));
     assert_eq!(result.rows[0].fee.as_deref(), Some("8.95"));
-    assert_eq!(result.rows[0].date, local(2014, 12, 18));
+    assert_eq!(result.rows[0].date, day(2014, 12, 18));
     assert_eq!(result.rows[1].kind, Some(ActivityKind::Interest));
-    assert_eq!(result.rows[1].date, local(2014, 12, 16));
+    assert_eq!(result.rows[1].date, day(2014, 12, 16));
     assert_eq!(result.rows[2].kind, Some(ActivityKind::Dividend));
     assert_eq!(
         result.diagnostics,
@@ -842,7 +840,7 @@ fn holds_a_cancelled_trade_in_review_with_its_cancellation() {
     // own: both wait in review, with the action as written.
     let cancel = row(&result, CURRENT, "Cancel Buy", "SAMPLE CORP");
     assert_eq!(cancel.kind, None);
-    assert_eq!(cancel.date, local(2026, 7, 13));
+    assert_eq!(cancel.date, day(2026, 7, 13));
     assert_eq!(
         (
             cancel.quantity.as_deref(),
@@ -853,8 +851,8 @@ fn holds_a_cancelled_trade_in_review_with_its_cancellation() {
     );
     // Each waits under its cancellation's action, which review shows.
     for (date, raw) in [
-        (local(2026, 7, 10), "Cancel Buy"),
-        (local(2026, 7, 8), "Cancel Sell"),
+        (day(2026, 7, 10), "Cancel Buy"),
+        (day(2026, 7, 8), "Cancel Sell"),
     ] {
         let cancelled = result
             .rows
@@ -975,10 +973,10 @@ fn reads_a_workbook_date_cell() {
         r#""2026-04-01","Buy","SMPL","SAMPLE CORP","5","$20.00","","-$100.00""#,
     ]
     .join("\n");
-    assert_eq!(interpret(&csv).rows[0].date, local(2026, 4, 1));
+    assert_eq!(interpret(&csv).rows[0].date, day(2026, 4, 1));
     // A date cell stored as ISO text keeps its time.
     let iso = csv.replace("2026-04-01", "2026-04-01T00:00:00");
-    assert_eq!(interpret(&iso).rows[0].date, local(2026, 4, 1));
+    assert_eq!(interpret(&iso).rows[0].date, day(2026, 4, 1));
 }
 
 #[test]

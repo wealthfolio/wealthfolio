@@ -27,12 +27,14 @@ export interface StatementDraftContext {
   defaultAccountId: string;
   validAccountIds?: Set<string>;
   accountTypeById?: Map<string, string>;
+  /** The timezone set in the app, if any. */
+  timezone?: string;
 }
 
 const orUndefined = <T>(value: T | null): T | undefined => value ?? undefined;
 
-/** The user's timezone, so dates without one read as the user's local day. */
-function clientTimezone(): string | undefined {
+/** The device's timezone, so times without one read as the user's. */
+function deviceTimezone(): string | undefined {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
   } catch {
@@ -43,9 +45,16 @@ function clientTimezone(): string | undefined {
 export function buildInterpretStatementRequest(
   parseConfig: ParseConfig,
   mapping: StatementMapping,
+  appTimezone?: string,
   importer?: string,
 ): InterpretStatementRequest {
-  return { parseConfig, mapping, timezone: clientTimezone(), ...(importer ? { importer } : {}) };
+  return {
+    parseConfig,
+    mapping,
+    timezone: deviceTimezone(),
+    ...(appTimezone ? { appTimezone } : {}),
+    ...(importer ? { importer } : {}),
+  };
 }
 
 /**
@@ -204,7 +213,7 @@ export async function interpretStatementDrafts(
   context: StatementDraftContext,
   importer?: string,
 ): Promise<DraftActivity[]> {
-  const request = buildInterpretStatementRequest(parseConfig, mapping, importer);
+  const request = buildInterpretStatementRequest(parseConfig, mapping, context.timezone, importer);
   const statement = await interpretStatement(file, request);
   return draftsFromStatement(statement, context);
 }

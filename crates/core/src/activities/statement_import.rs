@@ -8,7 +8,7 @@
 
 use std::str::FromStr;
 
-use chrono::{DateTime, Duration, LocalResult, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, LocalResult, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,7 @@ use super::activities_model::ActivityImport;
 use super::csv_parser::{parse_statement, ParseConfig};
 use super::ofx_reader::{looks_like_ofx, read_ofx};
 use crate::errors::{Error, ValidationError};
+use crate::utils::time_utils::calendar_day_instant;
 use crate::Result;
 
 /// How to read a statement file. The file's bytes travel apart from it, so
@@ -49,10 +50,16 @@ pub struct InterpretStatementRequest {
     /// its id (see [`importer_for_template`]).
     #[serde(default)]
     pub importer: Option<String>,
-    /// The user's IANA timezone. Dates without a time zone are placed in it;
-    /// with none, in UTC.
+    /// The device's IANA timezone. Times without a time zone are placed in
+    /// it; with none, in UTC.
     #[serde(default)]
     pub timezone: Option<String>,
+    /// The timezone set in the app, if any. A date without a time is stored
+    /// on its day there, as bare dates from every other source are. Without
+    /// one it stays at midnight in `timezone`: the duplicate check reads
+    /// earlier imports in the app's timezone, and could not tell them.
+    #[serde(default)]
+    pub app_timezone: Option<String>,
 }
 
 /// The activities a statement describes, in source order, and what was left
@@ -164,13 +171,18 @@ pub fn interpret_statement(
     request: InterpretStatementRequest,
 ) -> Result<InterpretedStatement> {
     let timezone = parse_timezone(request.timezone.as_deref())?;
+    let app_timezone = parse_timezone(request.app_timezone.as_deref())?;
     let interpretation = if looks_like_ofx(content) {
         let document = read_ofx(content)?;
         OfxImporter.interpret(&StatementInput::Ofx(&document))
     } else {
         interpret_table(content, request, timezone)?
     };
-    Ok(to_interpreted_statement(interpretation, timezone))
+    Ok(to_interpreted_statement(
+        interpretation,
+        timezone,
+        app_timezone,
+    ))
 }
 
 /// Reads the file as a table and runs the requested built-in importer, or
@@ -221,6 +233,7 @@ fn interpret_table(
 fn to_interpreted_statement(
     interpretation: Interpretation,
     timezone: Option<Tz>,
+    app_timezone: Option<Tz>,
 ) -> InterpretedStatement {
     let mut diagnostics: Vec<InterpretDiagnostic> = interpretation
         .diagnostics
@@ -232,7 +245,7 @@ fn to_interpreted_statement(
         .into_iter()
         .map(|row| {
             let source_row = row.source_row;
-            let (activity, invalid) = to_activity_import(row, timezone);
+            let (activity, invalid) = to_activity_import(row, timezone, app_timezone);
             diagnostics.extend(invalid.into_iter().map(|field| {
                 InterpretDiagnostic::Value(ValueDiagnostic::InvalidNumber { source_row, field })
             }));
@@ -295,15 +308,26 @@ fn activity_type(kind: &ActivityKind) -> &str {
 }
 
 /// Places a statement date on the UTC timeline, formatted as JavaScript's
-/// `toISOString` did for the review step.
-fn date_text(date: Option<StatementDate>, raw: String, timezone: Option<Tz>) -> String {
+/// `toISOString` did for the review step. A day is stored where the app keeps
+/// a bare date, or at midnight in `timezone` when the app has no timezone.
+fn date_text(
+    date: Option<StatementDate>,
+    raw: String,
+    timezone: Option<Tz>,
+    app_timezone: Option<Tz>,
+) -> String {
+    let in_timezone = |local: NaiveDateTime| match timezone {
+        None => Some(Utc.from_utc_datetime(&local)),
+        Some(tz) => local_to_utc(local, tz),
+    };
     let instant = match date {
         None => return raw,
         Some(StatementDate::Instant(instant)) => Some(instant),
-        Some(StatementDate::Local(local)) => match timezone {
-            None => Some(Utc.from_utc_datetime(&local)),
-            Some(tz) => local_to_utc(local, tz),
+        Some(StatementDate::Day(day)) => match app_timezone {
+            Some(tz) => Some(calendar_day_instant(day, tz)),
+            None => in_timezone(day.and_time(NaiveTime::MIN)),
         },
+        Some(StatementDate::Local(local)) => in_timezone(local),
     };
     match instant {
         Some(instant) => instant.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
@@ -356,12 +380,13 @@ fn decimal(
 pub fn to_activity_import(
     row: StatementRow,
     timezone: Option<Tz>,
+    app_timezone: Option<Tz>,
 ) -> (ActivityImport, Vec<&'static str>) {
     let mut invalid = Vec::new();
     let line_number = i32::try_from(row.source_row + 1).ok();
     let activity = ActivityImport {
         id: None,
-        date: date_text(row.date, row.date_text, timezone),
+        date: date_text(row.date, row.date_text, timezone, app_timezone),
         symbol: row.symbol.unwrap_or_default(),
         activity_type: row
             .kind
@@ -486,23 +511,32 @@ mod tests {
         }
     }
 
+    /// A date without a time is stored on its day in the app's timezone. With
+    /// none set it stays at the device's midnight. A time, midnight included,
+    /// is always the device's.
     #[test]
-    fn date_only_values_are_local_midnight_in_the_client_timezone() {
-        let date = Some(StatementDate::Local(local(2026, 1, 15, 0, 0)));
-        let toronto: Tz = "America/Toronto".parse().expect("known zone");
-        let berlin: Tz = "Europe/Berlin".parse().expect("known zone");
-        assert_eq!(
-            date_text(date, String::new(), Some(toronto)),
-            "2026-01-15T05:00:00.000Z"
-        );
-        assert_eq!(
-            date_text(date, String::new(), Some(berlin)),
-            "2026-01-14T23:00:00.000Z"
-        );
-        assert_eq!(
-            date_text(date, String::new(), None),
-            "2026-01-15T00:00:00.000Z"
-        );
+    fn a_day_is_stored_on_its_day_and_a_time_where_it_is() {
+        let day = NaiveDate::from_ymd_opt(2026, 1, 15).map(StatementDate::Day);
+        let midnight = Some(StatementDate::Local(local(2026, 1, 15, 0, 0)));
+        let zone = |name: &str| name.parse::<Tz>().expect("known zone");
+        for (device, app, stored_day, stored_midnight) in [
+            ("America/Toronto", "America/Toronto", "15T05:00", "15T05:00"),
+            ("Europe/Berlin", "Europe/Berlin", "15T00:00", "14T23:00"),
+            ("Asia/Tokyo", "Asia/Tokyo", "15T00:00", "14T15:00"),
+            ("America/Toronto", "Europe/Berlin", "15T00:00", "15T05:00"),
+            ("Europe/Berlin", "America/Toronto", "15T05:00", "14T23:00"),
+        ] {
+            let text = |date, app| date_text(date, String::new(), Some(zone(device)), app);
+            let instant = |time: &str| format!("2026-01-{time}:00.000Z");
+            assert_eq!(text(day, Some(zone(app))), instant(stored_day));
+            assert_eq!(text(midnight, Some(zone(app))), instant(stored_midnight));
+            assert_eq!(text(day, None), instant(stored_midnight));
+            assert_eq!(text(midnight, None), instant(stored_midnight));
+        }
+        for date in [day, midnight] {
+            let text = date_text(date, String::new(), None, None);
+            assert_eq!(text, "2026-01-15T00:00:00.000Z");
+        }
     }
 
     #[test]
@@ -511,20 +545,20 @@ mod tests {
         // Spring forward: 02:30 doesn't exist; JavaScript reads it with EST.
         let gap = Some(StatementDate::Local(local(2026, 3, 8, 2, 30)));
         assert_eq!(
-            date_text(gap, String::new(), Some(toronto)),
+            date_text(gap, String::new(), Some(toronto), Some(toronto)),
             "2026-03-08T07:30:00.000Z"
         );
         // Fall back: 01:30 happens twice; JavaScript takes the first (EDT).
         let repeated = Some(StatementDate::Local(local(2026, 11, 1, 1, 30)));
         assert_eq!(
-            date_text(repeated, String::new(), Some(toronto)),
+            date_text(repeated, String::new(), Some(toronto), Some(toronto)),
             "2026-11-01T05:30:00.000Z"
         );
     }
 
     #[test]
     fn unread_dates_keep_the_cell_text() {
-        assert_eq!(date_text(None, "soon".into(), None), "soon");
+        assert_eq!(date_text(None, "soon".into(), None, None), "soon");
     }
 
     #[test]
@@ -536,7 +570,7 @@ mod tests {
             fx_rate: Some("1.5e3".into()),
             ..StatementRow::default()
         };
-        let (activity, invalid) = to_activity_import(row, None);
+        let (activity, invalid) = to_activity_import(row, None, None);
         assert_eq!(
             activity.quantity.map(|d| d.to_string()),
             Some("1.50".into())
@@ -1056,7 +1090,7 @@ mod tests {
                     .into_iter()
                     .map(|row| {
                         let source_row = row.source_row;
-                        let (activity, _) = to_activity_import(row, Some(tz));
+                        let (activity, _) = to_activity_import(row, Some(tz), None);
                         let mut value =
                             serde_json::to_value(InterpretedActivity::new(source_row, activity))
                                 .expect("serializes");
