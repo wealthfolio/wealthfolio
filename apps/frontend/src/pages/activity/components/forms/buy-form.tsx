@@ -39,7 +39,10 @@ import {
 } from "./fields";
 import { createChargeLineFields, createChargeLinesRefinement } from "./schemas";
 import { useTradeTotal } from "./use-trade-total";
-import type { OptionPremiumState } from "./fields/option-contract-fields";
+import type {
+  OptionCurrencyConfirmation,
+  OptionPremiumState,
+} from "./fields/option-contract-fields";
 
 // Asset metadata schema for custom assets
 const assetMetadataSchema = z
@@ -321,6 +324,9 @@ export function BuyForm({
     },
   });
   const premiumMarker = useRef<OptionPremiumState>(undefined);
+  const optionCurrencyConfirmation = useRef<OptionCurrencyConfirmation>({
+    needsConfirmation: false,
+  });
 
   useActivityCurrency(form, accounts, { isEditing });
 
@@ -387,6 +393,9 @@ export function BuyForm({
   });
 
   const handleAssetTypeChange = (value: AssetType) => {
+    if (isOption && value !== "option") {
+      optionCurrencyConfirmation.current = { needsConfirmation: false };
+    }
     if (value === "option") {
       setValue("quoteMode", QuoteMode.MARKET);
       setValue("assetKind", "OPTION");
@@ -530,6 +539,7 @@ export function BuyForm({
               quoteCcyName="symbolQuoteCcy"
               unitPriceName="unitPrice"
               premiumMarker={premiumMarker}
+              currencyConfirmation={optionCurrencyConfirmation}
             />
           ) : (
             <>
@@ -675,6 +685,9 @@ export function BuyForm({
           accountCurrency={accountCurrency}
           baseCurrency={baseCurrency}
           showSubtype={false}
+          onCurrencyChange={() => {
+            optionCurrencyConfirmation.current = { needsConfirmation: false };
+          }}
         >
           <DescriptionInput />
           <NotesInput

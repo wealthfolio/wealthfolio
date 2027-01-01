@@ -68,6 +68,8 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
   const { control, setValue, getValues, watch } = useFormContext<TFieldValues>();
   const optionTypeId = useId();
   const [isExpirationFocused, setIsExpirationFocused] = useState(false);
+  const [currencyOverwrites, setCurrencyOverwrites] = useState(0);
+  const lookupPending = useRef(false);
   const localCurrencyConfirmation = useRef<OptionCurrencyConfirmation>({
     needsConfirmation: false,
   });
@@ -131,6 +133,16 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
 
     // Replace the quote currency when supplied or when the underlying changes.
     const searchCurrency = searchResult?.currency?.trim();
+    // Overwriting the quote currency needs a new lookup, unless one is already running. A changed
+    // contract or exchange restarts it anyway.
+    if (
+      quoteCcyName &&
+      searchCurrency &&
+      getValues(quoteCcyName) !== searchCurrency &&
+      !lookupPending.current
+    ) {
+      setCurrencyOverwrites((count) => count + 1);
+    }
     if (quoteCcyName && (searchCurrency || underlyingChanged)) {
       // oxlint-disable-next-line typescript/no-explicit-any
       setValue(quoteCcyName, (searchCurrency || undefined) as any);
@@ -173,6 +185,7 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
 
     if (isExpirationFocused || !contractKey) return;
 
+    lookupPending.current = true;
     resolveSymbolQuote(contractKey, exchangeMic, "OPTION")
       .then((resolved) => {
         if (
@@ -218,13 +231,25 @@ export function OptionContractFields<TFieldValues extends FieldValues = FieldVal
       })
       .catch(() => {
         // Ignore — provisional currency from search result is already set
+      })
+      .finally(() => {
+        if (!cancelled) lookupPending.current = false;
       });
 
     return () => {
       cancelled = true;
+      lookupPending.current = false;
     };
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [underlying, strikePrice, expirationDate, optionType, exchangeMic, isExpirationFocused]);
+  }, [
+    underlying,
+    strikePrice,
+    expirationDate,
+    optionType,
+    exchangeMic,
+    isExpirationFocused,
+    currencyOverwrites,
+  ]);
 
   return (
     <div className="space-y-4">

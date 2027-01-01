@@ -176,7 +176,7 @@ function pendingQuote() {
   return { promise, resolve };
 }
 
-function renderTrade(Form: typeof BuyForm | typeof SellForm = BuyForm) {
+function renderTrade(Form: typeof BuyForm | typeof SellForm = BuyForm, onSubmit = vi.fn()) {
   return render(
     <Form
       accounts={[{ value: "account-1", label: "Account", currency: "USD" }]}
@@ -186,7 +186,7 @@ function renderTrade(Form: typeof BuyForm | typeof SellForm = BuyForm) {
         strikePrice: 150,
         expirationDate: "2027-12-31",
       }}
-      onSubmit={vi.fn()}
+      onSubmit={onSubmit}
     />,
   );
 }
@@ -315,6 +315,87 @@ describe("OptionContractFields", () => {
     expect(screen.getByTestId("quote-currency")).toHaveTextContent("USD");
     expect(screen.getByTestId("activity-currency")).toHaveTextContent("USD");
     expect(screen.getByTestId("unit-price")).toHaveTextContent("42");
+  });
+
+  it("looks the currency up again when the same CAD listing is picked again", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const repeat = pendingQuote();
+    vi.mocked(resolveSymbolQuote)
+      .mockReset()
+      .mockResolvedValueOnce({ currency: "USD" })
+      .mockReturnValueOnce(repeat.promise);
+    render(<OptionContractTestForm onSubmit={onSubmit} />);
+
+    const listing = screen.getByRole("button", { name: "Select CAD listing on XNAS" });
+    await user.click(listing);
+    await waitFor(() => {
+      expect(resolveSymbolQuote).toHaveBeenCalledExactlyOnceWith(
+        "AAPL271231C00150000",
+        "XNAS",
+        "OPTION",
+      );
+      expect(screen.getByTestId("quote-currency")).toHaveTextContent("USD");
+      expect(screen.getByTestId("activity-currency")).toHaveTextContent("USD");
+    });
+
+    await user.click(listing);
+    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(2));
+    expect(resolveSymbolQuote).toHaveBeenLastCalledWith("AAPL271231C00150000", "XNAS", "OPTION");
+    expect(screen.getByTestId("quote-currency")).toHaveTextContent("CAD");
+    expect(screen.getByTestId("activity-currency")).toHaveTextContent("CAD");
+    await act(async () => repeat.resolve({ currency: "USD" }));
+    expect(screen.getByTestId("quote-currency")).toHaveTextContent("USD");
+    expect(screen.getByTestId("activity-currency")).toHaveTextContent("USD");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ currency: "USD", symbolQuoteCcy: "USD" });
+  });
+
+  it.each([
+    { name: "BUY", Form: BuyForm },
+    { name: "SELL", Form: SellForm },
+  ])("keeps a manual CAD choice when a late quote confirms USD on $name", async ({ Form }) => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    const first = pendingQuote();
+    const repeat = pendingQuote();
+    vi.mocked(resolveSymbolQuote)
+      .mockReset()
+      .mockResolvedValueOnce(null)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(repeat.promise);
+    renderTrade(Form, onSubmit);
+    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledOnce());
+
+    const listing = screen.getByRole("button", { name: "Select CAD listing on XNAS" });
+    await user.click(listing);
+    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Dec 31 CA$150.00 CALL")).toBeInTheDocument();
+    await act(async () => {
+      first.resolve({ currency: "USD", price: 5 });
+      await first.promise;
+    });
+    expect(screen.getByText("Dec 31 $150.00 CALL")).toBeInTheDocument();
+
+    await user.click(listing);
+    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(3));
+    await user.click(screen.getByTestId("advanced-options-button"));
+    expect(screen.getByTestId("advanced-currency-input")).toHaveTextContent("CAD");
+    await user.click(screen.getByRole("button", { name: "CAD" }));
+    await act(async () => {
+      repeat.resolve({ currency: "USD" });
+      await repeat.promise;
+    });
+    expect(screen.getByText("Dec 31 $150.00 CALL")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await user.type(screen.getByLabelText("Contracts"), "1");
+    await user.click(screen.getByRole("button", { name: /to open/i }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ currency: "CAD", symbolQuoteCcy: "USD" });
   });
 
   it("commits the expiration date when the year is entered first", async () => {
@@ -672,6 +753,7 @@ describe("OptionContractFields", () => {
       .mockReset()
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ currency: "EUR" })
+      .mockResolvedValueOnce(null)
       .mockReturnValueOnce(call.promise)
       .mockResolvedValueOnce({ currency: "USD" });
     render(
@@ -702,9 +784,11 @@ describe("OptionContractFields", () => {
 
     await user.click(screen.getByRole("button", { name: "Select underlying with currency" }));
     expect(screen.getByTestId("quote-currency")).toHaveTextContent("USD");
+    expect(resolveSymbolQuote).toHaveBeenCalledTimes(3);
+    expect(resolveSymbolQuote).toHaveBeenLastCalledWith("MSFT270618C00150000", undefined, "OPTION");
 
     await user.click(screen.getByRole("button", { name: "Select CAD listing on XNAS" }));
-    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(resolveSymbolQuote).toHaveBeenCalledTimes(4));
     await act(async () => call.resolve({ currency: "CAD" }));
     await user.click(screen.getByRole("button", { name: "Put" }));
     await waitFor(() => expect(screen.getByTestId("activity-currency")).toHaveTextContent("USD"));
