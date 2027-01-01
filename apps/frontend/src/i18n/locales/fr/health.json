@@ -98,7 +98,7 @@
     },
     "cash_and_holdings_went_negative": {
       "title": "La trésorerie et les positions sont passées sous zéro",
-      "explanation": "Les activités de ce jour ont utilisé de la trésorerie et des parts que le compte ne détenait pas. Ajoutez les dépôts, achats ou transferts manquants, datés de ce jour ou d'un jour antérieur."
+      "explanation": "Les activités de ce jour ou des jours précédents ont utilisé de la trésorerie et des parts que le compte ne détenait pas. Ajoutez les dépôts, achats ou transferts manquants, datés de ce jour ou d'un jour antérieur."
     },
     "transfer_date_needs_review": {
       "title": "Transfert à vérifier",

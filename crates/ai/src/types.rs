@@ -50,6 +50,7 @@ pub const DEFAULT_TOOLS_ALLOWLIST: &[&str] = &[
     "get_contribution_limits",
     "get_allocation_drift",
     "get_allocation_targets",
+    "list_alternative_assets",
     "get_spending_context",
     "search_spending_transactions",
     "get_budget",
@@ -113,6 +114,7 @@ pub fn normalize_tools_allowlist(tools_allowlist: Option<Vec<String>>) -> Option
 
     if has(&tools, "get_holdings") {
         push_tool_once(&mut tools, "get_net_worth");
+        push_tool_once(&mut tools, "list_alternative_assets");
     }
 
     if has(&tools, "get_goals") {

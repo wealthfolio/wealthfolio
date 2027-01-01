@@ -234,8 +234,9 @@ export function AppLauncher({ isPhoneLayout = false }: AppLauncherProps) {
             },
           ]
         : []),
-      // Navigation mode switch and focus mode are desktop-only
-      ...(isMobileViewport
+      // Navigation mode switch and focus mode do nothing in the phone layout, which a
+      // landscape phone and an Android tablet have at any width
+      ...(isPhoneLayout || isMobileViewport
         ? []
         : [
             {
@@ -475,6 +476,7 @@ export function AppLauncher({ isPhoneLayout = false }: AppLauncherProps) {
     isBalanceHidden,
     isLaunchBar,
     isMobileViewport,
+    isPhoneLayout,
     isRecalculatingPortfolio,
     isUpdatingPortfolio,
     location.pathname,

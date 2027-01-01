@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DirectionProvider } from "@wealthfolio/ui/components/ui/direction";
 import { FormattingProvider, stripBidiControls } from "@wealthfolio/ui";
@@ -10,6 +10,7 @@ import { GoalFundingEditor } from "./goal-funding-editor";
 // Stable references, as React Query returns: the editor resets its draft when these change.
 const data = vi.hoisted(() => ({
   hidden: false,
+  valuationError: null as Error | null,
   accounts: [{ id: "acct-1", name: "Saving account", accountType: "CASH" }],
   valuation: {
     accounts: [{ accountId: "acct-1", totalValueBase: 100_000, baseCurrency: "USD" }],
@@ -32,7 +33,7 @@ vi.mock("@/hooks/use-accounts", () => ({
   useAccounts: () => ({ accounts: data.accounts }),
 }));
 vi.mock("@/hooks/use-current-account-valuations", () => ({
-  useCurrentValuation: () => ({ currentValuation: data.valuation }),
+  useCurrentValuation: () => ({ currentValuation: data.valuation, error: data.valuationError }),
 }));
 vi.mock("../hooks/use-goals", () => ({
   useGoals: () => ({ goals: data.goals }),
@@ -74,6 +75,93 @@ describe("GoalFundingEditor amounts", () => {
     expect(screen.getByText("20%")).toBeInTheDocument();
     expect(screen.queryByText("$20K")).not.toBeInTheDocument();
   });
+});
+
+describe("retirement account review", () => {
+  function review() {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DirectionProvider direction="ltr">
+          <FormattingProvider locale="en-US">
+            <TooltipProvider>
+              <GoalFundingEditor
+                goalId="retire"
+                goalType="retirement"
+                fundingReviewOpen
+                dcLinkedAccountIds={["pension"]}
+              />
+            </TooltipProvider>
+          </FormattingProvider>
+        </DirectionProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it.each([
+    [90, 70],
+    [60, 60],
+    [42, 42],
+    [0, 0],
+  ])("counts a saved %i%% share after reservations without saving", async (requested, counted) => {
+    const save = vi.spyOn(data.mutations.saveFundingMutation, "mutate");
+    save.mockClear();
+    const original = { ...data };
+    try {
+      data.hidden = false;
+      data.fundingRules = [
+        { id: "r1", goalId: "retire", accountId: "acct-1", sharePercent: requested },
+      ];
+      data.otherFunding = { house: [{ goalId: "house", accountId: "acct-1", sharePercent: 30 }] };
+      data.accounts = [
+        ...data.accounts,
+        { id: "pension", name: "Company fund", accountType: "CASH" },
+      ];
+      review();
+      const sheet = within(await screen.findByRole("dialog"));
+      expect(await sheet.findByText(`Requested ${requested}%`)).toBeVisible();
+      expect(sheet.getByText("30% used by other active goals")).toBeVisible();
+      expect(sheet.getByText(`Counting ${counted}%`)).toBeVisible();
+      expect(sheet.getByText("Linked to pension income stream")).toBeVisible();
+      if (counted) expect(sheet.getByText(`$${counted}K`)).toBeVisible();
+      else expect(sheet.queryByText(/\$/)).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      Object.assign(data, original);
+    }
+  });
+
+  it("keeps percentages and hides cached amounts after a failed valuation refresh", async () => {
+    const original = { ...data };
+    try {
+      data.hidden = false;
+      data.valuationError = new Error("Failed to refresh");
+      review();
+      const sheet = within(await screen.findByRole("dialog"));
+      expect(await sheet.findByText("Counting 20%")).toBeVisible();
+      expect(sheet.queryByText("$20K")).toBeNull();
+      expect(sheet.getByText("Not available")).toBeVisible();
+    } finally {
+      Object.assign(data, original);
+    }
+  });
+
+  it.each([true, false])(
+    "does not invent a value or expose a hidden amount (hidden %s)",
+    async (hidden) => {
+      const original = { ...data };
+      try {
+        data.hidden = hidden;
+        if (!hidden) data.valuation = { accounts: [] };
+        review();
+        const sheet = within(await screen.findByRole("dialog"));
+        expect(await sheet.findByText("Counting 20%")).toBeVisible();
+        expect(sheet.queryByText(/\$/)).toBeNull();
+        if (!hidden) expect(sheet.getByText("Not available")).toBeVisible();
+      } finally {
+        Object.assign(data, original);
+      }
+    },
+  );
 });
 
 it("edits goal funding with decimal commas without changing the numeric share", () => {

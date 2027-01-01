@@ -492,19 +492,31 @@ async fn retirement_sequence_of_returns(
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner()),
     ));
-    let plan = if let Some(goal_id) = &req.goal_id {
+    if let Some(goal_id) = &req.goal_id {
+        // A saved goal's crash paths start from the balances its own projection
+        // retires on. The age and total sent with the request are what the page
+        // shows, and are only checked against it.
         let valuation_map = state.goal_service.current_valuation_map().await?;
-        state
+        let prepared = state
             .goal_service
             .prepare_retirement_simulation_input(goal_id, &valuation_map)
-            .await?
-            .plan
-    } else {
-        let mut plan = req.plan;
-        normalize_retirement_plan_ages(&mut plan, as_of);
-        validate_retirement_plan(&plan)?;
-        plan
-    };
+            .await?;
+        let result = run_retirement_blocking(move || {
+            fire::run_sorr_from_projection(
+                &prepared.plan,
+                prepared.current_portfolio,
+                prepared.planner_mode,
+                as_of,
+                req.retirement_start_age,
+                req.portfolio_at_fire,
+            )
+        })
+        .await??;
+        return Ok(Json(result));
+    }
+    let mut plan = req.plan;
+    normalize_retirement_plan_ages(&mut plan, as_of);
+    validate_retirement_plan(&plan)?;
     let result = run_retirement_blocking(move || {
         fire::run_sorr(&plan, req.portfolio_at_fire, req.retirement_start_age)
     })

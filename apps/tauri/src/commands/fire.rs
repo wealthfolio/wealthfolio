@@ -11,7 +11,7 @@ use wealthfolio_core::planning::retirement::{
 use wealthfolio_core::portfolio::fire::{
     project_retirement_with_mode, run_decision_sensitivity_matrix_with_mode,
     run_monte_carlo_with_mode_and_seed, run_scenario_analysis_with_mode, run_sorr,
-    run_stress_tests_with_mode,
+    run_sorr_from_projection, run_stress_tests_with_mode,
 };
 use wealthfolio_core::portfolio::fire::{
     DecisionSensitivityMap, DecisionSensitivityMatrix, FireProjection, MonteCarloResult,
@@ -252,17 +252,31 @@ pub async fn run_retirement_sorr(
 ) -> Result<Vec<SorrScenario>, String> {
     let context = state.context()?;
     let as_of = user_today(parse_user_timezone_or_default(&context.get_timezone()));
-    let plan = if let Some(goal_id) = &goal_id {
+    if let Some(goal_id) = &goal_id {
+        // A saved goal's crash paths start from the balances its own projection
+        // retires on. The age and total sent with the request are what the page
+        // shows, and are only checked against it.
         let valuation_map = build_valuation_map(&context).await?;
-        context
+        let prepared = context
             .goal_service()
             .prepare_retirement_simulation_input(goal_id, &valuation_map)
             .await
-            .map_err(|e| e.to_string())?
-            .plan
-    } else {
-        normalize_and_validate_plan(plan, as_of)?
-    };
+            .map_err(|e| e.to_string())?;
+        return run_retirement_blocking(move || {
+            run_sorr_from_projection(
+                &prepared.plan,
+                prepared.current_portfolio,
+                prepared.planner_mode,
+                as_of,
+                retirement_start_age,
+                portfolio_at_fire,
+            )
+        })
+        .await?
+        // The refusal's code, which the page turns into its own words.
+        .map_err(String::from);
+    }
+    let plan = normalize_and_validate_plan(plan, as_of)?;
     run_retirement_blocking(move || run_sorr(&plan, portfolio_at_fire, retirement_start_age)).await
 }
 

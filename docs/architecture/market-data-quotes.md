@@ -728,7 +728,7 @@ CSV File
          ▼
 ┌─────────────────┐
 │ QuoteValidator  │
-│ validate_batch()│
+│ (each row)      │
 └────────┬────────┘
          │
     ┌────┴────┐

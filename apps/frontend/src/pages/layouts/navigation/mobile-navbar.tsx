@@ -106,7 +106,7 @@ export function MobileNavBar({ navigation, onNativeTabBarHeightChange }: MobileN
     );
   const materialLabelClassName = (isActive: boolean) =>
     cn(
-      "max-w-full truncate px-1 text-xs",
+      "w-full truncate px-1 text-center text-xs",
       isActive ? "font-semibold" : "text-muted-foreground font-medium",
     );
 
@@ -398,7 +398,7 @@ export function MobileNavBar({ navigation, onNativeTabBarHeightChange }: MobileN
                   <span className={materialIndicatorClassName(isActive)} aria-hidden="true">
                     {renderIcon(item.icon)}
                   </span>
-                  <span className={materialLabelClassName(isActive)} aria-hidden="true">
+                  <span dir="auto" className={materialLabelClassName(isActive)} aria-hidden="true">
                     {item.title}
                   </span>
                 </Link>

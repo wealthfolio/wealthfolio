@@ -732,15 +732,14 @@ impl AlternativeAssetServiceTrait for AlternativeAssetService {
                 let updated_metadata =
                     merged_details(asset.metadata.as_ref(), request.metadata.as_ref());
                 let display_code = Self::derive_display_code(&asset.kind, &updated_metadata);
-                let metadata_write = match &updated_metadata {
-                    Some(metadata) => Some(metadata.clone()),
-                    // Write `{}` only when this request removed the last key; a request
-                    // with no metadata changes leaves the stored metadata alone.
-                    None if request.metadata.as_ref().is_some_and(|m| !m.is_empty()) => {
-                        Some(json!({}))
-                    }
-                    None => None,
-                };
+                // A request with no metadata changes leaves the stored metadata
+                // alone, so a rename cannot undo a link or loan event saved
+                // meanwhile. Removing the last key writes `{}`.
+                let metadata_write = request
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|changes| !changes.is_empty())
+                    .then(|| updated_metadata.clone().unwrap_or_else(|| json!({})));
                 self.alternative_asset_repository
                     .update_asset_details(
                         &request.asset_id,
@@ -1011,6 +1010,7 @@ impl AlternativeAssetServiceTrait for AlternativeAssetService {
                     symbol: asset.display_code.unwrap_or_default(),
                     currency: asset.quote_ccy,
                     market_value,
+                    has_value: value.is_some(),
                     purchase_price,
                     purchase_date,
                     unrealized_gain,

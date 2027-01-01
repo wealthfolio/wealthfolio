@@ -169,6 +169,23 @@ describe("HoldingsTableMobile", () => {
     expect(screen.queryByRole("switch", { name: "Realized P&L" })).not.toBeInTheDocument();
   });
 
+  it("shows unrealized P&L, which a closed position has none of", async () => {
+    const unrealized = { unrealizedGain: { local: 25, base: 25 }, unrealizedGainPct: 0.05 };
+    renderList([
+      stock("A", 100, unrealized),
+      stock("B", 0, { quantity: 0, isClosed: true, unrealizedGain: { local: 0, base: 0 } }),
+    ]);
+    const [open, closed] = screen.getAllByRole("link");
+    expect(open).not.toHaveTextContent("+$25.00");
+
+    fireEvent.click(screen.getByRole("button", { name: "Display Options" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Unrealized P&L" }));
+    expect(open).toHaveTextContent("+$25.00");
+    expect(open).toHaveTextContent("5.00%");
+    expect(closed).not.toHaveTextContent("$0.00");
+    expect(screen.getByRole("region", { name: /Investments/ })).toHaveTextContent("Unrealized P&L");
+  });
+
   it("does not reopen cash details when a removed balance returns", () => {
     const view = (holdings: Holding[]) => (
       <HoldingsTableMobile

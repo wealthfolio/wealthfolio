@@ -3226,3 +3226,39 @@ mod service_tests {
             .is_err());
     }
 }
+
+#[test]
+fn update_check_reads_the_release_link_and_rating() {
+    let read = |release_url: &str, extra: &str| {
+        serde_json::from_str::<AddonUpdateCheckResult>(&format!(
+            r#"{{"addonId":"community","updateInfo":{{"currentVersion":"1.0.0",
+                "latestVersion":"1.2.0","updateAvailable":true{release_url}}}{extra}}}"#
+        ))
+        .expect("a valid answer")
+    };
+
+    let answer = read(
+        r#","releaseUrl":"https://github.com/someone/community/releases/tag/v1.2.0""#,
+        r#","rating":{"average":4.25,"count":12}"#,
+    );
+    assert_eq!(
+        answer.update_info.release_url.as_deref(),
+        Some("https://github.com/someone/community/releases/tag/v1.2.0")
+    );
+    assert_eq!(answer.rating.map(|rating| rating.count), Some(12));
+
+    // What the website answers for an official add-on.
+    let official = read("", "");
+    assert!(official.update_info.release_url.is_none());
+    assert!(official.rating.is_none());
+
+    for url in [
+        "https://github.com.evil.example/someone/community",
+        "https://github.com@evil.example/someone/community",
+        "http://github.com/someone/community",
+        "javascript:alert(1)",
+    ] {
+        let answer = read(&format!(r#","releaseUrl":"{url}""#), "");
+        assert!(answer.update_info.release_url.is_none(), "{url}");
+    }
+}

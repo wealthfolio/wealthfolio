@@ -1614,7 +1614,7 @@ function DeviceCard({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="text-muted-foreground size-11 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100 sm:size-7"
+                    className="text-muted-foreground size-11 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100 sm:size-7 pointer-coarse:opacity-100"
                   />
                 }
               >

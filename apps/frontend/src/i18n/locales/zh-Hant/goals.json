@@ -70,6 +70,10 @@
     "years_left_one": "剩 {{count}} 年",
     "years_left_other": "剩 {{count}} 年",
     "years_months_left": "剩 {{years}} 年 {{months}} 個月",
+    "projected_fi_at_age": "預計{{age}}歲達到財務獨立",
+    "fi_not_projected": "預計無法達到財務獨立",
+    "desired_age": "期望年齡{{age}}歲",
+    "planned_retirement_at_age": "計畫{{age}}歲退休",
     "quote_car": "為未來的旅程",
     "quote_home": "一個屬於自己的家",
     "quote_education": "為下一段學習旅程",
@@ -102,9 +106,7 @@
       "nominal_tip": "顯示通膨後的未來名目金額，也就是你在該年度實際看到的金額。"
     },
     "age_label": "{{age}} 歲",
-    "failed_to_load_portfolio": "載入投資組合資料失敗：{{message}}",
     "recalculating": "正在重新計算退休預測……",
-    "no_portfolio_data": "找不到投資組合資料。請新增帳戶與持有部位，以查看退休預測。",
     "badge": {
       "runs_short": "資金不足",
       "shortfall": "缺口",
@@ -120,6 +122,8 @@
       "age": "{{age}} 歲",
       "spending_gap_prefix": "預計支出缺口開始於",
       "spending_gap_suffix": "，早於計畫涵蓋的 {{age}} 歲。",
+      "bill_unpaid_prefix": "預計有一筆一次性支出無法支付，發生在",
+      "bill_unpaid_suffix": "即退休開始之前。",
       "short_prefix": "{{age}}歲時預計缺口為",
       "short_suffix": "才能支撐退休生活至 {{age}} 歲。",
       "depleted_prefix": "預計投資組合資金不足的年齡為",
@@ -143,13 +147,14 @@
       "unavailable": "根據目前假設及<contribution>{{contribution}}</contribution>的提撥，無法估算資金目標。請在假設分析中比較假設。"
     },
     "progress": {
-      "portfolio_today": "目前投資組合",
+      "portfolio_today": "目前計入金額",
       "required_at_age": "{{age}} 歲時所需",
       "target_at_age": "{{age}} 歲時目標",
       "capital_needed_tip_traditional": "估算目標退休年齡所需的資金，已計入計畫的支出、收入、稅收、報酬率和費用假設。以{{valueLabel}}顯示。",
       "capital_needed_tip_fire": "估算目標退休年齡所需的資金，已計入計畫的支出、收入、稅收、報酬率和費用假設。以{{valueLabel}}顯示。",
       "not_available": "無法計算",
-      "funded_pct": "已達標 {{pct}}"
+      "funded_pct": "已達標 {{pct}}",
+      "funded_pct_todays_money": "已達標 {{pct}}（按現值）"
     },
     "chart": {
       "projection_age_range": "預測 · {{start}} → {{end}} 歲",
@@ -165,8 +170,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "目前所需資金估算",
-      "coast_tip_nominal": "按假設通膨率，將目前所需資金估算換算為退休年齡時的金額。這是價值換算，並非投資成長預測。",
-      "coast_tip_real": "將退休目標按扣除費用後的退休前假設報酬率折現，估算目前所需資金。退休金假設維持不變。",
+      "coast_tip": "將退休目標按扣除費用後的退休前假設報酬率折現，估算目前所需資金。退休金假設維持不變。",
       "lean_fire": "Lean FIRE",
       "lean_hint": "計畫支出的 70%",
       "lean_tip": "在其他假設不變的情況下，為計畫支出的70%估算所需資金。這是本規劃工具的Lean FIRE情境。",
@@ -215,7 +219,6 @@
       "projection_unavailable": "此計畫無法產生資金涵蓋預測。",
       "age_range": "{{start}}歲 → {{end}}歲",
       "starts_at": "{{age}}歲開始",
-      "ended_at": "{{age}}歲結束",
       "not_active": "未生效"
     },
     "disclaimer": {
@@ -226,6 +229,7 @@
       "unavailable": "目前假設下無法估算目標。請在假設分析中比較假設。",
       "depleted": "預計投資組合在{{age}}歲時出現資金不足。請在假設分析中比較假設。",
       "gap": "預計從{{age}}歲起出現支出缺口。請在假設分析中比較假設。",
+      "bill": "預計{{age}}歲的一筆一次性支出在退休開始前無法支付。請在假設分析中比較假設。",
       "fund": "預計{{label}}在{{age}}歲時耗盡，模型中的付款隨後停止。請比較付款及收入假設。",
       "shortfall": "預計退休時出現缺口。請在假設分析中比較假設。",
       "reached": "目前投資組合已達到您的假設下估算的財務獨立目標。",
@@ -237,6 +241,23 @@
   "sidebar": {
     "more_info_about": "關於 {{label}} 的更多資訊",
     "edit_section": "編輯 {{title}}",
+    "amounts_per": "金額顯示單位",
+    "period_month": "月",
+    "period_year": "年",
+    "frequency": "頻率",
+    "frequency_repeats": "重複",
+    "frequency_once": "一次性",
+    "amount": "金額",
+    "at_age": "年齡",
+    "once_at_age": "{{age}} 歲時一次",
+    "last_paid_age": "最後一次支付在 {{age}} 歲",
+    "before_retirement": "退休前，不計入",
+    "count_while_saving": "退休前也計入",
+    "count_while_saving_on_spending": "無論是否已退休，都會在 {{age}} 歲時從儲蓄中支付，並計入提領稅。退休時間變動時仍維持在該年齡。如果每月投入或其他目標已涵蓋這筆金額，請關閉。",
+    "count_while_saving_on_income": "無論是否已退休，都會在 {{age}} 歲時計入：先支付當年應付的款項，餘額加入儲蓄。退休時間變動時仍維持在該年齡。如果每月投入已包含這筆金額，請關閉。",
+    "count_while_saving_off": "僅當 {{age}} 歲時已退休才計入。",
+    "count_while_saving_past": "{{age}} 歲已過，這筆金額不再計入。",
+    "before_retirement_counted": "退休前，計入",
     "warnings": {
       "high_inflation": "通膨假設偏高。這個比率會讓長期支出需求更敏感。",
       "high_fee": "費用假設偏高，會明顯拉低長期報酬。",
@@ -284,6 +305,7 @@
       "item_fallback": "支出項",
       "name_placeholder": "支出名稱",
       "monthly_spending": "每月支出",
+      "yearly_spending": "每年支出",
       "from_age": "起始年齡",
       "from_age_placeholder": "退休",
       "to_age": "結束年齡",
@@ -324,6 +346,8 @@
       "income_type_help": "按月領取的退休金請選「收入」；會依餘額估算給付的基金（例如加拿大的 RRSP/RRIF、美國的 401(k)/IRA）請選「基金」。",
       "fund": "基金",
       "monthly_income_after_tax": "稅後每月收入",
+      "yearly_income_after_tax": "稅後每年收入",
+      "amount_after_tax": "稅後金額",
       "current_fund_balance": "目前基金餘額",
       "monthly_fund_contribution": "每月基金提撥",
       "fund_return_before_payout": "給付前基金報酬率",
@@ -338,6 +362,8 @@
       "monthly_payout_after_tax": "稅後每月給付",
       "payout_estimate_note": "預估領取金額按基金餘額的每年 {{pct}} 估算。若已開始領取，則優先使用輸入的每月領取金額。",
       "start_age": "起始年齡",
+      "until_age": "結束年齡",
+      "until_age_placeholder": "計畫結束",
       "income_growth": "收入成長",
       "income_growth_help": "選取此收入是隨計畫通膨上漲還是保持固定。",
       "indexed": "隨通膨調整",
@@ -475,9 +501,9 @@
     "quick_start": {
       "title": "快速入門：5 個步驟",
       "step1_title": "設定計畫基礎",
-      "step1_desc": "在計畫輸入中設定類型、出生月份、退休年齡、規劃結束年齡和每月提撥。",
+      "step1_desc": "設定計畫類型、出生年月、退休年齡與規劃期間。輸入每月提撥金額及其年增率。若每月提撥固定，請填 0%。",
       "step2_title": "輸入退休支出",
-      "step2_desc": "在「退休支出」中，新增你希望計畫支撐的每月支出項。使用今天的金額；通膨由計畫假設處理。",
+      "step2_desc": "以今天的購買力輸入支出。定期支出與收入可按月或按年輸入。最後一次收付發生在達到結束年齡的前一年。一次性收付請填寫全額。",
       "step3_title": "新增退休收入",
       "step3_desc": "新增退休金、兼職或年金等退休收入。對於退休基金，除非輸入每月付款額，否則會使用預計餘額及設定的年度支付率估算月付款額。",
       "step4_title": "檢查假設、稅款與帳戶占比",
@@ -503,7 +529,7 @@
     "what_if": {
       "title": "理解「假設分析」",
       "market_paths_title": "市場路徑",
-      "market_paths_desc": "我們根據您的假設模擬不同市場路徑。陰影顯示各年齡的第10至第90百分位區間；線條顯示各路徑的中位數，並非單一路徑。 統計每年都涵蓋計畫支出的路徑；FIRE路徑還必須達到財務獨立。",
+      "market_paths_desc": "我們根據您的假設模擬不同市場路徑。陰影顯示各年齡的第10至第90百分位區間；線條顯示各路徑的中位數，並非單一路徑。 統計每年都涵蓋計畫支出的路徑；FIRE路徑還必須達到財務獨立。只要付清所有帳單，期末餘額可以為零。",
       "base_case_title": "基準情形",
       "base_case_desc": "顯示與「概覽」相同、採用固定假設的基礎計畫，再指出影響最大的壓力測試結果。",
       "stress_tests_title": "壓力測試",
@@ -523,6 +549,8 @@
       "inflation_desc": "通膨假設使支出及與通膨連動的收入隨時間增加。各個項目可以使用各自的成長率。",
       "returns_title": "報酬率、費用與波動率",
       "returns_desc": "退休前報酬率影響資產累積，退休期間報酬率則影響提領階段與所需資本。兩者都請以長期年複合成長率（CAGR）輸入，也就是資金每年實際成長的速度，而不是年度報酬率的簡單平均。年度投資費用會從兩者扣除。波動率只用於市場路徑檢查；數值越高，結果分布越寬。",
+      "one_time_title": "退休前的一次性金額",
+      "one_time_desc": "一次性支出或收入有固定的年齡。開啟「退休前也計入」後，即使仍在儲蓄，也會在該年齡計入：支出從儲蓄中支付並計入提領稅；收入先用於支付當年的支出，餘額加入儲蓄。金額依該項目自身的通膨設定調整至對應年齡。如果每月投入或其他目標已考慮這筆金額，請保持關閉，以免重複計算。在此選項推出前儲存的一次性金額維持關閉，直到你將其開啟。",
       "horizon_title": "規劃期限年齡",
       "horizon_desc": "退休支出及假設分析結果建模到的年齡。這是規劃期間的假設，不是壽命預測。"
     },
@@ -564,6 +592,9 @@
     "no_plan_yet": "此目標尚無詳細計畫。"
   },
   "funding": {
+    "review_accounts": "檢視帳戶",
+    "requested": "申請比例 {{percent}}",
+    "review_error": "無法載入帳戶分配比例。",
     "account_shares": "帳戶占比",
     "saving": "正在儲存……",
     "edit_account_shares": "編輯帳戶占比",
@@ -732,6 +763,7 @@
     "hint_monthly_contribution": "此目標每月計畫投入的金額",
     "hint_expected_annual_return": "純現金目標請設為 0%",
     "per_month_suffix": "／月",
+    "per_year_suffix": "／年",
     "your_target_date": "你的目標日期",
     "status_setup_needed": "需要設定",
     "headline_setup_prefix": "設定一個目標以",
@@ -781,7 +813,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "發生未知錯誤。"
+      "unknown": "發生未知錯誤。",
+      "projection_changed": "頁面載入後此計畫已變更。請重新載入頁面，然後再次執行路徑。"
     },
     "actions": {
       "refresh": "更新",
@@ -799,6 +832,7 @@
       "years_late_other": "晚 {{count}} 年",
       "projected_run_short": "預計資金不足",
       "short_at_retirement": "退休時資金不足",
+      "bill_unpaid": "在 {{age}} 歲時不足以支付一次性支出",
       "ahead_of_target": "領先於目標"
     },
     "hero": {
@@ -842,6 +876,7 @@
       "years_short_other": "{{count}} 年",
       "runs_short_at": "在 {{age}} 歲時資金不足",
       "gap_starts_at": "缺口始於 {{age}} 歲",
+      "bill_unpaid_at": "{{age}} 歲時支出未付",
       "gap": "缺口",
       "runs_short": "資金不足",
       "from": "自",
@@ -956,7 +991,7 @@
       },
       "spending-shock": {
         "label": "支出增加",
-        "description": "所有退休支出金額增加10%。"
+        "description": "定期退休支出增加10%。一次性支出維持輸入的金額不變。"
       },
       "retire-earlier": {
         "label": "提前2年退休",

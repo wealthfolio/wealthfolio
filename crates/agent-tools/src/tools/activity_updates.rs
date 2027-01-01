@@ -991,9 +991,12 @@ impl AgentTool for CommitActivityUpdates {
         if !updated.is_empty() {
             env.health_service().clear_cache().await;
         }
-        Ok(AgentToolResult {
-            content: serde_json::to_value(CommitActivityUpdatesOutput { updated, errors })?,
-        })
+        let (saved, failed) = (updated.len(), errors.len());
+        super::batch_result(
+            CommitActivityUpdatesOutput { updated, errors },
+            saved,
+            failed,
+        )
     }
 }
 

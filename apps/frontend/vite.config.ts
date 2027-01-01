@@ -236,6 +236,8 @@ export default defineConfig({
           name: "dom",
           environment: "jsdom",
           isolate: true,
+          // Long form and dialog tests can exceed 5 seconds on slow CI runners.
+          testTimeout: 15_000,
           setupFiles: "./src/test/setup.ts",
           // Wildcard include keeps newly created/renamed test files discoverable
           // during `pnpm test:watch` without requiring a Vitest restart.

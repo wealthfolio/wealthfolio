@@ -70,6 +70,10 @@
     "years_left_one": "{{count}} yr left",
     "years_left_other": "{{count}} yr left",
     "years_months_left": "{{years}} yr {{months}} mo left",
+    "projected_fi_at_age": "Projected FI at age {{age}}",
+    "fi_not_projected": "FI not projected",
+    "desired_age": "desired age {{age}}",
+    "planned_retirement_at_age": "Planned retirement at age {{age}}",
     "quote_car": "for the road ahead",
     "quote_home": "a place to come home to",
     "quote_education": "for learning ahead",
@@ -102,9 +106,7 @@
       "nominal_tip": "Shows the future dollar amount after inflation. This is the amount you would see in that future year."
     },
     "age_label": "Age {{age}}",
-    "failed_to_load_portfolio": "Failed to load portfolio data: {{message}}",
     "recalculating": "Recalculating retirement projection…",
-    "no_portfolio_data": "No portfolio data found. Add accounts and holdings to see your retirement projection.",
     "badge": {
       "runs_short": "Runs short",
       "shortfall": "Shortfall",
@@ -120,6 +122,8 @@
       "age": "age {{age}}",
       "spending_gap_prefix": "A spending gap is projected from",
       "spending_gap_suffix": "before the plan reaches age {{age}}.",
+      "bill_unpaid_prefix": "A one-time bill is projected to go unpaid at",
+      "bill_unpaid_suffix": "before retirement starts.",
       "short_prefix": "At age {{age}}, your projected shortfall is",
       "short_suffix": "to fund retirement through age {{age}}.",
       "depleted_prefix": "The portfolio is projected to run short at",
@@ -143,13 +147,14 @@
       "unavailable": "With your current assumptions and <contribution>{{contribution}}</contribution> contribution, the capital target cannot be estimated. Compare assumptions in What If."
     },
     "progress": {
-      "portfolio_today": "Portfolio today",
+      "portfolio_today": "Counted today",
       "required_at_age": "Required at age {{age}}",
       "target_at_age": "Target at age {{age}}",
       "capital_needed_tip_traditional": "Estimated capital needed at your target retirement age under the plan's spending, income, tax, return, and fee assumptions. Shown in {{valueLabel}}.",
       "capital_needed_tip_fire": "Estimated capital needed at your target retirement age under the plan's spending, income, tax, return, and fee assumptions. Shown in {{valueLabel}}.",
       "not_available": "Not available",
-      "funded_pct": "{{pct}} funded"
+      "funded_pct": "{{pct}} funded",
+      "funded_pct_todays_money": "{{pct}} funded in today's money"
     },
     "chart": {
       "projection_age_range": "Projection · age {{start}} → {{end}}",
@@ -165,8 +170,7 @@
     "milestone": {
       "coast_fire": "Coast FIRE",
       "coast_hint": "Estimated capital needed today",
-      "coast_tip_nominal": "The estimated capital needed today, expressed in retirement-age dollars using assumed inflation. This is a value conversion, not projected investment growth.",
-      "coast_tip_real": "Estimated capital today, calculated by discounting the retirement target at the assumed pre-retirement return after fees. Pension assumptions remain unchanged.",
+      "coast_tip": "Estimated capital today, calculated by discounting the retirement target at the assumed pre-retirement return after fees. Pension assumptions remain unchanged.",
       "lean_fire": "Lean FIRE",
       "lean_hint": "70% of planned spending",
       "lean_tip": "Capital estimated for 70% of your planned spending, with other assumptions unchanged. This is the planner's Lean FIRE scenario.",
@@ -215,7 +219,6 @@
       "projection_unavailable": "Coverage projection is unavailable for this plan.",
       "age_range": "Age {{start}} → {{end}}",
       "starts_at": "Starts at {{age}}",
-      "ended_at": "Ended at {{age}}",
       "not_active": "Not active"
     },
     "disclaimer": {
@@ -226,6 +229,7 @@
       "unavailable": "The target cannot be estimated with the current assumptions. Compare assumptions in What If.",
       "depleted": "The portfolio is projected to run short at age {{age}}. Compare assumptions in What If.",
       "gap": "A spending gap is projected to start at age {{age}}. Compare assumptions in What If.",
+      "bill": "A one-time bill at age {{age}} is projected to go unpaid before retirement starts. Compare assumptions in What If.",
       "fund": "{{label}} is projected to be depleted at age {{age}}; modeled payments then stop. Compare payout and income assumptions.",
       "shortfall": "A shortfall is projected at retirement. Compare assumptions in What If.",
       "reached": "The current portfolio meets the estimated financial independence target under your assumptions.",
@@ -237,6 +241,23 @@
   "sidebar": {
     "more_info_about": "More info about {{label}}",
     "edit_section": "Edit {{title}}",
+    "amounts_per": "Show amounts per",
+    "period_month": "Month",
+    "period_year": "Year",
+    "frequency": "How often",
+    "frequency_repeats": "Repeats",
+    "frequency_once": "One time",
+    "amount": "Amount",
+    "at_age": "At age",
+    "once_at_age": "Once at age {{age}}",
+    "last_paid_age": "Last paid at age {{age}}",
+    "before_retirement": "Before retirement, not counted",
+    "count_while_saving": "Count it before retirement",
+    "count_while_saving_on_spending": "Paid from your savings at age {{age}}, retired or not, with tax on the withdrawal. It stays at this age if retirement moves. Turn this off if your monthly contribution or another goal already covers it.",
+    "count_while_saving_on_income": "Counted at age {{age}}, retired or not: it first pays what is due that year, and the rest is added to your savings. It stays at this age if retirement moves. Turn this off if your monthly contribution already includes it.",
+    "count_while_saving_off": "Counted only if you have retired by age {{age}}.",
+    "count_while_saving_past": "Age {{age}} has passed, so this amount is no longer counted.",
+    "before_retirement_counted": "Before retirement, counted",
     "warnings": {
       "high_inflation": "High inflation assumption. Long-range spending needs become more sensitive at this rate.",
       "high_fee": "High fee assumption. Fee drag materially reduces long-term returns.",
@@ -284,6 +305,7 @@
       "item_fallback": "spending item",
       "name_placeholder": "Spending name",
       "monthly_spending": "Monthly spending",
+      "yearly_spending": "Yearly spending",
       "from_age": "From age",
       "from_age_placeholder": "Retirement",
       "to_age": "To age",
@@ -324,6 +346,8 @@
       "income_type_help": "Use income for pensions paid monthly. Use fund for balances that convert to an estimated payout (e.g. RRSP/RRIF in Canada, 401(k)/IRA in the US).",
       "fund": "Fund",
       "monthly_income_after_tax": "Monthly income after tax",
+      "yearly_income_after_tax": "Yearly income after tax",
+      "amount_after_tax": "Amount after tax",
       "current_fund_balance": "Current fund balance",
       "monthly_fund_contribution": "Monthly fund contribution",
       "fund_return_before_payout": "Fund return before payout",
@@ -338,6 +362,8 @@
       "monthly_payout_after_tax": "Monthly payout after tax",
       "payout_estimate_note": "Estimated payout uses {{pct}}/yr of the fund balance. For payments already started, an entered monthly payout takes precedence.",
       "start_age": "Start age",
+      "until_age": "Until age",
+      "until_age_placeholder": "End of plan",
       "income_growth": "Income growth",
       "income_growth_help": "Choose whether this income rises with plan inflation or stays fixed.",
       "indexed": "Indexed",
@@ -475,9 +501,9 @@
     "quick_start": {
       "title": "Quick start — 5 steps",
       "step1_title": "Set the plan basics",
-      "step1_desc": "In Plan inputs, set the plan type, birth month, retirement age, planning horizon, and monthly contribution.",
+      "step1_desc": "Set the plan type, birth month, retirement age and planning horizon. Enter your monthly contribution and its annual growth rate. Use 0% for a fixed contribution.",
       "step2_title": "Enter retirement spending",
-      "step2_desc": "In Retirement Spending, add the monthly spending lines you want the plan to fund. Use today's money; inflation is handled by the plan assumptions.",
+      "step2_desc": "Enter spending in today’s money. For recurring expenses and income, choose monthly or yearly amounts. The last payment is the year before the end age. Enter the full amount for a one-time payment.",
       "step3_title": "Add retirement income",
       "step3_desc": "Add retirement income such as pensions, part-time work, or annuity income. For a pension fund, the estimated monthly payout uses its projected balance and configured annual payout rate unless you enter a monthly payout.",
       "step4_title": "Check assumptions, taxes, and account shares",
@@ -503,7 +529,7 @@
     "what_if": {
       "title": "Understanding What If",
       "market_paths_title": "Market paths",
-      "market_paths_desc": "We model different market paths using your assumptions. The shading shows the 10th–90th percentile range at each age; the line shows the median across paths, not an individual path. Money lasts counts paths that cover planned spending in every year; FIRE paths must also reach financial independence.",
+      "market_paths_desc": "The shaded area shows the 10th–90th percentile range at each age. The line shows the median across simulated paths. “Money lasts” counts paths that cover all planned spending, even if the final balance is zero. FIRE paths must also reach financial independence.",
       "base_case_title": "Base case",
       "base_case_desc": "Shows the same deterministic base plan as Overview, then points to the largest stress result so you can see what matters most.",
       "stress_tests_title": "Stress tests",
@@ -523,6 +549,8 @@
       "inflation_desc": "The inflation assumption increases spending and inflation-linked income over time. Individual spending and income items can use their own rates.",
       "returns_title": "Returns, fees, and volatility",
       "returns_desc": "Return before retirement drives accumulation. Return during retirement drives the withdrawal phase and required capital. Enter both as long-run compound annual rates (CAGR): the rate your money actually grows each year, not the simple average of yearly returns. Annual investment fees are subtracted from both. Volatility is used only in market-path checks — higher values produce a wider fan of outcomes.",
+      "one_time_title": "One-time amounts before retirement",
+      "one_time_desc": "A one-time bill or receipt has a fixed age. With “Count it before retirement” on, it is counted at that age even if you are still saving: a bill is paid from your savings, with tax on the withdrawal, and a receipt pays that year’s bills first and then adds to your savings. The amount is indexed up to its age by the item’s own inflation setting. Leave the switch off when your monthly contribution or another goal already allows for the amount, so it is not counted twice. One-time amounts saved before this option existed stay off until you turn it on.",
       "horizon_title": "Planning horizon age",
       "horizon_desc": "The age through which retirement spending and What If outcomes are modeled. This is an assumption about the planning period, not a prediction of lifespan."
     },
@@ -564,6 +592,9 @@
     "no_plan_yet": "This goal doesn't have a detailed plan yet."
   },
   "funding": {
+    "review_accounts": "Review accounts",
+    "requested": "Requested {{percent}}",
+    "review_error": "Could not load account shares.",
     "account_shares": "Account Shares",
     "saving": "Saving...",
     "edit_account_shares": "Edit Account Shares",
@@ -732,6 +763,7 @@
     "hint_monthly_contribution": "Planned additions to this goal",
     "hint_expected_annual_return": "Set to 0% for pure cash goals",
     "per_month_suffix": "/mo",
+    "per_year_suffix": "/yr",
     "your_target_date": "your target date",
     "status_setup_needed": "Setup needed",
     "headline_setup_prefix": "Set a target to",
@@ -781,7 +813,8 @@
   },
   "risk_lab": {
     "errors": {
-      "unknown": "An unknown error occurred."
+      "unknown": "An unknown error occurred.",
+      "projection_changed": "This plan has changed since the page loaded. Reload the page, then run the paths again."
     },
     "actions": {
       "refresh": "Refresh",
@@ -799,6 +832,7 @@
       "years_late_other": "{{count}} years late",
       "projected_run_short": "projected to run short",
       "short_at_retirement": "short at retirement",
+      "bill_unpaid": "short of a one-time bill at age {{age}}",
       "ahead_of_target": "ahead of target"
     },
     "hero": {
@@ -842,6 +876,7 @@
       "years_short_other": "{{count}} yr",
       "runs_short_at": "Runs short at {{age}}",
       "gap_starts_at": "Gap starts at {{age}}",
+      "bill_unpaid_at": "Bill unpaid at {{age}}",
       "gap": "Gap",
       "runs_short": "Runs short",
       "from": "from",
@@ -956,7 +991,7 @@
       },
       "spending-shock": {
         "label": "Higher spending",
-        "description": "All retirement spending amounts are 10% higher."
+        "description": "Recurring retirement spending is 10% higher. One-time bills stay as entered."
       },
       "retire-earlier": {
         "label": "Retirement 2 years earlier",
