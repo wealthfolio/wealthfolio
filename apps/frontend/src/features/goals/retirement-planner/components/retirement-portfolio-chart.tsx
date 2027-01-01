@@ -510,12 +510,13 @@ export function RetirementChart({
   const agesClose = showProjectedFiLine && Math.abs((projectedFireAge ?? 0) - retirementAge) <= 3;
 
   return (
-    <div className="relative">
-      <ResponsiveContainer width="100%" height={320} onResize={(width) => setChartWidth(width)}>
-        {/* The raised FI label needs its 12px of room above the plot. */}
+    <div className="relative h-80 sm:h-90">
+      <ResponsiveContainer width="100%" height="100%" onResize={(width) => setChartWidth(width)}>
+        {/* The raised FI label needs its 12px of room above the plot. The bottom margin
+            and the axis hold the two-line retirement label and no more. */}
         <AreaChart
           data={data}
-          margin={{ top: agesClose ? 36 : 24, right: 12, left: 0, bottom: 38 }}
+          margin={{ top: agesClose ? 36 : 24, right: 12, left: 0, bottom: 18 }}
         >
           <defs>
             <linearGradient id="retirementPortfolio" x1="0" y1="0" x2="0" y2="1">
