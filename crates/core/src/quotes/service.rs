@@ -21,7 +21,8 @@ use crate::utils::time_utils;
 use super::client::{MarketDataClient, ProviderConfig};
 use super::constants::{DATA_SOURCE_CUSTOM_SCRAPER, DATA_SOURCE_MANUAL, MAX_SYNC_ERRORS};
 use super::dividends::{
-    merge_dividends, next_refresh, AssetDividend, AssetDividends, DIVIDEND_HISTORY, RETRY_AFTER,
+    keep_payment_dates, merge_dividends, next_refresh, AssetDividend, AssetDividends,
+    DIVIDEND_HISTORY, RETRY_AFTER,
 };
 use super::errors::MarketDataError;
 use super::import::{
@@ -1111,7 +1112,11 @@ where
                     .collect()
             }
         };
-        Ok((merge_dividends(paid, announced), is_complete))
+        let mut dividends = merge_dividends(paid, announced);
+        if let Some(kept) = kept {
+            keep_payment_dates(&mut dividends, &kept.dividends);
+        }
+        Ok((dividends, is_complete))
     }
 
     /// Sets the domain event sink for this service.
@@ -2720,19 +2725,6 @@ where
             state.data_source.clear();
             state.updated_at = Utc::now();
             self.sync_state_store.upsert(&state).await?;
-        }
-        // Its dividends may be another instrument's.
-        let ids = [asset_id.to_string()];
-        for kept in self.quote_store.get_asset_dividends(&ids)? {
-            let now = Utc::now();
-            self.quote_store
-                .save_asset_dividends(AssetDividends {
-                    dividends: Vec::new(),
-                    fetched_at: now,
-                    refresh_at: now,
-                    ..kept
-                })
-                .await?;
         }
         Ok(())
     }
@@ -6266,12 +6258,16 @@ mod tests {
         assert!(!service.refresh_asset_dividends().await?);
         assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
 
-        // What was announced before outlives a failure to ask again.
+        // What was announced before outlives a failure to ask again, and a
+        // payment date the announcement.
         age(1);
+        let paid_on = Some(first[0].dividends[0].ex_date + Duration::days(3));
+        service.quote_store.dividends.lock().unwrap()[0].dividends[0].payment_date = paid_on;
         provider.announced_fails.store(true, Ordering::SeqCst);
         service.refresh_asset_dividends().await?;
         assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
         assert_eq!(kept()[0].dividends[1], first[0].dividends[1]);
+        assert_eq!(kept()[0].dividends[0].payment_date, paid_on);
 
         // So does everything when nothing can be fetched; tried again a day later.
         age(7);
@@ -6307,12 +6303,6 @@ mod tests {
         assert_eq!(next(), 1);
         provider.is_rate_limited.store(false, Ordering::SeqCst);
         provider.announced_fails.store(false, Ordering::SeqCst);
-
-        // Another symbol: what was kept may be another instrument's.
-        service.reset_sync_state_for_profile_change("AAPL").await?;
-        assert!(kept()[0].dividends.is_empty());
-        assert!(service.refresh_asset_dividends().await?);
-        assert_eq!(kept()[0].dividends.len(), 2);
         Ok(())
     }
 

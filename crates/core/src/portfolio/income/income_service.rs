@@ -220,20 +220,23 @@ fn splits_for(
     splits
 }
 
-/// An asset's dividends in `base`, or `None` without an exchange rate to it.
+/// An asset's dividends in `base`, or the currency without an exchange rate to it.
 fn dividends_per_share(
     kept: AssetDividends,
     fx: &dyn FxServiceTrait,
     base: &str,
-) -> Option<Vec<DividendPerShare>> {
+) -> std::result::Result<Vec<DividendPerShare>, String> {
     kept.dividends
         .into_iter()
         .map(|dividend| {
             let amount = match dividend.amount {
-                Some(amount) => Some(fx.convert_currency(amount, &dividend.currency, base).ok()?),
+                Some(amount) => Some(
+                    fx.convert_currency(amount, &dividend.currency, base)
+                        .map_err(|_| dividend.currency.clone())?,
+                ),
                 None => None,
             };
-            Some(DividendPerShare {
+            Ok(DividendPerShare {
                 ex_date: dividend.ex_date,
                 payment_date: dividend.payment_date,
                 amount,
@@ -544,6 +547,7 @@ impl IncomeServiceTrait for IncomeService {
             history: BalanceHistory::default(),
             held: HashMap::new(),
             dividends: HashMap::new(),
+            unconverted_dividends: Vec::new(),
             incomplete_accounts: Vec::new(),
         };
         // The activity query reads no accounts as every account.
@@ -589,27 +593,40 @@ impl IncomeServiceTrait for IncomeService {
                 timezone,
                 today,
             )?;
+            // Those left out of the holdings are left out of the estimate too.
+            let counted: Vec<String> = account_ids
+                .iter()
+                .filter(|id| {
+                    !input
+                        .incomplete_accounts
+                        .iter()
+                        .any(|account| account.account_id == **id && account.withholds_holdings())
+                })
+                .cloned()
+                .collect();
             let splits;
             (input.history, splits) = read_balance_history(
                 activities.as_ref(),
                 portfolio.snapshots.as_ref(),
-                &account_ids,
+                &counted,
                 timezone,
                 today,
             )?;
             let held: Vec<String> = input.held.keys().cloned().collect();
-            input.dividends = portfolio
-                .quotes
-                .get_asset_dividends(&held)?
-                .into_iter()
+            for kept in portfolio.quotes.get_asset_dividends(&held)? {
                 // Some providers state amounts per share as they were before a
                 // split, others after it.
-                .filter(|kept| kept.is_current(today) && !splits.contains(&kept.asset_id))
-                .filter_map(|kept| {
-                    let asset_id = kept.asset_id.clone();
-                    Some((asset_id, dividends_per_share(kept, fx.as_ref(), &currency)?))
-                })
-                .collect();
+                if !kept.is_current(today) || splits.contains(&kept.asset_id) {
+                    continue;
+                }
+                let asset_id = kept.asset_id.clone();
+                match dividends_per_share(kept, fx.as_ref(), &currency) {
+                    Ok(dividends) => {
+                        input.dividends.insert(asset_id, dividends);
+                    }
+                    Err(currency) => input.unconverted_dividends.push((asset_id, currency)),
+                }
+            }
             Ok(build_income_report(input))
         })
         .await

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use super::model::{MarketDataProviderSettingDB, QuoteDB, UpdateMarketDataProviderSettingDB};
 use crate::db::{get_connection, WriteHandle};
 use crate::errors::{IntoCore, StorageError};
-use crate::schema::asset_dividends;
+use crate::schema::asset_dividend_cache;
 use crate::schema::market_data_providers::dsl as market_data_providers_dsl;
 use crate::schema::quotes::dsl as quotes_dsl;
 use crate::utils::{chunk_for_sqlite, SQLITE_MAX_PARAMS_CHUNK};
@@ -226,8 +226,8 @@ impl QuoteStore for MarketDataRepository {
         let mut conn = get_connection(&self.pool)?;
         let mut found = Vec::new();
         for chunk in chunk_for_sqlite(ids) {
-            let rows = asset_dividends::table
-                .filter(asset_dividends::asset_id.eq_any(chunk))
+            let rows = asset_dividend_cache::table
+                .filter(asset_dividend_cache::asset_id.eq_any(chunk))
                 .load::<(String, String, String, String)>(&mut conn)
                 .map_err(StorageError::from)?;
             for (asset_id, dividends, fetched_at, refresh_at) in rows {
@@ -244,14 +244,14 @@ impl QuoteStore for MarketDataRepository {
 
     async fn save_asset_dividends(&self, kept: AssetDividends) -> Result<()> {
         let row = (
-            asset_dividends::asset_id.eq(kept.asset_id),
-            asset_dividends::dividends.eq(serde_json::to_string(&kept.dividends)?),
-            asset_dividends::fetched_at.eq(kept.fetched_at.to_rfc3339()),
-            asset_dividends::refresh_at.eq(kept.refresh_at.to_rfc3339()),
+            asset_dividend_cache::asset_id.eq(kept.asset_id),
+            asset_dividend_cache::dividends_json.eq(serde_json::to_string(&kept.dividends)?),
+            asset_dividend_cache::fetched_at.eq(kept.fetched_at.to_rfc3339()),
+            asset_dividend_cache::refresh_at.eq(kept.refresh_at.to_rfc3339()),
         );
         self.writer
             .exec(move |conn: &mut SqliteConnection| -> Result<()> {
-                diesel::replace_into(asset_dividends::table)
+                diesel::replace_into(asset_dividend_cache::table)
                     .values(row)
                     .execute(conn)
                     .map_err(StorageError::from)?;
@@ -1590,10 +1590,18 @@ mod tests {
             assert_eq!(repo.get_asset_dividends(&ids).unwrap(), vec![kept(amount)]);
         }
 
-        let mut conn = get_connection(&repo.pool).unwrap();
-        diesel::sql_query("DELETE FROM assets WHERE id = 'KO'")
-            .execute(&mut conn)
-            .unwrap();
+        let run = |sql: &str| {
+            let mut conn = get_connection(&repo.pool).unwrap();
+            diesel::sql_query(sql).execute(&mut conn).unwrap();
+        };
+        // Synced devices write every column.
+        run("UPDATE assets SET name = 'Coca-Cola', instrument_symbol = instrument_symbol");
+        assert_eq!(repo.get_asset_dividends(&ids).unwrap().len(), 1);
+        run("UPDATE assets SET instrument_symbol = 'PEP' WHERE id = 'KO'");
+        assert!(repo.get_asset_dividends(&ids).unwrap().is_empty());
+
+        repo.save_asset_dividends(kept(None)).await.unwrap();
+        run("DELETE FROM assets WHERE id = 'KO'");
         assert!(repo.get_asset_dividends(&ids).unwrap().is_empty());
     }
 

@@ -123,19 +123,13 @@ function PaymentMonths({
 }
 
 /** The next payments, with those of the whole year behind them. */
-export function IncomeUpcoming({
-  report,
-  className,
-}: {
-  report: IncomeReport;
-  className?: string;
-}) {
+export function IncomeUpcoming({ report }: { report: IncomeReport }) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const [isOpen, setIsOpen] = useState(false);
   const { upcoming, currency } = report;
   return (
-    <Card className={cn("flex flex-col", className)}>
+    <Card className="flex flex-col">
       <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-3">
         <CardTitle className="text-sm font-medium">{t("income:report.coming_up")}</CardTitle>
         {upcoming.length > FIRST_PAYMENTS && (

@@ -88,7 +88,7 @@ pub(super) fn merge_dividends(
     for dividend in announced {
         let same = dividends
             .iter_mut()
-            .find(|known| (known.ex_date - dividend.ex_date).num_days().abs() <= SAME_EX_DATE_DAYS);
+            .find(|known| is_same_ex_date(known, &dividend));
         match same {
             Some(known) => {
                 known.payment_date = dividend.payment_date;
@@ -101,6 +101,22 @@ pub(super) fn merge_dividends(
     }
     dividends.sort_by_key(|dividend| dividend.ex_date);
     dividends
+}
+
+/// Providers tell a payment date only until that day: those known `before` stay.
+pub(super) fn keep_payment_dates(dividends: &mut [AssetDividend], before: &[AssetDividend]) {
+    for dividend in dividends {
+        if dividend.payment_date.is_none() {
+            dividend.payment_date = before
+                .iter()
+                .find(|known| is_same_ex_date(known, dividend))
+                .and_then(|known| known.payment_date);
+        }
+    }
+}
+
+fn is_same_ex_date(one: &AssetDividend, other: &AssetDividend) -> bool {
+    (one.ex_date - other.ex_date).num_days().abs() <= SAME_EX_DATE_DAYS
 }
 
 #[cfg(test)]

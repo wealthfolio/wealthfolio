@@ -11,10 +11,13 @@ use crate::constants::DISPLAY_DECIMAL_PRECISION;
 use crate::fx::{ExchangeRate, FxService, FxServiceTrait};
 use crate::limits::ContributionActivity;
 use crate::lots::AssetLotView;
-use crate::portfolio::holdings::{Holding, HoldingsScope, HoldingsServiceTrait};
+use crate::portfolio::holdings::{
+    Holding, HoldingsScope, HoldingsServiceTrait, IncompleteHoldingsAccount,
+};
 use crate::portfolio::snapshot::{
     AccountStateSnapshot, Position, SnapshotRepositoryTrait, SnapshotService, SnapshotSource,
 };
+use crate::quotes::{AssetDividend, AssetDividends};
 use crate::test_support::in_memory::{
     InMemoryAccountRepository, InMemoryActivityRepository, InMemoryFxRepository,
     InMemorySnapshotRepository,
@@ -926,7 +929,8 @@ fn income_dated_after_today_does_not_report_a_missing_exchange_rate() {
     }
 }
 
-/// Holds 100 units of `X` worth 1,000 in each account but the `sold` ones.
+/// Holds 100 units of `X` worth 1,000 in each account but the `sold` ones, and
+/// has none of the `withheld` ones yet.
 struct HoldsX;
 
 #[async_trait::async_trait]
@@ -938,7 +942,12 @@ impl HoldingsServiceTrait for HoldsX {
         _scope_id: &str,
         _include_closed: bool,
     ) -> Result<HoldingsScope> {
-        let accounts = Decimal::from(account_ids.iter().filter(|id| *id != "sold").count());
+        let accounts = Decimal::from(
+            account_ids
+                .iter()
+                .filter(|id| !["sold", "withheld"].contains(&id.as_str()))
+                .count(),
+        );
         let holding = serde_json::from_value(serde_json::json!({
             "id": "X",
             "accountId": "",
@@ -957,7 +966,15 @@ impl HoldingsServiceTrait for HoldsX {
         .expect("a holding");
         Ok(HoldingsScope {
             holdings: vec![holding],
-            incomplete_accounts: Vec::new(),
+            incomplete_accounts: account_ids
+                .iter()
+                .filter(|id| *id == "withheld")
+                .map(|id| IncompleteHoldingsAccount {
+                    account_id: id.clone(),
+                    status: "unavailable",
+                    reason_code: "",
+                })
+                .collect(),
         })
     }
 
@@ -995,6 +1012,15 @@ impl HoldingsServiceTrait for HoldsX {
 /// March 2026 and holding 100 units of `X` after a 10:1 split in June, except
 /// `sold`, whose 10 units left in May.
 async fn report_after_splits(accounts: &[&str], splits: &[(&str, &str)]) -> IncomeReport {
+    report_with_dividends(accounts, splits, Vec::new()).await
+}
+
+/// The same, with what a provider knows of the dividends of `X`.
+async fn report_with_dividends(
+    accounts: &[&str],
+    splits: &[(&str, &str)],
+    dividends: Vec<AssetDividend>,
+) -> IncomeReport {
     let snapshot = |account: &str, date: &str, units: Decimal, source: SnapshotSource| {
         let position = Position {
             asset_id: "X".to_string(),
@@ -1020,6 +1046,7 @@ async fn report_after_splits(accounts: &[&str], splits: &[(&str, &str)]) -> Inco
             snapshot("sold", "2025-01-02", dec!(10), calculated),
             snapshot("sold", "2026-05-01", dec!(0), calculated),
             snapshot("already-split", "2025-01-02", dec!(100), calculated),
+            snapshot("withheld", "2025-01-02", dec!(100), calculated),
             snapshot("holdings", "2025-01-02", dec!(10), manual),
             snapshot("holdings", "2026-06-20", dec!(100), manual),
         ])
@@ -1038,6 +1065,7 @@ async fn report_after_splits(accounts: &[&str], splits: &[(&str, &str)]) -> Inco
             account("b", TrackingMode::Transactions),
             account("sold", TrackingMode::Transactions),
             account("already-split", TrackingMode::Transactions),
+            account("withheld", TrackingMode::Transactions),
             account("holdings", TrackingMode::Holdings),
         ])),
         Arc::new(snapshots),
@@ -1060,6 +1088,13 @@ async fn report_after_splits(accounts: &[&str], splits: &[(&str, &str)]) -> Inco
     };
     let fx = FxService::new(Arc::new(InMemoryFxRepository::new(Vec::new())));
     fx.initialize().unwrap();
+    let mut quotes = crate::test_support::in_memory::InMemoryQuoteService::new(vec![], vec![]);
+    quotes.dividends.push(AssetDividends {
+        asset_id: "X".to_string(),
+        dividends,
+        fetched_at: Utc.with_ymd_and_hms(2026, 12, 14, 0, 0, 0).unwrap(),
+        refresh_at: Utc.with_ymd_and_hms(2026, 12, 21, 0, 0, 0).unwrap(),
+    });
     let ids: Vec<String> = accounts.iter().map(|id| id.to_string()).collect();
 
     IncomeService::new_with_timezone(
@@ -1080,10 +1115,7 @@ async fn report_after_splits(accounts: &[&str], splits: &[(&str, &str)]) -> Inco
     .with_portfolio_services(
         Arc::new(HoldsX),
         Arc::new(snapshot_service),
-        Arc::new(crate::test_support::in_memory::InMemoryQuoteService::new(
-            vec![],
-            vec![],
-        )),
+        Arc::new(quotes),
     )
     .get_income_report(&ids, None, None)
     .await
@@ -1115,4 +1147,23 @@ async fn a_split_counts_only_in_the_accounts_it_applies_to() {
     let report = report_after_splits(&["a", "sold"], &both[..1]).await;
     assert_eq!(report.received, dec!(80));
     assert_eq!(report.next_year, Some(dec!(40)));
+}
+
+#[tokio::test]
+async fn an_account_left_out_of_the_holdings_is_left_out_of_the_estimate() {
+    let _clock = clock::freeze(Utc.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap());
+    let dividend = AssetDividend {
+        ex_date: "2026-03-02".parse().unwrap(),
+        payment_date: None,
+        amount: Some(dec!(0.4)),
+        currency: "USD".to_string(),
+    };
+    for dividends in [vec![dividend], Vec::new()] {
+        let accounts = ["already-split", "withheld"];
+        let report = report_with_dividends(&accounts, &[], dividends).await;
+        // What it was paid still counts.
+        assert_eq!(report.received, dec!(80));
+        assert_eq!(report.next_year, Some(dec!(40)));
+        assert_eq!(report.yield_on_value, Some(dec!(0.04)));
+    }
 }

@@ -124,7 +124,7 @@ pub(super) const EX_DATE_LEAD: Days = Days::new(21);
 /// How much earlier than a year ago's a payment can come and still be the same
 /// one: less than half a month, so that a monthly payment is not taken for the
 /// next.
-pub(super) const DATE_SHIFT: Days = Days::new(14);
+const DATE_SHIFT: Days = Days::new(14);
 
 /// One income activity through today, with its amount in the base currency.
 #[derive(Debug, Clone)]
@@ -225,6 +225,16 @@ impl BalanceHistory {
             .collect()
     }
 
+    /// Whether an account had some, rather than only being paid for those of
+    /// another account.
+    fn has_held(&self, account_id: &str, asset_id: &str) -> bool {
+        self.accounts.get(account_id).is_some_and(|balances| {
+            balances
+                .iter()
+                .any(|balance| balance.units.contains_key(asset_id))
+        })
+    }
+
     /// Units a payment on `day` was made on: those held going into it, so that
     /// units it was reinvested in don't count, or those held some weeks before
     /// when that was more, as units sold after the ex-date (which is not
@@ -274,6 +284,8 @@ pub(super) struct IncomeReportInput {
     pub held: HashMap<String, HeldNow>,
     /// What a market data provider knows of the investments held, by asset ID.
     pub dividends: HashMap<String, Vec<DividendPerShare>>,
+    /// Investments whose dividends are in a currency without an exchange rate.
+    pub unconverted_dividends: Vec<(String, String)>,
     pub incomplete_accounts: Vec<IncompleteHoldingsAccount>,
 }
 
@@ -381,6 +393,7 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
         history,
         held,
         dividends: per_share,
+        unconverted_dividends,
         incomplete_accounts,
     } = input;
     let year = Months::new(12);
@@ -411,18 +424,15 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
         .iter()
         .filter(|(_, held)| held.quantity > Decimal::ZERO)
         .filter_map(|(asset_id, _)| {
-            let mut recorded: BTreeMap<&str, BTreeSet<NaiveDate>> = BTreeMap::new();
-            for payment in &payments {
-                if payment.asset_id == *asset_id
-                    && payment.income_type == ACTIVITY_TYPE_DIVIDEND
-                    && payment.date <= today
-                {
-                    recorded
-                        .entry(&payment.account_id)
-                        .or_default()
-                        .insert(payment.date);
-                }
-            }
+            let recorded: BTreeSet<NaiveDate> = payments
+                .iter()
+                .filter(|payment| {
+                    payment.asset_id == *asset_id
+                        && payment.income_type == ACTIVITY_TYPE_DIVIDEND
+                        && payment.date <= today
+                })
+                .map(|payment| payment.date)
+                .collect();
             let dividends = per_share.get(asset_id)?;
             let expected = expected_dividends(asset_id, dividends, &recorded, &history, today)?;
             Some((asset_id.as_str(), expected))
@@ -456,18 +466,22 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
                 is_cash,
                 ..Default::default()
             });
-        let mut add = |date: NaiveDate, received: Decimal, estimated: Decimal| {
+        let mut add = |date: NaiveDate, account_id: &str, received: Decimal, estimated: Decimal| {
             let item = items
                 .entry((
                     month_index(date),
                     payment.asset_id.clone(),
-                    payment.account_id.clone(),
+                    account_id.to_string(),
                 ))
                 .or_insert_with(|| IncomeReportItem {
                     asset_id: payment.asset_id.clone(),
                     symbol: payment.symbol.clone(),
-                    account_id: payment.account_id.clone(),
-                    account_name: payment.account_name.clone(),
+                    account_id: account_id.to_string(),
+                    account_name: account_names
+                        .get(account_id)
+                        .copied()
+                        .unwrap_or_default()
+                        .to_string(),
                     received: Decimal::ZERO,
                     estimated: Decimal::ZERO,
                 });
@@ -487,7 +501,7 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
                         _ => other_income += amount,
                     }
                     asset.received += amount;
-                    add(payment.date, amount, Decimal::ZERO);
+                    add(payment.date, &payment.account_id, amount, Decimal::ZERO);
                     let month = month_index(payment.date);
                     first_month = Some(first_month.map_or(month, |first| first.min(month)));
                 }
@@ -524,6 +538,8 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
         } else {
             held.get(&payment.asset_id)
                 .filter(|held| held.quantity > Decimal::ZERO && has_full_year(&payment.asset_id))
+                // The units of an account whose holdings are missing are unknown.
+                .filter(|_| history.accounts.contains_key(&payment.account_id))
                 .and_then(|held| {
                     held.quantity
                         .checked_div(history.units_paid(&payment.asset_id, payment.date)?)
@@ -539,7 +555,23 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
             Some(estimate) => {
                 *asset.next_year.get_or_insert(Decimal::ZERO) += estimate;
                 if let Some(date) = next_date {
-                    add(date, Decimal::ZERO, estimate);
+                    // Units that were moved are paid where they are now.
+                    let holders = history.units_by_account(&payment.asset_id, today);
+                    let units: Decimal = holders.iter().map(|(_, units)| units).sum();
+                    let is_moved = units > Decimal::ZERO
+                        && history.has_held(&payment.account_id, &payment.asset_id)
+                        && holders
+                            .iter()
+                            .all(|(account_id, _)| *account_id != payment.account_id);
+                    if is_moved {
+                        for (account_id, held) in holders {
+                            let share = held.checked_div(units).unwrap_or_default();
+                            let estimate = estimate.checked_mul(share).unwrap_or_default();
+                            add(date, account_id, Decimal::ZERO, estimate);
+                        }
+                    } else {
+                        add(date, &payment.account_id, Decimal::ZERO, estimate);
+                    }
                     upcoming
                         .entry((date, payment.asset_id.clone()))
                         .or_insert_with(|| IncomeUpcomingPayment {
@@ -608,6 +640,14 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
                 .amount += payment.amount;
         }
     }
+    for (asset_id, currency) in unconverted_dividends {
+        let asset = assets.entry(asset_id).or_default();
+        // Payments recorded in the last year are used instead.
+        if !asset.paid_in_last_year {
+            asset.is_incomplete = true;
+            unconverted_currencies.insert(currency);
+        }
+    }
     // Whether the estimate covers a year of what an investment pays.
     let is_covered = |asset_id: &str| by_provider.contains_key(asset_id) || has_full_year(asset_id);
 
@@ -623,14 +663,16 @@ pub(super) fn build_income_report(input: IncomeReportInput) -> IncomeReport {
         .map(|_| previous);
 
     // Yields compare like with like: an investment is in both the income and
-    // the value, or in neither. One that pays nothing counts as paying zero.
+    // the value, or in neither. One not known to pay counts as paying zero,
+    // however long it is held.
     let (mut value_income, mut value) = (Decimal::ZERO, Decimal::ZERO);
     let (mut cost_income, mut cost) = (Decimal::ZERO, Decimal::ZERO);
     for (asset_id, holding) in &held {
         let asset = assets.get(asset_id);
         if holding.quantity <= Decimal::ZERO
-            || asset.is_some_and(|asset| asset.is_incomplete)
-            || !is_covered(asset_id)
+            || asset.is_some_and(|asset| {
+                asset.is_incomplete || (asset.paid_in_last_year && !is_covered(asset_id))
+            })
         {
             continue;
         }

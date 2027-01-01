@@ -564,7 +564,8 @@ impl ProviderRegistry {
             let provider_id: ProviderId = Cow::Borrowed(provider.id());
 
             if !self.circuit_breaker.is_allowed(&provider_id) {
-                last_error = Some(MarketDataError::CircuitOpen {
+                // What a provider that was asked answered says more.
+                last_error.get_or_insert(MarketDataError::CircuitOpen {
                     provider: provider_id.to_string(),
                 });
                 continue;
@@ -2628,6 +2629,22 @@ mod tests {
         // A provider without upcoming dividends leaves them to the next one.
         let upcoming = registry.fetch_upcoming_dividends(&context).await.unwrap();
         assert_eq!(upcoming.len(), 1);
+
+        // The answer of a provider that was asked is the error, not that
+        // another was skipped.
+        while registry
+            .circuit_breaker
+            .is_allowed(&Cow::Borrowed("FALLBACK"))
+        {
+            registry
+                .circuit_breaker
+                .record_failure(&Cow::Borrowed("FALLBACK"));
+        }
+        let error = registry
+            .fetch_dividends(&context, Utc::now(), Utc::now())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, MarketDataError::ProviderError { .. }));
     }
 
     /// An unknown venue must not be sent to a profile provider because a bare
