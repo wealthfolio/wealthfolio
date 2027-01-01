@@ -12,7 +12,7 @@ use super::income_report::{
     build_income_report, BalanceHistory, HeldNow, IncomeReport, IncomeReportHolding,
     IncomeReportInput, IncomeReportMonth, Payment,
 };
-use crate::portfolio::snapshot::{AccountStateSnapshot, Position};
+use crate::portfolio::snapshot::{AccountStateSnapshot, Position, SnapshotSource};
 
 fn day(date: &str) -> NaiveDate {
     NaiveDate::parse_from_str(date, "%Y-%m-%d").expect("a YYYY-MM-DD date")
@@ -869,10 +869,67 @@ fn an_investment_bought_lately_is_estimated_from_its_dividends_per_share() {
     );
     let ko = holding(&report, "KO");
     assert_eq!(ko.next_year, Some(dec!(31)));
-    assert_eq!(ko.yield_on_value, Some(dec!(0.031)));
+    // The yield is of a whole year, whenever it was bought.
+    assert_eq!(ko.yield_on_value, Some(dec!(0.042)));
     assert!(!ko.is_short_history);
-    assert_eq!(report.yield_on_value, Some(dec!(0.031)));
+    assert_eq!(report.yield_on_value, Some(dec!(0.042)));
     assert_eq!(month(&report, "2026-09").items[0].account_id, "acc");
+
+    // Nothing is due within 12 months, but it does pay.
+    let yearly = vec![
+        per_share("2025-06-03", None, Some(dec!(4))),
+        per_share("2026-06-01", None, Some(dec!(4.2))),
+    ];
+    let report = holding_ko("2026-06-10", Vec::new(), yearly);
+    assert!(report.upcoming.is_empty());
+    assert_eq!(report.yield_on_value, Some(dec!(0.042)));
+}
+
+#[test]
+fn units_sold_since_the_ex_date_are_paid_but_not_in_the_yield() {
+    let report = Setup {
+        accounts: vec![(
+            "acc",
+            vec![
+                state("2025-01-02", &[("KO", dec!(100))], dec!(0)),
+                state("2026-06-10", &[("KO", dec!(10))], dec!(0)),
+            ],
+        )],
+        held: vec![("KO", dec!(10), Some(dec!(1000)), None)],
+        dividends: vec![("KO", quarterly())],
+        ..Default::default()
+    }
+    .report();
+    assert_eq!(
+        upcoming(&report)[0],
+        row("2026-06-22", dec!(110), true, false)
+    );
+    assert_eq!(report.next_year, Some(dec!(141)));
+    assert_eq!(holding(&report, "KO").yield_on_value, Some(dec!(0.042)));
+    assert_eq!(report.yield_on_value, Some(dec!(0.042)));
+}
+
+#[test]
+fn a_payment_on_its_way_to_an_account_known_only_by_its_holdings_is_expected() {
+    let mut first = state("2026-06-15", &[("KO", dec!(10))], dec!(0));
+    first.source = SnapshotSource::BrokerImported;
+    let setup = |payments, dividends| Setup {
+        payments,
+        accounts: vec![("acc", vec![first.clone()])],
+        held: vec![("KO", dec!(10), Some(dec!(1000)), None)],
+        dividends,
+        ..Default::default()
+    };
+    let report = setup(Vec::new(), vec![("KO", quarterly())]).report();
+    assert_eq!(
+        upcoming(&report)[0],
+        row("2026-06-22", dec!(11), true, false)
+    );
+    assert_eq!(report.next_year, Some(dec!(42)));
+
+    // It tells nothing of what was held a year ago.
+    let report = setup(vec![dividend("2026-06-15", "KO", dec!(11))], Vec::new()).report();
+    assert!(holding(&report, "KO").is_short_history);
 }
 
 #[test]

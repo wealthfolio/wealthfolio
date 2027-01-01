@@ -37,6 +37,13 @@ pub(super) struct ExpectedPayment {
     pub is_exact: bool,
 }
 
+pub(super) struct ExpectedDividends {
+    /// Those of the next 12 months.
+    pub payments: Vec<ExpectedPayment>,
+    /// What one unit is paid in these 12 months, when held before every ex-date.
+    pub per_unit: Decimal,
+}
+
 /// The payments of the next 12 months. Each dividend is paid on its date, and
 /// again a year later until the one that follows it is known. `None` when there
 /// are none to go by: a first dividend counts once its amount is announced.
@@ -52,7 +59,7 @@ pub(super) fn expected_dividends(
     recorded: &BTreeSet<NaiveDate>,
     history: &BalanceHistory,
     today: NaiveDate,
-) -> Option<Vec<ExpectedPayment>> {
+) -> Option<ExpectedDividends> {
     let year = Months::new(12);
     let year_ago = today.checked_sub_months(year)?;
     let horizon = today.checked_add_months(year)?;
@@ -71,7 +78,8 @@ pub(super) fn expected_dividends(
     let largest_shift = (365 / (2 * paid_a_year.max(1))).min(LARGEST_SHIFT_DAYS);
     let usual_lead = usual_lead(dividends, recorded);
 
-    let mut expected = Vec::new();
+    let mut payments = Vec::new();
+    let mut per_unit = Decimal::ZERO;
     let mut followers: Vec<NaiveDate> = dividends.iter().map(|other| other.ex_date).collect();
     for dividend in dividends {
         let next = dividend.ex_date.checked_add_months(year)?;
@@ -103,16 +111,17 @@ pub(super) fn expected_dividends(
         let Some(amount) = amount else {
             continue;
         };
+        per_unit += amount;
         // Whoever holds it going into the ex-date is paid.
-        let held_on = match dividend.ex_date.pred_opt() {
-            Some(day) if years == 0 => day.min(today),
-            _ => today,
+        let holders = match dividend.ex_date.pred_opt() {
+            Some(day) if years == 0 => history.units_going_into(asset_id, day.min(today)),
+            _ => history.units_by_account(asset_id, today),
         };
         // A guessed payment date is no announcement.
         let is_announced = years == 0 && dividend.payment_date.is_some();
-        for (account_id, units) in history.units_by_account(asset_id, held_on) {
+        for (account_id, units) in holders {
             if let Some(amount) = amount.checked_mul(units) {
-                expected.push(ExpectedPayment {
+                payments.push(ExpectedPayment {
                     date,
                     account_id: account_id.to_string(),
                     amount,
@@ -122,7 +131,7 @@ pub(super) fn expected_dividends(
             }
         }
     }
-    (paid_a_year > 0 || !expected.is_empty()).then_some(expected)
+    (paid_a_year > 0 || !payments.is_empty()).then_some(ExpectedDividends { payments, per_unit })
 }
 
 /// The index of the date closest to `day`, at most `largest_shift` days away.
