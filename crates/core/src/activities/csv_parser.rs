@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use csv::{ReaderBuilder, Terminator};
+use csv::ReaderBuilder;
 use serde::{Deserialize, Serialize};
 
 use super::xlsx_reader;
@@ -443,7 +443,6 @@ fn parse_csv_content(
         .quote(quote_byte)
         .has_headers(false) // We handle headers manually for more control
         .flexible(true) // Allow varying number of fields
-        .terminator(Terminator::Any(b'\n'))
         .from_reader(content.as_bytes());
 
     // Collect all records
@@ -802,6 +801,17 @@ mod tests {
         let result = parse_statement(content, &config).unwrap();
 
         assert_eq!(result.rows[0], vec!["Alice", "Hello, World"]);
+    }
+
+    #[test]
+    fn crlf_ends_records_but_is_preserved_inside_quoted_fields() {
+        let content = b"amount,note\r\n10,market\r\n20,\"line 1\r\nline 2\"\r\n";
+        let result = parse_statement(content, &ParseConfig::default()).unwrap();
+
+        assert_eq!(
+            result.rows,
+            [vec!["10", "market"], vec!["20", "line 1\r\nline 2"]]
+        );
     }
 
     #[test]
