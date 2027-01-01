@@ -40,6 +40,10 @@ struct LockRecord {
     recovery_hash: Option<String>,
     failures: u32,
     next_attempt: u64,
+    /// Face ID or Touch ID may open the profile on this device. Kept with the
+    /// password it stands in for, so a new password, or none, turns it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    biometric_unlock: bool,
 }
 
 pub struct ProfileRegistry {
@@ -825,6 +829,49 @@ impl ProfileRegistry {
             record.failures = 0;
             record.next_attempt = 0;
             self.write_lock(profile, record)?;
+        }
+        Ok(())
+    }
+
+    /// Whether Face ID or Touch ID may open this profile on this device.
+    pub fn biometric_unlock(&self, id: Uuid) -> ProfileResult<bool> {
+        let data = self.data()?;
+        let profile = data
+            .profiles
+            .iter()
+            .find(|p| p.id == id && !self.is_deleting(id))
+            .ok_or(ProfileError::NotFound)?;
+        let record = self.read_lock(profile)?;
+        Ok(record.verifier.is_some() && record.biometric_unlock)
+    }
+
+    /// Turning biometric unlock on takes the profile's password, checked as
+    /// any other attempt; turning it off does not. The host decides who may
+    /// call this.
+    pub fn set_biometric_unlock(
+        &self,
+        id: Uuid,
+        proof: Option<&str>,
+        enabled: bool,
+    ) -> ProfileResult<()> {
+        let data = self.data()?;
+        let profile = data
+            .profiles
+            .iter()
+            .find(|p| p.id == id && !self.is_deleting(id))
+            .ok_or(ProfileError::NotFound)?;
+        let mut record = self.read_lock(profile)?;
+        if enabled {
+            if record.verifier.is_none() {
+                return Err(ProfileError::Invalid(
+                    "Set a password before turning on biometric unlock.".into(),
+                ));
+            }
+            self.verify_record(profile, &mut record, proof)?;
+        }
+        if record.biometric_unlock != enabled {
+            record.biometric_unlock = enabled;
+            self.write_lock(profile, &record)?;
         }
         Ok(())
     }
@@ -1617,6 +1664,129 @@ mod tests {
             .delete_secret(PROFILE_LOCK_KEY)
             .unwrap();
         assert!(registry.verify(id, None).is_err());
+    }
+
+    #[test]
+    fn biometric_unlock_needs_the_password_to_turn_on_and_ends_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Secrets::default());
+        let registry =
+            ProfileRegistry::open(dir.path().into(), dir.path().join("db"), store.clone()).unwrap();
+        let id = registry.default_id().unwrap();
+        let profile = registry.profile(id).unwrap();
+        let stored_lock = || {
+            registry
+                .secret_store(&profile)
+                .get_secret(PROFILE_LOCK_KEY)
+                .unwrap()
+        };
+
+        // There are no biometric-only profiles, and turning the setting off
+        // for one without a password writes no lock record.
+        assert!(matches!(
+            registry.set_biometric_unlock(id, None, true),
+            Err(ProfileError::Invalid(_))
+        ));
+        registry.set_biometric_unlock(id, None, false).unwrap();
+        assert!(!registry.biometric_unlock(id).unwrap());
+        assert_eq!(stored_lock(), None);
+
+        registry.set_password(id, None, Some("password")).unwrap();
+        assert!(!registry.biometric_unlock(id).unwrap());
+        // A record without the setting is stored as it was before it existed.
+        assert!(!stored_lock().unwrap().contains("biometricUnlock"));
+
+        assert!(matches!(
+            registry.set_biometric_unlock(id, None, true),
+            Err(ProfileError::Locked)
+        ));
+        assert!(matches!(
+            registry.set_biometric_unlock(id, Some("wrong"), true),
+            Err(ProfileError::IncorrectPassword)
+        ));
+        assert!(!registry.biometric_unlock(id).unwrap());
+        registry
+            .set_biometric_unlock(id, Some("password"), true)
+            .unwrap();
+        assert!(registry.biometric_unlock(id).unwrap());
+
+        // Password attempts, right or wrong, leave it on.
+        assert!(matches!(
+            registry.verify(id, Some("wrong")),
+            Err(ProfileError::IncorrectPassword)
+        ));
+        assert!(registry.verify(id, Some("password")).unwrap());
+        assert!(registry.biometric_unlock(id).unwrap());
+
+        // Turning it off takes no password.
+        registry.set_biometric_unlock(id, None, false).unwrap();
+        assert!(!registry.biometric_unlock(id).unwrap());
+
+        // A changed, recovered or removed password each turn it off.
+        registry
+            .set_biometric_unlock(id, Some("password"), true)
+            .unwrap();
+        let recovery = registry
+            .set_password(id, Some("password"), Some("changed"))
+            .unwrap()
+            .unwrap();
+        assert!(!registry.biometric_unlock(id).unwrap());
+
+        registry
+            .set_biometric_unlock(id, Some("changed"), true)
+            .unwrap();
+        registry
+            .set_password(id, Some(&recovery), Some("recovered"))
+            .unwrap();
+        assert!(!registry.biometric_unlock(id).unwrap());
+
+        registry
+            .set_biometric_unlock(id, Some("recovered"), true)
+            .unwrap();
+        registry.set_password(id, Some("recovered"), None).unwrap();
+        assert!(!registry.biometric_unlock(id).unwrap());
+        assert!(!registry.verify(id, None).unwrap());
+    }
+
+    #[test]
+    fn biometric_unlock_leaves_the_password_cooldown_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ProfileRegistry::open(
+            dir.path().into(),
+            dir.path().join("db"),
+            Arc::new(Secrets::default()),
+        )
+        .unwrap();
+        let id = registry.default_id().unwrap();
+        registry.set_password(id, None, Some("password")).unwrap();
+        registry
+            .set_biometric_unlock(id, Some("password"), true)
+            .unwrap();
+        registry.set_biometric_unlock(id, None, false).unwrap();
+
+        // Wrong passwords given to turn it on count as failed attempts.
+        for _ in 0..4 {
+            assert!(matches!(
+                registry.set_biometric_unlock(id, Some("wrong"), true),
+                Err(ProfileError::IncorrectPassword)
+            ));
+        }
+        assert!(matches!(
+            registry.set_biometric_unlock(id, Some("wrong"), true),
+            Err(ProfileError::Cooldown(_))
+        ));
+        // The cooldown refuses the right password too, here as at the unlock
+        // screen, and reading or clearing the setting does not end it.
+        assert!(matches!(
+            registry.set_biometric_unlock(id, Some("password"), true),
+            Err(ProfileError::Cooldown(_))
+        ));
+        assert!(!registry.biometric_unlock(id).unwrap());
+        registry.set_biometric_unlock(id, None, false).unwrap();
+        assert!(matches!(
+            registry.verify(id, Some("password")),
+            Err(ProfileError::Cooldown(_))
+        ));
     }
 
     #[test]
