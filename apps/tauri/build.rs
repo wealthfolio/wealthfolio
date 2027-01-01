@@ -80,10 +80,16 @@ fn read_env_value_from_dotenv(key: &str) -> Option<String> {
 }
 
 /// The macOS app has no Xcode target, so compile the widgets' Swift bridge here
-/// and link it in, for the architecture being built.
+/// and link it in, for the architecture being built. The Face ID and Touch ID
+/// check (src/biometrics.rs) is compiled into the same library.
 fn link_macos_widget_bridge() {
-    const SOURCE: &str = "widgets/WidgetSnapshotBridge.swift";
-    println!("cargo:rerun-if-changed={SOURCE}");
+    const SOURCES: [&str; 2] = [
+        "widgets/WidgetSnapshotBridge.swift",
+        "biometrics/BiometricUnlock.swift",
+    ];
+    for source in SOURCES {
+        println!("cargo:rerun-if-changed={source}");
+    }
 
     let xcrun = |args: &[&str]| {
         let output = Command::new("xcrun")
@@ -118,7 +124,8 @@ fn link_macos_widget_bridge() {
         &target,
         "-sdk",
         &sdk,
-        SOURCE,
+        SOURCES[0],
+        SOURCES[1],
         "-o",
         &library,
     ]);
@@ -175,14 +182,17 @@ fn main() {
     }
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
-        // The widget bridge (src/widget.rs) calls Swift functions that live in
-        // the app target. The app links the staticlib, where Swift provides
-        // them; the cdylib is never shipped, so let its link leave them open.
+        // The widget bridge (src/widget.rs) and the biometric check
+        // (src/biometrics.rs) call Swift functions that live in the app
+        // target. The app links the staticlib, where Swift provides them; the
+        // cdylib is never shipped, so let its link leave them open.
         for symbol in [
             "_wf_widget_available",
             "_wf_widget_in_use",
             "_wf_widget_write_snapshot",
             "_wf_widget_clear_snapshot",
+            "_wf_biometry_available",
+            "_wf_biometry_authenticate",
         ] {
             println!("cargo:rustc-cdylib-link-arg=-Wl,-U,{symbol}");
         }
