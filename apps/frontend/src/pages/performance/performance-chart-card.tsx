@@ -1163,7 +1163,11 @@ export function usePerformanceChartCard({
     };
   }, [selectedItemId, performanceData, selectedItems, t]);
 
-  const activeChartAnchorId = selectedPerformanceData?.result.id ?? selectedItemId;
+  // Values can load when returns fail, so a valuation card doesn't need a result to lead with.
+  const activeChartAnchorId =
+    selectedPerformanceData?.result.id ??
+    selectedItemId ??
+    (isValuation ? selectedItems[0]?.id : undefined);
   // The selected item's own figure decides what the chart draws.
   const selectedChartMetric = useMemo(
     () => chartViewFor(performanceData, returnView, activeChartAnchorId ?? null),
@@ -1460,6 +1464,12 @@ export function usePerformanceChartCard({
     [benchmarkStartDate, dateFormatting, requestedStartDate, selectedPerformanceData],
   );
   const chartStartDate = visibleChartData[0]?.returns[0]?.date;
+  const chartEndDate = visibleChartData[0]?.returns.at(-1)?.date;
+  // Values can start before the first deposit, where returns start.
+  const valuationDateRange =
+    isValuation && chartStartDate && chartEndDate
+      ? dateFormatting.formatCalendarDateRange(chartStartDate, chartEndDate)
+      : null;
   const scrubDateLabel =
     scrubValues && scrubDate ? dateFormatting.formatCalendarDate(scrubDate) : null;
   // The range is the highlighted line's, so only while it runs on the scrubbed date.
@@ -1521,6 +1531,7 @@ export function usePerformanceChartCard({
       isValuation && valuation.currency
         ? { currency: valuation.currency, isHidden: isBalanceHidden }
         : undefined,
+    hasValuations: valuation.currency !== undefined && !isLoadingPerformance,
     endValues,
     selectedItems,
     isAccountsLoading,
@@ -1546,6 +1557,7 @@ export function usePerformanceChartCard({
     scrubDateLabel,
     scrubRangeLabel,
     measuredDateRange,
+    valuationDateRange,
     attributionDateRange,
     seriesRows,
     benchmarkReplayScopeName,
@@ -1587,6 +1599,7 @@ export function PerformanceChartCard({
     isValuation,
     nearRef,
     amounts,
+    hasValuations,
     endValues,
     selectedItems,
     isAccountsLoading,
@@ -1611,6 +1624,7 @@ export function PerformanceChartCard({
     scrubDateLabel,
     scrubRangeLabel,
     measuredDateRange,
+    valuationDateRange,
     attributionDateRange,
     seriesRows,
     benchmarkReplayScopeName,
@@ -1628,6 +1642,12 @@ export function PerformanceChartCard({
     selectedItems.find((item) => item.id === activeChartAnchorId) ?? selectedItems[0];
   const title = titleItem ? performanceItemLabel(titleItem, t) : t("performance:performance");
 
+  const hasReturns = Boolean(performanceData?.length);
+  // One account's value is its line's end label; without one, a wide screen lists it.
+  const hasTable =
+    seriesRows.length > 1
+      ? hasReturns || hasValuations
+      : hasValuations && !isMobile && !endLabelMatchesReturn;
   const activeValue = (scrubValues ?? endValues).get(activeChartAnchorId ?? "") ?? null;
   const returnTile = {
     label: selectedItemData?.shortLabel ?? t("performance:metric.return"),
@@ -1672,7 +1692,9 @@ export function PerformanceChartCard({
             <CardDescription className="mt-0.5 truncate text-xs sm:text-sm">
               {/* A phone has no room for both; its large value already names the card. */}
               {isValuation && !isMobile && `${t("performance:charts.kind_valuation")} · `}
-              {scrubDateLabel ?? measuredDateRange ?? displayDateRange}
+              {scrubDateLabel ??
+                (isValuation ? valuationDateRange : measuredDateRange) ??
+                displayDateRange}
             </CardDescription>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1712,7 +1734,7 @@ export function PerformanceChartCard({
           />
         </div>
 
-        {performanceData && performanceData.length > 0 && isMobile && (
+        {(hasReturns || hasValuations) && isMobile && (
           <div className={cn("flex flex-col gap-3", METRIC_TAP_AREA_CLASS)}>
             <div className={cn("flex flex-col items-start gap-1", METRIC_TAP_AREA_CLASS)}>
               {isValuation ? (
@@ -1820,7 +1842,7 @@ export function PerformanceChartCard({
           </div>
         )}
 
-        {performanceData && performanceData.length > 0 && !isMobile && (
+        {hasReturns && !isMobile && (
           <div className="grid grid-cols-2 gap-2 md:grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))]">
             <MetricTile {...returnTile} value={selectedItemData?.selectedMetricValue ?? null} />
             {selectedItemData?.showSecondaryReturn && (
@@ -1908,7 +1930,7 @@ export function PerformanceChartCard({
               onScrub={setScrubDate}
             />
           </div>
-          {seriesRows.length > 1 && performanceData?.some(Boolean) && (
+          {hasTable && (
             <ComparedSeriesTable
               rows={seriesRows}
               onSelect={handleSeriesSelect}

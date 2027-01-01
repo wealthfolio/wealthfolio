@@ -77,6 +77,21 @@ describe("PerformanceChart amounts", () => {
     expect(screen.getByTestId("ticks")).toHaveTextContent("$0 $250 $500 $750 $1,000 $1,250");
   });
 
+  it.each([
+    [0.2, "$0.00 $0.05 $0.10 $0.15 $0.20"],
+    [2.5, "$0.00 $0.50 $1.00 $1.50 $2.00 $2.50"],
+    [5, "$0 $1 $2 $3 $4 $5"],
+  ])("shows cents only when the axis steps need them (up to %s)", (endValue, ticks) => {
+    render(
+      <PerformanceChart
+        data={chartData(endValue)}
+        amounts={{ currency: "USD", isHidden: false }}
+      />,
+    );
+
+    expect(screen.getByTestId("ticks").textContent).toBe(ticks);
+  });
+
   it("masks every amount while balances are hidden", () => {
     const { container } = render(
       <PerformanceChart data={chartData(50_000)} amounts={{ currency: "USD", isHidden: true }} />,

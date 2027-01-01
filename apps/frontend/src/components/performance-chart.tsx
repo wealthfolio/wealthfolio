@@ -276,6 +276,10 @@ export function PerformanceChart({
   const formatTickValue = (value: number) => {
     if (!amounts) return numberFormatting.formatPercent(value, { digits: yAxis.digits });
     if (amounts.isHidden) return HIDDEN_AMOUNT;
+    // Whole amounts would repeat: ticks 0.5 apart would read $0, $1, $1, $2.
+    if (yAxis.ticks.some((tick) => !Number.isInteger(tick))) {
+      return amountFormatting.formatAmount(value, amounts.currency);
+    }
     return yAxis.ticks.some((tick) => Math.abs(tick) >= COMPACT_AMOUNT_MIN)
       ? amountFormatting.formatCompactAmount(value, amounts.currency)
       : amountFormatting.formatRoundedAmount(value, amounts.currency);
