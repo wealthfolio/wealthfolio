@@ -7,6 +7,7 @@ import { matchesProfileScope, profileFetch, profileScope } from "./session";
 const mocks = vi.hoisted(() => ({ command: vi.fn(), reload: vi.fn() }));
 vi.mock("@/adapters", () => ({
   isWeb: true,
+  isTauri: false,
   listenPortfolioUpdateStart: async () => () => {},
 }));
 vi.mock("./api", async (importOriginal) => ({

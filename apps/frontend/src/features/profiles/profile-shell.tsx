@@ -5,19 +5,21 @@ import { profileErrorCode, profileErrorMessage } from "./error-messages";
 import { clearProfilePreferences } from "@/hooks/use-persistent-state";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
 import { StartupScreen } from "@/components/startup-screen";
+import { usePlatform } from "@/hooks/use-platform";
 import { reloadApplication } from "@/lib/reload-application";
 import { clearOpeningProfile, rememberOpeningProfile } from "./startup-hint";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { isNativeAuthPending } from "./auth-bridge";
 import { isWeb, listenPortfolioUpdateStart } from "@/adapters";
-import { Button, Icons, Input, Label } from "@wealthfolio/ui";
+import { Button, Icons, Input, Label, stripBidiControls, Switch } from "@wealthfolio/ui";
 import { PasswordInput } from "@wealthfolio/ui/components/ui/password-input";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type FormEvent } from "react";
 import {
   profileCommand,
   profileFailureKind,
   profileChangesChannel,
+  type BiometricUnlock,
   type ProfileState,
   type ProfileSummary,
 } from "./api";
@@ -84,6 +86,20 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [recovery, setRecovery] = useState<string>();
   const [copiedRecovery, setCopiedRecovery] = useState<string>();
+  // What Face ID or Touch ID offers each password-protected profile. Read as
+  // the profiles load, so picking one can go straight to the system prompt
+  // without showing the password form first. Empty on web.
+  const [offers, setOffers] = useState<Record<string, BiometricUnlock>>({});
+  const biometrics = selected ? offers[selected.id] : undefined;
+  // What the settings switch was set to; unset until the user touches it, so
+  // an answer that arrives late is shown and saving does not undo it.
+  const [biometricsChoice, setBiometricsChoice] = useState<boolean>();
+  const biometricsOn = biometricsChoice ?? biometrics?.enabled ?? false;
+  const [biometricsDeclined, setBiometricsDeclined] = useState(false);
+  // Set once the only profile was asked by itself, and when the user locks by
+  // hand: after either, Face ID or Touch ID waits for a tap.
+  const askedBiometrics = useRef(false);
+  const { isMobile, loading: platformLoading } = usePlatform();
   const [covered, setCovered] = useState(false);
   const sessionScope = state?.session?.scopeId;
   const profileProtected = state?.profiles.find(
@@ -94,6 +110,9 @@ export function ProfileShell({ children }: { children: ReactNode }) {
     async (preserveAuth = false, nextIntent: "lock" | "switch" = "lock") => {
       if (working.current) return;
       working.current = true;
+      // Only the shell's own teardown keeps the sign-in; any other lock is the
+      // user's, and asking right after it would just unlock again.
+      if (!preserveAuth) askedBiometrics.current = true;
       intent.current = nextIntent;
       epoch.current += 1;
       setCloseFailed(false);
@@ -361,11 +380,57 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   }, [phase, mode, selected?.lockEnabled]);
 
   useEffect(() => {
-    if (passwordInvalid && !busy) {
+    if ((passwordInvalid || (biometricsDeclined && mode === "unlock")) && !busy) {
       passwordInput.current?.focus();
       passwordInput.current?.select();
     }
-  }, [passwordInvalid, busy]);
+  }, [passwordInvalid, biometricsDeclined, mode, busy]);
+
+  const protectedProfiles =
+    state?.profiles
+      .filter((profile) => profile.lockEnabled)
+      .map((profile) => profile.id)
+      .join(",") ?? "";
+  useEffect(() => {
+    if (isWeb || !protectedProfiles) return;
+    let cancelled = false;
+    for (const profileId of protectedProfiles.split(","))
+      void profileCommand<BiometricUnlock>("get_biometric_unlock", { profileId })
+        .then((offer) => {
+          if (!cancelled) setOffers((old) => ({ ...old, [profileId]: offer }));
+        })
+        // Without an answer the password is the only way in, as before.
+        .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [protectedProfiles]);
+
+  // With one profile there is nothing to choose, so it is asked as its chooser
+  // appears, while the app is in front.
+  const onlyProfile = state?.profiles.length === 1 ? state.profiles[0] : undefined;
+  const askUnprompted =
+    phase === "locked" &&
+    mode === "choose" &&
+    // A failed save leaves an open profile in this phase; it is not locked.
+    !state?.session &&
+    !recovery &&
+    onlyProfile?.lockEnabled === true &&
+    offers[onlyProfile.id]?.enabled === true &&
+    !platformLoading;
+  useEffect(() => {
+    if (!askUnprompted || !onlyProfile || askedBiometrics.current) return;
+    // One chance per chooser, taken or not: coming back to it later must not
+    // bring the prompt up by itself.
+    askedBiometrics.current = true;
+    // A desktop window must also be the one in use, or the prompt would come
+    // up over another app. A phone's web view reports no focus until it is
+    // touched, so there being on screen is enough.
+    if (document.visibilityState !== "visible" || !(isMobile || document.hasFocus())) return;
+    select(onlyProfile);
+    // Once, when the chooser for the only profile appears.
+    // oxlint-disable-next-line react/exhaustive-deps
+  }, [askUnprompted]);
 
   async function run(action: () => Promise<void>) {
     if (working.current) return;
@@ -395,9 +460,30 @@ export function ProfileShell({ children }: { children: ReactNode }) {
     setProof("");
     setError("");
     setMode("unlock");
-    if (!profile.lockEnabled) {
-      void run(() => unlock(profile.id, ""));
+    setBiometricsDeclined(false);
+    if (!profile.lockEnabled) void run(() => unlock(profile.id, ""));
+    // Ask once, unprompted; after that the button asks again.
+    else if (offers[profile.id]?.enabled) void run(() => unlockWithBiometrics(profile));
+  }
+  async function unlockWithBiometrics(profile: ProfileSummary) {
+    try {
+      await profileCommand<ProfileSession>("unlock_profile_with_biometrics", {
+        profileId: profile.id,
+        // A Mac finishes its own sentence with this ("Wealthfolio is trying
+        // to …"). A phone or tablet shows it alone, as the prompt's title.
+        reason: isMobile
+          ? stripBidiControls(t("profiles.unlockLabel", { name: profile.name }))
+          : t("profiles.biometricReason"),
+      });
+    } catch (error) {
+      // A cancelled or failed check leaves the password form to use.
+      if (profileErrorCode(error) !== "PROFILE_LOCKED") throw error;
+      setBiometricsDeclined(true);
+      return;
     }
+    rememberOpeningProfile(profile);
+    setPhase("opening");
+    reloadApplication({ dashboard: intent.current === "switch" });
   }
   async function unlock(id: string, unlockProof = password, createdProfile?: ProfileSummary) {
     const target =
@@ -524,6 +610,14 @@ export function ProfileShell({ children }: { children: ReactNode }) {
       </StartupScreen>
     );
 
+  const biometry = biometrics?.kind;
+  const biometryName =
+    biometry === "faceId" ? t("profiles.faceId") : biometry ? t("profiles.touchId") : "";
+  const BiometryIcon = biometry === "faceId" ? Icons.ScanFace : Icons.Fingerprint;
+  // Turning it on takes the current password, in the field above the switch.
+  const turningOnBiometrics =
+    mode === "manage" && Boolean(biometry) && biometricsOn && !biometrics?.enabled;
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     const settingPassword =
@@ -588,7 +682,15 @@ export function ProfileShell({ children }: { children: ReactNode }) {
             await profileCommand("lock_profile", { preserveAuth: false });
             if (selected) await unlock(selected.id, "", { ...selected, lockEnabled: false });
           }
-        } else reloadApplication();
+        } else {
+          if (biometry && biometricsOn !== biometrics?.enabled)
+            await profileCommand(
+              "set_biometric_unlock",
+              { enabled: biometricsOn, proof: biometricsOn ? proof : null },
+              true,
+            );
+          reloadApplication();
+        }
       }
     });
   }
@@ -675,6 +777,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
             setConfirmationInvalid(false);
             setProof("");
             setMode("manage");
+            setBiometricsChoice(undefined);
           },
           lockProfile: () => void lock(),
           switchProfile: () => void lock(false, "switch"),
@@ -780,7 +883,9 @@ export function ProfileShell({ children }: { children: ReactNode }) {
                   ? "profile-recovery-help"
                   : undefined
             }
-            required={mode === "recover" || removePassword || Boolean(password)}
+            required={
+              mode === "recover" || removePassword || Boolean(password) || turningOnBiometrics
+            }
             autoComplete={mode === "recover" ? "off" : "current-password"}
           />
           {recoveryCodeInvalid && (
@@ -1064,6 +1169,18 @@ export function ProfileShell({ children }: { children: ReactNode }) {
                   </span>
                 )}
                 {formError}
+                {biometry && biometrics?.enabled && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    disabled={busy}
+                    onClick={() => void run(() => unlockWithBiometrics(selected))}
+                  >
+                    <BiometryIcon className="size-4" aria-hidden="true" />
+                    {t("profiles.unlockWithBiometrics", { method: biometryName })}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="link"
@@ -1161,6 +1278,32 @@ export function ProfileShell({ children }: { children: ReactNode }) {
                     {passwordManagement && (
                       <div className="space-y-4 pt-2">
                         {passwordFields}
+                        {mode === "manage" &&
+                          biometry &&
+                          selected?.lockEnabled &&
+                          !removePassword && (
+                            <div className="flex items-center justify-between gap-4">
+                              <div className="min-w-0 space-y-1">
+                                <Label htmlFor="profile-biometrics">
+                                  {t("profiles.unlockWithBiometrics", { method: biometryName })}
+                                </Label>
+                                <p
+                                  id="profile-biometrics-help"
+                                  className="text-muted-foreground text-sm"
+                                >
+                                  {t("profiles.biometricsHelp")}
+                                </p>
+                              </div>
+                              <Switch
+                                id="profile-biometrics"
+                                aria-describedby="profile-biometrics-help"
+                                // A new password turns it off, so it shows off.
+                                checked={biometricsOn && !password && !confirmPassword}
+                                onCheckedChange={setBiometricsChoice}
+                                disabled={busy || Boolean(password) || Boolean(confirmPassword)}
+                              />
+                            </div>
+                          )}
                         {!removePassword && (
                           <Button
                             type="button"

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import { nativeTouches } from "../../adapters/tauri/native-navigation";
 import { profileChangesChannel } from "./api";
 import { ProfileShell } from "./profile-shell";
@@ -18,6 +18,7 @@ import {
 } from "@/addons/addon-redirect-flow";
 const mocks = vi.hoisted(() => ({
   isWeb: true,
+  isMobile: false,
   changed: () => {},
   ready: () => {},
   databaseChanged: () => {},
@@ -27,6 +28,9 @@ const mocks = vi.hoisted(() => ({
   listen: vi.fn(async () => async () => {}),
 }));
 vi.mock("@/lib/reload-application", () => ({ reloadApplication: mocks.reload }));
+vi.mock("@/hooks/use-platform", () => ({
+  usePlatform: () => ({ isMobile: mocks.isMobile, isDesktop: !mocks.isMobile, loading: false }),
+}));
 vi.mock("@/adapters", () => ({
   get isWeb() {
     return mocks.isWeb;
@@ -1537,4 +1541,370 @@ it("does not send state requests when going offline or receiving an offline stre
   } finally {
     vi.restoreAllMocks();
   }
+});
+
+const lockedProfile = { ...profile, lockEnabled: true };
+const lockedState = { ...unlocked, profiles: [lockedProfile], session: null };
+const twoLockedProfiles = {
+  ...lockedState,
+  profiles: [lockedProfile, { ...lockedProfile, id: "b", name: "Work" }],
+};
+let inFront: MockInstance<() => boolean> | undefined;
+afterEach(() => {
+  inFront?.mockRestore();
+  mocks.isMobile = false;
+});
+/**
+ * The native app's answers, with the app in front. `biometricUnlock` fails as
+ * a cancelled check does.
+ */
+function nativeBiometrics(
+  offer: unknown,
+  biometricUnlock?: () => Promise<unknown>,
+  state: unknown = lockedState,
+) {
+  mocks.isWeb = false;
+  inFront = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  mocks.command.mockImplementation((command) => {
+    if (command === "get_biometric_unlock") return Promise.resolve(offer);
+    if (command === "unlock_profile_with_biometrics")
+      return (
+        biometricUnlock?.() ??
+        Promise.reject(new Error("PROFILE_LOCKED: Unlock this profile to continue."))
+      );
+    if (command === "unlock_profile") return Promise.resolve(unlocked.session);
+    return Promise.resolve(state);
+  });
+}
+const biometricPrompts = () =>
+  mocks.command.mock.calls.filter(([command]) => command === "unlock_profile_with_biometrics")
+    .length;
+/** A system prompt that nobody answers. */
+const promptLeftOpen = () => new Promise<unknown>(() => undefined);
+
+it.each([
+  // A Mac's prompt finishes its own sentence with the reason.
+  ["a desktop window in use", false, true, "unlock your profile"],
+  // A phone's web view reports no focus until it is touched, and its prompt
+  // shows the reason alone, as a title.
+  ["a phone that was just opened", true, false, "Unlock Personal"],
+])(
+  "asks the only profile for Face ID as its chooser appears on %s, and opens it on a pass",
+  async (_name, isMobile, focused, reason) => {
+    nativeBiometrics({ kind: "faceId", enabled: true }, () => Promise.resolve(unlocked.session));
+    mocks.isMobile = isMobile;
+    inFront?.mockReturnValue(focused);
+    mount();
+    await waitFor(() => expect(mocks.reload).toHaveBeenCalledWith({ dashboard: false }));
+    expect(mocks.command).toHaveBeenCalledWith("get_biometric_unlock", { profileId: "a" });
+    expect(mocks.command).toHaveBeenCalledWith("unlock_profile_with_biometrics", {
+      profileId: "a",
+      reason,
+    });
+    expect(biometricPrompts()).toBe(1);
+    expect(mocks.command).not.toHaveBeenCalledWith("unlock_profile", expect.anything());
+    expect(screen.getByRole("status")).toHaveTextContent("Opening Personal");
+  },
+);
+
+it("keeps the password form after a cancelled Touch ID check and asks again only when told to", async () => {
+  nativeBiometrics({ kind: "touchId", enabled: true });
+  mount();
+  const again = await screen.findByRole("button", { name: "Unlock with Touch ID" });
+  await waitFor(() => expect(again).toBeEnabled());
+  expect(biometricPrompts()).toBe(1);
+  const input = screen.getByLabelText("Password");
+  expect(input).toBeEnabled();
+  expect(input).toHaveFocus();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(mocks.reload).not.toHaveBeenCalled();
+
+  // Back at the chooser it does not ask by itself a second time.
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await act(async () => {});
+  expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+  expect(biometricPrompts()).toBe(1);
+
+  // Picking the profile asks, and so does the button.
+  fireEvent.click(screen.getByRole("button", { name: "Personal" }));
+  await waitFor(() => expect(biometricPrompts()).toBe(2));
+  const button = await screen.findByRole("button", { name: "Unlock with Touch ID" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await waitFor(() => expect(biometricPrompts()).toBe(3));
+  await waitFor(() => expect(button).toBeEnabled());
+
+  // The password still opens the profile.
+  const password = screen.getByLabelText("Password");
+  fireEvent.change(password, { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+  await waitFor(() =>
+    expect(mocks.command).toHaveBeenCalledWith("unlock_profile", {
+      profileId: "a",
+      proof: "123456",
+    }),
+  );
+  await waitFor(() => expect(mocks.reload).toHaveBeenCalled());
+  expect(biometricPrompts()).toBe(3);
+});
+
+it.each([
+  ["a desktop window is not the one in use", lockedState, false],
+  ["there are several profiles", twoLockedProfiles, true],
+])(
+  "waits for a tap when %s, then asks without showing the password form",
+  async (_name, state, front) => {
+    nativeBiometrics({ kind: "faceId", enabled: true }, promptLeftOpen, state);
+    inFront?.mockReturnValue(front);
+    mount();
+    const option = await screen.findByRole("button", { name: "Personal" });
+    await waitFor(() =>
+      expect(mocks.command).toHaveBeenCalledWith("get_biometric_unlock", { profileId: "a" }),
+    );
+    await act(async () => {});
+    expect(biometricPrompts()).toBe(0);
+    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+
+    fireEvent.click(option);
+    expect(biometricPrompts()).toBe(1);
+    // The field is never usable before the prompt, so it takes no focus and
+    // brings up no keyboard.
+    const input = screen.getByLabelText("Password");
+    expect(input).toBeDisabled();
+    expect(input).not.toHaveFocus();
+  },
+);
+
+it("does not ask by itself after the user locks the app", async () => {
+  nativeBiometrics({ kind: "faceId", enabled: true }, promptLeftOpen, {
+    ...unlocked,
+    profiles: [lockedProfile],
+  });
+  mount();
+  await menuAction("Lock Wealthfolio");
+  const option = await screen.findByRole("button", { name: "Personal" });
+  await act(async () => {});
+  expect(mocks.command).toHaveBeenCalledWith("get_biometric_unlock", { profileId: "a" });
+  expect(biometricPrompts()).toBe(0);
+
+  fireEvent.click(option);
+  expect(biometricPrompts()).toBe(1);
+});
+
+it("does not ask by itself later when its chooser appeared behind another window", async () => {
+  nativeBiometrics({ kind: "touchId", enabled: true });
+  inFront?.mockReturnValue(false);
+  mount();
+  const option = await screen.findByRole("button", { name: "Personal" });
+  await waitFor(() =>
+    expect(mocks.command).toHaveBeenCalledWith("get_biometric_unlock", { profileId: "a" }),
+  );
+  await act(async () => {});
+  expect(biometricPrompts()).toBe(0);
+
+  // The user comes back, picks the profile, cancels the prompt and goes Back.
+  inFront?.mockReturnValue(true);
+  fireEvent.click(option);
+  const again = await screen.findByRole("button", { name: "Unlock with Touch ID" });
+  await waitFor(() => expect(again).toBeEnabled());
+  expect(biometricPrompts()).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await act(async () => {});
+  expect(biometricPrompts()).toBe(1);
+});
+
+it("does not ask on a phone whose page is hidden", async () => {
+  nativeBiometrics({ kind: "faceId", enabled: true }, promptLeftOpen);
+  mocks.isMobile = true;
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  try {
+    mount();
+    await screen.findByRole("button", { name: "Personal" });
+    await waitFor(() =>
+      expect(mocks.command).toHaveBeenCalledWith("get_biometric_unlock", { profileId: "a" }),
+    );
+    await act(async () => {});
+    expect(biometricPrompts()).toBe(0);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+it("does not ask over an open profile when a failed save is cancelled", async () => {
+  nativeBiometrics({ kind: "touchId", enabled: true }, promptLeftOpen, {
+    ...unlocked,
+    profiles: [lockedProfile],
+  });
+  const native = mocks.command.getMockImplementation();
+  mocks.command.mockImplementation((command, ...rest) =>
+    command === "update_profile"
+      ? Promise.reject(new Error("The profile could not be saved."))
+      : native?.(command, ...rest),
+  );
+  mount();
+  await menuAction("Profile settings");
+  await screen.findByRole("switch", { name: "Unlock with Touch ID" });
+  fireEvent.click(screen.getByRole("button", { name: /^Save(?: changes)?$/ }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await act(async () => {});
+  expect(biometricPrompts()).toBe(0);
+  expect(screen.getByText("Private portfolio")).toBeInTheDocument();
+});
+
+it("shows a Touch ID setting that arrives late and leaves it alone on save", async () => {
+  const offer = deferred<unknown>();
+  mocks.isWeb = false;
+  mocks.command.mockImplementation((command) =>
+    command === "get_biometric_unlock"
+      ? offer.promise
+      : Promise.resolve(
+          command === "get_profile_state" ? { ...unlocked, profiles: [lockedProfile] } : null,
+        ),
+  );
+  mount();
+  await menuAction("Profile settings");
+  expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  await act(async () => offer.resolve({ kind: "touchId", enabled: true }));
+  expect(screen.getByRole("switch", { name: "Unlock with Touch ID" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Save(?: changes)?$/ }));
+  await waitFor(() => expect(mocks.reload).toHaveBeenCalled());
+  expect(mocks.command).not.toHaveBeenCalledWith("set_biometric_unlock", expect.anything(), true);
+});
+
+it("leaves the recovery form alone after a cancelled Touch ID check", async () => {
+  nativeBiometrics({ kind: "touchId", enabled: true });
+  const native = mocks.command.getMockImplementation();
+  mocks.command.mockImplementation((command, ...rest) =>
+    command === "recover_profile_password"
+      ? Promise.reject(new Error("PROFILE_PASSWORD_INVALID: invalid recovery"))
+      : native?.(command, ...rest),
+  );
+  mount();
+  const again = await screen.findByRole("button", { name: "Unlock with Touch ID" });
+  await waitFor(() => expect(again).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Forgot password?" }));
+  fireEvent.change(screen.getByLabelText("Recovery code"), { target: { value: "incorrect" } });
+  const password = screen.getByLabelText("New password");
+  fireEvent.change(password, { target: { value: "1234" } });
+  fireEvent.change(screen.getByLabelText("Re-enter password"), { target: { value: "1234" } });
+  fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
+  await screen.findByText("This recovery code is incorrect. Check it and try again.");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Reset password" })).toBeEnabled());
+  expect(password).not.toHaveFocus();
+});
+
+it.each([
+  ["it is turned off", { kind: "touchId", enabled: false }, false],
+  ["the device has none", { kind: null, enabled: false }, false],
+  ["the app runs in a browser", { kind: "faceId", enabled: true }, true],
+])("offers only the password when %s", async (_name, offer, isWeb) => {
+  nativeBiometrics(offer);
+  mocks.isWeb = isWeb;
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Personal" }));
+  expect(screen.getByLabelText("Password")).toBeEnabled();
+  expect(screen.getByLabelText("Password")).toHaveFocus();
+  if (!isWeb)
+    await waitFor(() =>
+      expect(mocks.command).toHaveBeenCalledWith("get_biometric_unlock", { profileId: "a" }),
+    );
+  await act(async () => {});
+  expect(screen.queryByRole("button", { name: /Unlock with/ })).not.toBeInTheDocument();
+  expect(biometricPrompts()).toBe(0);
+  if (isWeb)
+    expect(mocks.command).not.toHaveBeenCalledWith("get_biometric_unlock", expect.anything());
+});
+
+it.each([
+  [false, { enabled: true, proof: "123456" }],
+  [true, { enabled: false, proof: null }],
+])(
+  "saves the Touch ID switch from profile settings (already on: %s)",
+  async (enabled, expected) => {
+    const protectedState = { ...unlocked, profiles: [lockedProfile] };
+    mocks.isWeb = false;
+    mocks.command.mockImplementation((command) =>
+      Promise.resolve(
+        command === "get_biometric_unlock"
+          ? { kind: "touchId", enabled }
+          : command === "get_profile_state"
+            ? protectedState
+            : null,
+      ),
+    );
+    mount();
+    await menuAction("Profile settings");
+    const toggle = await screen.findByRole("switch", { name: "Unlock with Touch ID" });
+    expect(toggle).toHaveAccessibleDescription(
+      "Your password still works. Changing or removing it turns this off.",
+    );
+    expect(toggle).toHaveAttribute("aria-checked", String(enabled));
+    const current = screen.getByLabelText("Current password or recovery code");
+    expect(current).not.toBeRequired();
+    fireEvent.click(toggle);
+    // Turning it on takes the current password; turning it off does not.
+    if (enabled) expect(current).not.toBeRequired();
+    else {
+      expect(current).toBeRequired();
+      fireEvent.change(current, { target: { value: "123456" } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: /^Save(?: changes)?$/ }));
+    await waitFor(() =>
+      expect(mocks.command).toHaveBeenCalledWith("set_biometric_unlock", expected, true),
+    );
+    await waitFor(() => expect(mocks.reload).toHaveBeenCalled());
+    expect(mocks.command).not.toHaveBeenCalledWith("set_profile_password", expect.anything(), true);
+  },
+);
+
+it("shows the Touch ID switch off while a new password is typed", async () => {
+  const protectedState = { ...unlocked, profiles: [lockedProfile] };
+  mocks.isWeb = false;
+  mocks.command.mockImplementation((command) =>
+    Promise.resolve(
+      command === "get_biometric_unlock"
+        ? { kind: "touchId", enabled: false }
+        : command === "get_profile_state"
+          ? protectedState
+          : null,
+    ),
+  );
+  mount();
+  await menuAction("Profile settings");
+  const toggle = await screen.findByRole("switch", { name: "Unlock with Touch ID" });
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  // The new password's lock record starts with it off.
+  fireEvent.change(screen.getByLabelText("New password"), { target: { value: "654321" } });
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(toggle).toHaveAttribute("aria-disabled", "true");
+});
+
+it.each([
+  ["the device has no Face ID or Touch ID", false, { kind: null, enabled: false }],
+  ["the app runs in a browser", true, { kind: "touchId", enabled: false }],
+])("shows no biometric switch in profile settings when %s", async (_name, isWeb, offer) => {
+  const protectedState = { ...unlocked, profiles: [lockedProfile] };
+  mocks.command.mockImplementation((command) =>
+    Promise.resolve(
+      command === "get_biometric_unlock"
+        ? offer
+        : command === "get_profile_state"
+          ? protectedState
+          : null,
+    ),
+  );
+  mocks.isWeb = isWeb;
+  mount();
+  await menuAction("Profile settings");
+  expect(screen.getByLabelText("Current password or recovery code")).toBeInTheDocument();
+  await act(async () => {});
+  expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Save(?: changes)?$/ }));
+  await waitFor(() => expect(mocks.reload).toHaveBeenCalled());
+  expect(mocks.command).not.toHaveBeenCalledWith("set_biometric_unlock", expect.anything(), true);
 });
