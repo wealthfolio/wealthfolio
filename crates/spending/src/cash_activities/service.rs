@@ -793,6 +793,10 @@ impl CashActivityService {
         let Some(base) = base else {
             return Some(amount);
         };
+        // Nothing is nothing in any currency, with or without a rate.
+        if amount.is_zero() {
+            return Some(amount);
+        }
         let account_currency = account_currencies
             .get(&activity.account_id)
             .map(String::as_str);
@@ -4723,6 +4727,32 @@ mod tests {
         assert_eq!(response.total_count, 100);
         // One for the filter and the sort together, one for the row returned.
         assert_eq!(fx.lookups.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    /// Whichever row of the currency without a rate comes first.
+    #[tokio::test]
+    async fn search_compares_a_zero_amount_without_a_rate() {
+        let rows = vec![
+            cash_row("jpy-900", "WITHDRAWAL", 900, "JPY"),
+            cash_row("jpy-0", "WITHDRAWAL", 0, "JPY"),
+            cash_row("czk-100", "WITHDRAWAL", 100, "CZK"),
+        ];
+        let over_ten = CashActivitySearchRequest {
+            min_amount: Some(10.0),
+            sort_by: CashActivitySortField::Amount,
+            sort_dir: SortDirection::Asc,
+            ..Default::default()
+        };
+        let ids = ids_for(rows.clone(), over_ten, Some("CZK")).await;
+        assert_eq!(ids, ["czk-100", "jpy-900"]);
+
+        let by_amount = CashActivitySearchRequest {
+            sort_by: CashActivitySortField::Amount,
+            sort_dir: SortDirection::Asc,
+            ..Default::default()
+        };
+        let ids = ids_for(rows, by_amount, Some("CZK")).await;
+        assert_eq!(ids, ["jpy-0", "czk-100", "jpy-900"]);
     }
 
     /// The same rate as the row's converted amount.
