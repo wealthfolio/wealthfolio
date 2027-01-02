@@ -13,6 +13,7 @@ import {
   EmptyTitle,
   Icons,
 } from "@wealthfolio/ui";
+import type { TFunction } from "i18next";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -31,6 +32,47 @@ import { accountsToReview, PENDING_RELINKS_TOAST_ID } from "../lib/account-revie
 import { hasBrokerSync } from "../lib/plan-capabilities";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 import { getInstitutions, listBrokerConnections } from "../services/broker-service";
+
+function getReviewPageHeader(
+  {
+    pendingRelinkCount,
+    resolvedRelinkCount,
+    reviewAccountCount,
+    needsSetup,
+  }: {
+    pendingRelinkCount: number;
+    resolvedRelinkCount: number;
+    reviewAccountCount: number;
+    needsSetup: boolean;
+  },
+  t: TFunction,
+): { heading: string; description?: string } {
+  if (pendingRelinkCount > 0) {
+    return {
+      heading:
+        reviewAccountCount > 0
+          ? t("connect:setup.reviewAccounts")
+          : t("connect:relink.pageTitle", { count: pendingRelinkCount }),
+      description: t("connect:relink.pageDescription"),
+    };
+  }
+  if (reviewAccountCount > 0) {
+    return {
+      heading: needsSetup
+        ? t("connect:newAccounts.title")
+        : t("connect:newAccounts.reviewTitle", { count: reviewAccountCount }),
+      description: needsSetup
+        ? t("connect:newAccounts.description")
+        : t("connect:newAccounts.reviewDescription"),
+    };
+  }
+  return {
+    heading:
+      resolvedRelinkCount > 0
+        ? t("connect:relink.allResolvedTitle")
+        : t("connect:setup.reviewAccounts"),
+  };
+}
 
 /** The synced accounts and pending broker relinks the user has not reviewed yet, on one page. */
 export default function ReviewAccountsPage() {
@@ -106,29 +148,15 @@ export default function ReviewAccountsPage() {
   const isLoading = isLoadingAccounts || (canFetchInventory && isLoadingRelinks);
   const isError = isAccountsError || (canFetchInventory && isRelinksError);
 
-  const heading =
-    pendingRelinks.length > 0 && accounts.length === 0
-      ? t("connect:relink.pageTitle", { count: pendingRelinks.length })
-      : pendingRelinks.length > 0 && accounts.length > 0
-        ? t("connect:setup.reviewAccounts")
-        : accounts.length === 0 && !hasRelinkSection
-          ? t("connect:setup.reviewAccounts")
-          : accounts.length === 0 && resolvedRelinks.length > 0
-            ? t("connect:relink.allResolvedTitle")
-            : needsSetup
-              ? t("connect:newAccounts.title")
-              : t("connect:newAccounts.reviewTitle", { count: accounts.length });
-
-  const description =
-    pendingRelinks.length > 0 && accounts.length === 0
-      ? t("connect:relink.pageDescription")
-      : pendingRelinks.length > 0 && accounts.length > 0
-        ? t("connect:relink.pageDescription")
-        : accounts.length === 0
-          ? undefined
-          : needsSetup
-            ? t("connect:newAccounts.description")
-            : t("connect:newAccounts.reviewDescription");
+  const { heading, description } = getReviewPageHeader(
+    {
+      pendingRelinkCount: pendingRelinks.length,
+      resolvedRelinkCount: resolvedRelinks.length,
+      reviewAccountCount: accounts.length,
+      needsSetup,
+    },
+    t,
+  );
 
   return (
     <Page>

@@ -470,10 +470,8 @@
       "institutionAndNumber": "Stesso istituto e numero di conto",
       "disconnectedInstitutionAndType": "Conto connesso in precedenza dello stesso tipo"
     },
-    "reactivateArchived": "Rimuovi questo conto dall'archivio",
-    "stayArchivedHint": "Resterà archiviato, ma il suo storico verrà comunque aggiornato.",
     "replaceConnectionWarningTitle": "Già connesso",
-    "replaceConnectionWarningDescription": "Questo conto si sincronizza già da un'altra connessione. Collegandolo qui passerà a quella nuova.",
+    "replaceConnectionWarningDescription": "Questo conto si sincronizza già da un'altra connessione. Collegandolo qui passerà a quella nuova. Scollega o disattiva la sincronizzazione della vecchia connessione in seguito per evitare che riappaia.",
     "replaceConnectionConfirm": "Passa questo conto alla nuova connessione",
     "startDateToggle": "Importa solo le transazioni dopo una data specifica",
     "startDateLabel": "Importa a partire dal",
@@ -521,7 +519,11 @@
       "reviewDuplicates_one": "Verifica {{count}} possibile duplicato",
       "reviewDuplicates_many": "Verifica {{count}} possibili duplicati",
       "reviewDuplicates_other": "Verifica {{count}} possibili duplicati",
-      "viewAccount": "Visualizza conto"
+      "viewAccount": "Visualizza conto",
+      "syncPending": "Collegato. Lo storico verrà aggiornato alla prossima sincronizzazione.",
+      "addedTransactionsCount_one": "{{count}} nuova transazione aggiunta",
+      "addedTransactionsCount_many": "{{count}} nuove transazioni aggiunte",
+      "addedTransactionsCount_other": "{{count}} nuove transazioni aggiunte"
     },
     "duplicate": {
       "reviewMenuItem": "Verifica possibile duplicato",
@@ -538,6 +540,7 @@
       "discardedToast": "Duplicato rimosso",
       "keptBothToast": "Entrambe le transazioni mantenute",
       "resolveFailed": "Impossibile aggiornare la transazione"
-    }
+    },
+    "willUnarchiveHint": "Questo conto archiviato verrà rimosso dall'archivio al collegamento."
   }
 }

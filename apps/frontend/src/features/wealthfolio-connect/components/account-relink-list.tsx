@@ -69,7 +69,6 @@ interface PendingRelinkGroup {
 interface DraftChoice {
   action: BrokerRelinkAction;
   targetAccountId: string;
-  reactivateIfArchived: boolean;
   replaceExistingBinding: boolean;
   startDate: string;
 }
@@ -262,9 +261,11 @@ function ResolvedRelinkCard({ entry }: { entry: ResolvedRelinkEntry }) {
           {response.action === "link_existing" && reconciliation && (
             <div className="space-y-2 text-xs">
               {!reconciliation.providerReady ? (
-                <p className="text-muted-foreground leading-relaxed">
-                  {t("connect:relink.previewNotReady")}
-                </p>
+                !reconciliation.warning && (
+                  <p className="text-muted-foreground leading-relaxed">
+                    {t("connect:relink.summary.syncPending")}
+                  </p>
+                )
               ) : reconciliation.holdingsUpdated ? (
                 <p className="text-muted-foreground leading-relaxed">
                   {t("connect:relink.summary.holdingsRefreshed")}
@@ -283,7 +284,7 @@ function ResolvedRelinkCard({ entry }: { entry: ResolvedRelinkEntry }) {
                     <li className="flex items-center gap-2">
                       <Icons.Plus className="text-primary size-3.5 shrink-0" aria-hidden="true" />
                       <span>
-                        {t("connect:relink.newTransactionsCount", {
+                        {t("connect:relink.summary.addedTransactionsCount", {
                           count: reconciliation.newInserted,
                         })}
                       </span>
@@ -375,6 +376,8 @@ function PendingRelinkRow({
   const previewMutation = usePreviewBrokerRelink();
   const resolveMutation = useResolveBrokerRelink();
 
+  // Only preselect an account when the backend identified a clear recommendation;
+  // weak or ambiguous matches stay blank so users confirm the target explicitly.
   const defaultTargetId = useMemo(() => {
     if (
       pending.recommendedAccountId &&
@@ -382,15 +385,12 @@ function PendingRelinkRow({
     ) {
       return pending.recommendedAccountId;
     }
-    return eligibleOptions[0]?.localAccountId ?? "";
+    return "";
   }, [eligibleOptions, pending.recommendedAccountId]);
-
-  const defaultTarget = eligibleOptions.find((o) => o.localAccountId === defaultTargetId) ?? null;
 
   const [choice, setChoice] = useState<DraftChoice>(() => ({
     action: eligibleOptions.length > 0 ? "link_existing" : "create_new",
     targetAccountId: defaultTargetId,
-    reactivateIfArchived: true,
     replaceExistingBinding: false,
     startDate: "",
   }));
@@ -399,9 +399,7 @@ function PendingRelinkRow({
   const previewRequestSeqRef = useRef(0);
 
   const selectedTarget =
-    eligibleOptions.find((o) => o.localAccountId === choice.targetAccountId) ??
-    defaultTarget ??
-    null;
+    eligibleOptions.find((o) => o.localAccountId === choice.targetAccountId) ?? null;
 
   const effectiveTargetId = selectedTarget?.localAccountId ?? "";
   const matchingPreview = preview && preview.targetAccountId === effectiveTargetId ? preview : null;
@@ -427,7 +425,6 @@ function PendingRelinkRow({
     setChoice((prev) => ({
       ...prev,
       targetAccountId: nextTargetId,
-      reactivateIfArchived: true,
       replaceExistingBinding: false,
     }));
   };
@@ -466,7 +463,7 @@ function PendingRelinkRow({
         ...(choice.action === "link_existing"
           ? {
               targetAccountId: effectiveTargetId,
-              reactivateIfArchived: isArchivedTarget ? choice.reactivateIfArchived : false,
+              reactivateIfArchived: isArchivedTarget,
               replaceExistingBinding: requiresReplaceConfirmation
                 ? choice.replaceExistingBinding
                 : false,
@@ -510,7 +507,6 @@ function PendingRelinkRow({
   const linkRadioId = `relink-action-link-${pending.providerAccountId}`;
   const createRadioId = `relink-action-create-${pending.providerAccountId}`;
   const skipRadioId = `relink-action-skip-${pending.providerAccountId}`;
-  const reactivateCheckboxId = `relink-reactivate-${pending.providerAccountId}`;
   const replaceCheckboxId = `relink-replace-${pending.providerAccountId}`;
   const startDateInputId = `relink-start-date-${pending.providerAccountId}`;
 
@@ -633,30 +629,10 @@ function PendingRelinkRow({
                 </div>
 
                 {isArchivedTarget && (
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor={reactivateCheckboxId}
-                      className="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs"
-                    >
-                      <Checkbox
-                        id={reactivateCheckboxId}
-                        checked={choice.reactivateIfArchived}
-                        disabled={isBusy}
-                        onCheckedChange={(checked) =>
-                          setChoice((prev) => ({
-                            ...prev,
-                            reactivateIfArchived: checked === true,
-                          }))
-                        }
-                      />
-                      <span>{t("connect:relink.reactivateArchived")}</span>
-                    </label>
-                    {!choice.reactivateIfArchived && (
-                      <p className="text-muted-foreground ps-6 text-xs leading-relaxed">
-                        {t("connect:relink.stayArchivedHint")}
-                      </p>
-                    )}
-                  </div>
+                  <p className="text-muted-foreground flex items-center gap-1.5 text-xs leading-relaxed">
+                    <Icons.Info className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t("connect:relink.willUnarchiveHint")}</span>
+                  </p>
                 )}
 
                 {requiresReplaceConfirmation && (

@@ -470,10 +470,8 @@
       "institutionAndNumber": "Même établissement et même numéro de compte",
       "disconnectedInstitutionAndType": "Compte précédemment connecté du même type"
     },
-    "reactivateArchived": "Désarchiver ce compte",
-    "stayArchivedHint": "Il restera archivé, mais son historique sera quand même mis à jour.",
     "replaceConnectionWarningTitle": "Déjà connecté",
-    "replaceConnectionWarningDescription": "Ce compte se synchronise déjà via une autre connexion. Le connecter ici le basculera vers la nouvelle.",
+    "replaceConnectionWarningDescription": "Ce compte se synchronise déjà via une autre connexion. Le connecter ici le basculera vers la nouvelle. Déconnectez ou désactivez l'ancienne connexion ensuite pour éviter qu'elle ne réapparaisse.",
     "replaceConnectionConfirm": "Basculer ce compte vers la nouvelle connexion",
     "startDateToggle": "Importer uniquement les opérations après une date précise",
     "startDateLabel": "Importer à partir du",
@@ -521,7 +519,11 @@
       "reviewDuplicates_one": "Vérifier {{count}} doublon potentiel",
       "reviewDuplicates_many": "Vérifier {{count}} doublons potentiels",
       "reviewDuplicates_other": "Vérifier {{count}} doublons potentiels",
-      "viewAccount": "Voir le compte"
+      "viewAccount": "Voir le compte",
+      "syncPending": "Connecté. Votre historique sera mis à jour lors de la prochaine synchronisation.",
+      "addedTransactionsCount_one": "{{count}} nouvelle opération ajoutée",
+      "addedTransactionsCount_many": "{{count}} nouvelles opérations ajoutées",
+      "addedTransactionsCount_other": "{{count}} nouvelles opérations ajoutées"
     },
     "duplicate": {
       "reviewMenuItem": "Vérifier le doublon potentiel",
@@ -538,6 +540,7 @@
       "discardedToast": "Doublon supprimé",
       "keptBothToast": "Les deux opérations ont été conservées",
       "resolveFailed": "Impossible de mettre à jour l'opération"
-    }
+    },
+    "willUnarchiveHint": "Ce compte archivé sera désarchivé lors de la connexion."
   }
 }

@@ -177,11 +177,11 @@ describe("AccountRelinkList", () => {
     // Preview is strictly on-demand, never auto-fetched on mount.
     expect(mocks.previewBrokerRelink).not.toHaveBeenCalled();
 
-    // Archived target shows reactivation checkbox checked by default.
-    const reactivateCheckbox = screen.getByRole("checkbox", {
-      name: "Unarchive this account",
-    });
-    expect(reactivateCheckbox).toBeChecked();
+    // Archived target always unarchives on link and explains this clearly without a checkbox.
+    expect(
+      screen.getByText("This archived account will be unarchived when connected."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
     await waitFor(() =>
@@ -222,10 +222,23 @@ describe("AccountRelinkList", () => {
     );
   });
 
+  it("leaves the picker empty and disables Connect when there is no recommended match", () => {
+    const ambiguousPending: PendingBrokerRelink = {
+      ...pendingRelink,
+      recommendedAccountId: null,
+    };
+
+    renderList({ pendingRelinks: [ambiguousPending] });
+
+    expect(screen.getByRole("button", { name: "Connect account" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Preview changes" })).toBeDisabled();
+    expect(screen.queryByText("Already connected")).toBeNull();
+  });
+
   it("requires explicit confirmation before replacing an active broker connection", async () => {
     const activeOnlyPending: PendingBrokerRelink = {
       ...pendingRelink,
-      recommendedAccountId: null,
+      recommendedAccountId: "acc-connected",
       candidates: [pendingRelink.candidates[1]],
     };
     mocks.resolveBrokerRelink.mockResolvedValue({
@@ -262,6 +275,91 @@ describe("AccountRelinkList", () => {
     );
   });
 
+  it("shows broker-not-ready copy accurately in preview vs post-connect summary and failure cards", async () => {
+    mocks.previewBrokerRelink.mockResolvedValue({
+      providerAccountId: "prov-relink-1",
+      targetAccountId: "acc-archived",
+      targetAccountName: "Old TFSA",
+      trackingMode: "TRANSACTIONS",
+      providerReady: false,
+      readinessMessage: "Broker still preparing",
+      isArchivedTarget: true,
+      replacesActiveConnection: false,
+      fetchedActivitiesCount: 0,
+      matchedExistingCount: 0,
+      newActivitiesCount: 0,
+      ambiguousDuplicatesCount: 0,
+      preservedUserEditsCount: 0,
+      retainedOlderHistoryCount: 0,
+      coverageGapWarning: null,
+      ambiguousSamples: [],
+    });
+
+    const deferredEntry: ResolvedRelinkEntry = {
+      pending: { ...pendingRelink, providerAccountId: "prov-deferred", name: "Deferred TFSA" },
+      targetAccountName: "My TFSA",
+      response: {
+        action: "link_existing",
+        providerAccountId: "prov-deferred",
+        localAccountId: "acc-1",
+        reconciliation: {
+          providerReady: false,
+          fetched: 0,
+          matchedExisting: 0,
+          newInserted: 0,
+          ambiguousStaged: 0,
+          preservedUserEdits: 0,
+          holdingsUpdated: false,
+          warning: null,
+        },
+      },
+    };
+    const failedHoldingsEntry: ResolvedRelinkEntry = {
+      pending: { ...pendingRelink, providerAccountId: "prov-failed", name: "Failed RRSP" },
+      targetAccountName: "My RRSP",
+      response: {
+        action: "link_existing",
+        providerAccountId: "prov-failed",
+        localAccountId: "acc-2",
+        reconciliation: {
+          providerReady: false,
+          fetched: 0,
+          matchedExisting: 0,
+          newInserted: 0,
+          ambiguousStaged: 0,
+          preservedUserEdits: 0,
+          holdingsUpdated: false,
+          warning: "Holdings refresh failed after relinking. Retry sync to refresh positions.",
+        },
+      },
+    };
+
+    renderList({
+      pendingRelinks: [pendingRelink],
+      resolvedEntries: [deferredEntry, failedHoldingsEntry],
+    });
+
+    // Deferred post-connect summary uses post-connect copy, not "You can connect it now".
+    expect(
+      screen.getByText("Connected. Your history will update on the next sync."),
+    ).toBeInTheDocument();
+    // Holdings failure shows only its warning (not contradictory pending copy).
+    expect(
+      screen.getByText("Holdings refresh failed after relinking. Retry sync to refresh positions."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("Connected. Your history will update on the next sync."),
+    ).toHaveLength(1);
+
+    // Preview still uses pre-connect copy when broker is not ready.
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
+    expect(
+      await screen.findByText(
+        "Your brokerage is still preparing this account's data. You can connect it now and your history will update on the next sync.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("hides the skip option when in-app connection management is unavailable (legacy v1)", () => {
     renderList({ canManageConnections: false });
 
@@ -294,6 +392,7 @@ describe("AccountRelinkList", () => {
 
     expect(screen.getByText("Questrade TFSA connected to Old TFSA")).toBeInTheDocument();
     expect(screen.getByText("9 transactions already recorded")).toBeInTheDocument();
+    expect(screen.getByText("1 new transaction added")).toBeInTheDocument();
     const reviewLink = screen.getByRole("link", { name: "Review 2 possible duplicates" });
     expect(reviewLink).toHaveAttribute("href", "/activities?account=acc-archived&needsReview=true");
   });

@@ -441,10 +441,8 @@
       "institutionAndNumber": "동일한 증권사 및 계좌번호",
       "disconnectedInstitutionAndType": "이전에 연결했던 동일한 유형의 계좌"
     },
-    "reactivateArchived": "이 계좌 보관 해제",
-    "stayArchivedHint": "보관 상태로 두어도 거래 내역은 계속 업데이트됩니다.",
     "replaceConnectionWarningTitle": "이미 연결됨",
-    "replaceConnectionWarningDescription": "이 계좌는 이미 다른 연결과 동기화 중입니다. 여기에 연결하면 새 연결로 전환됩니다.",
+    "replaceConnectionWarningDescription": "이 계좌는 이미 다른 연결과 동기화 중입니다. 여기에 연결하면 새 연결로 전환됩니다. 다시 나타나지 않도록 이후 이전 연결을 해제하거나 동기화를 꺼 주세요.",
     "replaceConnectionConfirm": "이 계좌를 새 연결로 전환",
     "startDateToggle": "특정 날짜 이후의 거래만 가져오기",
     "startDateLabel": "가져오기 시작 날짜",
@@ -486,7 +484,10 @@
       "holdingsRefreshed": "과거 잔고 기록을 유지하면서 현재 보유 내역을 업데이트했습니다.",
       "reviewDuplicates_one": "중복 의심 {{count}}건 확인",
       "reviewDuplicates_other": "중복 의심 {{count}}건 확인",
-      "viewAccount": "계좌 보기"
+      "viewAccount": "계좌 보기",
+      "syncPending": "연결되었습니다. 거래 내역은 다음 동기화 시 업데이트됩니다.",
+      "addedTransactionsCount_one": "새 거래 {{count}}건 추가됨",
+      "addedTransactionsCount_other": "새 거래 {{count}}건 추가됨"
     },
     "duplicate": {
       "reviewMenuItem": "중복 의심 거래 확인",
@@ -503,6 +504,7 @@
       "discardedToast": "중복이 제거되었습니다",
       "keptBothToast": "두 거래를 모두 유지했습니다",
       "resolveFailed": "거래를 업데이트할 수 없습니다"
-    }
+    },
+    "willUnarchiveHint": "보관된 이 계좌는 연결 시 보관이 해제됩니다."
   }
 }

@@ -1863,4 +1863,76 @@ mod tests {
             Err(wealthfolio_core::Error::Validation(_))
         ));
     }
+
+    #[tokio::test]
+    async fn resolve_relink_refuses_start_date_when_provider_not_ready_without_rebinding() {
+        let not_ready_broker = BrokerAccount {
+            id: Some("new-not-ready".to_string()),
+            brokerage_authorization: Some("auth-1".to_string()),
+            sync_enabled: true,
+            sync_status: Some(BrokerAccountSyncStatus {
+                transactions: Some(BrokerSyncStatusDetail {
+                    initial_sync_completed: Some(false),
+                    last_successful_sync: None,
+                    first_transaction_date: None,
+                }),
+                holdings: None,
+            }),
+            ..BrokerAccount::default()
+        };
+        let broker_accounts = vec![not_ready_broker];
+        let client = MockBrokerApiClient::default();
+        let service = Arc::new(MockSyncService {
+            accounts: vec![synced_account(
+                "acc-tx",
+                "old-tx",
+                TrackingMode::Transactions,
+            )],
+            ..MockSyncService::default()
+        });
+
+        let rejected = orchestrator(service.clone())
+            .resolve_relink(
+                &client,
+                Vec::new(),
+                &broker_accounts,
+                &super::super::relink::ResolveBrokerRelinkRequest {
+                    provider_account_id: "new-not-ready".to_string(),
+                    action: super::super::relink::BrokerRelinkAction::LinkExisting,
+                    target_account_id: Some("acc-tx".to_string()),
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                    start_date: Some("2025-01-01".to_string()),
+                    sync_after_resolve: true,
+                },
+            )
+            .await;
+        assert!(matches!(
+            rejected,
+            Err(wealthfolio_core::Error::Validation(_))
+        ));
+        assert!(service.calls.lock().unwrap().rebound_targets.is_empty());
+
+        // Without a start date, linking defers reconciliation cleanly while connecting the account.
+        let deferred = orchestrator(service.clone())
+            .resolve_relink(
+                &client,
+                Vec::new(),
+                &broker_accounts,
+                &super::super::relink::ResolveBrokerRelinkRequest {
+                    provider_account_id: "new-not-ready".to_string(),
+                    action: super::super::relink::BrokerRelinkAction::LinkExisting,
+                    target_account_id: Some("acc-tx".to_string()),
+                    reactivate_if_archived: false,
+                    replace_existing_binding: false,
+                    start_date: None,
+                    sync_after_resolve: true,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(deferred.local_account_id.as_deref(), Some("acc-tx"));
+        assert!(!deferred.reconciliation.unwrap().provider_ready);
+        assert_eq!(service.calls.lock().unwrap().rebound_targets.len(), 1);
+    }
 }

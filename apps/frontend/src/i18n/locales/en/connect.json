@@ -443,10 +443,8 @@
       "institutionAndNumber": "Same brokerage and account number",
       "disconnectedInstitutionAndType": "Previously connected account with the same type"
     },
-    "reactivateArchived": "Unarchive this account",
-    "stayArchivedHint": "It will stay archived, and its history will still update.",
     "replaceConnectionWarningTitle": "Already connected",
-    "replaceConnectionWarningDescription": "This account is already syncing from another connection. Connecting here will switch it to the new one.",
+    "replaceConnectionWarningDescription": "This account is already syncing from another connection. Connecting here will switch it to the new one. Disconnect or turn off sync for the old connection afterward so it doesn't reappear.",
     "replaceConnectionConfirm": "Switch this account to the new connection",
     "startDateToggle": "Only import transactions after a specific date",
     "startDateLabel": "Import starting from",
@@ -488,7 +486,10 @@
       "holdingsRefreshed": "Current holdings updated while keeping your past balance history.",
       "reviewDuplicates_one": "Review {{count}} possible duplicate",
       "reviewDuplicates_other": "Review {{count}} possible duplicates",
-      "viewAccount": "View account"
+      "viewAccount": "View account",
+      "syncPending": "Connected. Your history will update on the next sync.",
+      "addedTransactionsCount_one": "{{count}} new transaction added",
+      "addedTransactionsCount_other": "{{count}} new transactions added"
     },
     "duplicate": {
       "reviewMenuItem": "Review possible duplicate",
@@ -505,6 +506,7 @@
       "discardedToast": "Duplicate removed",
       "keptBothToast": "Kept both transactions",
       "resolveFailed": "Couldn't update transaction"
-    }
+    },
+    "willUnarchiveHint": "This archived account will be unarchived when connected."
   }
 }

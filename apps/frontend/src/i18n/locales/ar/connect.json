@@ -551,10 +551,8 @@
       "institutionAndNumber": "نفس المؤسسة ورقم الحساب",
       "disconnectedInstitutionAndType": "حساب متصل سابقًا من نفس النوع"
     },
-    "reactivateArchived": "إلغاء أرشفة هذا الحساب",
-    "stayArchivedHint": "سيبقى مؤرشفًا، لكن سيستمر تحديث سجله.",
     "replaceConnectionWarningTitle": "متصل بالفعل",
-    "replaceConnectionWarningDescription": "هذا الحساب يتزامن بالفعل عبر اتصال آخر. الربط هنا سينقله إلى الاتصال الجديد.",
+    "replaceConnectionWarningDescription": "هذا الحساب يتزامن بالفعل عبر اتصال آخر. الربط هنا سينقله إلى الاتصال الجديد. افصل الاتصال القديم أو أوقف مزامنته بعد ذلك حتى لا يظهر مجددًا.",
     "replaceConnectionConfirm": "نقل هذا الحساب إلى الاتصال الجديد",
     "startDateToggle": "استيراد المعاملات بعد تاريخ محدد فقط",
     "startDateLabel": "الاستيراد بدءًا من",
@@ -620,7 +618,14 @@
       "reviewDuplicates_few": "مراجعة {{count}} تكرارات محتملة",
       "reviewDuplicates_many": "مراجعة {{count}} تكرارًا محتملًا",
       "reviewDuplicates_other": "مراجعة {{count}} تكرار محتمل",
-      "viewAccount": "عرض الحساب"
+      "viewAccount": "عرض الحساب",
+      "syncPending": "تم الربط. سيتحدث سجلك في المزامنة التالية.",
+      "addedTransactionsCount_zero": "لم تتم إضافة أي معاملات جديدة",
+      "addedTransactionsCount_one": "تمت إضافة معاملة جديدة واحدة",
+      "addedTransactionsCount_two": "تمت إضافة معاملتين جديدتين",
+      "addedTransactionsCount_few": "تمت إضافة {{count}} معاملات جديدة",
+      "addedTransactionsCount_many": "تمت إضافة {{count}} معاملة جديدة",
+      "addedTransactionsCount_other": "تمت إضافة {{count}} معاملة جديدة"
     },
     "duplicate": {
       "reviewMenuItem": "مراجعة تكرار محتمل",
@@ -637,6 +642,7 @@
       "discardedToast": "تمت إزالة التكرار",
       "keptBothToast": "تم الاحتفاظ بكلتا المعاملتين",
       "resolveFailed": "تعذر تحديث المعاملة"
-    }
+    },
+    "willUnarchiveHint": "سيتم إلغاء أرشفة هذا الحساب عند ربطه."
   }
 }
