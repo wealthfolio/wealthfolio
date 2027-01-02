@@ -798,9 +798,14 @@ export function ProfileShell({ children }: { children: ReactNode }) {
   const isProfilePicker = !recovery && (mode === "choose" || mode === "unlock");
   const hasNoProfiles = state?.profiles.length === 0;
   const isRecoveryView = Boolean(recovery) || mode === "recover";
-  const recoveryCodeInvalid = mode === "recover" && error.includes("PROFILE_PASSWORD_INVALID");
+  // A wrong recovery code or current password is shown under its own field,
+  // which stays above a phone's keyboard.
+  const proofInvalid =
+    (mode === "recover" || mode === "manage") &&
+    !deleteOpen &&
+    error.includes("PROFILE_PASSWORD_INVALID");
   const formError =
-    error && error !== PASSWORD_LENGTH_ERROR && !recoveryCodeInvalid && !deleteOpen ? (
+    error && error !== PASSWORD_LENGTH_ERROR && !proofInvalid && !deleteOpen ? (
       <p
         id="profile-form-error"
         role="alert"
@@ -809,17 +814,8 @@ export function ProfileShell({ children }: { children: ReactNode }) {
         {profileErrorMessage(error, t)}
       </p>
     ) : null;
-  const formActions = (
-    <div
-      className={
-        mode === "recover"
-          ? "flex flex-col gap-2 pt-2"
-          : // Placed from the top: an iPhone's web view measures `bottom: 0`
-            // from a line above the screen's edge, which left the page showing
-            // under the bar.
-            "bg-background/95 fixed inset-x-0 top-[100dvh] z-20 flex -translate-y-full justify-center gap-2 border-t px-6 pt-3 pb-[calc(1rem+var(--inset-bottom))] backdrop-blur-md sm:static sm:translate-y-0 sm:justify-start sm:border-0 sm:bg-transparent sm:px-0 sm:pt-2 sm:pb-0 sm:backdrop-blur-none"
-      }
-    >
+  const formButtons = (
+    <>
       <Button disabled={busy} type="submit">
         {mode === "recover"
           ? busy
@@ -853,8 +849,20 @@ export function ProfileShell({ children }: { children: ReactNode }) {
             ? t("profiles.cancel")
             : t("profiles.back")}
       </Button>
-    </div>
+    </>
   );
+  const formActions =
+    mode === "recover" ? (
+      <div className="flex flex-col gap-2 pt-2">{formButtons}</div>
+    ) : (
+      // Placed from the top: an iPhone's web view measures `bottom: 0` from a
+      // line above the screen's edge, which left the page showing under the bar.
+      <div className="bg-background/95 fixed inset-x-0 top-[100dvh] z-20 -translate-y-full space-y-2 border-t px-6 pt-3 pb-[calc(1rem+var(--inset-bottom))] text-center backdrop-blur-md sm:static sm:translate-y-0 sm:border-0 sm:bg-transparent sm:px-0 sm:pt-2 sm:pb-0 sm:text-start sm:backdrop-blur-none">
+        <div className="flex justify-center gap-2 sm:justify-start">{formButtons}</div>
+        {/* In the bar, so a phone shows it without scrolling to the page's end. */}
+        {formError}
+      </div>
+    );
   const passwordFields = (
     <>
       {(mode === "recover" ||
@@ -875,12 +883,12 @@ export function ProfileShell({ children }: { children: ReactNode }) {
             value={proof}
             onChange={(e) => {
               setProof(e.target.value);
-              if (recoveryCodeInvalid) setError("");
+              if (proofInvalid) setError("");
             }}
             autoFocus={mode === "recover"}
-            aria-invalid={recoveryCodeInvalid}
+            aria-invalid={proofInvalid}
             aria-describedby={
-              recoveryCodeInvalid
+              proofInvalid
                 ? "profile-recovery-error"
                 : mode === "recover"
                   ? "profile-recovery-help"
@@ -891,9 +899,11 @@ export function ProfileShell({ children }: { children: ReactNode }) {
             }
             autoComplete={mode === "recover" ? "off" : "current-password"}
           />
-          {recoveryCodeInvalid && (
+          {proofInvalid && (
             <p id="profile-recovery-error" role="alert" className="text-destructive text-sm">
-              {t("profiles.errors.incorrectRecovery")}
+              {mode === "recover"
+                ? t("profiles.errors.incorrectRecovery")
+                : t("profiles.errors.incorrectProof")}
             </p>
           )}
         </div>
@@ -1337,7 +1347,7 @@ export function ProfileShell({ children }: { children: ReactNode }) {
             {mode === "recover" && passwordFields}
             {isProfileEditor && <ProfileAvatarPicker value={avatar} onChange={setAvatar} />}
             {formActions}
-            {formError}
+            {mode === "recover" && formError}
             {mode === "manage" && (
               <section className="border-destructive/25 space-y-2 border-t pt-6">
                 <h2 className="font-medium">{t("profiles.delete")}</h2>
