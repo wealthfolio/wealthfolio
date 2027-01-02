@@ -8,7 +8,7 @@
 //! - Diagnostic tracking for debugging provider selection
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -148,15 +148,28 @@ impl ProviderRegistry {
 
     fn quote_scope(provider: &ProviderId, context: &QuoteContext, historical: bool) -> ProviderId {
         let provider_scope = Self::quote_provider_scope(provider, context);
+        let assigned = context.assigned_custom_provider();
         let override_symbol = context.overrides.as_ref().and_then(|overrides| {
-            context
-                .assigned_custom_provider()
+            assigned
                 .and_then(|code| overrides.get(&format!("CUSTOM:{code}")))
                 .or_else(|| overrides.get(provider))
         });
+        // The scraper picks fallback feeds after admission. Include their candidate
+        // symbols in stable order without loading feed settings on every check.
+        let fallback_overrides =
+            if provider.as_ref() == DATA_SOURCE_CUSTOM_SCRAPER && assigned.is_none() {
+                context
+                    .overrides
+                    .iter()
+                    .flat_map(|overrides| &overrides.overrides)
+                    .filter(|(key, _)| key.starts_with("CUSTOM:"))
+                    .collect::<BTreeMap<_, _>>()
+            } else {
+                BTreeMap::new()
+            };
         Cow::Owned(format!(
-            "{provider_scope}:{historical}:{:?}:{:?}:{:?}",
-            context.instrument, override_symbol, context.currency_hint
+            "{provider_scope}:{historical}:{:?}:{override_symbol:?}:{:?}:{fallback_overrides:?}",
+            context.instrument, context.currency_hint
         ))
     }
 
@@ -2027,6 +2040,52 @@ mod tests {
         registry.quote_failure(&id, &context("OLD", Some("FEED")), true, &timeout);
         assert!(!registry.quote_allowed(&id, &context("NEW", Some("FEED")), true));
         assert!(registry.quote_allowed(&id, &context("OLD", Some("OTHER")), true));
+    }
+
+    #[tokio::test]
+    async fn fallback_quote_timeout_tracks_custom_feed_overrides() {
+        let id = Cow::Borrowed(DATA_SOURCE_CUSTOM_SCRAPER);
+        let provider = Arc::new(MockProvider::new(DATA_SOURCE_CUSTOM_SCRAPER, 1, false));
+        let registry = ProviderRegistry::new(vec![provider.clone()], Arc::new(MockResolver));
+        let context = |entries: &[(&str, &str)]| {
+            let mut ctx = equity_context(None, None);
+            let mut overrides = crate::models::ProviderOverrides::new();
+            for &(key, value) in entries {
+                overrides.insert(
+                    key.into(),
+                    ProviderInstrument::EquitySymbol {
+                        symbol: Arc::from(value),
+                    },
+                );
+            }
+            ctx.overrides = Some(overrides);
+            ctx
+        };
+        let old = context(&[("CUSTOM:a", "OLD"), ("CUSTOM:b", "B")]);
+        let unchanged = context(&[("CUSTOM:b", "B"), ("YAHOO", "EDIT"), ("CUSTOM:a", "OLD")]);
+        let new = context(&[("CUSTOM:a", "NEW"), ("CUSTOM:b", "B")]);
+        let timeout = MarketDataError::Timeout {
+            provider: id.to_string(),
+        };
+        registry.quote_failure(&id, &old, false, &timeout);
+        assert!(matches!(
+            registry.fetch_latest_quote(&unchanged).await,
+            Err(MarketDataError::CircuitOpen { .. })
+        ));
+        registry
+            .fetch_latest_quote_with_diagnostics(&new)
+            .await
+            .0
+            .unwrap();
+        assert_eq!(provider.call_count.load(Ordering::SeqCst), 1);
+        assert!(!registry.quote_allowed(&id, &old, false));
+
+        // A fallback symbol edit must not bypass a built-in provider's timeout.
+        let builtin = Cow::Borrowed("YAHOO");
+        assert_eq!(
+            ProviderRegistry::quote_scope(&builtin, &old, false),
+            ProviderRegistry::quote_scope(&builtin, &new, false)
+        );
     }
 
     #[tokio::test]
