@@ -96,15 +96,15 @@ describe("RelinkDuplicateResolutionPanel", () => {
 
     const { onResolved } = renderPanel(stagedDraft);
 
-    expect(screen.getByText("Possible duplicate from broker relink")).toBeInTheDocument();
+    expect(screen.getByText("Possible duplicate transaction")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "This broker transaction closely matches an existing transaction with a shifted date or different fee.",
+        "This looks like a transaction you already have, with a different date or fee.",
       ),
     ).toBeInTheDocument();
     expect(await screen.findByText("User corrected note")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Discard duplicate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove duplicate" }));
     await waitFor(() =>
       expect(mocks.resolveAmbiguousRelinkActivity).toHaveBeenCalledWith({
         activityId: "draft-1",
@@ -177,11 +177,11 @@ describe("RelinkDuplicateResolutionPanel", () => {
     expect(screen.getByText("Coffee shop note")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "This broker transaction shares a reference with an existing transaction, but key details differ.",
+        "This looks like a transaction you already have, with slightly different details.",
       ),
     ).toBeInTheDocument();
     expect(
-      await screen.findByText("Original transaction details are unavailable."),
+      await screen.findByText("Saved transaction details are not available."),
     ).toBeInTheDocument();
   });
 });

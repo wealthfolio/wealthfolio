@@ -114,9 +114,9 @@ function formatTargetLabel(
   const parts = [option.localAccountName];
   const masked = maskAccountNumber(option.accountNumber);
   if (masked) parts.push(masked);
-  if (option.isRecommended) parts.push(`(${t("connect:relink.recommended")})`);
-  else if (option.isArchived) parts.push(`(${t("connect:relink.archived")})`);
-  else if (option.isCurrentlyConnected) parts.push(`(${t("connect:relink.currentlyConnected")})`);
+  if (option.isRecommended) parts.push(t("connect:relink.recommended"));
+  else if (option.isArchived) parts.push(t("connect:relink.archived"));
+  else if (option.isCurrentlyConnected) parts.push(t("connect:relink.currentlyConnected"));
   return parts.join(" · ");
 }
 
@@ -125,11 +125,11 @@ function RelinkPreviewPanel({ preview }: { preview: BrokerRelinkPreview }) {
 
   return (
     <div
-      className="bg-muted/40 space-y-2.5 rounded-lg border p-3 text-xs"
+      className="bg-background/80 space-y-2.5 rounded-xl border p-3.5 text-xs"
       data-testid={`relink-preview-${preview.providerAccountId}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium">
+        <span className="text-foreground font-medium">
           {t("connect:relink.previewHeading", { name: preview.targetAccountName })}
         </span>
         <Badge variant="outline" className="text-2xs">
@@ -156,52 +156,57 @@ function RelinkPreviewPanel({ preview }: { preview: BrokerRelinkPreview }) {
           )}
         </p>
       ) : (
-        <ul className="space-y-1">
-          <li className="flex items-center gap-2">
-            <Icons.Check className="text-success size-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              {t("connect:relink.matchedExistingCount", {
-                count: preview.matchedExistingCount,
-              })}
-            </span>
-          </li>
-          <li className="flex items-center gap-2">
-            <Icons.Plus className="text-primary size-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              {t("connect:relink.newTransactionsCount", { count: preview.newActivitiesCount })}
-            </span>
-          </li>
-          {preview.preservedUserEditsCount > 0 && (
+        <div className="space-y-2">
+          <ul className="space-y-1.5">
             <li className="flex items-center gap-2">
-              <Icons.ShieldCheck className="text-success size-3.5 shrink-0" aria-hidden="true" />
+              <Icons.Check className="text-success size-3.5 shrink-0" aria-hidden="true" />
               <span>
-                {t("connect:relink.preservedEditsCount", {
-                  count: preview.preservedUserEditsCount,
+                {t("connect:relink.matchedExistingCount", {
+                  count: preview.matchedExistingCount,
                 })}
               </span>
             </li>
-          )}
-          {preview.retainedOlderHistoryCount > 0 && (
             <li className="flex items-center gap-2">
-              <Icons.Clock className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+              <Icons.Plus className="text-primary size-3.5 shrink-0" aria-hidden="true" />
               <span>
-                {t("connect:relink.retainedOlderCount", {
-                  count: preview.retainedOlderHistoryCount,
-                })}
+                {t("connect:relink.newTransactionsCount", { count: preview.newActivitiesCount })}
               </span>
             </li>
-          )}
+            {preview.preservedUserEditsCount > 0 && (
+              <li className="flex items-center gap-2">
+                <Icons.ShieldCheck className="text-success size-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {t("connect:relink.preservedEditsCount", {
+                    count: preview.preservedUserEditsCount,
+                  })}
+                </span>
+              </li>
+            )}
+            {preview.retainedOlderHistoryCount > 0 && (
+              <li className="flex items-center gap-2">
+                <Icons.Clock
+                  className="text-muted-foreground size-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>
+                  {t("connect:relink.retainedOlderCount", {
+                    count: preview.retainedOlderHistoryCount,
+                  })}
+                </span>
+              </li>
+            )}
+          </ul>
           {preview.ambiguousDuplicatesCount > 0 && (
-            <li className="text-warning flex items-center gap-2 font-medium">
+            <div className="bg-warning-subtle/50 text-warning-subtle-foreground flex items-center gap-2 rounded-lg px-2.5 py-2 font-medium">
               <Icons.AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
               <span>
                 {t("connect:relink.possibleDuplicatesCount", {
                   count: preview.ambiguousDuplicatesCount,
                 })}
               </span>
-            </li>
+            </div>
           )}
-        </ul>
+        </div>
       )}
 
       {preview.coverageGapWarning && (
@@ -223,14 +228,14 @@ function ResolvedRelinkCard({ entry }: { entry: ResolvedRelinkEntry }) {
 
   return (
     <Card
-      className="border-success/30 bg-success-subtle/20 p-4"
+      className="border-success/30 bg-success-subtle/15 p-4"
       data-testid={`relink-summary-${pending.providerAccountId}`}
     >
       <div className="flex items-start gap-3">
         <div className="bg-success-subtle text-success-subtle-foreground mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full">
           <Icons.Check className="size-4" aria-hidden="true" />
         </div>
-        <div className="min-w-0 flex-1 space-y-2">
+        <div className="min-w-0 flex-1 space-y-2.5">
           <div>
             <p className="text-sm font-semibold">
               {response.action === "link_existing"
@@ -243,67 +248,71 @@ function ResolvedRelinkCard({ entry }: { entry: ResolvedRelinkEntry }) {
                   : t("connect:relink.summary.skippedTitle", { name: pending.name })}
             </p>
             {response.action === "create_new" && (
-              <p className="text-muted-foreground mt-0.5 text-xs">
+              <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
                 {t("connect:relink.summary.createdDescription")}
               </p>
             )}
             {response.action === "skip" && (
-              <p className="text-muted-foreground mt-0.5 text-xs">
+              <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
                 {t("connect:relink.summary.skippedDescription")}
               </p>
             )}
           </div>
 
           {response.action === "link_existing" && reconciliation && (
-            <div className="space-y-1.5 text-xs">
+            <div className="space-y-2 text-xs">
               {!reconciliation.providerReady ? (
-                <p className="text-muted-foreground">{t("connect:relink.previewNotReady")}</p>
+                <p className="text-muted-foreground leading-relaxed">
+                  {t("connect:relink.previewNotReady")}
+                </p>
               ) : reconciliation.holdingsUpdated ? (
-                <p className="text-muted-foreground">
+                <p className="text-muted-foreground leading-relaxed">
                   {t("connect:relink.summary.holdingsRefreshed")}
                 </p>
               ) : (
-                <ul className="space-y-1">
-                  <li className="flex items-center gap-2">
-                    <Icons.Check className="text-success size-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      {t("connect:relink.matchedExistingCount", {
-                        count: reconciliation.matchedExisting,
-                      })}
-                    </span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Icons.Plus className="text-primary size-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      {t("connect:relink.newTransactionsCount", {
-                        count: reconciliation.newInserted,
-                      })}
-                    </span>
-                  </li>
-                  {reconciliation.preservedUserEdits > 0 && (
+                <div className="space-y-2">
+                  <ul className="space-y-1.5">
                     <li className="flex items-center gap-2">
-                      <Icons.ShieldCheck
-                        className="text-success size-3.5 shrink-0"
-                        aria-hidden="true"
-                      />
+                      <Icons.Check className="text-success size-3.5 shrink-0" aria-hidden="true" />
                       <span>
-                        {t("connect:relink.preservedEditsCount", {
-                          count: reconciliation.preservedUserEdits,
+                        {t("connect:relink.matchedExistingCount", {
+                          count: reconciliation.matchedExisting,
                         })}
                       </span>
                     </li>
-                  )}
+                    <li className="flex items-center gap-2">
+                      <Icons.Plus className="text-primary size-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {t("connect:relink.newTransactionsCount", {
+                          count: reconciliation.newInserted,
+                        })}
+                      </span>
+                    </li>
+                    {reconciliation.preservedUserEdits > 0 && (
+                      <li className="flex items-center gap-2">
+                        <Icons.ShieldCheck
+                          className="text-success size-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {t("connect:relink.preservedEditsCount", {
+                            count: reconciliation.preservedUserEdits,
+                          })}
+                        </span>
+                      </li>
+                    )}
+                  </ul>
                   {reconciliation.ambiguousStaged > 0 && (
-                    <li className="text-warning flex items-center gap-2 font-medium">
+                    <div className="bg-warning-subtle/50 text-warning-subtle-foreground flex items-center gap-2 rounded-lg px-2.5 py-2 font-medium">
                       <Icons.AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                       <span>
                         {t("connect:relink.possibleDuplicatesCount", {
                           count: reconciliation.ambiguousStaged,
                         })}
                       </span>
-                    </li>
+                    </div>
                   )}
-                </ul>
+                </div>
               )}
 
               {reconciliation.warning && (
@@ -318,11 +327,14 @@ function ResolvedRelinkCard({ entry }: { entry: ResolvedRelinkEntry }) {
           )}
 
           {response.localAccountId && (
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:items-center">
               {reconciliation && reconciliation.ambiguousStaged > 0 && (
                 <Link
                   to={`/activities?account=${encodeURIComponent(response.localAccountId)}&needsReview=true`}
-                  className={cn(buttonVariants({ size: "sm" }))}
+                  className={cn(
+                    buttonVariants({ size: "sm" }),
+                    "min-h-10 w-full sm:min-h-8 sm:w-auto",
+                  )}
                 >
                   {t("connect:relink.summary.reviewDuplicates", {
                     count: reconciliation.ambiguousStaged,
@@ -331,7 +343,10 @@ function ResolvedRelinkCard({ entry }: { entry: ResolvedRelinkEntry }) {
               )}
               <Link
                 to={`/accounts/${encodeURIComponent(response.localAccountId)}`}
-                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                  "min-h-10 w-full sm:min-h-8 sm:w-auto",
+                )}
               >
                 {t("connect:relink.summary.viewAccount")}
               </Link>
@@ -507,7 +522,7 @@ function PendingRelinkRow({
           className="mt-0.5 size-9 shrink-0 rounded-lg [&>svg]:size-4.5"
         />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <p dir="auto" className="truncate text-sm font-semibold rtl:text-right">
               {pending.name}
             </p>
@@ -534,258 +549,272 @@ function PendingRelinkRow({
         </div>
       </div>
 
-      <RadioGroup
-        value={choice.action}
-        onValueChange={(value) => handleActionChange(value as BrokerRelinkAction)}
-        className="space-y-2.5"
-        disabled={isBusy}
-      >
-        {/* Option 1: Link to existing permanent Wealthfolio account */}
-        <div
-          className={cn(
-            "rounded-lg border p-3 transition-colors",
-            choice.action === "link_existing" ? "border-primary/50 bg-muted/20" : "border-border",
-          )}
+      <div className="space-y-4 sm:ms-12">
+        <RadioGroup
+          value={choice.action}
+          onValueChange={(value) => handleActionChange(value as BrokerRelinkAction)}
+          className="space-y-2.5"
+          disabled={isBusy}
         >
-          <label htmlFor={linkRadioId} className="flex cursor-pointer items-start gap-3">
-            <RadioGroupItem
-              id={linkRadioId}
-              value="link_existing"
-              disabled={eligibleOptions.length === 0 || isBusy}
-              className="mt-0.5"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">{t("connect:relink.linkExisting")}</span>
-                {pending.recommendedAccountId && (
-                  <Badge className="bg-success-subtle text-success-subtle-foreground text-2xs h-5">
-                    {t("connect:relink.recommended")}
-                  </Badge>
-                )}
+          {/* Option 1: Connect to an existing Wealthfolio account */}
+          <div
+            className={cn(
+              "rounded-xl border p-3.5 transition-colors",
+              choice.action === "link_existing"
+                ? "border-primary/40 bg-muted/25"
+                : "border-border hover:bg-muted/15",
+            )}
+          >
+            <label htmlFor={linkRadioId} className="flex cursor-pointer items-start gap-3">
+              <RadioGroupItem
+                id={linkRadioId}
+                value="link_existing"
+                disabled={eligibleOptions.length === 0 || isBusy}
+                className="mt-0.5"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium">{t("connect:relink.linkExisting")}</span>
+                  {pending.recommendedAccountId && (
+                    <Badge className="bg-success-subtle text-success-subtle-foreground text-2xs h-5 font-medium">
+                      {t("connect:relink.recommended")}
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
+                  {eligibleOptions.length > 0
+                    ? t("connect:relink.linkExistingDescription")
+                    : t("connect:relink.noEligibleAccounts", { currency: pending.currency })}
+                </p>
               </div>
-              <p className="text-muted-foreground mt-0.5 text-xs">
-                {eligibleOptions.length > 0
-                  ? t("connect:relink.linkExistingDescription")
-                  : t("connect:relink.noEligibleAccounts", { currency: pending.currency })}
-              </p>
-            </div>
-          </label>
+            </label>
 
-          {choice.action === "link_existing" && eligibleOptions.length > 0 && (
-            <div className="mt-3 space-y-3 ps-0 sm:ps-7">
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor={`relink-target-${pending.providerAccountId}`}
-                  className="text-xs font-medium"
-                >
-                  {t("connect:relink.selectExistingAccount")}
-                </Label>
-                <Select
-                  value={effectiveTargetId}
-                  items={eligibleOptions.map((option) => ({
-                    value: option.localAccountId,
-                    label: formatTargetLabel(option, t),
-                  }))}
-                  onValueChange={(next) => {
-                    if (next !== null) handleTargetChange(next);
-                  }}
-                  disabled={isBusy}
-                >
-                  <SelectTrigger
-                    id={`relink-target-${pending.providerAccountId}`}
-                    data-testid={`relink-target-select-${pending.providerAccountId}`}
-                    className="w-full"
-                  >
-                    <SelectValue placeholder={t("connect:relink.selectExistingAccount")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {eligibleOptions.map((option) => (
-                      <SelectItem key={option.localAccountId} value={option.localAccountId}>
-                        {formatTargetLabel(option, t)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {selectedTarget?.candidate && (
-                  <p className="text-muted-foreground text-xs">
-                    {t(matchReasonKey(selectedTarget.candidate.reason))}
-                  </p>
-                )}
-              </div>
-
-              {isArchivedTarget && (
+            {choice.action === "link_existing" && eligibleOptions.length > 0 && (
+              <div className="mt-3.5 space-y-3 ps-0 sm:ps-7">
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor={reactivateCheckboxId}
-                    className="flex cursor-pointer items-center gap-2.5 text-xs"
+                  <Label
+                    htmlFor={`relink-target-${pending.providerAccountId}`}
+                    className="text-muted-foreground text-xs font-medium"
                   >
-                    <Checkbox
-                      id={reactivateCheckboxId}
-                      checked={choice.reactivateIfArchived}
-                      disabled={isBusy}
-                      onCheckedChange={(checked) =>
-                        setChoice((prev) => ({
-                          ...prev,
-                          reactivateIfArchived: checked === true,
-                        }))
-                      }
-                    />
-                    <span>{t("connect:relink.reactivateArchived")}</span>
-                  </label>
-                  {!choice.reactivateIfArchived && (
-                    <p className="text-muted-foreground ps-6 text-xs">
-                      {t("connect:relink.stayArchivedHint")}
+                    {t("connect:relink.selectExistingAccount")}
+                  </Label>
+                  <Select
+                    value={effectiveTargetId}
+                    items={eligibleOptions.map((option) => ({
+                      value: option.localAccountId,
+                      label: formatTargetLabel(option, t),
+                    }))}
+                    onValueChange={(next) => {
+                      if (next !== null) handleTargetChange(next);
+                    }}
+                    disabled={isBusy}
+                  >
+                    <SelectTrigger
+                      id={`relink-target-${pending.providerAccountId}`}
+                      data-testid={`relink-target-select-${pending.providerAccountId}`}
+                      className="bg-background min-h-10 w-full sm:min-h-9"
+                    >
+                      <SelectValue placeholder={t("connect:relink.selectExistingAccount")} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {eligibleOptions.map((option) => (
+                        <SelectItem key={option.localAccountId} value={option.localAccountId}>
+                          {formatTargetLabel(option, t)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedTarget?.candidate && (
+                    <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
+                      <Icons.Check className="text-success size-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t(matchReasonKey(selectedTarget.candidate.reason))}</span>
                     </p>
                   )}
                 </div>
-              )}
 
-              {requiresReplaceConfirmation && (
-                <Alert variant="warning" className="py-2.5">
-                  <Icons.AlertTriangle className="size-4" aria-hidden="true" />
-                  <AlertTitle className="text-xs font-semibold">
-                    {t("connect:relink.replaceConnectionWarningTitle")}
-                  </AlertTitle>
-                  <AlertDescription className="mt-1 space-y-2 text-xs">
-                    <p>{t("connect:relink.replaceConnectionWarningDescription")}</p>
+                {isArchivedTarget && (
+                  <div className="space-y-1.5">
                     <label
-                      htmlFor={replaceCheckboxId}
-                      className="text-foreground flex cursor-pointer items-center gap-2 font-medium"
+                      htmlFor={reactivateCheckboxId}
+                      className="flex min-h-9 cursor-pointer items-center gap-2.5 text-xs"
                     >
                       <Checkbox
-                        id={replaceCheckboxId}
-                        checked={choice.replaceExistingBinding}
+                        id={reactivateCheckboxId}
+                        checked={choice.reactivateIfArchived}
                         disabled={isBusy}
                         onCheckedChange={(checked) =>
                           setChoice((prev) => ({
                             ...prev,
-                            replaceExistingBinding: checked === true,
+                            reactivateIfArchived: checked === true,
                           }))
                         }
                       />
-                      <span>{t("connect:relink.replaceConnectionConfirm")}</span>
+                      <span>{t("connect:relink.reactivateArchived")}</span>
                     </label>
-                  </AlertDescription>
-                </Alert>
-              )}
-
-              {!isHoldingsTarget && (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowStartDate((open) => !open)}
-                    className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs underline-offset-2 hover:underline"
-                    disabled={isBusy}
-                  >
-                    <Icons.Calendar className="size-3.5" aria-hidden="true" />
-                    {t("connect:relink.startDateToggle")}
-                  </button>
-                  {showStartDate && (
-                    <div className="mt-2 max-w-xs space-y-1">
-                      <Label htmlFor={startDateInputId} className="text-xs">
-                        {t("connect:relink.startDateLabel")}
-                      </Label>
-                      <Input
-                        id={startDateInputId}
-                        type="date"
-                        dir="ltr"
-                        value={choice.startDate}
-                        disabled={isBusy}
-                        onChange={(e) => {
-                          previewRequestSeqRef.current += 1;
-                          setPreview(null);
-                          setChoice((prev) => ({ ...prev, startDate: e.target.value }));
-                        }}
-                      />
-                      <p className="text-muted-foreground text-xs">
-                        {t("connect:relink.startDateHelp")}
+                    {!choice.reactivateIfArchived && (
+                      <p className="text-muted-foreground ps-6 text-xs leading-relaxed">
+                        {t("connect:relink.stayArchivedHint")}
                       </p>
-                    </div>
-                  )}
-                </div>
-              )}
+                    )}
+                  </div>
+                )}
 
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handlePreview()}
-                  disabled={previewMutation.isPending || isBusy || !effectiveTargetId}
-                >
-                  {previewMutation.isPending ? (
-                    <>
-                      <Spinner className="me-1.5 size-3.5" />
-                      {t("connect:relink.previewing")}
-                    </>
-                  ) : (
-                    <>
-                      <Icons.Eye className="me-1.5 size-3.5" />
-                      {t("connect:relink.previewButton")}
-                    </>
-                  )}
-                </Button>
+                {requiresReplaceConfirmation && (
+                  <Alert variant="warning" className="py-2.5">
+                    <Icons.AlertTriangle className="size-4" aria-hidden="true" />
+                    <AlertTitle className="text-xs font-semibold">
+                      {t("connect:relink.replaceConnectionWarningTitle")}
+                    </AlertTitle>
+                    <AlertDescription className="mt-1 space-y-2 text-xs leading-relaxed">
+                      <p>{t("connect:relink.replaceConnectionWarningDescription")}</p>
+                      <label
+                        htmlFor={replaceCheckboxId}
+                        className="text-foreground flex min-h-8 cursor-pointer items-center gap-2 font-medium"
+                      >
+                        <Checkbox
+                          id={replaceCheckboxId}
+                          checked={choice.replaceExistingBinding}
+                          disabled={isBusy}
+                          onCheckedChange={(checked) =>
+                            setChoice((prev) => ({
+                              ...prev,
+                              replaceExistingBinding: checked === true,
+                            }))
+                          }
+                        />
+                        <span>{t("connect:relink.replaceConnectionConfirm")}</span>
+                      </label>
+                    </AlertDescription>
+                  </Alert>
+                )}
+
+                {!isHoldingsTarget && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowStartDate((open) => !open)}
+                      className="text-muted-foreground hover:text-foreground inline-flex min-h-8 items-center gap-1.5 text-xs underline-offset-2 hover:underline"
+                      disabled={isBusy}
+                    >
+                      <Icons.Calendar className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t("connect:relink.startDateToggle")}</span>
+                    </button>
+                    {showStartDate && (
+                      <div className="mt-2 space-y-1.5 sm:max-w-xs">
+                        <Label htmlFor={startDateInputId} className="text-xs">
+                          {t("connect:relink.startDateLabel")}
+                        </Label>
+                        <Input
+                          id={startDateInputId}
+                          type="date"
+                          dir="ltr"
+                          className="bg-background min-h-10 sm:min-h-9"
+                          value={choice.startDate}
+                          disabled={isBusy}
+                          onChange={(e) => {
+                            previewRequestSeqRef.current += 1;
+                            setPreview(null);
+                            setChoice((prev) => ({ ...prev, startDate: e.target.value }));
+                          }}
+                        />
+                        <p className="text-muted-foreground text-xs leading-relaxed">
+                          {t("connect:relink.startDateHelp")}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {matchingPreview && <RelinkPreviewPanel preview={matchingPreview} />}
               </div>
+            )}
+          </div>
 
-              {matchingPreview && <RelinkPreviewPanel preview={matchingPreview} />}
-            </div>
-          )}
-        </div>
-
-        {/* Option 2: Create a separate account */}
-        <div
-          className={cn(
-            "rounded-lg border p-3 transition-colors",
-            choice.action === "create_new" ? "border-primary/50 bg-muted/20" : "border-border",
-          )}
-        >
-          <label htmlFor={createRadioId} className="flex cursor-pointer items-start gap-3">
-            <RadioGroupItem id={createRadioId} value="create_new" className="mt-0.5" />
-            <div className="min-w-0 flex-1">
-              <span className="text-sm font-medium">{t("connect:relink.createSeparate")}</span>
-              <p className="text-muted-foreground mt-0.5 text-xs">
-                {t("connect:relink.createSeparateDescription")}
-              </p>
-            </div>
-          </label>
-        </div>
-
-        {/* Option 3: Skip / exclude from sync (only available for Connect v2 in-app management) */}
-        {canManageConnections && (
+          {/* Option 2: Add as a separate account */}
           <div
             className={cn(
-              "rounded-lg border p-3 transition-colors",
-              choice.action === "skip" ? "border-primary/50 bg-muted/20" : "border-border",
+              "rounded-xl border p-3.5 transition-colors",
+              choice.action === "create_new"
+                ? "border-primary/40 bg-muted/25"
+                : "border-border hover:bg-muted/15",
             )}
           >
-            <label htmlFor={skipRadioId} className="flex cursor-pointer items-start gap-3">
-              <RadioGroupItem id={skipRadioId} value="skip" className="mt-0.5" />
+            <label htmlFor={createRadioId} className="flex cursor-pointer items-start gap-3">
+              <RadioGroupItem id={createRadioId} value="create_new" className="mt-0.5" />
               <div className="min-w-0 flex-1">
-                <span className="text-sm font-medium">{t("connect:relink.skipAccount")}</span>
-                <p className="text-muted-foreground mt-0.5 text-xs">
-                  {t("connect:relink.skipAccountDescription")}
+                <span className="text-sm font-medium">{t("connect:relink.createSeparate")}</span>
+                <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
+                  {t("connect:relink.createSeparateDescription")}
                 </p>
               </div>
             </label>
           </div>
-        )}
-      </RadioGroup>
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button type="button" size="sm" onClick={() => void handleConfirm()} disabled={!canConfirm}>
-          {isBusy ? (
-            <>
-              <Spinner className="me-1.5 size-3.5" />
-              {t("connect:relink.applying")}
-            </>
-          ) : choice.action === "link_existing" ? (
-            t("connect:relink.confirmLink")
-          ) : choice.action === "create_new" ? (
-            t("connect:relink.confirmCreate")
-          ) : (
-            t("connect:relink.confirmSkip")
+          {/* Option 3: Don't import (only available for Connect v2 in-app management) */}
+          {canManageConnections && (
+            <div
+              className={cn(
+                "rounded-xl border p-3.5 transition-colors",
+                choice.action === "skip"
+                  ? "border-primary/40 bg-muted/25"
+                  : "border-border hover:bg-muted/15",
+              )}
+            >
+              <label htmlFor={skipRadioId} className="flex cursor-pointer items-start gap-3">
+                <RadioGroupItem id={skipRadioId} value="skip" className="mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-medium">{t("connect:relink.skipAccount")}</span>
+                  <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
+                    {t("connect:relink.skipAccountDescription")}
+                  </p>
+                </div>
+              </label>
+            </div>
           )}
-        </Button>
+        </RadioGroup>
+
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+          {choice.action === "link_existing" && eligibleOptions.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-10 w-full sm:min-h-9 sm:w-auto"
+              onClick={() => void handlePreview()}
+              disabled={previewMutation.isPending || isBusy || !effectiveTargetId}
+            >
+              {previewMutation.isPending ? (
+                <>
+                  <Spinner className="me-1.5 size-4" />
+                  {t("connect:relink.previewing")}
+                </>
+              ) : (
+                <>
+                  <Icons.Eye className="me-1.5 size-4" />
+                  {t("connect:relink.previewButton")}
+                </>
+              )}
+            </Button>
+          )}
+          <Button
+            type="button"
+            className="min-h-10 w-full sm:min-h-9 sm:w-auto"
+            onClick={() => void handleConfirm()}
+            disabled={!canConfirm}
+          >
+            {isBusy ? (
+              <>
+                <Spinner className="me-1.5 size-4" />
+                {t("connect:relink.applying")}
+              </>
+            ) : choice.action === "link_existing" ? (
+              t("connect:relink.confirmLink")
+            ) : choice.action === "create_new" ? (
+              t("connect:relink.confirmCreate")
+            ) : (
+              t("connect:relink.confirmSkip")
+            )}
+          </Button>
+        </div>
       </div>
     </li>
   );
@@ -793,7 +822,7 @@ function PendingRelinkRow({
 
 /**
  * Pending broker accounts that match one or more existing local Wealthfolio accounts,
- * grouped by brokerage connection so users can link without duplicating history.
+ * grouped by brokerage connection so users can connect without duplicating history.
  */
 export function AccountRelinkList({
   pendingRelinks,

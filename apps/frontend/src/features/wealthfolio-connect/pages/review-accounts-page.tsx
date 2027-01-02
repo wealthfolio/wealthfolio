@@ -109,22 +109,26 @@ export default function ReviewAccountsPage() {
   const heading =
     pendingRelinks.length > 0 && accounts.length === 0
       ? t("connect:relink.pageTitle", { count: pendingRelinks.length })
-      : accounts.length === 0 && !hasRelinkSection
+      : pendingRelinks.length > 0 && accounts.length > 0
         ? t("connect:setup.reviewAccounts")
-        : accounts.length === 0 && resolvedRelinks.length > 0
-          ? t("connect:relink.allResolvedTitle")
-          : needsSetup
-            ? t("connect:newAccounts.title")
-            : t("connect:newAccounts.reviewTitle", { count: accounts.length });
+        : accounts.length === 0 && !hasRelinkSection
+          ? t("connect:setup.reviewAccounts")
+          : accounts.length === 0 && resolvedRelinks.length > 0
+            ? t("connect:relink.allResolvedTitle")
+            : needsSetup
+              ? t("connect:newAccounts.title")
+              : t("connect:newAccounts.reviewTitle", { count: accounts.length });
 
   const description =
     pendingRelinks.length > 0 && accounts.length === 0
       ? t("connect:relink.pageDescription")
-      : accounts.length === 0
-        ? undefined
-        : needsSetup
-          ? t("connect:newAccounts.description")
-          : t("connect:newAccounts.reviewDescription");
+      : pendingRelinks.length > 0 && accounts.length > 0
+        ? t("connect:relink.pageDescription")
+        : accounts.length === 0
+          ? undefined
+          : needsSetup
+            ? t("connect:newAccounts.description")
+            : t("connect:newAccounts.reviewDescription");
 
   return (
     <Page>
@@ -183,7 +187,9 @@ export default function ReviewAccountsPage() {
             />
           ) : pendingRelinks.length === 0 && resolvedRelinks.length > 0 ? (
             <div className="flex justify-end">
-              <Button onClick={goBack}>{t("common:finish")}</Button>
+              <Button className="min-h-10 w-full sm:min-h-9 sm:w-auto" onClick={goBack}>
+                {t("common:finish")}
+              </Button>
             </div>
           ) : !hasRelinkSection && isError ? (
             // An empty list after a failed read says nothing about what waits for review.
