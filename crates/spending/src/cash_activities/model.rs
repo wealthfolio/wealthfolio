@@ -87,10 +87,13 @@ pub struct CashActivitySearchRequest {
     /// Date window — RFC3339 strings, inclusive.
     pub start_date: Option<String>,
     pub end_date: Option<String>,
-    /// Absolute amount range (operates on |amount|).
+    /// Absolute amount range (operates on |amount|), in the base currency
+    /// when the search has one. Each amount is converted at its transaction's
+    /// date; a row without a rate is kept.
     pub min_amount: Option<f64>,
     pub max_amount: Option<f64>,
-    /// Sort.
+    /// Sort. Amounts are compared in the base currency, like the range above;
+    /// rows without a rate come last.
     #[serde(default)]
     pub sort_by: CashActivitySortField,
     #[serde(default)]

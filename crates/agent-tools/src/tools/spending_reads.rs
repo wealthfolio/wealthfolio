@@ -212,7 +212,7 @@ impl AgentTool for SearchSpendingTransactions {
         "search_spending_transactions"
     }
     fn description(&self) -> &'static str {
-        "Search posted cash transactions only within enabled, opted-in Spending accounts. Filters intersect, including explicit activityIds. Returns totalCount, offset, limit and hasMore; paginate until hasMore is false. All amounts and effectiveAllocations are in each transaction's currency; do not add different currencies. Splits win over legacy hidden assignments: use effectiveAllocations for categories, and hasHiddenAssignment for diagnostics. Full splits are returned for explicit reviewed replacement through commit_transaction_categories(expectedSplits). A row's payee is the one shown in the app; importedPayee is the name its source gave; payeeSource says how it got its payee: manual (the user chose or cleared it), rule, or import (found from the imported name). No FX or investment access is needed."
+        "Search posted cash transactions only within enabled, opted-in Spending accounts. Filters intersect, including explicit activityIds. Returns totalCount, offset, limit and hasMore; paginate until hasMore is false. All amounts and effectiveAllocations are in each transaction's currency; do not add different currencies. minAmount, maxAmount and sortBy amount compare the plain numbers without converting them, so use them only on transactions in one currency. Splits win over legacy hidden assignments: use effectiveAllocations for categories, and hasHiddenAssignment for diagnostics. Full splits are returned for explicit reviewed replacement through commit_transaction_categories(expectedSplits). A row's payee is the one shown in the app; importedPayee is the name its source gave; payeeSource says how it got its payee: manual (the user chose or cleared it), rule, or import (found from the imported name). No FX or investment access is needed."
     }
     fn input_schema(&self) -> Value {
         let ids = json!({"type":"array","maxItems":100,"items":{"type":"string","minLength":1}});
@@ -223,7 +223,7 @@ impl AgentTool for SearchSpendingTransactions {
             "activityTypes":{"type":"array","items":{"type":"string","enum":wealthfolio_spending::cash_activities::CASH_ACTIVITY_TYPES}},
             "status":{"type":"string","enum":["all","uncategorized","categorized","needs_review","no_payee","to_review"],"description":"no_payee is spending and income whose payee was not found yet, not those the user cleared. to_review is every transaction that needs review, a category or, once there are payees, spending without a payee whose text another such transaction shares."},
             "startDate":{"type":"string","description":DATE_BOUND_DESCRIPTION}, "endDate":{"type":"string","description":DATE_BOUND_DESCRIPTION},
-            "minAmount":{"type":"number","minimum":0}, "maxAmount":{"type":"number","minimum":0},
+            "minAmount":{"type":"number","minimum":0,"description":"In each transaction's own currency."}, "maxAmount":{"type":"number","minimum":0,"description":"In each transaction's own currency."},
             "sortBy":{"type":"string","enum":["date","amount"]}, "sortDir":{"type":"string","enum":["asc","desc"]},
             "offset":{"type":"integer","minimum":0,"default":0}, "limit":{"type":"integer","minimum":1,"maximum":100,"default":50}
         },"additionalProperties":false})

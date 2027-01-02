@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import enCommon from "@/i18n/locales/en/common.json";
 
 import type { NetSummary } from "../types/cash-activity";
+import type { AmountRange } from "./amount-range-filter";
 import { TransactionsFilterBar } from "./transactions-filter-bar";
 
 const EMPTY: NetSummary = { byCurrency: [], converted: null };
@@ -23,6 +24,7 @@ function renderBar(
     isMobile?: boolean;
     selectedFlows?: Set<string>;
     displayOptions?: ListDisplayOption[];
+    amountRange?: AmountRange;
     singleAccount?: boolean;
     selection?: React.ComponentProps<typeof TransactionsFilterBar>["selection"];
   } = {},
@@ -50,8 +52,9 @@ function renderBar(
       selectedFlows={overrides.selectedFlows ?? new Set()}
       onFlowsChange={vi.fn()}
       payeeOptions={[]}
-      amountRange={{ min: null, max: null }}
+      amountRange={overrides.amountRange ?? { min: null, max: null }}
       onAmountRangeChange={vi.fn()}
+      baseCurrency="CZK"
       accountOptions={[]}
       typeOptions={[]}
       categoryOptions={[]}
@@ -83,6 +86,28 @@ describe("TransactionsFilterBar on a phone", () => {
     expect(select).toHaveAttribute("aria-pressed", "false");
     await user.click(select);
     expect(onToggle).toHaveBeenCalledOnce();
+  });
+});
+
+describe("TransactionsFilterBar amount range", () => {
+  it.each([
+    [{ min: 1500, max: null }, "≥ 1500 CZK"],
+    [{ min: null, max: 200 }, "≤ 200 CZK"],
+    [{ min: 200, max: 1500 }, "200 – 1500 CZK"],
+  ])("names the currency of the range %o", (amountRange, label) => {
+    renderBar({}, { amountRange });
+
+    expect(screen.getByText(label)).toBeInTheDocument();
+  });
+
+  it("names the currency where the range is typed", async () => {
+    const user = userEvent.setup();
+    renderBar({});
+
+    await user.click(screen.getByRole("button", { name: "Amount" }));
+
+    expect(await screen.findByText("Min (CZK)")).toBeInTheDocument();
+    expect(screen.getByText("Max (CZK)")).toBeInTheDocument();
   });
 });
 

@@ -1658,6 +1658,7 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
           payeeOptions={payeeOptions}
           amountRange={amountRange}
           onAmountRangeChange={setAmountRange}
+          baseCurrency={settings?.baseCurrency ?? "USD"}
           accountOptions={accountOptions}
           typeOptions={typeOptions}
           categoryOptions={categoryOptions}
