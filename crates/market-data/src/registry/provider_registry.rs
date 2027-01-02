@@ -149,10 +149,10 @@ impl ProviderRegistry {
     fn quote_scope(provider: &ProviderId, context: &QuoteContext, historical: bool) -> ProviderId {
         let provider_scope = Self::quote_provider_scope(provider, context);
         let override_symbol = context.overrides.as_ref().and_then(|overrides| {
-            match context.assigned_custom_provider() {
-                Some(code) => overrides.get(&format!("CUSTOM:{code}")),
-                None => overrides.get(provider),
-            }
+            context
+                .assigned_custom_provider()
+                .and_then(|code| overrides.get(&format!("CUSTOM:{code}")))
+                .or_else(|| overrides.get(provider))
         });
         Cow::Owned(format!(
             "{provider_scope}:{historical}:{:?}:{:?}:{:?}",
@@ -2000,16 +2000,33 @@ mod tests {
 
     #[test]
     fn quote_timeout_distinguishes_custom_symbol_overrides() {
+        let registry = ProviderRegistry::new(vec![], Arc::new(MockResolver));
         let id = Cow::Borrowed(DATA_SOURCE_CUSTOM_SCRAPER);
-        let mut context = equity_context(Some(DATA_SOURCE_CUSTOM_SCRAPER), Some("feed"));
-        let original = ProviderRegistry::quote_scope(&id, &context, true);
-        context.overrides = Some(
-            crate::models::ProviderOverrides::from_json(&serde_json::json!({
-                "CUSTOM:feed": { "type":"equity_symbol", "symbol":"OTHER" }
-            }))
-            .unwrap(),
-        );
-        assert_ne!(original, ProviderRegistry::quote_scope(&id, &context, true));
+        let context = |generic: &str, specific: Option<&str>| {
+            let mut ctx = equity_context(Some(DATA_SOURCE_CUSTOM_SCRAPER), Some("feed"));
+            let symbol = |value: &str| ProviderInstrument::EquitySymbol {
+                symbol: Arc::from(value),
+            };
+            let mut overrides = crate::models::ProviderOverrides::new();
+            overrides.insert(id.to_string(), symbol(generic));
+            if let Some(value) = specific {
+                overrides.insert("CUSTOM:feed".into(), symbol(value));
+            }
+            ctx.overrides = Some(overrides);
+            ctx
+        };
+        let timeout = MarketDataError::Timeout {
+            provider: id.to_string(),
+        };
+
+        registry.quote_failure(&id, &context("OLD", None), true, &timeout);
+        assert!(!registry.quote_allowed(&id, &context("OLD", None), true));
+        assert!(registry.quote_allowed(&id, &context("NEW", None), true));
+
+        // A generic edit cannot bypass a timeout on the feed-specific symbol.
+        registry.quote_failure(&id, &context("OLD", Some("FEED")), true, &timeout);
+        assert!(!registry.quote_allowed(&id, &context("NEW", Some("FEED")), true));
+        assert!(registry.quote_allowed(&id, &context("OLD", Some("OTHER")), true));
     }
 
     #[tokio::test]
