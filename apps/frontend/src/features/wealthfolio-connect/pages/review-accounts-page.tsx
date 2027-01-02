@@ -14,76 +14,86 @@ import {
   Icons,
 } from "@wealthfolio/ui";
 import type { TFunction } from "i18next";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
-import { toast } from "sonner";
-import { AccountRelinkList, type ResolvedRelinkEntry } from "../components/account-relink-list";
-import { AccountReviewList } from "../components/account-review-list";
+import { useLocation, useNavigate } from "react-router-dom";
+import { AccountReviewList, type ReviewListSummary } from "../components/account-review-list";
 import { PortalLink } from "../components/portal-link";
+import { useBrokerAccounts } from "../hooks/use-broker-accounts";
 import {
   getBrokerUiState,
   shouldFetchBrokerInventory,
   useBrokerReadiness,
 } from "../hooks/use-broker-readiness";
 import { useBrokerRelinkCandidates } from "../hooks/use-broker-relink";
-import { useBrokerAccounts } from "../hooks/use-broker-accounts";
-import { accountsToReview, PENDING_RELINKS_TOAST_ID } from "../lib/account-review";
+import { accountsToReview, REVIEW_ACCOUNTS_URL } from "../lib/account-review";
 import { hasBrokerSync } from "../lib/plan-capabilities";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 import { getInstitutions, listBrokerConnections } from "../services/broker-service";
 
 function getReviewPageHeader(
   {
-    pendingRelinkCount,
-    resolvedRelinkCount,
-    reviewAccountCount,
+    totalCount,
+    readyCount,
+    undecidedCount,
+    hasRelinks,
     needsSetup,
   }: {
-    pendingRelinkCount: number;
-    resolvedRelinkCount: number;
-    reviewAccountCount: number;
+    totalCount: number;
+    readyCount: number;
+    undecidedCount: number;
+    hasRelinks: boolean;
     needsSetup: boolean;
   },
   t: TFunction,
 ): { heading: string; description?: string } {
-  if (pendingRelinkCount > 0) {
+  if (totalCount === 0) {
+    return { heading: t("connect:setup.reviewAccounts") };
+  }
+  if (undecidedCount > 0) {
     return {
-      heading:
-        reviewAccountCount > 0
-          ? t("connect:setup.reviewAccounts")
-          : t("connect:relink.pageTitle", { count: pendingRelinkCount }),
-      description: t("connect:relink.pageDescription"),
+      heading: t("connect:newAccounts.reviewTitle", { count: totalCount }),
+      description:
+        readyCount > 0
+          ? t("connect:relink.subtitlePartial", { count: undecidedCount })
+          : t("connect:relink.subtitleAllUndecided"),
     };
   }
-  if (reviewAccountCount > 0) {
+  if (!hasRelinks && needsSetup) {
     return {
-      heading: needsSetup
-        ? t("connect:newAccounts.title")
-        : t("connect:newAccounts.reviewTitle", { count: reviewAccountCount }),
-      description: needsSetup
-        ? t("connect:newAccounts.description")
-        : t("connect:newAccounts.reviewDescription"),
+      heading: t("connect:newAccounts.title"),
+      description: t("connect:newAccounts.description"),
     };
   }
   return {
-    heading:
-      resolvedRelinkCount > 0
-        ? t("connect:relink.allResolvedTitle")
-        : t("connect:setup.reviewAccounts"),
+    heading: t("connect:newAccounts.reviewTitle", { count: totalCount }),
+    description: t("connect:newAccounts.reviewDescription"),
   };
 }
 
-/** The synced accounts and pending broker relinks the user has not reviewed yet, on one page. */
+/** The synced accounts and pending broker matches the user has not reviewed yet, on one page. */
 export default function ReviewAccountsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const goBack = useBackNavigation("/connect");
+  const { pathname } = useLocation();
+  // Linking imports history, so a save can outlast the visit. Phones keep this page mounted
+  // behind other tabs, so being mounted does not mean the user is still here.
+  const isShownRef = useRef(false);
+  useEffect(() => {
+    isShownRef.current = pathname === REVIEW_ACCOUNTS_URL;
+    return () => {
+      isShownRef.current = false;
+    };
+  }, [pathname]);
+  const handleDone = useCallback(() => {
+    if (isShownRef.current) goBack();
+  }, [goBack]);
   const { isConnected, userInfo } = useWealthfolioConnect();
-  const [resolvedRelinks, setResolvedRelinks] = useState<ResolvedRelinkEntry[]>([]);
+  const [liveSummary, setLiveSummary] = useState<ReviewListSummary | null>(null);
 
   // Include archived accounts so relink matching can link/reactivate archived targets,
-  // while filtering active accounts below for the new-accounts review list.
+  // while filtering active accounts below for the already-created review list.
   const {
     accounts: allLocalAccounts,
     isLoading: isLoadingAccounts,
@@ -113,7 +123,7 @@ export default function ReviewAccountsPage() {
     enabled: canFetchInventory,
   });
   const {
-    data: pendingRelinksData = [],
+    data: pendingRelinks = [],
     isLoading: isLoadingRelinks,
     isError: isRelinksError,
     refetch: refetchRelinks,
@@ -127,15 +137,6 @@ export default function ReviewAccountsPage() {
     queryFn: getInstitutions,
   });
 
-  const resolvedIds = useMemo(
-    () => new Set(resolvedRelinks.map((entry) => entry.pending.providerAccountId)),
-    [resolvedRelinks],
-  );
-  const pendingRelinks = useMemo(
-    () => pendingRelinksData.filter((item) => !resolvedIds.has(item.providerAccountId)),
-    [pendingRelinksData, resolvedIds],
-  );
-
   const activeLocalAccounts = useMemo(
     () => allLocalAccounts.filter((account) => !account.isArchived),
     [allLocalAccounts],
@@ -144,15 +145,33 @@ export default function ReviewAccountsPage() {
   // Accounts with no tracking mode are not syncing yet; the others only need a look.
   const needsSetup = accounts.some((account) => account.trackingMode === "NOT_SET");
 
-  const hasRelinkSection = pendingRelinks.length > 0 || resolvedRelinks.length > 0;
+  const hasRows = accounts.length > 0 || pendingRelinks.length > 0;
   const isLoading = isLoadingAccounts || (canFetchInventory && isLoadingRelinks);
   const isError = isAccountsError || (canFetchInventory && isRelinksError);
 
+  const handleSummaryChange = useCallback((next: ReviewListSummary) => {
+    setLiveSummary((prev) =>
+      prev &&
+      prev.totalCount === next.totalCount &&
+      prev.readyCount === next.readyCount &&
+      prev.undecidedCount === next.undecidedCount
+        ? prev
+        : next,
+    );
+  }, []);
+
+  const totalCount = hasRows
+    ? (liveSummary?.totalCount ?? accounts.length + pendingRelinks.length)
+    : 0;
+  const readyCount = hasRows ? (liveSummary?.readyCount ?? accounts.length) : 0;
+  const undecidedCount = hasRows ? (liveSummary?.undecidedCount ?? 0) : 0;
+
   const { heading, description } = getReviewPageHeader(
     {
-      pendingRelinkCount: pendingRelinks.length,
-      resolvedRelinkCount: resolvedRelinks.length,
-      reviewAccountCount: accounts.length,
+      totalCount,
+      readyCount,
+      undecidedCount,
+      hasRelinks: pendingRelinks.length > 0,
       needsSetup,
     },
     t,
@@ -178,49 +197,21 @@ export default function ReviewAccountsPage() {
         }
       />
       <PageContent>
-        <div className="mx-auto max-w-3xl space-y-6 pt-4 pb-8 sm:pt-6">
-          {hasRelinkSection && (
-            <AccountRelinkList
+        <div className="mx-auto max-w-3xl pt-4 pb-8 sm:pt-6">
+          {hasRows ? (
+            <AccountReviewList
+              accounts={accounts}
               pendingRelinks={pendingRelinks}
               localAccounts={allLocalAccounts}
               brokerAccounts={brokerAccounts}
               connections={connections}
               platforms={platforms}
               canManageConnections={canManageConnections}
-              resolvedEntries={resolvedRelinks}
-              onResolved={(entry) => {
-                const remainingCount = pendingRelinks.filter(
-                  (item) => item.providerAccountId !== entry.pending.providerAccountId,
-                ).length;
-                if (remainingCount === 0) {
-                  toast.dismiss(PENDING_RELINKS_TOAST_ID);
-                }
-                setResolvedRelinks((prev) => [
-                  ...prev.filter(
-                    (existing) =>
-                      existing.pending.providerAccountId !== entry.pending.providerAccountId,
-                  ),
-                  entry,
-                ]);
-              }}
-            />
-          )}
-
-          {accounts.length > 0 ? (
-            <AccountReviewList
-              accounts={accounts}
-              connections={connections}
-              platforms={platforms}
-              onDone={pendingRelinks.length > 0 ? () => {} : goBack}
+              onDone={handleDone}
               onDismiss={goBack}
+              onSummaryChange={handleSummaryChange}
             />
-          ) : pendingRelinks.length === 0 && resolvedRelinks.length > 0 ? (
-            <div className="flex justify-end">
-              <Button className="min-h-10 w-full sm:min-h-9 sm:w-auto" onClick={goBack}>
-                {t("common:finish")}
-              </Button>
-            </div>
-          ) : !hasRelinkSection && isError ? (
+          ) : isError ? (
             // An empty list after a failed read says nothing about what waits for review.
             <Empty>
               <EmptyHeader>
@@ -242,7 +233,6 @@ export default function ReviewAccountsPage() {
               </EmptyContent>
             </Empty>
           ) : (
-            !hasRelinkSection &&
             !isLoading && (
               <p className="text-muted-foreground py-12 text-center text-sm">
                 {t("connect:newAccounts.nothingToReview")}

@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BrokerReadinessResponse } from "../types";
+import { QueryKeys } from "@/lib/query-keys";
+import type { Account } from "@/lib/types";
+import type { BrokerAccount, BrokerReadinessResponse, BrokerSyncState } from "../types";
 import { brokerUi } from "../lib/broker-ui-state.fixture";
 import { useAggregatedSyncStatus } from "./use-aggregated-sync-status";
 
@@ -14,12 +18,13 @@ const context = vi.hoisted(() => ({
   error: null as string | null,
   userInfo: null as unknown,
   brokerReadiness: undefined as BrokerReadinessResponse | undefined,
+  syncStates: [] as BrokerSyncState[],
 }));
 vi.mock("../providers/wealthfolio-connect-provider", () => ({
   useWealthfolioConnect: () => context,
 }));
 vi.mock("./use-sync-states", () => ({
-  useSyncStates: () => ({ data: [], isLoading: false }),
+  useSyncStates: () => ({ data: context.syncStates, isLoading: false }),
 }));
 vi.mock("./use-broker-readiness", async () => {
   const actual =
@@ -39,6 +44,7 @@ afterEach(() => {
   context.isSessionUnavailable = false;
   context.error = null;
   context.brokerReadiness = undefined;
+  context.syncStates = [];
 });
 
 describe("subscription navigation status", () => {
@@ -110,6 +116,61 @@ describe("subscription navigation status", () => {
     const { result } = renderHook(useAggregatedSyncStatus);
     expect(result.current.status).toBe("needs_review");
     expect(result.current.hasIssues).toBe(true);
+    expect(result.current.issueCount).toBe(0);
+  });
+
+  it("keeps status neutral (idle) when the only NEEDS_REVIEW state is waiting for broker initial sync", () => {
+    context.userInfo = { team: { subscription_status: "active", plan: "essentials" } };
+    context.syncStates = [
+      {
+        accountId: "acc-1",
+        provider: "SNAPTRADE",
+        syncStatus: "NEEDS_REVIEW",
+        lastError: "Holdings synced, but activity sync needs attention.",
+      } as BrokerSyncState,
+    ];
+
+    const client = new QueryClient();
+    client.setQueryData<Account[]>(
+      [QueryKeys.ACCOUNTS, false],
+      [{ id: "acc-1", name: "My TFSA", providerAccountId: "prov-1" } as Account],
+    );
+    client.setQueryData<BrokerAccount[]>(
+      [QueryKeys.BROKER_ACCOUNTS],
+      [
+        {
+          id: "prov-1",
+          sync_enabled: true,
+          is_paper: false,
+          shared_with_household: false,
+          sync_status: { transactions: { initial_sync_completed: false } },
+        } as BrokerAccount,
+      ],
+    );
+
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+
+    const { result } = renderHook(useAggregatedSyncStatus, { wrapper });
+    expect(result.current.status).toBe("idle");
+    expect(result.current.hasIssues).toBe(false);
+    expect(result.current.issueCount).toBe(0);
+  });
+
+  it("falls back to preparing error text when broker accounts are not cached yet", () => {
+    context.userInfo = { team: { subscription_status: "active", plan: "essentials" } };
+    context.syncStates = [
+      {
+        accountId: "acc-1",
+        provider: "SNAPTRADE",
+        syncStatus: "NEEDS_REVIEW",
+        lastError: "Activity sync deferred: Provider transaction sync is still preparing",
+      } as BrokerSyncState,
+    ];
+
+    const { result } = renderHook(useAggregatedSyncStatus);
+    expect(result.current.status).toBe("idle");
+    expect(result.current.hasIssues).toBe(false);
     expect(result.current.issueCount).toBe(0);
   });
 });

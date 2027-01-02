@@ -29,6 +29,7 @@ import {
   useBrokerRelinkCandidates,
   useCreateBrokerPortal,
   useImportRunsInfinite,
+  useUnresolvedRelinkDuplicateCounts,
 } from "@/features/wealthfolio-connect/hooks";
 import { useSyncBrokerData } from "@/features/wealthfolio-connect/hooks/use-sync-broker-data";
 import { useWealthfolioConnect } from "@/features/wealthfolio-connect/providers/wealthfolio-connect-provider";
@@ -112,6 +113,9 @@ export default function ConnectPage() {
   const { data: pendingRelinks = [] } = useBrokerRelinkCandidates({
     enabled: canFetchBrokerInventory,
   });
+  const { data: possibleDuplicateCounts = {} } = useUnresolvedRelinkDuplicateCounts({
+    enabled: isConnected && showBrokerSync,
+  });
   const { mutate: syncBrokerData, isPending: isSyncing } = useSyncBrokerData();
   const deviceSyncStatus = useSyncStatus();
   const showConnectDeviceAction =
@@ -178,8 +182,22 @@ export default function ConnectPage() {
 
   const attentionItems = useMemo(
     () =>
-      buildAttentionItems(brokerageRows, syncStates, localAccounts, recentActivity, pendingRelinks),
-    [brokerageRows, syncStates, localAccounts, recentActivity, pendingRelinks],
+      buildAttentionItems(
+        brokerageRows,
+        syncStates,
+        localAccounts,
+        recentActivity,
+        pendingRelinks,
+        possibleDuplicateCounts,
+      ),
+    [
+      brokerageRows,
+      syncStates,
+      localAccounts,
+      recentActivity,
+      pendingRelinks,
+      possibleDuplicateCounts,
+    ],
   );
 
   const lastBrokerSyncAt = useMemo(
@@ -665,6 +683,22 @@ function AttentionRow({
           retry
         );
       break;
+    case "possibleDuplicates":
+      icon = <WarningIcon weight="duotone" className="text-warning size-5 shrink-0" />;
+      title = t("connect:attention.possibleDuplicates", {
+        account: item.name,
+        count: item.count,
+      });
+      details = [item.brokerage];
+      action = (
+        <Link
+          to={`/activities?account=${encodeURIComponent(item.accountId)}&needsReview=true`}
+          className={cn(buttonVariants({ variant: "outline", size: "sm" }), buttonClass)}
+        >
+          {t("connect:syncHistory.review")}
+        </Link>
+      );
+      break;
     case "relink":
       icon = <WarningIcon weight="duotone" className="text-warning size-5 shrink-0" />;
       title = t("connect:relink.attentionTitle", { count: item.pendingRelinks.length });
@@ -857,13 +891,18 @@ const STATE_TONE: Record<BrokerAccountState | BrokerageState, string> = {
   failed: "text-destructive",
   needsReview: "text-warning",
   needsSetup: "text-warning",
+  waiting: "text-muted-foreground",
   syncing: "text-muted-foreground",
   excluded: "text-muted-foreground",
   ok: "",
   inactive: "",
 };
 
-function stateLabel(state: BrokerAccountState | BrokerageState, t: TFunction): string | null {
+function stateLabel(
+  state: BrokerAccountState | BrokerageState,
+  t: TFunction,
+  brokerName: string,
+): string | null {
   switch (state) {
     case "reconnect":
       return t("connect:connections.disconnected");
@@ -873,6 +912,8 @@ function stateLabel(state: BrokerAccountState | BrokerageState, t: TFunction): s
       return t("connect:status.needsReview");
     case "needsSetup":
       return t("connect:accounts.needsSetup");
+    case "waiting":
+      return t("connect:status.waitingForBroker", { broker: brokerName });
     case "syncing":
       return t("connect:status.syncing");
     case "excluded":
@@ -902,7 +943,7 @@ function BrokerageItem({
   onToggle: () => void;
 }) {
   const { t } = useTranslation();
-  const label = stateLabel(row.state, t);
+  const label = stateLabel(row.state, t, row.name);
   const inactive = row.state === "inactive";
 
   return (
@@ -957,7 +998,9 @@ function BrokerageItem({
                   ) : (
                     <span className="text-muted-foreground truncate">{name}</span>
                   )}
-                  <span className={cn("shrink-0", STATE_TONE[state])}>{stateLabel(state, t)}</span>
+                  <span className={cn("shrink-0", STATE_TONE[state])}>
+                    {stateLabel(state, t, row.name)}
+                  </span>
                 </li>
               );
             })

@@ -938,4 +938,36 @@ describe("authenticated subscription view", () => {
     expect(sync.listBrokerConnections).not.toHaveBeenCalled();
     expect(sync.listBrokerAccounts).not.toHaveBeenCalled();
   });
+
+  it("shows Waiting for {broker} in broker settings when sync_status initial_sync_completed is false", async () => {
+    setDefaultBrokerMocks();
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.listBrokerConnections.mockResolvedValue([
+      {
+        id: "auth-1",
+        status: "connected",
+        disabled: false,
+        brokerage: { display_name: "Questrade" },
+      },
+    ]);
+    sync.listBrokerAccounts.mockResolvedValue([
+      {
+        id: "ba-1",
+        name: "Questrade TFSA",
+        brokerage_authorization: "auth-1",
+        sync_enabled: true,
+        is_paper: false,
+        shared_with_household: false,
+        sync_status: {
+          transactions: { initial_sync_completed: false },
+          holdings: { initial_sync_completed: false },
+        },
+      },
+    ]);
+
+    renderView();
+
+    const waitingLabels = await screen.findAllByText("connect:status.waitingForBroker");
+    expect(waitingLabels.length).toBeGreaterThan(0);
+  });
 });

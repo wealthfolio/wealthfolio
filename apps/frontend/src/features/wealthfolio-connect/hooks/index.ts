@@ -7,7 +7,7 @@ export {
   useBrokerRelinkCandidates,
   usePreviewBrokerRelink,
   useResolveAmbiguousRelinkActivity,
-  useResolveBrokerRelink,
+  useUnresolvedRelinkDuplicateCounts,
 } from "./use-broker-relink";
 export { usePostLoginConnectSync } from "./use-post-login-connect-sync";
 export {
