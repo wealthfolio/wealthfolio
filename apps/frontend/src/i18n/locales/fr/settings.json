@@ -1254,7 +1254,7 @@
           "asset_references": "Supprimez d’abord les classifications d’actifs et les références aux objectifs d’allocation.",
           "category_rollover": "Supprimez d’abord les paramètres de report enregistrés des deux catégories, même désactivés.",
           "group_rollover": "Désactivez le report des groupes de dépenses concernés avant de changer de groupe. La fusion au sein d’un même groupe est autorisée.",
-          "exclusions": "La source et la destination doivent avoir le même réglage effectif « Exclure des dépenses », y compris les exclusions héritées.",
+          "exclusions": "La source et la destination doivent avoir le même statut d’exclusion, y compris les exclusions héritées.",
           "budget_destination": "Cette catégorie a des objectifs budgétaires. Les deux catégories doivent être de premier niveau pour qu’ils restent effectifs."
         },
         "period": "Mois",

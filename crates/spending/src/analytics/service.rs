@@ -248,11 +248,11 @@ impl AnalyticsService {
         // Excluded categories (and descendants) leave every surface of the
         // report — headline outflow, daily series, and spending breakdown —
         // via the same allocation-derived filter, so they stay reconciled.
-        // The index only ever applies to spending_categories allocations.
         let spending_taxonomy = self.taxonomy_service.get_taxonomy(SPENDING_TAXONOMY)?;
         let spending_categories = spending_taxonomy.map(|t| t.categories).unwrap_or_default();
         let spending_meta = category_meta(&spending_categories);
-        let exclusions = ExclusionIndex::new(&s.excluded_category_ids, &spending_meta);
+        let exclusions =
+            ExclusionIndex::for_report(&s, &spending_meta, self.taxonomy_service.as_ref())?;
         let no_exclusions = ExclusionIndex::empty();
         // FX as-of: end of the active window for current, end of the prior
         // window for prior. Matches insight's per-window snapshot convention.
@@ -291,7 +291,12 @@ impl AnalyticsService {
                 continue;
             };
             let amt = activity_abs_amount(a);
-            let income_native = classification.income_amount(amt);
+            let income_native = exclusions.included_income(
+                &a.id,
+                classification.income_amount(amt),
+                &assignments_by_activity,
+                &splits_by_activity,
+            );
             let spending_native = classification.spending_amount(amt);
             if income_native == Decimal::ZERO && spending_native == Decimal::ZERO {
                 continue;
@@ -400,7 +405,7 @@ impl AnalyticsService {
                 income_native,
                 &assignments_by_activity,
                 &splits_by_activity,
-                &no_exclusions,
+                &exclusions,
                 fx,
                 &a.currency,
                 base_currency,
@@ -533,7 +538,12 @@ fn summarize(
         // transfer-in → FromSavings. Amounts never overlap.
         let classification = classify_activity_for_aggregation(a, account_type, within_groups);
         let amt = activity_abs_amount(a);
-        let income_native = classification.income_amount(amt);
+        let income_native = exclusions.included_income(
+            &a.id,
+            classification.income_amount(amt),
+            assignments_by_activity,
+            splits_by_activity,
+        );
         let spending_native = classification.spending_amount(amt);
         let saving_native = classification.saving_amount(amt);
         let from_savings_native = classification.savings_withdrawal_amount(amt);
@@ -2031,6 +2041,50 @@ mod tests {
         assert_eq!(summary.income, 900.0);
         // The fully-excluded charge contributes nothing and is not counted.
         assert_eq!(summary.count, 2);
+    }
+
+    #[test]
+    fn income_exclusion_keeps_only_the_personal_split_and_uncategorized_credit() {
+        let salary = cash_leg("pay", "TRANSFER_IN", 100, None);
+        let other = cash_leg("other", "DEPOSIT", 7, None);
+        let unassigned = cash_leg("tip", "DEPOSIT", 3, None);
+        let acts = [&salary, &other, &unassigned];
+        let assignments = group_assignments(vec![assignment("other", INCOME_TAXONOMY, "pass")]);
+        let splits = group_splits(
+            [("salary", 20), ("pass", 80)]
+                .into_iter()
+                .map(|(category, amount)| crate::activity_splits::ActivitySplit {
+                    id: category.into(),
+                    activity_id: "pay".into(),
+                    taxonomy_id: INCOME_TAXONOMY.into(),
+                    category_id: category.into(),
+                    amount: Decimal::from(amount),
+                    note: None,
+                    sort_order: 0,
+                    created_at: salary.activity_date.naive_utc(),
+                    updated_at: salary.activity_date.naive_utc(),
+                })
+                .collect(),
+        );
+        let excluded = ExclusionIndex::from_parent_pairs(
+            &["parent".into()],
+            [("pass", Some("parent"))].into_iter(),
+        );
+        let snapshot = summarize(
+            &acts,
+            &HashMap::from([("cash-account".into(), account_types::CASH.into())]),
+            &within_spending_transfer_groups(&acts),
+            &assignments,
+            &splits,
+            &ExclusionIndex::empty().with_income(excluded),
+            &PassthroughFx,
+            "USD",
+            salary.activity_date.date_naive(),
+        );
+        assert_eq!(
+            (snapshot.income, snapshot.net, snapshot.count),
+            (23.0, 23.0, 2)
+        );
     }
 
     fn cash_leg(id: &str, activity_type: &str, amount: i64, group: Option<&str>) -> Activity {

@@ -56,14 +56,20 @@ impl SubscriptionService {
         as_of: NaiveDate,
     ) -> Result<SubscriptionsOverview> {
         let timezone = parse_user_timezone_or_default(timezone);
-        let mut overview = self.found(timezone, as_of).await?;
+        let mut overview = self.found(timezone, as_of, None).await?;
         overview.currency = base.to_string();
         overview.totals = self.totals(&overview.subscriptions, base, as_of);
         Ok(overview)
     }
 
-    /// The saved subscriptions and what is found, without the totals.
-    async fn found(&self, timezone: Tz, as_of: NaiveDate) -> Result<SubscriptionsOverview> {
+    /// Build the overview or, for an edit, collect the subscription's matches
+    /// before applying report exclusions.
+    async fn found(
+        &self,
+        timezone: Tz,
+        as_of: NaiveDate,
+        mut keep: Option<(&str, &mut Vec<String>)>,
+    ) -> Result<SubscriptionsOverview> {
         let mut overview = SubscriptionsOverview::default();
         if !self.cash.context().await?.enabled {
             return Ok(overview);
@@ -159,6 +165,16 @@ impl SubscriptionService {
                 paid.extend(&membership.linked);
                 paid.sort_by_key(|index| (payments[*index].date, *index));
                 paid.dedup();
+                // A schedule edit keeps every match, including payments that
+                // may reappear when their category is included again.
+                if let Some((id, ref mut ids)) = keep {
+                    if saved.subscription.id == id {
+                        ids.extend(paid.iter().map(|&i| payments[i].activity_id.clone()));
+                        return Ok(overview);
+                    }
+                    continue;
+                }
+                paid.retain(|index| !payments[*index].reported_amount.is_zero());
                 // Until a slot is paid, the last one kept with it.
                 let last_kept = || {
                     let linked = membership.linked.iter().copied();
@@ -232,6 +248,9 @@ impl SubscriptionService {
                 };
                 list.push(view);
             }
+            if keep.is_some() {
+                continue;
+            }
             for candidate in candidates {
                 if candidate
                     .payments
@@ -251,6 +270,7 @@ impl SubscriptionService {
                     payments: candidate
                         .payments
                         .iter()
+                        .filter(|&&index| !payments[index].reported_amount.is_zero())
                         .map(|index| (&payments[*index]).into())
                         .collect(),
                 });
@@ -300,11 +320,8 @@ impl SubscriptionService {
         let mut payments = Vec::new();
         if patch.changes_terms() {
             let timezone = parse_user_timezone_or_default(timezone);
-            let found = self.found(timezone, as_of).await?;
-            let mut views = found.subscriptions.into_iter().chain(found.dismissed);
-            if let Some(view) = views.find(|view| view.subscription.id == id) {
-                payments = view.payments.into_iter().map(|p| p.activity_id).collect();
-            }
+            self.found(timezone, as_of, Some((id, &mut payments)))
+                .await?;
         }
         self.repo.update(id, patch, payments).await
     }
@@ -493,6 +510,7 @@ mod tests {
             account_id: "checking".into(),
             date: NaiveDate::from_ymd_opt(2026, day, 5).unwrap(),
             amount,
+            reported_amount: amount,
             excluded: false,
             category_id: None,
             subscription_id: None,

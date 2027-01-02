@@ -12,6 +12,8 @@ import SpendingCategoriesPage from "./spending-categories-page";
 
 const mocks = vi.hoisted(() => ({
   category: { id: "food", name: "Food" },
+  saveSettings: vi.fn(),
+  settingsLoading: false,
   create:
     vi.fn<(category: { key: string; name: string; parentId: string | null }) => Promise<void>>(),
   name: "Travel",
@@ -35,11 +37,12 @@ vi.mock("sonner", () => ({ toast: mocks.toast }));
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => ({
     isEnabled: true,
-    isLoading: false,
-    excludedCategoryIds: [],
+    isLoading: mocks.settingsLoading,
+    excludedCategoryIds: ["income_sources"],
+    excludedIncomeCategoryIds: ["food"],
   }),
   useSpendingSettingsMutation: () => ({
-    mutateAsync: vi.fn(),
+    mutateAsync: mocks.saveSettings,
     isPending: false,
   }),
 }));
@@ -84,7 +87,16 @@ vi.mock("@/hooks/use-taxonomies", () => ({
                 sortOrder: 1,
               },
             ]
-          : [],
+          : [
+              {
+                id: taxonomyId,
+                taxonomyId,
+                name: taxonomyId,
+                key: taxonomyId,
+                parentId: null,
+                sortOrder: 0,
+              },
+            ],
     },
     isLoading: false,
   }),
@@ -94,9 +106,20 @@ vi.mock("@/hooks/use-taxonomies", () => ({
 }));
 // The modal's form and the row's confirmed delete, reduced to their actions.
 vi.mock("@/features/spending/components/category-edit-modal", () => ({
-  CategoryEditModal: ({ open, onSave }: { open: boolean; onSave: (values: object) => void }) =>
+  CategoryEditModal: ({
+    open,
+    onSave,
+    showExcludeToggle,
+  }: {
+    open: boolean;
+    showExcludeToggle: boolean;
+    onSave: (values: object) => void;
+  }) =>
     open ? (
       <div role="dialog">
+        {showExcludeToggle && (
+          <button onClick={() => onSave({ name: mocks.name, excluded: true })}>Exclude</button>
+        )}
         <button type="button" onClick={() => onSave({ name: mocks.name })}>
           Save category
         </button>
@@ -106,14 +129,19 @@ vi.mock("@/features/spending/components/category-edit-modal", () => ({
 vi.mock("@/features/spending/components/category-item", () => ({
   CategoryItem: ({
     category,
+    onEdit,
     onDelete,
     onAddSubcategory,
   }: {
     category: CategoryNode;
+    onEdit: (category: CategoryNode) => void;
     onDelete: (category: CategoryNode) => void;
     onAddSubcategory: (category: CategoryNode) => void;
   }) => (
     <>
+      <button type="button" onClick={() => onEdit(category)}>
+        Edit {category.name}
+      </button>
       <button type="button" onClick={() => onDelete(category)}>
         Delete {category.name}
       </button>
@@ -126,6 +154,7 @@ vi.mock("@/features/spending/components/category-item", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.settingsLoading = false;
   mocks.name = "Travel";
   mocks.category = { id: "food", name: "Food" };
 });
@@ -134,11 +163,11 @@ afterEach(async () => {
 });
 
 // On a phone, a screen kept under another one is a hidden <Activity>.
-function renderKept() {
+function renderKept(url = "/") {
   const client = new QueryClient();
   const page = (hidden: boolean) => (
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <Activity mode={hidden ? "hidden" : "visible"}>
           <SpendingCategoriesPage />
         </Activity>
@@ -268,5 +297,37 @@ it.each([
   });
   expect(mocks.toast.success).toHaveBeenCalledWith(
     i18n.t("settings:spending.categories.deleted", { name: label }),
+  );
+});
+
+it.each([
+  ["income", "income_sources", { excludedIncomeCategoryIds: ["food", "income_sources"] }],
+  ["expense", "Food", { excludedCategoryIds: ["income_sources", "food"] }],
+])("allows %s exclusions", async (tab, name, expected) => {
+  renderKept("/?tab=" + tab);
+  fireEvent.click(screen.getByRole("button", { name: "Edit " + name }));
+  fireEvent.click(screen.getByRole("button", { name: "Exclude" }));
+  await waitFor(() => expect(mocks.saveSettings).toHaveBeenCalledWith(expected));
+});
+
+it("keeps savings outside category exclusions", () => {
+  renderKept("/?tab=savings");
+  fireEvent.click(screen.getByRole("button", { name: "Edit savings_categories" }));
+  expect(screen.queryByRole("button", { name: "Exclude" })).not.toBeInTheDocument();
+});
+
+it("waits for saved exclusions before allowing income edits", async () => {
+  mocks.settingsLoading = true;
+  const page = renderKept("/?tab=income");
+  const edit = { name: "Edit income_sources" };
+  expect(screen.queryByRole("button", edit)).not.toBeInTheDocument();
+  mocks.settingsLoading = false;
+  page.show();
+  fireEvent.click(screen.getByRole("button", edit));
+  fireEvent.click(screen.getByRole("button", { name: "Exclude" }));
+  await waitFor(() =>
+    expect(mocks.saveSettings).toHaveBeenCalledWith({
+      excludedIncomeCategoryIds: ["food", "income_sources"],
+    }),
   );
 });

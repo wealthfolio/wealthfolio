@@ -790,7 +790,10 @@ describe("Addon Type Bridge", () => {
     });
 
     it("requires transaction-history permission for cash activity search", async () => {
-      const searchCashActivities = vi.fn().mockResolvedValue({ items: [], totalCount: 0 });
+      const searchCashActivities = vi.fn().mockResolvedValue({
+        items: [{ netAmount: 100, visibleIncomeAmount: 20 }],
+        totalCount: 1,
+      });
       const request = {
         startDate: "2026-01-01T00:00:00Z",
         endDate: "2026-01-31T23:59:59Z",
@@ -821,7 +824,8 @@ describe("Addon Type Bridge", () => {
         activityGuard,
       );
 
-      await sdkAPI.spending.searchCashActivities(request);
+      const result = await sdkAPI.spending.searchCashActivities(request);
+      expect(result.items[0]).toMatchObject({ netAmount: 100, visibleIncomeAmount: 20 });
 
       expect(searchCashActivities).toHaveBeenCalledWith(request);
     });

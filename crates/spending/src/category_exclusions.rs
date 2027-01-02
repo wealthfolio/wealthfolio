@@ -1,8 +1,8 @@
 //! Category exclusion filtering for spending aggregates.
 //!
-//! `spending.excluded_category_ids` holds raw category ids from settings; an
-//! activity's spend is excluded when its allocation lands on one of those ids
-//! or any of their descendants. Every aggregation surface (insight, monthly
+//! Expense and income exclusions use separate sets because category IDs are
+//! scoped to their taxonomy. An allocation is excluded when its category or
+//! an ancestor is excluded. Every aggregation surface (insight, monthly
 //! report, budget, event summaries) must derive included/excluded portions
 //! from `split_spending_allocations` so headline totals, per-category
 //! breakdowns, and daily series stay mutually reconciled.
@@ -19,6 +19,7 @@ use crate::activity_allocations::{
 #[derive(Debug, Default)]
 pub(crate) struct ExclusionIndex {
     excluded: HashSet<String>,
+    income: HashSet<String>,
 }
 
 impl ExclusionIndex {
@@ -34,6 +35,43 @@ impl ExclusionIndex {
         Self::from_parent_map(raw, &parents)
     }
 
+    pub(crate) fn for_report(
+        settings: &crate::settings::SpendingSettings,
+        spending: &HashMap<String, Category>,
+        service: &dyn wealthfolio_core::taxonomies::TaxonomyServiceTrait,
+    ) -> anyhow::Result<Self> {
+        let mut index = Self::new(&settings.excluded_category_ids, spending);
+        let ids = &settings.excluded_income_category_ids;
+        if !ids.is_empty() {
+            let categories = service
+                .get_taxonomy("income_sources")?
+                .map(|t| t.categories)
+                .unwrap_or_default();
+            index = index.with_income(Self::from_parent_pairs(
+                ids,
+                categories
+                    .iter()
+                    .map(|c| (c.id.as_str(), c.parent_id.as_deref())),
+            ));
+        }
+        Ok(index)
+    }
+
+    pub(crate) fn with_income(mut self, income: Self) -> Self {
+        self.income = income.excluded;
+        self
+    }
+
+    pub(crate) fn included_income(
+        &self,
+        id: &str,
+        amount: Decimal,
+        assignments: &AssignmentsByActivity,
+        splits: &SplitsByActivity,
+    ) -> Decimal {
+        amount - excluded_spending_native(id, "income_sources", amount, assignments, splits, self)
+    }
+
     pub(crate) fn from_parent_pairs<'a>(
         raw: &[String],
         pairs: impl Iterator<Item = (&'a str, Option<&'a str>)>,
@@ -47,7 +85,10 @@ impl ExclusionIndex {
         // assignments to a deleted-but-excluded category still filter out.
         let mut excluded: HashSet<String> = raw.iter().cloned().collect();
         if excluded.is_empty() {
-            return Self { excluded };
+            return Self {
+                excluded,
+                ..Self::default()
+            };
         }
         let roots: HashSet<&str> = raw.iter().map(String::as_str).collect();
 
@@ -76,11 +117,22 @@ impl ExclusionIndex {
                 }
             }
         }
-        Self { excluded }
+        Self {
+            excluded,
+            ..Self::default()
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.excluded.is_empty()
+        self.excluded.is_empty() && self.income.is_empty()
+    }
+
+    pub(crate) fn excludes(&self, taxonomy_id: &str, category_id: &str) -> bool {
+        match taxonomy_id {
+            "income_sources" => self.income.contains(category_id),
+            "spending_categories" => self.is_excluded(category_id),
+            _ => false,
+        }
     }
 
     pub(crate) fn is_excluded(&self, category_id: &str) -> bool {
@@ -118,7 +170,7 @@ pub(crate) fn split_spending_allocations(
     let included = allocations
         .into_iter()
         .filter(|allocation| {
-            if exclusions.is_excluded(&allocation.category_id) {
+            if exclusions.excludes(taxonomy_id, &allocation.category_id) {
                 excluded_native += allocation.amount;
                 false
             } else {
@@ -237,6 +289,23 @@ mod tests {
         assert!(!idx.is_excluded("a"));
         assert!(!idx.is_excluded("b"));
         assert!(idx.is_excluded("travel"));
+    }
+
+    #[test]
+    fn savings_ignore_exclusions_even_when_the_category_id_matches() {
+        let mut line = assignment("travel");
+        line.taxonomy_id = "savings_categories".into();
+        let idx = index(&["travel"], &[]).with_income(index(&["travel"], &[]));
+        let (included, excluded) = split_spending_allocations(
+            "activity-1",
+            "savings_categories",
+            Decimal::ONE,
+            &group_assignments(vec![line]),
+            &SplitsByActivity::new(),
+            &idx,
+        );
+        assert_eq!(included.len(), 1);
+        assert_eq!(excluded, Decimal::ZERO);
     }
 
     #[test]

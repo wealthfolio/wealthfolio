@@ -55,6 +55,7 @@ pub(crate) async fn context(env: &dyn AgentEnvironment) -> Result<Value, AgentTo
             "accountIds": context.account_ids,
             "accounts": accounts.into_iter().map(|account| json!({"id": account.id, "name": account.name, "currency": account.currency, "accountType": account.account_type})).collect::<Vec<_>>(),
             "excludedCategoryIds": context.excluded_category_ids,
+            "excludedIncomeCategoryIds": context.excluded_income_category_ids,
             "baseCurrency": env.base_currency(), "timezone": timezone(env)?,
             "amountPolicy": "Transaction amounts and allocations are in each row's own currency. No FX is requested. Report and budget amounts use their separate period conversion policy."
         }),

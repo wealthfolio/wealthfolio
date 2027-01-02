@@ -3,12 +3,14 @@ export interface SpendingSettings {
   enabled: boolean;
   accountIds: string[];
   excludedCategoryIds: string[];
+  excludedIncomeCategoryIds?: string[];
 }
 
 export interface SpendingSettingsUpdate {
   enabled?: boolean;
   accountIds?: string[];
   excludedCategoryIds?: string[];
+  excludedIncomeCategoryIds?: string[];
 }
 
 // SpendingSummary — multi-period rollup consumed by the spending overview UI

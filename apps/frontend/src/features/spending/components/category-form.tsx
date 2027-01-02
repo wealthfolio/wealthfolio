@@ -54,7 +54,7 @@ interface CategoryFormProps {
   onSubmit: (values: CategoryFormValues) => void;
   onCancel: () => void;
   isLoading?: boolean;
-  /** Show the "Exclude from spending" switch (spending taxonomy, edit mode only). */
+  /** Show the exclusion switch when editing an expense or income category. */
   showExcludeToggle?: boolean;
   initialExcluded?: boolean;
   /** An ancestor category is excluded — the switch renders disabled. */
@@ -220,7 +220,11 @@ export function CategoryForm({
             render={({ field }) => (
               <FormItem className="flex flex-row items-center justify-between gap-3 rounded-md border px-3 py-2.5">
                 <div>
-                  <FormLabel>{t("spending:category.excludeLabel")}</FormLabel>
+                  <FormLabel>
+                    {category?.taxonomyId === "income_sources"
+                      ? t("spending:category.excludeLabelIncome")
+                      : t("spending:category.excludeLabel")}
+                  </FormLabel>
                   <p className="text-muted-foreground mt-0.5 text-xs">
                     {parentExcluded
                       ? t("spending:category.excludeDisabledParent")

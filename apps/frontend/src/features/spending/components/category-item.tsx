@@ -29,7 +29,7 @@ interface CategoryItemProps {
   onAddSubcategory: (parentCategory: CategoryNode) => void;
   isSubcategory?: boolean;
   activityCounts?: Record<string, number>;
-  /** Raw `spending.excludedCategoryIds` from settings (spending taxonomy only). */
+  /** Explicit exclusions for the current taxonomy. */
   excludedIds?: Set<string>;
   /** Set on child rows when an ancestor is excluded — exclusion is inherited. */
   parentExcluded?: boolean;
@@ -153,7 +153,9 @@ export function CategoryItem({
                   <p>
                     {parentExcluded
                       ? t("spending:category.excludedWithParent", { name: parentName })
-                      : t("spending:category.excludedTooltip")}
+                      : category.taxonomyId === "income_sources"
+                        ? t("spending:category.excludedTooltipIncome")
+                        : t("spending:category.excludedTooltip")}
                   </p>
                 </TooltipContent>
               </Tooltip>

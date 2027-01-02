@@ -122,6 +122,7 @@ impl Fixture {
             .update(SpendingSettingsUpdate {
                 enabled: Some(enabled),
                 account_ids: Some(vec!["checking".into(), "savings".into()]),
+                excluded_income_category_ids: None,
                 excluded_category_ids: None,
             })
             .await
@@ -256,6 +257,132 @@ fn decision(found: &SubscriptionProposal, status: SubscriptionStatus) -> NewSubs
 fn op(operation: SyncOperation) -> String {
     let op = serde_json::to_value(operation).unwrap();
     op.as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn recurring_income_counts_only_the_included_split() {
+    let f = Fixture::new().await;
+    for day in ["2026-01-05", "2026-02-05", "2026-03-05"] {
+        f.pay("checking", "DEPOSIT", "employer", day, "100");
+    }
+    let found = f.overview_on("2026-03-06").await.proposals.remove(0);
+    f.service
+        .decide(decision(&found, SubscriptionStatus::Active))
+        .await
+        .unwrap();
+    let id = f.pay("checking", "DEPOSIT", "employer", "2026-04-05", "100");
+    f.execute(&format!("INSERT INTO spending_activity_splits (id,activity_id,taxonomy_id,category_id,amount,sort_order,created_at,updated_at) VALUES
+          ('salary-{id}','{id}','income_sources','cat_income_salary','20',0,'2026','2026'),
+          ('pass-{id}','{id}','income_sources','cat_income_gifts','80',1,'2026','2026')"));
+    exclude_other_income(&f).await;
+    let overview = f.overview().await;
+    let view = &overview.subscriptions[0];
+    assert!(view.late.is_none());
+    assert_eq!(view.subscription.expected_amount, amount("100"));
+    assert_eq!(view.last_payment.as_ref().unwrap().amount, amount("20"));
+    assert_eq!(view.category_id.as_deref(), Some("cat_income_salary"));
+    assert_eq!(
+        overview.totals[0].this_month.as_ref().unwrap().paid,
+        amount("20")
+    );
+}
+
+#[tokio::test]
+async fn changing_a_schedule_keeps_hidden_income_payments() {
+    for hidden in [0, 3] {
+        let f = Fixture::new().await;
+        let ids = ["2026-01-05", "2026-02-05", "2026-03-05", "2026-04-05"]
+            .map(|day| f.pay("checking", "DEPOSIT", "employer", day, "100"));
+        let proposal = f.proposal().await;
+        let subscription = f
+            .service
+            .decide(decision(&proposal, SubscriptionStatus::Active))
+            .await
+            .unwrap();
+        let id = &ids[hidden];
+        f.execute(&format!("INSERT INTO spending_activity_splits (id,activity_id,taxonomy_id,category_id,amount,sort_order,created_at,updated_at) VALUES
+            ('gift-{id}','{id}','income_sources','cat_income_gifts','100',0,'2026','2026')"));
+        exclude_other_income(&f).await;
+        let visible = f.overview().await;
+        if hidden == 3 {
+            assert!(visible.subscriptions.is_empty());
+        } else {
+            assert_eq!(visible.subscriptions[0].payments.len(), 3);
+        }
+        f.service
+            .update_at(
+                &subscription.id,
+                UpdateSubscription {
+                    anchor_date: Some("2026-04-20".parse().unwrap()),
+                    ..Default::default()
+                },
+                "UTC",
+                "2026-04-10".parse().unwrap(),
+            )
+            .await
+            .unwrap();
+        f.settings
+            .update(SpendingSettingsUpdate {
+                enabled: None,
+                account_ids: None,
+                excluded_category_ids: None,
+                excluded_income_category_ids: Some(vec![]),
+            })
+            .await
+            .unwrap();
+        let restored = f.overview().await;
+        let payments = &restored.subscriptions[0].payments;
+        assert_eq!(
+            payments
+                .iter()
+                .map(|p| p.activity_id.clone())
+                .collect::<Vec<_>>(),
+            ids
+        );
+    }
+}
+
+async fn exclude_other_income(f: &Fixture) {
+    f.settings
+        .update(SpendingSettingsUpdate {
+            enabled: None,
+            account_ids: None,
+            excluded_category_ids: None,
+            excluded_income_category_ids: Some(vec!["cat_income_other".into()]),
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn weekly_income_omits_earlier_excluded_deposits_from_actuals() {
+    let f = Fixture::new().await;
+    for day in [
+        "2026-03-11",
+        "2026-03-18",
+        "2026-03-25",
+        "2026-04-01",
+        "2026-04-08",
+    ] {
+        let id = f.pay("checking", "DEPOSIT", "employer", day, "100");
+        if day == "2026-04-01" {
+            f.execute(&format!("INSERT INTO spending_activity_splits (id,activity_id,taxonomy_id,category_id,amount,sort_order,created_at,updated_at) VALUES
+              ('pass-{id}','{id}','income_sources','cat_income_gifts','100',0,'2026','2026')"));
+        }
+    }
+    exclude_other_income(&f).await;
+    let found = f.proposal().await;
+    assert_eq!(found.payments.len(), 4);
+    f.service
+        .decide(decision(&found, SubscriptionStatus::Active))
+        .await
+        .unwrap();
+    let overview = f.overview().await;
+    assert_eq!(overview.subscriptions[0].payments.len(), 4);
+    assert_eq!(
+        overview.totals[0].this_month.as_ref().unwrap().paid,
+        amount("100")
+    );
 }
 
 /// Only posted spending and income of a payee is read, up to the day. Each of
@@ -1145,6 +1272,7 @@ async fn a_series_in_an_excluded_category_is_hidden() {
         fixture.settings.update(SpendingSettingsUpdate {
             enabled: None,
             account_ids: None,
+            excluded_income_category_ids: None,
             excluded_category_ids: Some(ids),
         })
     };

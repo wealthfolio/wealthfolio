@@ -1174,7 +1174,7 @@
           "asset_references": "Remove asset classifications and allocation target references first.",
           "category_rollover": "Remove the saved rollover settings from both categories first, including settings switched off.",
           "group_rollover": "Disable rollover for the affected expense groups before moving between groups. Merging within the same group is allowed.",
-          "exclusions": "The source and destination must have the same effective “Exclude from spending” setting, including inherited exclusions.",
+          "exclusions": "The source and destination must have the same exclusion status, including inherited exclusions.",
           "budget_destination": "This category has budget targets. Both categories must be at the top level so those targets remain effective."
         },
         "period": "Month",

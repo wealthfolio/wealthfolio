@@ -20,6 +20,7 @@ export function useSpendingSettings() {
     isEnabled: query.data?.enabled ?? false,
     accountIds: query.data?.accountIds ?? [],
     excludedCategoryIds: query.data?.excludedCategoryIds ?? [],
+    excludedIncomeCategoryIds: query.data?.excludedIncomeCategoryIds ?? [],
     isLoading: query.isLoading,
     error: query.error,
   };

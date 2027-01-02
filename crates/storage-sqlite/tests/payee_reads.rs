@@ -242,6 +242,7 @@ impl Fixture {
             .update(SpendingSettingsUpdate {
                 enabled: Some(enabled),
                 account_ids: Some(vec!["checking".into()]),
+                excluded_income_category_ids: None,
                 excluded_category_ids: None,
             })
             .await
@@ -309,6 +310,49 @@ fn expected(rows: &[(&str, f64, u32)]) -> Vec<(String, f64, u32)> {
     rows.iter()
         .map(|(name, amount, count)| (name.to_string(), *amount, *count))
         .collect()
+}
+
+#[tokio::test]
+async fn all_time_payee_income_respects_splits_without_changing_the_ledger() {
+    let f = Fixture::new(
+        &["employer"],
+        &[("pay", "DEPOSIT", "100", Some("employer"), None, "manual")],
+    )
+    .await;
+    f.execute("INSERT INTO spending_activity_splits (id,activity_id,taxonomy_id,category_id,amount,sort_order,created_at,updated_at) VALUES
+            ('salary','pay','income_sources','cat_income_salary','20',0,'2026','2026'),
+            ('pass','pay','income_sources','cat_income_gifts','80',1,'2026','2026')");
+    f.settings
+        .update(SpendingSettingsUpdate {
+            enabled: None,
+            account_ids: None,
+            excluded_category_ids: None,
+            excluded_income_category_ids: Some(vec!["cat_income_other".into()]),
+        })
+        .await
+        .unwrap();
+    f.activity("draft", "checking", "DEPOSIT", "100");
+    f.execute("UPDATE activities SET status='DRAFT' WHERE id='draft'");
+    f.link("draft", Some("employer"), None, "manual");
+    let context = serde_json::to_value(f.cash.context().await.unwrap()).unwrap();
+    assert_eq!(
+        context["excludedIncomeCategoryIds"],
+        serde_json::json!(["cat_income_other"])
+    );
+    let usage = f.cash.payee_usage("EUR", "UTC").await.unwrap();
+    assert_eq!(usage[0].income, 20.0);
+    assert_eq!(f.insight(None).await.headline.income, 20.0);
+    let rows = f.cash.list(CashActivityFilter::default()).await.unwrap();
+    let pay = rows.iter().find(|row| row.activity.id == "pay").unwrap();
+    assert_eq!(pay.net_amount, 100.0);
+    assert_eq!(
+        serde_json::to_value(pay).unwrap()["visibleIncomeAmount"],
+        20.0
+    );
+    assert!(rows
+        .iter()
+        .filter(|row| row.activity.id == "draft")
+        .all(|row| row.visible_income_amount.is_zero()));
 }
 
 #[tokio::test]

@@ -73,11 +73,12 @@ impl SpendingSettingsRepositoryTrait for SpendingSettingsRepository {
         self.writer
             .exec_tx(move |tx| {
                 for mut row in rows {
-                    if row.setting_key
-                        == wealthfolio_spending::settings::SETTING_KEY_EXCLUDED_CATEGORY_IDS
+                    if let Some(taxonomy) =
+                        super::category_merge::exclusion_taxonomy(&row.setting_key)
                     {
                         row.setting_value = super::category_merge::normalize_exclusions(
                             tx.conn(),
+                            taxonomy,
                             &row.setting_value,
                         )?;
                     }

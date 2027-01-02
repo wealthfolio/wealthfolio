@@ -25,6 +25,7 @@ export interface SpendingContext {
   enabled: boolean;
   accountIds: string[];
   excludedCategoryIds: string[];
+  excludedIncomeCategoryIds: string[];
 }
 /** Effective eligible enrollment, rather than raw saved account IDs. */
 export const getSpendingContext = (): Promise<SpendingContext> =>

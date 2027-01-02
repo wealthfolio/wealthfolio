@@ -1251,7 +1251,7 @@
           "asset_references": "Elimina primero las clasificaciones de activos y las referencias a objetivos de asignación.",
           "category_rollover": "Elimina primero la configuración de arrastre guardada de ambas categorías, incluso si está desactivada.",
           "group_rollover": "Desactiva el arrastre de los grupos de gastos afectados antes de cambiar de grupo. Se permite combinar dentro del mismo grupo.",
-          "exclusions": "El origen y el destino deben tener la misma configuración efectiva de «Excluir de gastos», incluidas las exclusiones heredadas.",
+          "exclusions": "El origen y el destino deben tener el mismo estado de exclusión, incluidas las exclusiones heredadas.",
           "budget_destination": "Esta categoría tiene objetivos presupuestarios. Ambas categorías deben estar en el nivel superior para que sigan siendo efectivos."
         },
         "period": "Mes",

@@ -1203,7 +1203,7 @@
           "asset_references": "Entfernen Sie zuerst Anlageklassifizierungen und Verweise auf Allokationsziele.",
           "category_rollover": "Entfernen Sie zuerst die gespeicherten Übertragseinstellungen beider Kategorien, auch deaktivierte Einstellungen.",
           "group_rollover": "Deaktivieren Sie vor dem Gruppenwechsel den Übertrag der betroffenen Ausgabengruppen. Innerhalb derselben Gruppe ist die Zusammenführung erlaubt.",
-          "exclusions": "Quelle und Ziel müssen dieselbe wirksame Einstellung „Von Ausgaben ausschließen“ haben, einschließlich geerbter Ausschlüsse.",
+          "exclusions": "Quelle und Ziel müssen denselben Ausschlussstatus haben, einschließlich geerbter Ausschlüsse.",
           "budget_destination": "Diese Kategorie hat Budgetziele. Beide Kategorien müssen auf oberster Ebene liegen, damit die Ziele wirksam bleiben."
         },
         "period": "Monat",

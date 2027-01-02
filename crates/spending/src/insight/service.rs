@@ -18,8 +18,8 @@ use super::model::{
     UncategorizedBucket,
 };
 use crate::activity_allocations::{
-    allocations_for_taxonomy, group_assignments as group_activity_assignments, group_splits,
-    AssignmentsByActivity, SplitsByActivity,
+    group_assignments as group_activity_assignments, group_splits, AssignmentsByActivity,
+    SplitsByActivity,
 };
 use crate::activity_assignments::ActivityTaxonomyAssignmentRepositoryTrait;
 use crate::activity_classification::{
@@ -162,7 +162,8 @@ impl InsightService {
         // dropping them from `top_categories` removes their rows and budget
         // fanout, and `exclusions` filters their spend out of the aggregates
         // below so the reconciliation invariants keep holding.
-        let exclusions = ExclusionIndex::new(&settings.excluded_category_ids, &spending_meta);
+        let exclusions =
+            ExclusionIndex::for_report(&settings, &spending_meta, self.taxonomy_service.as_ref())?;
         let top_categories: Vec<_> = top_level_categories(&spending_categories)
             .into_iter()
             .filter(|c| !exclusions.is_excluded(&c.id))
@@ -659,7 +660,12 @@ fn aggregate_spend_with_splits(
         let classification = classify_activity_for_aggregation(a, account_type, transfer_groups);
         let amount = activity_abs_amount(a);
         let spending_native = classification.spending_amount(amount);
-        let income_native = classification.income_amount(amount);
+        let income_native = exclusions.included_income(
+            &a.id,
+            classification.income_amount(amount),
+            assignments_by_activity,
+            splits_by_activity,
+        );
         let saving_native = classification.saving_amount(amount);
         let from_savings_native = classification.savings_withdrawal_amount(amount);
         if spending_native == Decimal::ZERO
@@ -694,7 +700,8 @@ fn aggregate_spend_with_splits(
                 splits_by_activity,
                 &a.id,
                 INCOME_TAXONOMY,
-                income_native,
+                classification.income_amount(amount),
+                exclusions,
                 fx,
                 &a.currency,
                 target_currency,
@@ -709,6 +716,7 @@ fn aggregate_spend_with_splits(
                 &a.id,
                 SAVINGS_TAXONOMY,
                 saving_native,
+                &ExclusionIndex::empty(),
                 fx,
                 &a.currency,
                 target_currency,
@@ -796,19 +804,24 @@ fn add_taxonomy_breakdown(
     activity_id: &str,
     taxonomy_id: &str,
     native_amount: Decimal,
+    exclusions: &ExclusionIndex,
     fx: &dyn FxServiceTrait,
     from_currency: &str,
     target_currency: &str,
     fx_as_of: NaiveDate,
 ) {
-    let allocations = allocations_for_taxonomy(
+    let (allocations, excluded) = split_spending_allocations(
         activity_id,
         taxonomy_id,
         native_amount,
         assignments_by_activity,
         splits_by_activity,
+        exclusions,
     );
     if allocations.is_empty() {
+        if excluded != Decimal::ZERO {
+            return;
+        }
         let amount =
             crate::fx::convert(fx, native_amount, from_currency, target_currency, fx_as_of)
                 .unwrap_or(Decimal::ZERO);
@@ -928,7 +941,12 @@ fn compute_by_day(
         let classification = classify_activity(a, account_type);
         let amount = activity_abs_amount(a);
         let spending_native = classification.spending_amount(amount);
-        let income_native = classification.income_amount(amount);
+        let income_native = exclusions.included_income(
+            &a.id,
+            classification.income_amount(amount),
+            assignments_by_activity,
+            splits_by_activity,
+        );
         if spending_native == Decimal::ZERO && income_native == Decimal::ZERO {
             continue;
         }
@@ -1143,7 +1161,12 @@ fn compute_by_month(
         let classification = classify_activity_for_aggregation(a, account_type, transfer_groups);
         let amount = activity_abs_amount(a);
         let spending_native = classification.spending_amount(amount);
-        let income_native = classification.income_amount(amount);
+        let income_native = exclusions.included_income(
+            &a.id,
+            classification.income_amount(amount),
+            assignments_by_activity,
+            splits_by_activity,
+        );
         let saving_native = classification.saving_amount(amount);
         let from_savings_native = classification.savings_withdrawal_amount(amount);
         if spending_native == Decimal::ZERO

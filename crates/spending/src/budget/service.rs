@@ -28,7 +28,7 @@ use crate::activity_classification::{
 use crate::activity_splits::ActivitySplitRepositoryTrait;
 use crate::category_exclusions::{split_spending_allocations, ExclusionIndex};
 use crate::error::SpendingError;
-use crate::settings::SpendingSettingsService;
+use crate::settings::{SpendingSettings, SpendingSettingsService};
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
 const INCOME_TAXONOMY: &str = "income_sources";
@@ -289,7 +289,8 @@ impl BudgetService {
             ExclusionIndex::new(&settings.excluded_category_ids, &spending_category_meta);
         let mut top_spending_categories = top_level_categories(&spending_categories);
         top_spending_categories.retain(|c| !exclusions.is_excluded(&c.id));
-        let top_income_categories = top_level_categories(&income_categories);
+        let mut top_income_categories = top_level_categories(&income_categories);
+        top_income_categories.retain(|c| !settings.excluded_income_category_ids.contains(&c.id));
 
         let is_month_view = period_key != DEFAULT_PERIOD_KEY;
         let (actuals_by_month, calculation_quality) = if is_month_view {
@@ -300,6 +301,7 @@ impl BudgetService {
                 .min()
                 .unwrap_or_else(|| period_key.clone());
             self.actuals_by_month(
+                &settings,
                 &earliest_rollover_month,
                 &period_key,
                 &ActualsMeta {
@@ -1103,14 +1105,14 @@ impl BudgetService {
     /// month the user perceives, not the UTC month.
     async fn actuals_by_month(
         &self,
+        settings: &SpendingSettings,
         start_period: &str,
         end_period: &str,
         meta: &ActualsMeta<'_>,
         currency: &str,
         timezone: &str,
     ) -> Result<(HashMap<String, MonthActuals>, crate::CalculationQuality)> {
-        let settings = self.spending_settings.get().await?;
-        if !settings.enabled || settings.account_ids.is_empty() {
+        if settings.account_ids.is_empty() {
             return Ok((HashMap::new(), Default::default()));
         }
         let accounts = self
@@ -1177,8 +1179,12 @@ impl BudgetService {
         let fx_as_of = local_month_end_date(end_period, timezone)?;
         let fx = self.fx_service.as_ref();
         // Excluded spending categories leave budget actuals (and, via the
-        // filter in `get`, the snapshot rows); income actuals never filter.
+        // filter in `get`, the snapshot rows).
         let exclusions = ExclusionIndex::new(&settings.excluded_category_ids, meta.spending);
+        let income_exclusions = ExclusionIndex::empty().with_income(ExclusionIndex::new(
+            &settings.excluded_income_category_ids,
+            meta.income,
+        ));
         let no_exclusions = ExclusionIndex::empty();
         let mut calculation_quality = crate::CalculationQuality::default();
         let mut actuals: HashMap<String, MonthActuals> = HashMap::new();
@@ -1228,7 +1234,7 @@ impl BudgetService {
                 meta.income,
                 &assignments_by_activity,
                 &splits_by_activity,
-                &no_exclusions,
+                &income_exclusions,
                 fx,
                 &activity.currency,
                 currency,

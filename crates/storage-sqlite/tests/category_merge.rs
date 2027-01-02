@@ -868,6 +868,25 @@ async fn inherited_exclusions_are_compared_and_obsolete_raw_source_is_removed() 
     f.seed("UPDATE taxonomy_categories SET parent_id='cat_food' WHERE id='merge-destination';
         UPDATE app_settings SET setting_value='[\"cat_food\",\"merge-source\"]' WHERE setting_key='spending.excluded_category_ids'");
     f.service.commit(f.prepared().await).await.unwrap();
+    // Replaying the pre-merge settings must not pin the destination
+    // independently of its parent.
+    use wealthfolio_spending::settings::{
+        SpendingSettingsRepositoryTrait, SETTING_KEY_EXCLUDED_CATEGORY_IDS,
+    };
+    let settings = wealthfolio_storage_sqlite::spending::settings::SpendingSettingsRepository::new(
+        f.pool.clone(),
+        f.writer.clone(),
+    );
+    settings
+        .save(
+            vec![(
+                SETTING_KEY_EXCLUDED_CATEGORY_IDS.into(),
+                serde_json::to_string(&["cat_food", SOURCE]).unwrap(),
+            )],
+            None,
+        )
+        .await
+        .unwrap();
     assert_eq!(f.count("SELECT COUNT(*) n FROM app_settings WHERE setting_key='spending.excluded_category_ids' AND setting_value='[\"cat_food\"]'"),1);
     assert_eq!(
         f.taxonomy
@@ -985,6 +1004,67 @@ async fn merging_savings_ignores_expense_group_rollover_and_preserves_other_goal
         .is_none());
     assert_eq!(f.count("SELECT COUNT(*) n FROM budget_targets WHERE taxonomy_id='savings_categories' AND category_id='saving-destination' AND amount='100'"),1);
     assert_eq!(f.count("SELECT COUNT(*) n FROM budget_rollover_settings WHERE starting_balance IN ('23','17') AND enabled=1"),2);
+}
+
+#[tokio::test]
+async fn income_merges_check_and_normalize_only_income_exclusions() {
+    use wealthfolio_spending::settings::{
+        SpendingSettingsRepositoryTrait, SETTING_KEY_EXCLUDED_INCOME_CATEGORY_IDS as KEY,
+    };
+    let f = Fixture::new().await;
+    for id in [SOURCE, DESTINATION] {
+        f.taxonomy
+            .create_category(NewCategory {
+                id: Some(id.into()),
+                taxonomy_id: "income_sources".into(),
+                name: id.into(),
+                key: id.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    let settings = wealthfolio_storage_sqlite::spending::settings::SpendingSettingsRepository::new(
+        f.pool.clone(),
+        f.writer.clone(),
+    );
+    let request = || CategoryMergeRequest {
+        taxonomy_id: "income_sources".into(),
+        category_id: SOURCE.into(),
+        destination_id: Some(DESTINATION.into()),
+    };
+    let source_only = serde_json::to_string(&[SOURCE]).unwrap();
+    settings
+        .save(vec![(KEY.into(), source_only.clone())], None)
+        .await
+        .unwrap();
+    assert!(f.service.review(request()).await.is_err());
+    let both = serde_json::to_string(&[SOURCE, DESTINATION]).unwrap();
+    settings
+        .save(vec![(KEY.into(), both.clone())], None)
+        .await
+        .unwrap();
+    let review = f.service.review(request()).await.unwrap();
+    f.service
+        .commit(CategoryMergeCommit {
+            taxonomy_id: "income_sources".into(),
+            category_id: SOURCE.into(),
+            destination_id: DESTINATION.into(),
+            revision: review.revision,
+        })
+        .await
+        .unwrap();
+    let expected = serde_json::to_string(&[DESTINATION]).unwrap();
+    assert_eq!(
+        settings.get_setting(KEY).await.unwrap().as_deref(),
+        Some(expected.as_str())
+    );
+    assert!(settings
+        .save(vec![(KEY.into(), source_only)], None)
+        .await
+        .is_err());
+    settings.save(vec![(KEY.into(), both)], None).await.unwrap();
+    assert_eq!(settings.get_setting(KEY).await.unwrap(), Some(expected));
 }
 
 #[tokio::test]

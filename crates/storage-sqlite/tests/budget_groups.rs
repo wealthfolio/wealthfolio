@@ -94,6 +94,7 @@ impl Fixture {
             .update(SpendingSettingsUpdate {
                 enabled: Some(true),
                 account_ids: Some(vec!["cash".into()]),
+                excluded_income_category_ids: None,
                 excluded_category_ids: None,
             })
             .await

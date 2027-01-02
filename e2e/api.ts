@@ -150,6 +150,7 @@ export interface SpendingSettings {
   enabled: boolean;
   accountIds: string[];
   excludedCategoryIds: string[];
+  excludedIncomeCategoryIds: string[];
 }
 
 /** Points Spending at `accountIds` only and returns the settings it replaced. */
@@ -163,8 +164,13 @@ export async function useSpendingAccounts(
 }
 
 export function restoreSpendingSettings(page: Page, previous: SpendingSettings) {
-  const { enabled, accountIds, excludedCategoryIds } = previous;
-  return api(page, "PUT", "/spending/settings", { enabled, accountIds, excludedCategoryIds });
+  const { enabled, accountIds, excludedCategoryIds, excludedIncomeCategoryIds } = previous;
+  return api(page, "PUT", "/spending/settings", {
+    enabled,
+    accountIds,
+    excludedCategoryIds,
+    excludedIncomeCategoryIds,
+  });
 }
 
 /**

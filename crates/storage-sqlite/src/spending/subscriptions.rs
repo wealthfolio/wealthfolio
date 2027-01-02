@@ -308,6 +308,7 @@ fn paid_by_amount(
                     account_id: other.account_id,
                     date: day,
                     amount: cash.abs(),
+                    reported_amount: cash.abs(),
                     excluded: false,
                     category_id: None,
                     subscription_id: subscription_id

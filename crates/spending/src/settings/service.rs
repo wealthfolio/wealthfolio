@@ -5,7 +5,10 @@ use tokio::sync::Mutex;
 
 use super::model::{SpendingSettings, SpendingSettingsUpdate};
 use super::traits::SpendingSettingsRepositoryTrait;
-use super::{SETTING_KEY_ENABLED, SETTING_KEY_EXCLUDED_CATEGORY_IDS};
+use super::{
+    SETTING_KEY_ENABLED, SETTING_KEY_EXCLUDED_CATEGORY_IDS,
+    SETTING_KEY_EXCLUDED_INCOME_CATEGORY_IDS,
+};
 
 pub struct SpendingSettingsService {
     repo: Arc<dyn SpendingSettingsRepositoryTrait>,
@@ -35,18 +38,23 @@ impl SpendingSettingsService {
 
         let account_ids = self.repo.included_account_ids().await?;
 
-        let excluded_category_ids = self
-            .repo
-            .get_setting(SETTING_KEY_EXCLUDED_CATEGORY_IDS)
-            .await?
-            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
-            .unwrap_or_default();
-
         Ok(SpendingSettings {
             enabled,
             account_ids,
-            excluded_category_ids,
+            excluded_category_ids: self.exclusions(SETTING_KEY_EXCLUDED_CATEGORY_IDS).await?,
+            excluded_income_category_ids: self
+                .exclusions(SETTING_KEY_EXCLUDED_INCOME_CATEGORY_IDS)
+                .await?,
         })
+    }
+
+    async fn exclusions(&self, key: &str) -> Result<Vec<String>> {
+        Ok(self
+            .repo
+            .get_setting(key)
+            .await?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default())
     }
 
     pub async fn update(&self, patch: SpendingSettingsUpdate) -> Result<SpendingSettings> {
@@ -67,12 +75,22 @@ impl SpendingSettingsService {
                 (if enabled { "true" } else { "false" }).to_string(),
             ));
         }
-        if let Some(mut ids) = patch.excluded_category_ids {
+        for (key, ids) in [
+            (
+                SETTING_KEY_EXCLUDED_CATEGORY_IDS,
+                patch.excluded_category_ids,
+            ),
+            (
+                SETTING_KEY_EXCLUDED_INCOME_CATEGORY_IDS,
+                patch.excluded_income_category_ids,
+            ),
+        ] {
+            let Some(mut ids) = ids else { continue };
             // Stable payloads keep device-sync diffs deterministic.
             ids.sort();
             ids.dedup();
             let json = serde_json::to_string(&ids)?;
-            values.push((SETTING_KEY_EXCLUDED_CATEGORY_IDS.to_string(), json));
+            values.push((key.to_string(), json));
         }
         if !values.is_empty() || patch.account_ids.is_some() {
             self.repo.save(values, patch.account_ids).await?;

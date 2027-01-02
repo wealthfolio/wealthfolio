@@ -131,6 +131,8 @@ export interface CashActivity extends Activity {
    * Absent only from rows produced by a backend that predates exclusions.
    */
   visibleSpendingAmount?: number;
+  /** Posted income in this row’s currency after category exclusions. */
+  visibleIncomeAmount?: number;
   /**
    * The account's cash after this row, in `cashBalanceCurrency`: only when
    * asked for and the search covers exactly one cash or credit-card account

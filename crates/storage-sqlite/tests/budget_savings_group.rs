@@ -138,6 +138,7 @@ impl Fixture {
             .update(SpendingSettingsUpdate {
                 enabled: Some(true),
                 account_ids: Some(vec!["checking".into(), "cash-savings".into()]),
+                excluded_income_category_ids: None,
                 excluded_category_ids: None,
             })
             .await
@@ -483,6 +484,7 @@ async fn budget_transfer_context_preserves_local_windows_fx_and_allocations() {
             .update(SpendingSettingsUpdate {
                 enabled: None,
                 account_ids: None,
+                excluded_income_category_ids: None,
                 excluded_category_ids: Some(vec!["cat_groceries".into()]),
             })
             .await
@@ -668,6 +670,40 @@ async fn budget_balance_transfers_do_not_consume_savings_rollover() {
     assert_eq!(row.rollover_out, 450.0);
     assert!(!row.overspent);
     assert_eq!(july.computed.totals.spending_actual, 0.0);
+}
+
+#[tokio::test]
+async fn income_exclusions_follow_their_own_tree_before_budget_rollup() {
+    let f = Fixture::new().await;
+    f.expense("pay", "2026-06-15T12:00:00Z", "100", "cat_groceries");
+    f.seed("UPDATE activities SET activity_type='DEPOSIT' WHERE id='pay';
+            INSERT INTO spending_activity_splits (id,activity_id,taxonomy_id,category_id,amount,sort_order,created_at,updated_at) VALUES
+            ('salary','pay','income_sources','cat_income_salary','20',0,'2026','2026'),
+            ('pass','pay','income_sources','cat_income_gifts','80',1,'2026','2026')");
+    for (ids, expected) in [
+        (vec![], 100.0),
+        (vec!["cat_income_other".into()], 20.0),
+        (vec![], 100.0),
+    ] {
+        f.settings
+            .update(SpendingSettingsUpdate {
+                enabled: None,
+                account_ids: None,
+                excluded_category_ids: Some(vec!["cat_income_salary".into()]),
+                excluded_income_category_ids: Some(ids),
+            })
+            .await
+            .unwrap();
+        let report = f
+            .report("2026-06-01T00:00:00Z", "2026-06-30T23:59:59Z", "EUR", "UTC")
+            .await;
+        assert_eq!(report.current.income, expected);
+        assert_eq!(f.insight().await.headline.income, expected);
+        assert_eq!(
+            f.budget(MONTH).await.computed.totals.income_actual,
+            expected
+        );
+    }
 }
 
 #[tokio::test]
@@ -1160,4 +1196,25 @@ async fn same_id_in_both_taxonomies_keeps_separate_groups() {
         .unwrap();
     assert!(savings_row(group(&moved, NEEDS_ID)).is_some());
     assert!(spending_row(group(&moved, SAVINGS_ID), "cat_savings").is_some());
+}
+
+#[tokio::test]
+async fn budget_rows_and_actuals_use_one_settings_snapshot() {
+    let f = Fixture::new().await;
+    f.expense("pay", "2026-06-15T12:00:00Z", "100", "cat_groceries");
+    // Repair of the Other group happens between loading settings and reading
+    // actuals. Change the setting there to exercise that interleaving exactly.
+    f.seed(
+        r#"UPDATE activities SET activity_type='DEPOSIT' WHERE id='pay';
+        UPDATE activity_taxonomy_assignments SET taxonomy_id='income_sources',
+            category_id='cat_income_gifts' WHERE activity_id='pay';
+        DELETE FROM budget_groups WHERE key='other';
+        CREATE TRIGGER change_income AFTER INSERT ON budget_groups WHEN NEW.key='other'
+        BEGIN
+          INSERT OR REPLACE INTO app_settings(setting_key,setting_value)
+          VALUES ('spending.excluded_income_category_ids','["cat_income_other"]');
+        END;"#,
+    );
+    assert_eq!(f.budget(MONTH).await.computed.totals.income_actual, 100.0);
+    assert_eq!(f.budget(MONTH).await.computed.totals.income_actual, 0.0);
 }
