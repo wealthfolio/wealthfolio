@@ -1627,7 +1627,6 @@
       "charge": "Compra",
       "payment": "Pago",
       "transfer": "Adelanto de efectivo / Transferencia de saldo",
-      "refund": "Devolución",
       "interest": "Intereses"
     },
     "statementAccounts": {

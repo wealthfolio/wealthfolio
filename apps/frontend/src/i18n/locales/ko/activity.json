@@ -1543,7 +1543,6 @@
       "charge": "구매",
       "payment": "대금 납부",
       "transfer": "현금서비스 / 잔액 이체",
-      "refund": "환불",
       "interest": "이자"
     },
     "statementAccounts": {

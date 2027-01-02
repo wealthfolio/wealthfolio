@@ -1309,7 +1309,6 @@
       "charge": "شراء",
       "payment": "سداد",
       "transfer": "سلفة نقدية / تحويل رصيد",
-      "refund": "استرداد",
       "interest": "فوائد"
     },
     "statementAccounts": {

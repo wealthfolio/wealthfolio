@@ -1627,7 +1627,6 @@
       "charge": "Acquisto",
       "payment": "Pagamento",
       "transfer": "Anticipo contante / Trasferimento saldo",
-      "refund": "Rimborso",
       "interest": "Interessi"
     },
     "statementAccounts": {

@@ -1627,7 +1627,6 @@
       "charge": "Compra",
       "payment": "Pagamento",
       "transfer": "Saque / Transferência de saldo",
-      "refund": "Estorno",
       "interest": "Juros"
     },
     "statementAccounts": {

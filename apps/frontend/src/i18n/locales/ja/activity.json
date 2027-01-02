@@ -1543,7 +1543,6 @@
       "charge": "ショッピング",
       "payment": "支払い",
       "transfer": "キャッシング / 残高移行",
-      "refund": "返金",
       "interest": "利息"
     },
     "statementAccounts": {
