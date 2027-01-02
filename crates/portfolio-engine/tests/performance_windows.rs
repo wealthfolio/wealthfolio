@@ -682,8 +682,8 @@ observed_snapshots:
 }
 
 #[test]
-fn a_zero_verification_deposit_does_not_block_returns() {
-    let with_deposit = |fields: &str| {
+fn explicit_zero_cash_flows_do_not_block_returns() {
+    let with_activity = |fields: &str| {
         let p = pipeline(&format!(
             r#"
 id: VERIFICATION-DEPOSIT
@@ -691,28 +691,54 @@ policy: {{ base_currency: EUR, as_of: 2026-10-30 }}
 accounts: [{{ id: acc, currency: EUR }}]
 activities:
   - {{ id: open, account: acc, type: DEPOSIT, date: 2026-01-01T10:00:00Z, currency: EUR, amount: 1000 }}
-  - {{ id: check, account: acc, type: DEPOSIT, date: 2026-02-01T10:00:00Z, currency: EUR, {fields} }}
+  - {{ id: check, account: acc, date: 2026-02-01T10:00:00Z, {fields} }}
   - {{ id: earn, account: acc, type: INTEREST, date: 2026-03-01T10:00:00Z, currency: EUR, amount: 100 }}
 "#
         ));
         account(&p, "acc", window(None))
     };
 
-    let verified = with_deposit("amount: 0.00");
-    assert_eq!(verified.returns.twr.period, Some(dec!(0.1)));
-    assert_eq!(verified.returns.money_weighted.period, Some(dec!(0.1)));
-    assert_eq!(verified.attribution.contributions, dec!(1000));
+    for fields in [
+        "type: DEPOSIT, currency: EUR, amount: 0",
+        "type: DEPOSIT, currency: USD, amount: 0",
+        "type: WITHDRAWAL, currency: EUR, amount: 0",
+        "type: CREDIT, subtype: BONUS, currency: EUR, amount: 0",
+        "type: TRANSFER_IN, metadata: { flow: { is_external: true } }, currency: EUR, amount: 0",
+        "type: TRANSFER_OUT, metadata: { flow: { is_external: true } }, currency: EUR, amount: 0",
+    ] {
+        let verified = with_activity(fields);
+        assert_eq!(verified.amounts.end_value, Some(dec!(1100)), "{fields}");
+        assert_eq!(verified.returns.twr.period, Some(dec!(0.1)), "{fields}");
+        assert_eq!(
+            verified.returns.money_weighted.period,
+            Some(dec!(0.1)),
+            "{fields}"
+        );
+        assert_eq!(verified.attribution.contributions, dec!(1000), "{fields}");
+    }
 
-    let missing = with_deposit("amount: null");
-    assert_eq!(missing.returns.twr.period, None);
-    assert_eq!(missing.returns.money_weighted.period, None);
+    // The fee still leaves the account even though the external gross is zero.
+    let charged = with_activity("type: WITHDRAWAL, currency: EUR, amount: 5, fee: 5");
+    assert_eq!(charged.amounts.end_value, Some(dec!(1095)));
+    assert_eq!(charged.attribution.contributions, dec!(1000));
+    assert_eq!(charged.returns.twr.period, Some(dec!(0.095)));
+    assert_eq!(charged.returns.money_weighted.period, Some(dec!(0.095)));
+
+    for fields in [
+        "type: DEPOSIT, amount: null",
+        "type: WITHDRAWAL, amount: 1, fee: 2",
+    ] {
+        let missing = with_activity(&format!("currency: EUR, {fields}"));
+        assert_eq!(missing.returns.twr.period, None);
+        assert_eq!(missing.returns.money_weighted.period, None);
+    }
 
     for fields in [
         "amount: 0.01",
         "amount: 0, fee: 0.01",
         "amount: 0, tax: 0.01",
     ] {
-        let funded = with_deposit(fields);
+        let funded = with_activity(&format!("type: DEPOSIT, currency: EUR, {fields}"));
         assert_eq!(funded.attribution.contributions, dec!(1000.01), "{fields}");
         assert!(funded.returns.twr.period.is_some(), "{fields}");
         assert!(funded.returns.money_weighted.period.is_some(), "{fields}");
