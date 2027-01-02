@@ -1822,6 +1822,52 @@ mod tests {
         (repo, states, sync, temp)
     }
 
+    #[tokio::test]
+    async fn cooldown_retries_do_not_exhaust_a_stale_assets_error_budget() {
+        use wealthfolio_core::quotes::{
+            QuoteSyncServiceTrait, SyncMode, SyncStateStore, MAX_SYNC_ERRORS,
+        };
+        use wealthfolio_market_data::errors::MarketDataError;
+
+        let provider = Arc::new(DailyProvider {
+            fail: Some(|_| {
+                Some(MarketDataError::RateLimited {
+                    provider: "YAHOO".into(),
+                })
+            }),
+            ..Default::default()
+        });
+        let id = "STALE-RETRY".to_string();
+        let (repo, states, sync, _temp) = sync_for_held_assets(
+            std::slice::from_ref(&provider),
+            std::slice::from_ref(&id),
+            NaiveDate::from_ymd_opt(2022, 1, 10).unwrap(),
+            NaiveDate::from_ymd_opt(2023, 3, 17).unwrap(),
+        )
+        .await;
+
+        for _ in 0..=MAX_SYNC_ERRORS {
+            let result = sync
+                .sync(SyncMode::Incremental, Some(vec![id.clone()]))
+                .await
+                .unwrap();
+            assert_eq!(
+                (result.failed, result.synced, result.quotes_synced),
+                (1, 0, 0)
+            );
+        }
+        assert_eq!(provider.requests.lock().unwrap().len(), 1);
+        let state = states.get_by_asset_id(&id).unwrap().unwrap();
+        assert_eq!(state.last_synced_at, None);
+        assert_eq!(state.error_count, 1);
+        assert_eq!(raw_rows(&repo, &id).len(), 2);
+        assert!(sync
+            .get_sync_plan()
+            .unwrap()
+            .iter()
+            .any(|p| p.asset_id == id));
+    }
+
     /// A held asset whose first activity precedes its first quote gets the latest prices and
     /// then the older ones. A failed older fetch keeps the latest prices, and a failed latest
     /// fetch stays recorded.

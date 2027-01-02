@@ -8,7 +8,7 @@
 //! - Diagnostic tracking for debugging provider selection
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -144,6 +144,139 @@ impl ProviderRegistry {
         }
     }
 
+    fn quote_provider_scope(provider: &ProviderId, context: &QuoteContext) -> ProviderId {
+        match context.assigned_custom_provider() {
+            Some(code) => Cow::Owned(format!("{provider}:quotes:custom:{code:?}")),
+            None => Cow::Owned(format!("{provider}:quotes")),
+        }
+    }
+
+    fn quote_scope(provider: &ProviderId, context: &QuoteContext, historical: bool) -> ProviderId {
+        let provider_scope = Self::quote_provider_scope(provider, context);
+        let assigned = context.assigned_custom_provider();
+        let override_symbol = context.overrides.as_ref().and_then(|overrides| {
+            assigned
+                .and_then(|code| overrides.get(&format!("CUSTOM:{code}")))
+                .or_else(|| overrides.get(provider))
+        });
+        // The scraper picks fallback feeds after admission. Include their candidate
+        // symbols in stable order without loading feed settings on every check.
+        let fallback_overrides =
+            if provider.as_ref() == DATA_SOURCE_CUSTOM_SCRAPER && assigned.is_none() {
+                context
+                    .overrides
+                    .iter()
+                    .flat_map(|overrides| &overrides.overrides)
+                    .filter(|(key, _)| key.starts_with("CUSTOM:"))
+                    .collect::<BTreeMap<_, _>>()
+            } else {
+                BTreeMap::new()
+            };
+        Cow::Owned(format!(
+            "{provider_scope}:{historical}:{:?}:{override_symbol:?}:{:?}:{fallback_overrides:?}",
+            context.instrument, context.currency_hint
+        ))
+    }
+
+    fn quote_allowed(
+        &self,
+        provider: &ProviderId,
+        context: &QuoteContext,
+        historical: bool,
+    ) -> bool {
+        let provider_scope = Self::quote_provider_scope(provider, context);
+        self.circuit_breaker.is_allowed(provider)
+            && self.circuit_breaker.is_allowed(&provider_scope)
+            && self
+                .circuit_breaker
+                .is_allowed(&Self::quote_scope(provider, context, historical))
+    }
+
+    fn quote_permit(
+        &self,
+        provider: &ProviderId,
+        context: &QuoteContext,
+        historical: bool,
+    ) -> Option<super::circuit_breaker::QuotePermit> {
+        self.circuit_breaker.try_acquire(&[
+            provider,
+            &Self::quote_provider_scope(provider, context),
+            &Self::quote_scope(provider, context, historical),
+        ])
+    }
+
+    // Plain fetches have no diagnostics. Retain the cooldown only if there
+    // isn't already a more specific provider error.
+    fn skip_blocked_quote(
+        &self,
+        provider: &ProviderId,
+        context: &QuoteContext,
+        historical: bool,
+        last_error: &mut Option<MarketDataError>,
+    ) -> bool {
+        if self.quote_allowed(provider, context, historical) {
+            return false;
+        }
+        Self::note_cooldown(provider, last_error);
+        true
+    }
+
+    fn note_cooldown(provider: &ProviderId, last_error: &mut Option<MarketDataError>) {
+        if matches!(
+            last_error,
+            None | Some(
+                MarketDataError::ResolutionFailed { .. } | MarketDataError::NotSupported { .. }
+            )
+        ) {
+            *last_error = Some(MarketDataError::CircuitOpen {
+                provider: provider.to_string(),
+            });
+        }
+    }
+
+    fn quote_success(&self, provider: &ProviderId, context: &QuoteContext, historical: bool) {
+        self.circuit_breaker.record_success(provider);
+        self.circuit_breaker
+            .record_success(&Self::quote_provider_scope(provider, context));
+        self.circuit_breaker
+            .record_success(&Self::quote_scope(provider, context, historical));
+    }
+
+    fn quote_failure(
+        &self,
+        provider: &ProviderId,
+        context: &QuoteContext,
+        historical: bool,
+        error: &MarketDataError,
+    ) {
+        let scope = match error {
+            // Some providers report an empty successful response as a typed error.
+            MarketDataError::NoDataForRange => {
+                return self.quote_success(provider, context, historical)
+            }
+            MarketDataError::Timeout { .. } => Self::quote_scope(provider, context, historical),
+            MarketDataError::RateLimited { .. } => Self::quote_provider_scope(provider, context),
+            _ => return,
+        };
+        self.circuit_breaker.record_backoff(&scope);
+    }
+
+    // Backfill treats AllProvidersFailed as a completed attempt. If no provider
+    // answered, report the first cooldown in provider preference order.
+    fn quote_exhausted(diagnostics: &mut FetchDiagnostics) -> MarketDataError {
+        let Some(blocked) = diagnostics
+            .attempts
+            .iter()
+            .find(|attempt| matches!(attempt.skipped, Some(SkipReason::CircuitBreakerOpen)))
+        else {
+            return MarketDataError::AllProvidersFailed;
+        };
+        diagnostics.error_provider = Some(blocked.provider_id.clone());
+        MarketDataError::CircuitOpen {
+            provider: blocked.provider_id.to_string(),
+        }
+    }
+
     /// Validate every returned quote before replacement, without filtering bad rows.
     /// Uses ordinary history fetching; this cannot guarantee upstream completeness.
     /// An explicitly preferred provider is exclusive for replacement.
@@ -153,7 +286,7 @@ impl ProviderRegistry {
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     ) -> Result<Vec<Quote>, MarketDataError> {
-        let mut last_error = MarketDataError::NoProvidersAvailable;
+        let mut last_error = None;
         for provider in self.ordered_providers(context, true) {
             if context
                 .preferred_provider
@@ -164,25 +297,36 @@ impl ProviderRegistry {
             }
             // Custom scrapers may turn a failed history request into a latest quote.
             if provider.id() == DATA_SOURCE_CUSTOM_SCRAPER {
-                last_error = MarketDataError::NotSupported {
+                last_error.get_or_insert_with(|| MarketDataError::NotSupported {
                     operation: "history replacement (historical fetching may fall back to latest)"
                         .into(),
                     provider: provider.id().into(),
-                };
+                });
                 continue;
             }
             let provider_id: ProviderId = Cow::Borrowed(provider.id());
-            if !self.circuit_breaker.is_allowed(&provider_id) {
+            if self.skip_blocked_quote(&provider_id, context, true, &mut last_error) {
                 continue;
             }
-            let result = async {
-                let resolved = self.resolver.resolve(&provider_id, context)?;
-                if is_unverified_fallback(resolved.source) {
-                    return Err(MarketDataError::ResolutionFailed {
+            let resolved = match self.resolver.resolve(&provider_id, context) {
+                Ok(resolved) if !is_unverified_fallback(resolved.source) => resolved,
+                Ok(_) => {
+                    last_error.get_or_insert_with(|| MarketDataError::ResolutionFailed {
                         provider: provider_id.to_string(),
                     });
+                    continue;
                 }
-                self.rate_limiter.acquire(&provider_id).await;
+                Err(error) => {
+                    last_error.get_or_insert(error);
+                    continue;
+                }
+            };
+            self.rate_limiter.acquire(&provider_id).await;
+            let Some(_permit) = self.quote_permit(&provider_id, context, true) else {
+                Self::note_cooldown(&provider_id, &mut last_error);
+                continue;
+            };
+            let result = async {
                 let quotes = provider
                     .get_historical_quotes(context, resolved.instrument, start, end)
                     .await?;
@@ -209,21 +353,16 @@ impl ProviderRegistry {
             .await;
             match result {
                 Ok(quotes) => {
-                    self.circuit_breaker.record_success(&provider_id);
+                    self.quote_success(&provider_id, context, true);
                     return Ok(quotes);
                 }
                 Err(error) => {
-                    if matches!(
-                        error.retry_class(),
-                        RetryClass::FailoverWithPenalty | RetryClass::CircuitOpen
-                    ) {
-                        self.circuit_breaker.record_failure(&provider_id);
-                    }
-                    last_error = error;
+                    self.quote_failure(&provider_id, context, true, &error);
+                    last_error = Some(error);
                 }
             }
         }
-        Err(last_error)
+        Err(last_error.unwrap_or(MarketDataError::NoProvidersAvailable))
     }
 
     /// Fetch quotes for an instrument.
@@ -259,11 +398,7 @@ impl ProviderRegistry {
             let provider_id: ProviderId = Cow::Borrowed(provider.id());
 
             // Check circuit breaker
-            if !self.circuit_breaker.is_allowed(&provider_id) {
-                debug!(
-                    "Circuit breaker open for provider '{}', skipping",
-                    provider_id
-                );
+            if self.skip_blocked_quote(&provider_id, context, true, &mut last_error) {
                 continue;
             }
 
@@ -284,7 +419,7 @@ impl ProviderRegistry {
                     "Skipping unverified bare-symbol fallback for provider '{}'",
                     provider_id
                 );
-                last_error = Some(MarketDataError::ResolutionFailed {
+                last_error.get_or_insert_with(|| MarketDataError::ResolutionFailed {
                     provider: provider_id.to_string(),
                 });
                 continue;
@@ -297,6 +432,10 @@ impl ProviderRegistry {
 
             // Rate limit
             self.rate_limiter.acquire(&provider_id).await;
+            let Some(_permit) = self.quote_permit(&provider_id, context, true) else {
+                Self::note_cooldown(&provider_id, &mut last_error);
+                continue;
+            };
 
             // Fetch quotes
             match provider
@@ -304,7 +443,7 @@ impl ProviderRegistry {
                 .await
             {
                 Ok(mut quotes) => {
-                    self.circuit_breaker.record_success(&provider_id);
+                    self.quote_success(&provider_id, context, true);
 
                     // Validate quotes - store original count before drain
                     // Pass instrument context to skip volume validation for FX
@@ -345,6 +484,7 @@ impl ProviderRegistry {
                 }
                 Err(MarketDataError::NotSupported { .. }) => continue,
                 Err(e) => {
+                    self.quote_failure(&provider_id, context, true, &e);
                     let retry_class = e.retry_class();
 
                     match retry_class {
@@ -356,15 +496,9 @@ impl ProviderRegistry {
                             );
                             return Err(e);
                         }
-                        RetryClass::FailoverWithPenalty | RetryClass::CircuitOpen => {
-                            // Record failure for circuit breaker
-                            self.circuit_breaker.record_failure(&provider_id);
-                            debug!(
-                                "Provider '{}' failed with {:?}, recorded circuit breaker failure",
-                                provider_id, e
-                            );
-                        }
-                        RetryClass::NextProvider => {
+                        RetryClass::FailoverWithPenalty
+                        | RetryClass::CircuitOpen
+                        | RetryClass::NextProvider => {
                             debug!(
                                 "Provider '{}' failed with {:?}, trying next provider",
                                 provider_id, e
@@ -396,7 +530,7 @@ impl ProviderRegistry {
         for provider in providers {
             let provider_id: ProviderId = Cow::Borrowed(provider.id());
 
-            if !self.circuit_breaker.is_allowed(&provider_id) {
+            if self.skip_blocked_quote(&provider_id, context, false, &mut last_error) {
                 continue;
             }
 
@@ -406,20 +540,24 @@ impl ProviderRegistry {
             };
 
             if is_unverified_fallback(resolved.source) {
-                last_error = Some(MarketDataError::ResolutionFailed {
+                last_error.get_or_insert_with(|| MarketDataError::ResolutionFailed {
                     provider: provider_id.to_string(),
                 });
                 continue;
             }
 
             self.rate_limiter.acquire(&provider_id).await;
+            let Some(_permit) = self.quote_permit(&provider_id, context, false) else {
+                Self::note_cooldown(&provider_id, &mut last_error);
+                continue;
+            };
 
             match provider
                 .get_latest_quote(context, resolved.instrument)
                 .await
             {
                 Ok(quote) => {
-                    self.circuit_breaker.record_success(&provider_id);
+                    self.quote_success(&provider_id, context, false);
 
                     if let Err(e) = self
                         .validator
@@ -434,17 +572,11 @@ impl ProviderRegistry {
                 }
                 Err(MarketDataError::NotSupported { .. }) => continue,
                 Err(e) => {
+                    self.quote_failure(&provider_id, context, false, &e);
                     let retry_class = e.retry_class();
 
                     if retry_class == RetryClass::Never {
                         return Err(e);
-                    }
-
-                    if matches!(
-                        retry_class,
-                        RetryClass::FailoverWithPenalty | RetryClass::CircuitOpen
-                    ) {
-                        self.circuit_breaker.record_failure(&provider_id);
                     }
 
                     last_error = Some(e);
@@ -748,12 +880,6 @@ impl ProviderRegistry {
                 continue;
             }
 
-            // Check circuit breaker
-            if !self.circuit_breaker.is_allowed(&provider_id) {
-                diagnostics.record_skip(provider_id, SkipReason::CircuitBreakerOpen);
-                continue;
-            }
-
             eligible.push(provider);
         }
 
@@ -800,7 +926,7 @@ impl ProviderRegistry {
 
     /// Reset a provider's circuit breaker.
     pub fn reset_circuit(&self, provider_id: &ProviderId) {
-        self.circuit_breaker.reset(provider_id);
+        self.circuit_breaker.reset_provider(provider_id);
     }
 
     /// Search for symbols matching the query.
@@ -1160,6 +1286,10 @@ impl ProviderRegistry {
 
         for provider in providers {
             let provider_id: ProviderId = Cow::Borrowed(provider.id());
+            if !self.quote_allowed(&provider_id, context, true) {
+                diagnostics.record_skip(provider_id, SkipReason::CircuitBreakerOpen);
+                continue;
+            }
 
             // Resolve symbol for this provider
             let resolved = match self.resolver.resolve(&provider_id, context) {
@@ -1191,12 +1321,17 @@ impl ProviderRegistry {
             );
 
             self.rate_limiter.acquire(&provider_id).await;
+            let Some(_permit) = self.quote_permit(&provider_id, context, true) else {
+                diagnostics.record_skip(provider_id, SkipReason::CircuitBreakerOpen);
+                continue;
+            };
 
             match provider
                 .get_historical_quotes(context, resolved.instrument, start, end)
                 .await
             {
                 Ok(mut quotes) => {
+                    self.quote_success(&provider_id, context, true);
                     let original_count = quotes.len();
                     if original_count == 0 {
                         diagnostics.record_error(
@@ -1237,12 +1372,12 @@ impl ProviderRegistry {
                         continue;
                     }
 
-                    self.circuit_breaker.record_success(&provider_id);
                     diagnostics.record_success(provider_id);
                     return (Ok(valid_quotes), diagnostics);
                 }
                 Err(MarketDataError::NotSupported { .. }) => continue,
                 Err(MarketDataError::NoDataForRange) => {
+                    self.quote_success(&provider_id, context, true);
                     diagnostics.record_error(
                         provider_id,
                         "No data returned for requested range".to_string(),
@@ -1251,6 +1386,7 @@ impl ProviderRegistry {
                     continue;
                 }
                 Err(e) => {
+                    self.quote_failure(&provider_id, context, true, &e);
                     let retry_class = e.retry_class();
                     diagnostics.record_error(provider_id.clone(), format!("{:?}", e));
 
@@ -1261,10 +1397,9 @@ impl ProviderRegistry {
                             diagnostics.error_provider = Some(provider_id);
                             return (Err(e), diagnostics);
                         }
-                        RetryClass::FailoverWithPenalty | RetryClass::CircuitOpen => {
-                            self.circuit_breaker.record_failure(&provider_id);
-                        }
-                        RetryClass::NextProvider => {}
+                        RetryClass::FailoverWithPenalty
+                        | RetryClass::CircuitOpen
+                        | RetryClass::NextProvider => {}
                     }
 
                     if first_error.is_none() {
@@ -1279,12 +1414,9 @@ impl ProviderRegistry {
             "All providers failed. Diagnostics: {}",
             diagnostics.summary()
         );
-        let error = first_error.unwrap_or_else(|| {
-            if saw_no_data {
-                MarketDataError::NoDataForRange
-            } else {
-                MarketDataError::AllProvidersFailed
-            }
+        let error = first_error.unwrap_or_else(|| match Self::quote_exhausted(&mut diagnostics) {
+            MarketDataError::AllProvidersFailed if saw_no_data => MarketDataError::NoDataForRange,
+            error => error,
         });
         (Err(error), diagnostics)
     }
@@ -1305,6 +1437,10 @@ impl ProviderRegistry {
 
         for provider in providers {
             let provider_id: ProviderId = Cow::Borrowed(provider.id());
+            if !self.quote_allowed(&provider_id, context, false) {
+                diagnostics.record_skip(provider_id, SkipReason::CircuitBreakerOpen);
+                continue;
+            }
 
             let resolved = match self.resolver.resolve(&provider_id, context) {
                 Ok(r) => r,
@@ -1330,13 +1466,17 @@ impl ProviderRegistry {
             }
 
             self.rate_limiter.acquire(&provider_id).await;
+            let Some(_permit) = self.quote_permit(&provider_id, context, false) else {
+                diagnostics.record_skip(provider_id, SkipReason::CircuitBreakerOpen);
+                continue;
+            };
 
             match provider
                 .get_latest_quote(context, resolved.instrument)
                 .await
             {
                 Ok(quote) => {
-                    self.circuit_breaker.record_success(&provider_id);
+                    self.quote_success(&provider_id, context, false);
 
                     if let Err(e) = self
                         .validator
@@ -1352,18 +1492,12 @@ impl ProviderRegistry {
                 }
                 Err(MarketDataError::NotSupported { .. }) => continue,
                 Err(e) => {
+                    self.quote_failure(&provider_id, context, false, &e);
                     let retry_class = e.retry_class();
                     diagnostics.record_error(provider_id.clone(), format!("{:?}", e));
 
                     if retry_class == RetryClass::Never {
                         return (Err(e), diagnostics);
-                    }
-
-                    if matches!(
-                        retry_class,
-                        RetryClass::FailoverWithPenalty | RetryClass::CircuitOpen
-                    ) {
-                        self.circuit_breaker.record_failure(&provider_id);
                     }
 
                     last_error = Some(e);
@@ -1372,7 +1506,7 @@ impl ProviderRegistry {
         }
 
         (
-            Err(last_error.unwrap_or(MarketDataError::AllProvidersFailed)),
+            Err(last_error.unwrap_or_else(|| Self::quote_exhausted(&mut diagnostics))),
             diagnostics,
         )
     }
@@ -1393,6 +1527,8 @@ mod tests {
         priority: u8,
         call_count: AtomicUsize,
         should_fail: bool,
+        transient_ticker: Option<&'static str>,
+        rate_limited: bool,
     }
 
     impl MockProvider {
@@ -1402,7 +1538,24 @@ mod tests {
                 priority,
                 call_count: AtomicUsize::new(0),
                 should_fail,
+                transient_ticker: None,
+                rate_limited: false,
             }
+        }
+
+        fn transient_error(&self, context: &QuoteContext) -> Option<MarketDataError> {
+            if self.rate_limited {
+                return Some(MarketDataError::RateLimited {
+                    provider: self.id.to_string(),
+                });
+            }
+            if matches!(&context.instrument, InstrumentId::Equity { ticker, .. } if Some(ticker.as_ref()) == self.transient_ticker)
+            {
+                return Some(MarketDataError::Timeout {
+                    provider: self.id.to_string(),
+                });
+            }
+            None
         }
     }
 
@@ -1439,10 +1592,16 @@ mod tests {
 
         async fn get_latest_quote(
             &self,
-            _context: &QuoteContext,
+            context: &QuoteContext,
             _instrument: ProviderInstrument,
         ) -> Result<Quote, MarketDataError> {
             self.call_count.fetch_add(1, Ordering::SeqCst);
+            if self.rate_limited {
+                tokio::task::yield_now().await;
+            }
+            if let Some(error) = self.transient_error(context) {
+                return Err(error);
+            }
 
             if self.should_fail {
                 Err(MarketDataError::ProviderError {
@@ -1465,12 +1624,15 @@ mod tests {
 
         async fn get_historical_quotes(
             &self,
-            _context: &QuoteContext,
+            context: &QuoteContext,
             _instrument: ProviderInstrument,
             _start: DateTime<Utc>,
             _end: DateTime<Utc>,
         ) -> Result<Vec<Quote>, MarketDataError> {
             self.call_count.fetch_add(1, Ordering::SeqCst);
+            if let Some(error) = self.transient_error(context) {
+                return Err(error);
+            }
 
             if self.should_fail {
                 Err(MarketDataError::ProviderError {
@@ -1696,6 +1858,544 @@ mod tests {
             bond_metadata: None,
             custom_provider_code: custom_provider_code.map(str::to_string),
         }
+    }
+
+    #[tokio::test]
+    async fn timeout_backoff_is_independent_of_other_listings_and_operations() {
+        let mut provider = MockProvider::new("PREFERRED", 1, false);
+        provider.transient_ticker = Some("FUNDA");
+        let provider = Arc::new(provider);
+        let fallback = Arc::new(MockProvider::new("FALLBACK", 2, false));
+        let registry =
+            ProviderRegistry::new(vec![provider.clone(), fallback], Arc::new(MockResolver));
+        let bad = equity_context(None, None);
+        let mut good = bad.clone();
+        good.instrument = InstrumentId::Equity {
+            ticker: Arc::from("OTHER"),
+            mic: Some(Cow::Borrowed("XNAS")),
+        };
+        let now = Utc::now();
+        let start = now - chrono::Duration::days(1);
+        let end = now + chrono::Duration::days(1);
+        let (quotes, _) = registry
+            .fetch_quotes_with_diagnostics(&bad, start, end)
+            .await;
+        assert_eq!(quotes.unwrap()[0].source, "FALLBACK");
+        // Ordinary and reset history share the same cooldown; latest quotes do not.
+        assert_eq!(
+            registry.fetch_quotes(&bad, start, end).await.unwrap()[0].source,
+            "FALLBACK"
+        );
+        assert_eq!(
+            registry
+                .fetch_quotes_for_reset(&bad, start, end)
+                .await
+                .unwrap()[0]
+                .source,
+            "FALLBACK"
+        );
+        assert_eq!(provider.call_count.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            registry.fetch_quotes(&good, start, end).await.unwrap()[0].source,
+            "PREFERRED"
+        );
+        let (quote, _) = registry.fetch_latest_quote_with_diagnostics(&bad).await;
+        assert_eq!(quote.unwrap().source, "FALLBACK");
+        assert_eq!(provider.call_count.load(Ordering::SeqCst), 3);
+        assert!(!registry.is_circuit_open(&Cow::Borrowed("PREFERRED")));
+    }
+
+    #[tokio::test]
+    async fn explicit_rate_limit_blocks_other_quote_listings_and_operations() {
+        let mut provider = MockProvider::new("PREFERRED", 1, false);
+        provider.rate_limited = true;
+        let provider = Arc::new(provider);
+        let fallback = Arc::new(MockProvider::new("FALLBACK", 2, false));
+        let registry =
+            ProviderRegistry::new(vec![provider.clone(), fallback], Arc::new(MockResolver));
+        let first = equity_context(None, None);
+        let mut second = first.clone();
+        second.instrument = InstrumentId::Equity {
+            ticker: Arc::from("OTHER"),
+            mic: Some(Cow::Borrowed("XNAS")),
+        };
+        assert_eq!(
+            registry.fetch_latest_quote(&first).await.unwrap().source,
+            "FALLBACK"
+        );
+        let (quotes, _) = registry
+            .fetch_quotes_with_diagnostics(
+                &second,
+                Utc::now() - chrono::Duration::days(1),
+                Utc::now(),
+            )
+            .await;
+        assert_eq!(quotes.unwrap()[0].source, "FALLBACK");
+        assert_eq!(provider.call_count.load(Ordering::SeqCst), 1);
+        assert!(!registry.is_circuit_open(&Cow::Borrowed("PREFERRED")));
+    }
+
+    #[tokio::test]
+    async fn quote_rate_limit_leaves_search_available_and_search_cannot_clear_it() {
+        let provider = Arc::new(SearchProvider::new("YAHOO", 1, false, &["AAPL"]));
+        let registry = ProviderRegistry::new(vec![provider.clone()], Arc::new(MockResolver));
+        let id = Cow::Borrowed("YAHOO");
+        let context = equity_context(None, None);
+        registry.quote_failure(
+            &id,
+            &context,
+            true,
+            &MarketDataError::RateLimited {
+                provider: id.to_string(),
+            },
+        );
+        assert_eq!(
+            symbols(&registry.search("AAPL").await.unwrap()),
+            vec!["AAPL"]
+        );
+        assert!(!registry.quote_allowed(&id, &context, false));
+    }
+
+    #[tokio::test]
+    async fn quote_recovery_allows_one_probe_across_operations() {
+        let mut provider = MockProvider::new("TEST", 1, false);
+        provider.rate_limited = true;
+        let provider = Arc::new(provider);
+        let mut registry = ProviderRegistry::new(vec![provider.clone()], Arc::new(MockResolver));
+        registry.circuit_breaker =
+            CircuitBreaker::with_config(crate::registry::circuit_breaker::CircuitBreakerConfig {
+                recovery_timeout: Duration::ZERO,
+                ..Default::default()
+            });
+        let context = equity_context(None, None);
+        registry
+            .circuit_breaker
+            .record_backoff(&Cow::Borrowed("TEST:quotes"));
+        let now = Utc::now();
+        let (probe, history, latest, reset) = tokio::join!(biased;
+            registry.fetch_latest_quote(&context),
+            registry.fetch_quotes_with_diagnostics(&context, now, now),
+            registry.fetch_latest_quote_with_diagnostics(&context),
+            registry.fetch_quotes_for_reset(&context, now, now),
+        );
+        assert_eq!(provider.call_count.load(Ordering::SeqCst), 1);
+        assert!(matches!(probe, Err(MarketDataError::RateLimited { .. })));
+        for error in [
+            history.0.unwrap_err(),
+            latest.0.unwrap_err(),
+            reset.unwrap_err(),
+        ] {
+            assert!(matches!(error, MarketDataError::CircuitOpen { .. }));
+        }
+    }
+
+    #[tokio::test]
+    async fn quote_cooldown_survives_empty_fallback() {
+        let registry = ProviderRegistry::new(
+            vec![
+                Arc::new(MockProvider::new("TEST", 0, false)),
+                Arc::new(EmptyHistoricalProvider {
+                    call_count: Arc::new(AtomicUsize::new(0)),
+                }),
+            ],
+            Arc::new(MockResolver),
+        );
+        registry
+            .circuit_breaker
+            .record_backoff(&Cow::Borrowed("TEST:quotes"));
+        let now = Utc::now();
+        let context = equity_context(None, None);
+        let (result, diagnostics) = registry
+            .fetch_quotes_with_diagnostics(&context, now, now)
+            .await;
+        assert!(matches!(result, Err(MarketDataError::CircuitOpen { .. })));
+        assert_eq!(diagnostics.error_provider.as_deref(), Some("TEST"));
+    }
+
+    #[tokio::test]
+    async fn quote_reset_empty_counts_once_toward_recovery() {
+        let mut registry = ProviderRegistry::new(
+            vec![Arc::new(EmptyHistoricalProvider {
+                call_count: Arc::new(AtomicUsize::new(0)),
+            })],
+            Arc::new(MockResolver),
+        );
+        registry.circuit_breaker =
+            CircuitBreaker::with_config(crate::registry::circuit_breaker::CircuitBreakerConfig {
+                failure_threshold: 1,
+                recovery_timeout: Duration::ZERO,
+                half_open_success_threshold: 2,
+            });
+        let id = Cow::Borrowed("EMPTY");
+        registry.circuit_breaker.record_failure(&id);
+        let now = Utc::now();
+        let context = equity_context(None, None);
+        assert!(matches!(
+            registry.fetch_quotes_for_reset(&context, now, now).await,
+            Err(MarketDataError::NoDataForRange)
+        ));
+        assert_eq!(
+            registry.circuit_breaker.state(&id),
+            crate::registry::circuit_breaker::CircuitState::HalfOpen
+        );
+    }
+
+    #[test]
+    fn quote_reset_clears_only_this_providers_quote_scopes() {
+        let registry = ProviderRegistry::new(vec![], Arc::new(MockResolver));
+        let id = Cow::Borrowed("TEST");
+        let context = equity_context(None, None);
+        let other = Cow::Borrowed("TEST2:quotes");
+        let search = search_circuit_id(&id);
+        for key in [
+            &other,
+            &search,
+            &ProviderRegistry::quote_provider_scope(&id, &context),
+            &ProviderRegistry::quote_scope(&id, &context, true),
+        ] {
+            registry.circuit_breaker.record_backoff(key);
+        }
+        registry.reset_circuit(&id);
+        assert!(registry.quote_allowed(&id, &context, true));
+        assert!(!registry.circuit_breaker.is_allowed(&other));
+        assert!(!registry.circuit_breaker.is_allowed(&search));
+    }
+
+    #[test]
+    fn quote_timeout_distinguishes_custom_symbol_overrides() {
+        let registry = ProviderRegistry::new(vec![], Arc::new(MockResolver));
+        let id = Cow::Borrowed(DATA_SOURCE_CUSTOM_SCRAPER);
+        let context = |generic: &str, specific: Option<&str>| {
+            let mut ctx = equity_context(Some(DATA_SOURCE_CUSTOM_SCRAPER), Some("feed"));
+            let symbol = |value: &str| ProviderInstrument::EquitySymbol {
+                symbol: Arc::from(value),
+            };
+            let mut overrides = crate::models::ProviderOverrides::new();
+            overrides.insert(id.to_string(), symbol(generic));
+            if let Some(value) = specific {
+                overrides.insert("CUSTOM:feed".into(), symbol(value));
+            }
+            ctx.overrides = Some(overrides);
+            ctx
+        };
+        let timeout = MarketDataError::Timeout {
+            provider: id.to_string(),
+        };
+
+        registry.quote_failure(&id, &context("OLD", None), true, &timeout);
+        assert!(!registry.quote_allowed(&id, &context("OLD", None), true));
+        assert!(registry.quote_allowed(&id, &context("NEW", None), true));
+
+        // A generic edit cannot bypass a timeout on the feed-specific symbol.
+        registry.quote_failure(&id, &context("OLD", Some("FEED")), true, &timeout);
+        assert!(!registry.quote_allowed(&id, &context("NEW", Some("FEED")), true));
+        assert!(registry.quote_allowed(&id, &context("OLD", Some("OTHER")), true));
+    }
+
+    #[tokio::test]
+    async fn fallback_quote_timeout_tracks_custom_feed_overrides() {
+        let id = Cow::Borrowed(DATA_SOURCE_CUSTOM_SCRAPER);
+        let provider = Arc::new(MockProvider::new(DATA_SOURCE_CUSTOM_SCRAPER, 1, false));
+        let registry = ProviderRegistry::new(vec![provider.clone()], Arc::new(MockResolver));
+        let context = |entries: &[(&str, &str)]| {
+            let mut ctx = equity_context(None, None);
+            let mut overrides = crate::models::ProviderOverrides::new();
+            for &(key, value) in entries {
+                overrides.insert(
+                    key.into(),
+                    ProviderInstrument::EquitySymbol {
+                        symbol: Arc::from(value),
+                    },
+                );
+            }
+            ctx.overrides = Some(overrides);
+            ctx
+        };
+        let old = context(&[("CUSTOM:a", "OLD"), ("CUSTOM:b", "B")]);
+        let unchanged = context(&[("CUSTOM:b", "B"), ("YAHOO", "EDIT"), ("CUSTOM:a", "OLD")]);
+        let new = context(&[("CUSTOM:a", "NEW"), ("CUSTOM:b", "B")]);
+        let timeout = MarketDataError::Timeout {
+            provider: id.to_string(),
+        };
+        registry.quote_failure(&id, &old, false, &timeout);
+        assert!(matches!(
+            registry.fetch_latest_quote(&unchanged).await,
+            Err(MarketDataError::CircuitOpen { .. })
+        ));
+        registry
+            .fetch_latest_quote_with_diagnostics(&new)
+            .await
+            .0
+            .unwrap();
+        assert_eq!(provider.call_count.load(Ordering::SeqCst), 1);
+        assert!(!registry.quote_allowed(&id, &old, false));
+
+        // A fallback symbol edit must not bypass a built-in provider's timeout.
+        let builtin = Cow::Borrowed("YAHOO");
+        assert_eq!(
+            ProviderRegistry::quote_scope(&builtin, &old, false),
+            ProviderRegistry::quote_scope(&builtin, &new, false)
+        );
+    }
+
+    #[tokio::test]
+    async fn existing_quote_cooldown_survives_an_unverified_fallback() {
+        let blocked = Arc::new(MockProvider::new("BLOCKED", 1, false));
+        let fallback = Arc::new(MockProvider::new("FALLBACK", 2, false));
+        let registry = ProviderRegistry::new(
+            vec![blocked.clone(), fallback.clone()],
+            Arc::new(FallbackResolver),
+        );
+        let context = equity_context(None, None);
+        let id = Cow::Borrowed("BLOCKED");
+        registry.quote_failure(
+            &id,
+            &context,
+            true,
+            &MarketDataError::RateLimited {
+                provider: id.to_string(),
+            },
+        );
+        let now = Utc::now();
+        let (history, diagnostics) = registry
+            .fetch_quotes_with_diagnostics(&context, now, now)
+            .await;
+        let (latest, latest_diagnostics) =
+            registry.fetch_latest_quote_with_diagnostics(&context).await;
+        for error in [
+            registry.fetch_latest_quote(&context).await.unwrap_err(),
+            registry.fetch_quotes(&context, now, now).await.unwrap_err(),
+            registry
+                .fetch_quotes_for_reset(&context, now, now)
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, MarketDataError::CircuitOpen { .. }),
+                "{error:?}"
+            );
+        }
+        assert_eq!(blocked.call_count.load(Ordering::SeqCst), 0);
+        assert_eq!(fallback.call_count.load(Ordering::SeqCst), 0);
+        for (error, details) in [
+            (history.unwrap_err(), diagnostics),
+            (latest.unwrap_err(), latest_diagnostics),
+        ] {
+            assert!(
+                matches!(&error, MarketDataError::CircuitOpen { provider } if provider == "BLOCKED"),
+                "{error:?}"
+            );
+            assert_eq!(details.error_provider, Some(id.clone()));
+        }
+    }
+
+    #[tokio::test]
+    async fn existing_quote_cooldown_is_temporary_on_every_read_path() {
+        let mut provider = MockProvider::new("PREFERRED", 1, false);
+        provider.rate_limited = true;
+        let provider = Arc::new(provider);
+        let registry = ProviderRegistry::new(vec![provider.clone()], Arc::new(MockResolver));
+        let context = equity_context(None, None);
+        let now = Utc::now();
+        assert!(matches!(
+            registry.fetch_latest_quote(&context).await,
+            Err(MarketDataError::RateLimited { .. })
+        ));
+        let errors = [
+            registry
+                .fetch_quotes_with_diagnostics(&context, now, now)
+                .await
+                .0
+                .unwrap_err(),
+            registry
+                .fetch_latest_quote_with_diagnostics(&context)
+                .await
+                .0
+                .unwrap_err(),
+            registry.fetch_quotes(&context, now, now).await.unwrap_err(),
+            registry
+                .fetch_quotes_for_reset(&context, now, now)
+                .await
+                .unwrap_err(),
+            registry.fetch_latest_quote(&context).await.unwrap_err(),
+        ];
+        assert_eq!(provider.call_count.load(Ordering::SeqCst), 1);
+        for error in errors {
+            assert!(
+                matches!(&error, MarketDataError::CircuitOpen { provider } if provider == "PREFERRED"),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn quote_cooldown_during_token_wait_is_not_provider_exhaustion() {
+        let provider = Arc::new(MockProvider::new("PREFERRED", 1, false));
+        // The preferred provider waited for a token. A lower-priority
+        // provider was already blocked before the wait.
+        let blocked = Arc::new(MockProvider::new("BLOCKED", 2, false));
+        let registry = ProviderRegistry::new(
+            vec![blocked.clone(), provider.clone()],
+            Arc::new(MockResolver),
+        );
+        let context = equity_context(None, None);
+        registry
+            .circuit_breaker
+            .record_backoff(&ProviderRegistry::quote_provider_scope(
+                &Cow::Borrowed("BLOCKED"),
+                &context,
+            ));
+        let id = Cow::Borrowed("PREFERRED");
+        let now = Utc::now();
+        registry.rate_limiter.configure(
+            &id,
+            RateLimitConfig {
+                requests_per_minute: 1200,
+                burst_capacity: 1.0,
+            },
+        );
+        registry.rate_limiter.acquire(&id).await;
+        // Poll all fetches to the token wait before the competing failure.
+        let throttle = async {
+            registry.quote_failure(
+                &id,
+                &context,
+                false,
+                &MarketDataError::RateLimited {
+                    provider: id.to_string(),
+                },
+            );
+        };
+        let (history, latest, plain_history, plain_latest, ()) = tokio::join!(biased;
+            registry.fetch_quotes_with_diagnostics(&context, now, now),
+            registry.fetch_latest_quote_with_diagnostics(&context),
+            registry.fetch_quotes(&context, now, now),
+            registry.fetch_latest_quote(&context),
+            throttle
+        );
+        assert_eq!(blocked.call_count.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            plain_history,
+            Err(MarketDataError::CircuitOpen { .. })
+        ));
+        assert!(matches!(
+            plain_latest,
+            Err(MarketDataError::CircuitOpen { .. })
+        ));
+        assert_eq!(provider.call_count.load(Ordering::SeqCst), 0);
+        for (error, diagnostics) in [
+            (history.0.unwrap_err(), history.1),
+            (latest.0.unwrap_err(), latest.1),
+        ] {
+            assert!(
+                matches!(error, MarketDataError::CircuitOpen { .. }),
+                "{error:?}"
+            );
+            assert_eq!(diagnostics.error_provider.as_ref(), Some(&id));
+            assert!(matches!(
+                diagnostics.attempts.last().unwrap().skipped,
+                Some(SkipReason::CircuitBreakerOpen)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn typed_no_data_restarts_quote_backoff_on_every_read_path() {
+        // SearchProvider returns NoDataForRange for both quote operations.
+        let provider = Arc::new(SearchProvider::new("YAHOO", 1, false, &[]));
+        let mut registry = ProviderRegistry::new(vec![provider], Arc::new(MockResolver));
+        registry.circuit_breaker =
+            CircuitBreaker::with_config(crate::registry::circuit_breaker::CircuitBreakerConfig {
+                recovery_timeout: Duration::ZERO,
+                ..Default::default()
+            });
+        let id = Cow::Borrowed("YAHOO");
+        registry
+            .rate_limiter
+            .configure(&id, RateLimitConfig::default());
+        let context = equity_context(None, None);
+        let scope = ProviderRegistry::quote_provider_scope(&id, &context);
+        let now = Utc::now();
+
+        // Each new 429 also sets up the next recovery probe.
+        let next_failure_count = |error| {
+            assert!(matches!(error, MarketDataError::NoDataForRange));
+            registry.circuit_breaker.record_backoff(&scope);
+            registry.circuit_breaker.failure_count(&scope)
+        };
+        registry.circuit_breaker.record_backoff(&scope);
+        let counts = [
+            next_failure_count(
+                registry
+                    .fetch_quotes_with_diagnostics(&context, now, now)
+                    .await
+                    .0
+                    .unwrap_err(),
+            ),
+            next_failure_count(registry.fetch_quotes(&context, now, now).await.unwrap_err()),
+            next_failure_count(
+                registry
+                    .fetch_quotes_for_reset(&context, now, now)
+                    .await
+                    .unwrap_err(),
+            ),
+            next_failure_count(registry.fetch_latest_quote(&context).await.unwrap_err()),
+            next_failure_count(
+                registry
+                    .fetch_latest_quote_with_diagnostics(&context)
+                    .await
+                    .0
+                    .unwrap_err(),
+            ),
+        ];
+        assert_eq!(counts, [1; 5]);
+    }
+
+    #[tokio::test]
+    async fn quote_empty_history_clears_recovered_rate_limit() {
+        let mut registry = ProviderRegistry::new(
+            vec![Arc::new(EmptyHistoricalProvider {
+                call_count: Arc::new(AtomicUsize::new(0)),
+            })],
+            Arc::new(MockResolver),
+        );
+        registry.circuit_breaker =
+            CircuitBreaker::with_config(crate::registry::circuit_breaker::CircuitBreakerConfig {
+                recovery_timeout: Duration::ZERO,
+                ..Default::default()
+            });
+        let id = Cow::Borrowed("EMPTY");
+        let context = equity_context(None, None);
+        let scope = ProviderRegistry::quote_provider_scope(&id, &context);
+        registry.circuit_breaker.record_backoff(&scope);
+        let now = Utc::now();
+        let (result, _) = registry
+            .fetch_quotes_with_diagnostics(&context, now, now)
+            .await;
+        assert!(matches!(result, Err(MarketDataError::NoDataForRange)));
+        assert_eq!(registry.circuit_breaker.failure_count(&scope), 0);
+        registry.circuit_breaker.record_backoff(&scope);
+        let reset = registry.fetch_quotes_for_reset(&context, now, now).await;
+        assert!(matches!(reset, Err(MarketDataError::NoDataForRange)));
+        assert_eq!(registry.circuit_breaker.failure_count(&scope), 0);
+    }
+
+    #[test]
+    fn quote_rate_limit_is_isolated_by_custom_assignment() {
+        let registry = ProviderRegistry::new(vec![], Arc::new(MockResolver));
+        let id = Cow::Borrowed(DATA_SOURCE_CUSTOM_SCRAPER);
+        let first = equity_context(Some(DATA_SOURCE_CUSTOM_SCRAPER), Some("first"));
+        let second = equity_context(Some(DATA_SOURCE_CUSTOM_SCRAPER), Some("second"));
+        registry.quote_failure(
+            &id,
+            &first,
+            true,
+            &MarketDataError::RateLimited {
+                provider: id.to_string(),
+            },
+        );
+        assert!(!registry.quote_allowed(&id, &first, false));
+        assert!(registry.quote_allowed(&id, &second, true));
     }
 
     #[tokio::test]
