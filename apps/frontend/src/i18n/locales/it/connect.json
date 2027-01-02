@@ -539,7 +539,11 @@
       "actionHint": "La rimozione mantiene la transazione salvata ed evita che questa ricompaia nelle prossime sincronizzazioni.",
       "discardedToast": "Duplicato rimosso",
       "keptBothToast": "Entrambe le transazioni mantenute",
-      "resolveFailed": "Impossibile aggiornare la transazione"
+      "resolveFailed": "Impossibile aggiornare la transazione",
+      "bulkApproveSkippedTitle_one": "{{count}} possibile duplicato saltato",
+      "bulkApproveSkippedTitle_many": "{{count}} possibili duplicati saltati",
+      "bulkApproveSkippedTitle_other": "{{count}} possibili duplicati saltati",
+      "bulkApproveSkippedDescription": "Apri ciascun possibile duplicato per rimuoverlo o mantenere entrambe le transazioni."
     },
     "willUnarchiveHint": "Questo conto archiviato verrà rimosso dall'archivio al collegamento.",
     "startDateNotReady": "Il tuo broker sta ancora preparando i dati di questo conto. Riprova tra poco oppure cancella la data di inizio per collegarlo ora."

@@ -641,7 +641,14 @@
       "actionHint": "الإزالة تحتفظ بمعاملتك المحفوظة وتمنع عودة هذه المعاملة في المزامنات القادمة.",
       "discardedToast": "تمت إزالة التكرار",
       "keptBothToast": "تم الاحتفاظ بكلتا المعاملتين",
-      "resolveFailed": "تعذر تحديث المعاملة"
+      "resolveFailed": "تعذر تحديث المعاملة",
+      "bulkApproveSkippedTitle_zero": "لم يتم تخطي أي تكرارات محتملة",
+      "bulkApproveSkippedTitle_one": "تم تخطي تكرار محتمل واحد",
+      "bulkApproveSkippedTitle_two": "تم تخطي تكرارين محتملين",
+      "bulkApproveSkippedTitle_few": "تم تخطي {{count}} تكرارات محتملة",
+      "bulkApproveSkippedTitle_many": "تم تخطي {{count}} تكرارًا محتملًا",
+      "bulkApproveSkippedTitle_other": "تم تخطي {{count}} تكرار محتمل",
+      "bulkApproveSkippedDescription": "افتح كل تكرار محتمل لإزالته أو الاحتفاظ بكلتا المعاملتين."
     },
     "willUnarchiveHint": "سيتم إلغاء أرشفة هذا الحساب عند ربطه.",
     "startDateNotReady": "ما زال الوسيط يجهز بيانات هذا الحساب. حاول مجددًا بعد قليل، أو امسح تاريخ البداية للربط الآن."

@@ -539,7 +539,11 @@
       "actionHint": "La suppression conserve votre opération enregistrée et empêche celle-ci de revenir lors des prochaines synchronisations.",
       "discardedToast": "Doublon supprimé",
       "keptBothToast": "Les deux opérations ont été conservées",
-      "resolveFailed": "Impossible de mettre à jour l'opération"
+      "resolveFailed": "Impossible de mettre à jour l'opération",
+      "bulkApproveSkippedTitle_one": "{{count}} doublon potentiel ignoré",
+      "bulkApproveSkippedTitle_many": "{{count}} doublons potentiels ignorés",
+      "bulkApproveSkippedTitle_other": "{{count}} doublons potentiels ignorés",
+      "bulkApproveSkippedDescription": "Ouvrez chaque doublon potentiel pour le supprimer ou conserver les deux opérations."
     },
     "willUnarchiveHint": "Ce compte archivé sera désarchivé lors de la connexion.",
     "startDateNotReady": "Votre courtier prépare encore les données de ce compte. Réessayez dans un instant ou effacez la date de début pour connecter maintenant."

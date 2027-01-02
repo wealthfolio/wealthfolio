@@ -895,7 +895,7 @@ export function SpendingActivityDataGrid({
       .rows.filter((row) => isPendingReview(row.original))
       .map((row) => row.original);
     if (pending.length === 0) return;
-    const { approvable, incomplete } = partitionReviewRowsForApproval(pending);
+    const { approvable, incomplete, relinkDuplicates } = partitionReviewRowsForApproval(pending);
     const approvableIds = new Set(approvable.map((row) => row.id));
     if (approvable.length > 0) {
       setRows((prev) =>
@@ -917,6 +917,14 @@ export function SpendingActivityDataGrid({
         title: t("activity:datagrid.approve_missing_amount", { count: incomplete.length }),
         description: t("activity:datagrid.approve_missing_amount_description"),
         variant: "destructive",
+      });
+    }
+    if (relinkDuplicates.length > 0) {
+      toast({
+        title: t("connect:relink.duplicate.bulkApproveSkippedTitle", {
+          count: relinkDuplicates.length,
+        }),
+        description: t("connect:relink.duplicate.bulkApproveSkippedDescription"),
       });
     }
   }, [dataGrid.table, markDirtyBatch, setRows, t]);

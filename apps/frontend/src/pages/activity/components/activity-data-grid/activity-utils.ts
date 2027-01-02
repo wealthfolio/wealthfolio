@@ -10,6 +10,7 @@ import {
 } from "@/lib/activity-utils";
 import { buildAssetResolutionInput, normalizeOptionalString } from "@/lib/asset-resolution-input";
 import { ActivityStatus, ActivityType, SUBTYPES_BY_ACTIVITY_TYPE } from "@/lib/constants";
+import { isRelinkDuplicateActivity } from "@/features/wealthfolio-connect/lib/relink-duplicate";
 import { chargeLinesForCopy } from "@/lib/activity-charges";
 import type { Account } from "@/lib/types";
 import { currentMinute, normalizeDecimalString } from "@/lib/utils";
@@ -130,20 +131,24 @@ export function hasFinalCashAmountForApproval(
 export function partitionReviewRowsForApproval(transactions: LocalTransaction[]): {
   approvable: LocalTransaction[];
   incomplete: LocalTransaction[];
+  relinkDuplicates: LocalTransaction[];
 } {
   return transactions.reduce<{
     approvable: LocalTransaction[];
     incomplete: LocalTransaction[];
+    relinkDuplicates: LocalTransaction[];
   }>(
     (partition, transaction) => {
-      if (hasFinalCashAmountForApproval(transaction)) {
+      if (isRelinkDuplicateActivity(transaction)) {
+        partition.relinkDuplicates.push(transaction);
+      } else if (hasFinalCashAmountForApproval(transaction)) {
         partition.approvable.push(transaction);
       } else {
         partition.incomplete.push(transaction);
       }
       return partition;
     },
-    { approvable: [], incomplete: [] },
+    { approvable: [], incomplete: [], relinkDuplicates: [] },
   );
 }
 

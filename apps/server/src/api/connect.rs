@@ -1248,7 +1248,9 @@ async fn resolve_broker_relink(
 ) -> ApiResult<Json<ResolveBrokerRelinkResponse>> {
     ensure_connect_sync_enabled()?;
     let _broker_guard = try_acquire_broker_sync_guard(&state).ok_or_else(|| {
-        ApiError::Forbidden("Broker sync is running. Wait for it to finish and try again.".into())
+        ApiError::Forbidden(
+            "PROFILE_BUSY: Broker sync is running. Wait for it to finish and try again.".into(),
+        )
     })?;
     let token_source = ConnectTokenSource::from_state(&state);
     let (transport, snapshot) = create_broker_transport(&state, true).await?;

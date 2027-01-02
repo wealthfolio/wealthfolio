@@ -58,8 +58,10 @@ interface AccountReviewListProps {
   connections?: BrokerConnection[];
   /** Local platforms: their stored logo is used when the connection is not loaded. */
   platforms?: Institution[];
-  /** Called when the user leaves the list: saved, kept the defaults, or put it off. */
+  /** Called when the user finishes saving or keeping defaults. */
   onDone: () => void;
+  /** Called when the user chooses "Not now". Defaults to `onDone`. */
+  onDismiss?: () => void;
 }
 
 // The cloud sends short phrases; they are read here as sentences.
@@ -159,6 +161,7 @@ export function AccountReviewList({
   connections = NO_CONNECTIONS,
   platforms = NO_PLATFORMS,
   onDone,
+  onDismiss,
 }: AccountReviewListProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -525,7 +528,7 @@ export function AccountReviewList({
       </fieldset>
 
       <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-        <Button variant="ghost" onClick={onDone} disabled={isSaving}>
+        <Button variant="ghost" onClick={onDismiss ?? onDone} disabled={isSaving}>
           {t("connect:newAccounts.notNow")}
         </Button>
         {pendingAccounts.length > 0 && (

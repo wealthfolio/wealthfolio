@@ -2086,6 +2086,34 @@ describe("activity-utils", () => {
         "missing-sell",
         "zero-buy",
       ]);
+      expect(result.relinkDuplicates).toEqual([]);
+    });
+
+    it("keeps staged relink duplicates out of bulk approval", () => {
+      const regularDraft = createMockTransaction({
+        id: "regular-draft",
+        activityType: ActivityType.SELL,
+        amount: "125",
+        status: ActivityStatus.DRAFT,
+        needsReview: true,
+      });
+      const relinkDuplicate = createMockTransaction({
+        id: "relink-dup",
+        activityType: ActivityType.BUY,
+        amount: "500",
+        status: ActivityStatus.DRAFT,
+        needsReview: true,
+        metadata: {
+          relink_candidate_activity_id: "existing-1",
+          relink_match_reason: "shifted_date_or_fee",
+        },
+      });
+
+      const result = partitionReviewRowsForApproval([regularDraft, relinkDuplicate]);
+
+      expect(result.approvable.map((transaction) => transaction.id)).toEqual(["regular-draft"]);
+      expect(result.incomplete).toEqual([]);
+      expect(result.relinkDuplicates.map((transaction) => transaction.id)).toEqual(["relink-dup"]);
     });
   });
 

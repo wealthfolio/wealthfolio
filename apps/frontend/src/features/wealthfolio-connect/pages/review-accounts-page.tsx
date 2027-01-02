@@ -211,7 +211,8 @@ export default function ReviewAccountsPage() {
               accounts={accounts}
               connections={connections}
               platforms={platforms}
-              onDone={goBack}
+              onDone={pendingRelinks.length > 0 ? () => {} : goBack}
+              onDismiss={goBack}
             />
           ) : pendingRelinks.length === 0 && resolvedRelinks.length > 0 ? (
             <div className="flex justify-end">

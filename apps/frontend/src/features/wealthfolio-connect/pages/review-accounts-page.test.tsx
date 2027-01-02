@@ -6,16 +6,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ReviewAccountsPage from "./review-accounts-page";
 
 const mocks = vi.hoisted(() => ({
-  accounts: { accounts: [], isLoading: false, isError: false, refetch: vi.fn() },
+  accounts: { accounts: [] as unknown[], isLoading: false, isError: false, refetch: vi.fn() },
   connect: { isConnected: false, userInfo: null as unknown },
   getBrokerReadiness: vi.fn(),
   listBrokerRelinkCandidates: vi.fn(),
   listBrokerAccounts: vi.fn(),
   navigate: vi.fn(),
+  goBack: vi.fn(),
+  updateAccount: vi.fn(),
+}));
+vi.mock("@/adapters", () => ({
+  updateAccount: mocks.updateAccount,
+}));
+vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
+  useSpendingSettings: () => ({ isEnabled: false, accountIds: [] }),
+  useSpendingSettingsMutation: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => mocks.accounts }));
 vi.mock("@/pages/layouts/mobile-stack/use-mobile-stack", () => ({
-  useBackNavigation: () => vi.fn(),
+  useBackNavigation: () => mocks.goBack,
 }));
 vi.mock("../providers/wealthfolio-connect-provider", () => ({
   useWealthfolioConnect: () => mocks.connect,
@@ -56,6 +65,8 @@ beforeEach(() => {
   mocks.listBrokerRelinkCandidates.mockResolvedValue([]);
   mocks.listBrokerAccounts.mockResolvedValue([]);
   mocks.navigate.mockReset();
+  mocks.goBack.mockReset();
+  mocks.updateAccount.mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -189,4 +200,84 @@ it("renders pending relink candidates when discovered accounts match existing lo
   expect(await screen.findByText("Match your account")).toBeInTheDocument();
   expect(screen.getByText("Questrade TFSA")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Connect account" })).toBeInTheDocument();
+});
+
+it("stays on the page after saving new accounts when pending relinks remain, while Not now still navigates back", async () => {
+  mocks.connect = {
+    isConnected: true,
+    userInfo: { id: "user-1", team: { plan: "essentials", subscription_status: "active" } },
+  };
+  mocks.accounts = {
+    accounts: [
+      {
+        id: "new-acc-1",
+        name: "New Margin",
+        accountType: "SECURITIES",
+        currency: "USD",
+        isDefault: false,
+        isActive: true,
+        isArchived: false,
+        trackingMode: "NOT_SET",
+        providerAccountId: "prov-new-1",
+        meta: JSON.stringify({ pending_review: true }),
+      },
+    ],
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  };
+  mocks.getBrokerReadiness.mockResolvedValue({
+    uiState: brokerUi(),
+    status: {
+      connect_in: "app",
+      vault_schema_version: 2,
+      vault_v2_enabled: true,
+      vault_v2_required: false,
+      upgrade_eligible: false,
+      current_root_epoch: 1,
+      e2ee_enabled: true,
+      trusted_device_count: 1,
+      broker_plan_active: true,
+      active_connection_count: 1,
+      deletion_status: "none",
+      recent_auth_valid: true,
+      device: {
+        trusted: true,
+        signing_key_bound: true,
+        signing_key_id: "key-1",
+        trusted_key_version: 1,
+      },
+      destructive_reset_confirmation: null,
+    },
+    hasLocalDeviceTrust: true,
+    hasStagedTrustReset: false,
+    silentUpgradeCompleted: false,
+  });
+  mocks.listBrokerRelinkCandidates.mockResolvedValue([
+    {
+      providerAccountId: "prov-relink-99",
+      institutionAccountId: "inst-99",
+      brokerageAuthorization: "auth-1",
+      name: "Questrade TFSA",
+      accountType: "SECURITIES",
+      rawType: "TFSA",
+      currency: "CAD",
+      institutionName: "Questrade",
+      platformId: null,
+      accountNumber: "99887766",
+      isPaper: false,
+      recommendedAccountId: null,
+      candidates: [],
+    },
+  ]);
+
+  renderPage();
+
+  await screen.findByText("Questrade TFSA");
+  fireEvent.click(screen.getByRole("button", { name: "Save and sync" }));
+  await waitFor(() => expect(mocks.updateAccount).toHaveBeenCalledTimes(1));
+  expect(mocks.goBack).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  expect(mocks.goBack).toHaveBeenCalledTimes(1);
 });
