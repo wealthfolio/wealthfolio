@@ -430,6 +430,15 @@ function PendingRelinkRow({
     }));
   };
 
+  const handleToggleStartDate = () => {
+    if (showStartDate && choice.startDate) {
+      previewRequestSeqRef.current += 1;
+      setPreview(null);
+      setChoice((prev) => ({ ...prev, startDate: "" }));
+    }
+    setShowStartDate((open) => !open);
+  };
+
   const handlePreview = async () => {
     if (!effectiveTargetId) return;
     const requestSeq = previewRequestSeqRef.current + 1;
@@ -670,16 +679,7 @@ function PendingRelinkRow({
                   <div>
                     <button
                       type="button"
-                      onClick={() =>
-                        setShowStartDate((open) => {
-                          if (open && choice.startDate) {
-                            previewRequestSeqRef.current += 1;
-                            setPreview(null);
-                            setChoice((prev) => ({ ...prev, startDate: "" }));
-                          }
-                          return !open;
-                        })
-                      }
+                      onClick={handleToggleStartDate}
                       className="text-muted-foreground hover:text-foreground inline-flex min-h-8 items-center gap-1.5 text-xs underline-offset-2 hover:underline"
                       disabled={isBusy}
                     >

@@ -65,6 +65,7 @@ import { ActivityForm } from "@/pages/activity/components/activity-form";
 import { MobileActivityForm } from "@/pages/activity/components/mobile-forms/mobile-activity-form";
 import { TransferMatchDialog } from "@/pages/activity/components/transfer-match-dialog";
 import { hasFinalCashAmountForApproval } from "@/pages/activity/components/activity-data-grid/activity-utils";
+import { isRelinkDuplicateActivity } from "@/features/wealthfolio-connect/lib/relink-duplicate";
 import { nonCashTransferAssetKey } from "@/pages/activity/components/transfer-link-utils";
 import {
   ActivityViewModeToggle,
@@ -973,16 +974,23 @@ export const SpendingTransactionsTab = forwardRef<SpendingTransactionsTabHandle,
         qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
       },
     });
-    // A row without its amount cannot be posted, so it is left out with a
-    // message, as in the grid, rather than failing the rows approved with it.
+    // Staged relink duplicates and rows without amounts stay in review rather
+    // than failing the rows approved with them or silently creating duplicates.
     const approveRows = (reviewRows: TransactionRowVM[]) => {
-      const approvable = reviewRows.filter(({ activity: a }) =>
+      const nonDuplicates = reviewRows.filter(({ activity: a }) => !isRelinkDuplicateActivity(a));
+      const relinkDuplicateCount = reviewRows.length - nonDuplicates.length;
+      const approvable = nonDuplicates.filter(({ activity: a }) =>
         hasFinalCashAmountForApproval({
           ...a,
           activityType: getEffectiveCashActivityType(a) as ActivityType,
         }),
       );
-      const incomplete = reviewRows.length - approvable.length;
+      const incomplete = nonDuplicates.length - approvable.length;
+      if (relinkDuplicateCount > 0)
+        toast.info(
+          t("connect:relink.duplicate.bulkApproveSkippedTitle", { count: relinkDuplicateCount }),
+          { description: t("connect:relink.duplicate.bulkApproveSkippedDescription") },
+        );
       if (incomplete > 0)
         toast.error(t("activity:datagrid.approve_missing_amount", { count: incomplete }), {
           description: t("activity:datagrid.approve_missing_amount_description"),

@@ -505,7 +505,10 @@
       "actionHint": "移除會保留您已儲存的交易，並防止日後同步時再次出現。",
       "discardedToast": "已移除重複項目",
       "keptBothToast": "已保留兩筆交易",
-      "resolveFailed": "無法更新交易"
+      "resolveFailed": "無法更新交易",
+      "bulkApproveSkippedTitle_one": "已略過 {{count}} 筆疑似重複",
+      "bulkApproveSkippedTitle_other": "已略過 {{count}} 筆疑似重複",
+      "bulkApproveSkippedDescription": "請逐一開啟疑似重複交易，選擇移除或兩筆都保留。"
     },
     "willUnarchiveHint": "連結後將自動取消此帳戶的封存狀態。",
     "startDateNotReady": "您的券商仍在準備此帳戶的資料。請稍後再試，或清除開始日期以立即連結。"

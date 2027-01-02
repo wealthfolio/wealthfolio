@@ -6,6 +6,7 @@ import { ActivityStatus } from "@/lib/constants";
 import type { ActivityBulkMutationRequest, ActivityDetails } from "@/lib/types";
 
 import { hasFinalCashAmountForApproval } from "../components/activity-data-grid/activity-utils";
+import { isRelinkDuplicateActivity } from "@/features/wealthfolio-connect/lib/relink-duplicate";
 import { useActivityMutations } from "./use-activity-mutations";
 
 /** The rows picked in the phone list, and what can be done with all of them. */
@@ -53,10 +54,17 @@ export function useActivitySelection(activities: ActivityDetails[]) {
       }),
     toggleAll: () => setIds(new Set(allSelected ? [] : activities.map((activity) => activity.id))),
     approve: async () => {
-      // As in the edit grid, a row without its amount stays in review rather
-      // than failing the rows approved with it.
-      const approvable = toReview.filter(hasFinalCashAmountForApproval);
-      const incomplete = toReview.length - approvable.length;
+      // As in the edit grid, staged relink duplicates and rows without amounts
+      // stay in review rather than failing or silently posting duplicates.
+      const nonDuplicates = toReview.filter((activity) => !isRelinkDuplicateActivity(activity));
+      const relinkDuplicateCount = toReview.length - nonDuplicates.length;
+      const approvable = nonDuplicates.filter(hasFinalCashAmountForApproval);
+      const incomplete = nonDuplicates.length - approvable.length;
+      if (relinkDuplicateCount > 0)
+        toast.info(
+          t("connect:relink.duplicate.bulkApproveSkippedTitle", { count: relinkDuplicateCount }),
+          { description: t("connect:relink.duplicate.bulkApproveSkippedDescription") },
+        );
       if (incomplete > 0)
         toast.error(t("activity:datagrid.approve_missing_amount", { count: incomplete }), {
           description: t("activity:datagrid.approve_missing_amount_description"),

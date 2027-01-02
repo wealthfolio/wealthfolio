@@ -505,7 +505,10 @@
       "actionHint": "Removing keeps your saved transaction and prevents this one from coming back on future syncs.",
       "discardedToast": "Duplicate removed",
       "keptBothToast": "Kept both transactions",
-      "resolveFailed": "Couldn't update transaction"
+      "resolveFailed": "Couldn't update transaction",
+      "bulkApproveSkippedTitle_one": "{{count}} possible duplicate skipped",
+      "bulkApproveSkippedTitle_other": "{{count}} possible duplicates skipped",
+      "bulkApproveSkippedDescription": "Open each possible duplicate to remove it or keep both transactions."
     },
     "willUnarchiveHint": "This archived account will be unarchived when connected.",
     "startDateNotReady": "Your brokerage is still preparing this account's data. Try again shortly, or clear the start date to connect now."

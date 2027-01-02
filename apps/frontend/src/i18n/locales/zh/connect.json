@@ -503,7 +503,10 @@
       "actionHint": "移除会保留您已保存的交易，并防止此笔交易在以后同步时再次出现。",
       "discardedToast": "已移除重复项",
       "keptBothToast": "已保留两笔交易",
-      "resolveFailed": "无法更新交易"
+      "resolveFailed": "无法更新交易",
+      "bulkApproveSkippedTitle_one": "已跳过 {{count}} 笔疑似重复",
+      "bulkApproveSkippedTitle_other": "已跳过 {{count}} 笔疑似重复",
+      "bulkApproveSkippedDescription": "请逐一打开疑似重复交易，选择移除或保留两笔交易。"
     },
     "willUnarchiveHint": "连接后将自动取消此账户的归档状态。",
     "startDateNotReady": "您的券商仍在准备此账户的数据。请稍后重试，或清空起始日期以立即连接。"

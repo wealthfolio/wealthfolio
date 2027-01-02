@@ -503,7 +503,10 @@
       "actionHint": "削除すると保存済みの取引が残り、今後の同期でこの取引が再び取り込まれることはありません。",
       "discardedToast": "重複を削除しました",
       "keptBothToast": "両方の取引を残しました",
-      "resolveFailed": "取引を更新できませんでした"
+      "resolveFailed": "取引を更新できませんでした",
+      "bulkApproveSkippedTitle_one": "{{count}}件の重複候補をスキップしました",
+      "bulkApproveSkippedTitle_other": "{{count}}件の重複候補をスキップしました",
+      "bulkApproveSkippedDescription": "各重複候補を開いて削除するか、両方の取引を残すかを選択してください。"
     },
     "willUnarchiveHint": "このアーカイブ済み口座は接続時にアーカイブ解除されます。",
     "startDateNotReady": "証券会社がこの口座のデータを準備中です。しばらくしてから再試行するか、開始日をクリアして今すぐ接続してください。"

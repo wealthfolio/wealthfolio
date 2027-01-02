@@ -505,7 +505,10 @@
       "actionHint": "Entfernen behält Ihre gespeicherte Transaktion und verhindert, dass diese bei künftigen Synchronisierungen erneut erscheint.",
       "discardedToast": "Duplikat entfernt",
       "keptBothToast": "Beide Transaktionen behalten",
-      "resolveFailed": "Transaktion konnte nicht aktualisiert werden"
+      "resolveFailed": "Transaktion konnte nicht aktualisiert werden",
+      "bulkApproveSkippedTitle_one": "{{count}} mögliches Duplikat übersprungen",
+      "bulkApproveSkippedTitle_other": "{{count}} mögliche Duplikate übersprungen",
+      "bulkApproveSkippedDescription": "Öffnen Sie jedes mögliche Duplikat, um es zu entfernen oder beide Transaktionen zu behalten."
     },
     "willUnarchiveHint": "Dieses archivierte Konto wird beim Verbinden aus dem Archiv geholt.",
     "startDateNotReady": "Ihr Broker bereitet die Daten dieses Kontos noch vor. Versuchen Sie es gleich noch einmal oder entfernen Sie das Startdatum, um jetzt zu verbinden."

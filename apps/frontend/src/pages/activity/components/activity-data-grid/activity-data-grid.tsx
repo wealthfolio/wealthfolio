@@ -889,7 +889,8 @@ export function ActivityDataGrid({
 
     if (pendingToApprove.length === 0) return;
 
-    const { approvable, incomplete } = partitionReviewRowsForApproval(pendingToApprove);
+    const { approvable, incomplete, relinkDuplicates } =
+      partitionReviewRowsForApproval(pendingToApprove);
     const approvableIds = new Set(approvable.map((transaction) => transaction.id));
 
     // Draft review rows require an explicit lifecycle transition. Posted and
@@ -921,6 +922,14 @@ export function ActivityDataGrid({
         title: t("activity:datagrid.approve_missing_amount", { count: incomplete.length }),
         description: t("activity:datagrid.approve_missing_amount_description"),
         variant: "destructive",
+      });
+    }
+    if (relinkDuplicates.length > 0) {
+      toast({
+        title: t("connect:relink.duplicate.bulkApproveSkippedTitle", {
+          count: relinkDuplicates.length,
+        }),
+        description: t("connect:relink.duplicate.bulkApproveSkippedDescription"),
       });
     }
   }, [dataGrid.table, markDirtyBatch, setLocalTransactions, t]);

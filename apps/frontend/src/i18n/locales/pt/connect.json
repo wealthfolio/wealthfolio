@@ -539,7 +539,11 @@
       "actionHint": "Remover mantém sua transação salva e evita que esta volte nas próximas sincronizações.",
       "discardedToast": "Duplicata removida",
       "keptBothToast": "Ambas as transações foram mantidas",
-      "resolveFailed": "Não foi possível atualizar a transação"
+      "resolveFailed": "Não foi possível atualizar a transação",
+      "bulkApproveSkippedTitle_one": "{{count}} possível duplicata ignorada",
+      "bulkApproveSkippedTitle_many": "{{count}} possíveis duplicatas ignoradas",
+      "bulkApproveSkippedTitle_other": "{{count}} possíveis duplicatas ignoradas",
+      "bulkApproveSkippedDescription": "Abra cada possível duplicata para removê-la ou manter ambas as transações."
     },
     "willUnarchiveHint": "Esta conta arquivada será desarquivada ao conectar.",
     "startDateNotReady": "Sua corretora ainda está preparando os dados desta conta. Tente novamente em instantes ou limpe a data inicial para conectar agora."

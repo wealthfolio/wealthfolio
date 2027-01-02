@@ -424,7 +424,7 @@ pub async fn resolve_broker_relink(
 ) -> Result<ResolveBrokerRelinkResponse, String> {
     let context = state.context()?;
     let _broker_guard = try_acquire_broker_sync_guard(context.as_ref()).ok_or_else(|| {
-        "Broker sync is running. Wait for it to finish and try again.".to_string()
+        "PROFILE_BUSY: Broker sync is running. Wait for it to finish and try again.".to_string()
     })?;
     let (transport, snapshot) = resolve_broker_transport_for_context(context.as_ref(), true)
         .await
