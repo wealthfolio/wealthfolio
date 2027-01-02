@@ -918,15 +918,19 @@ fn pays_every_year(
 ) -> bool {
     let retirement_age = timeline.age();
     let horizon = plan.personal.planning_horizon_age;
-    let yearly_inflation = 1.0 + plan.investment.inflation_rate;
-    for years_on in 0..=(horizon as i32 - retirement_age as i32).max(0) {
+    let inflation = plan.investment.inflation_rate;
+    // Prices carry on for the time each year really covers: the first can be what is
+    // left of the current year.
+    let opens_at = timeline.years_from_now();
+    for _ in 0..=(horizon as i32 - retirement_age as i32).max(0) {
         timeline.open_due_funds();
         let annual_return = plan_blended_return(plan, timeline.year_index(), true, retirement_age);
+        let years_on = timeline.years_from_now() - opens_at;
         let row = timeline.step(
             YearDraw {
                 annual_return,
                 cumulative_inflation: inflation_so_far
-                    .map(|so_far| so_far * yearly_inflation.powi(years_on)),
+                    .map(|so_far| so_far * compound(inflation, years_on)),
                 taken_whole: false,
             },
             Some(payouts),

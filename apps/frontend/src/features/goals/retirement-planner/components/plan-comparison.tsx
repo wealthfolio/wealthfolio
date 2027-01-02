@@ -27,7 +27,7 @@ import type {
   RetirementTrajectoryPoint,
 } from "@/lib/types";
 import { usePrivateAmountFormatting } from "../hooks/use-private-amount-formatting";
-import { boundedInflationFactor, type PlannerMode } from "../lib/dashboard-math";
+import { boundedInflationFactor, rowAsFullYear, type PlannerMode } from "../lib/dashboard-math";
 import { planCalendar, yearsUntilRow } from "../lib/plan-adapter";
 import {
   comparedYearFigures,
@@ -53,6 +53,8 @@ interface Props {
   plannerMode?: PlannerMode;
   goalId: string;
   overview?: RetirementOverview;
+  /** Today in the user's time zone, as the rest of the page reads it. */
+  today?: Date;
 }
 
 const STATE_CLASS: Record<ComparedYearState, string> = {
@@ -105,7 +107,8 @@ function YearStrip({
  * saving and recurring spending. The backend works both out from the same plan
  * revision and account values. The proposal lives here only: nothing is saved.
  */
-export function PlanComparison({ plan, planVersion, plannerMode, goalId, overview }: Props) {
+export function PlanComparison({ plan, planVersion, plannerMode, goalId, overview, today }: Props) {
+  const calendar = planCalendar(plan.personal, today);
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const formatting = usePrivateAmountFormatting();
@@ -187,11 +190,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
       : startAge;
 
   const toTodayValue = (value: number, age: number) =>
-    value /
-    boundedInflationFactor(
-      plan.investment.inflationRate,
-      yearsUntilRow(planCalendar(plan.personal), age),
-    );
+    value / boundedInflationFactor(plan.investment.inflationRate, yearsUntilRow(calendar, age));
   const money = (value: number) => formatting.formatAmount(value, currency);
   const ageLabel = (age: number | null | undefined, none: string) =>
     age == null ? none : t("goals:dashboard.age_label", { age });
@@ -284,7 +283,8 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
       firstGapAge: gaps.firstAge,
       gaps,
       state: row ? comparedYearState(row) : undefined,
-      figures: row ? comparedYearFigures(row) : undefined,
+      // A year's amounts, and the first row can cover only what is left of this year.
+      figures: row ? comparedYearFigures(rowAsFullYear(plan, row)) : undefined,
     };
   };
   const savedSide = side(savedOverview);
@@ -303,6 +303,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
           plan,
           result.proposal.retirementStartAge ?? null,
           result.saved.retirementStartAge,
+          today,
         )
       : [];
 
@@ -391,7 +392,7 @@ export function PlanComparison({ plan, planVersion, plannerMode, goalId, overvie
             }
             onReset={() => setLever({ retirementAge: saved.retirementAge })}
             canReset={current.retirementAge !== saved.retirementAge}
-            min={planCalendar(plan.personal).firstAge}
+            min={calendar.firstAge}
             max={plan.personal.planningHorizonAge - 1}
             step={1}
             format={(value) => String(Math.round(value))}

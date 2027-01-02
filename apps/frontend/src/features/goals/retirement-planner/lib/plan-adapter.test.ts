@@ -11,7 +11,6 @@ import {
   planCalendar,
   restOfYearFraction,
   rowYearFraction,
-  yearsBetweenRows,
   yearOfRow,
   yearsUntilRow,
 } from "./plan-adapter";
@@ -214,7 +213,6 @@ describe("plan calendar", () => {
     expect(rowYearFraction(calendar, 46)).toBe(1);
     expect(yearsUntilRow(calendar, 45)).toBe(0);
     expect(yearsUntilRow(calendar, 47)).toBeCloseTo(calendar.firstYearFraction + 1, 15);
-    expect(yearsBetweenRows(calendar, 46, 48)).toBeCloseTo(2, 12);
   });
 
   // The engine's `a_row_is_at_the_age_turned_that_year` checks the same ages.

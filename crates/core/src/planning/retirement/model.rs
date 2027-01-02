@@ -257,7 +257,7 @@ mod tests {
         assert_eq!(age_turned_in_year("1981", as_of), None);
         assert_eq!(age_turned_in_year("1981-13", as_of), None);
         // Derived from the date, so it never reaches the saved plan.
-        assert!(!serde_json::to_string(&plan).unwrap().contains("timeline"));
+        assert!(!serde_json::to_string(&plan).unwrap().contains("calendar"));
     }
 
     #[test]

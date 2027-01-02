@@ -440,7 +440,9 @@ pub fn validate_retirement_plan(plan: &RetirementPlan) -> Result<()> {
     if p.current_age >= p.planning_horizon_age {
         return invalid_input("Current age must be less than planning horizon");
     }
-    if p.target_retirement_age < p.current_age {
+    // The plan's first year is the age turned this calendar year, which a birthday
+    // still to come puts one above the current age.
+    if p.target_retirement_age < plan.calendar().first_age {
         return invalid_input("Target retirement age must not be before current age");
     }
     if p.target_retirement_age > p.planning_horizon_age {

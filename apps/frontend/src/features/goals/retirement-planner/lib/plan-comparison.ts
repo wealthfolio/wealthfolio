@@ -201,10 +201,11 @@ export function uncountedOneTimeLabels(
   retirementStartAge: number | null,
   /** Only those dated from this age on. */
   fromAge?: number,
+  today?: Date,
 ) {
   // The plan's first year is the age turned this calendar year: nothing dated before
   // it is ever settled.
-  const currentAge = planCalendar(plan.personal).firstAge;
+  const currentAge = planCalendar(plan.personal, today).firstAge;
   fromAge ??= currentAge;
   const items = [
     ...expenseItems(plan.expenses),

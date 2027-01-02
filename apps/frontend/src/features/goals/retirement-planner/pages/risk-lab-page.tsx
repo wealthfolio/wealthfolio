@@ -66,6 +66,8 @@ interface Props {
   retirementOverview?: RetirementOverview;
   plannerMode?: PlannerMode;
   goalId?: string;
+  /** Today in the user's time zone. */
+  today?: Date;
 }
 
 const CHART = {
@@ -2174,6 +2176,7 @@ export default function RiskLabPage({
   retirementOverview,
   plannerMode,
   goalId,
+  today,
 }: Props) {
   const {
     canRunRiskLab,
@@ -2208,6 +2211,7 @@ export default function RiskLabPage({
           plannerMode={plannerMode}
           goalId={goalId}
           overview={retirementOverview}
+          today={today}
         />
       )}
 
