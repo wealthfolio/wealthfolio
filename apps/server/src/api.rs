@@ -54,6 +54,8 @@ mod exchange_rates;
 pub(crate) mod goals;
 mod health;
 mod holdings;
+#[cfg(any(feature = "connect-sync", feature = "device-sync"))]
+pub(crate) mod household_sharing;
 mod institutions;
 mod limits;
 mod market_data;

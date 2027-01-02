@@ -88,6 +88,7 @@ pub struct ServiceContext {
     pub addon_service: Arc<AddonService>,
     pub device_enroll_service: Arc<DeviceEnrollService>,
     pub device_sync_runtime: Arc<DeviceSyncRuntimeState>,
+    pub household_sharing_runtime: Arc<wealthfolio_connect::household::HouseholdSharingRuntime>,
     pub broker_sync_running: Arc<AtomicBool>,
     pub health_service: Arc<health::HealthService>,
     pub custom_provider_service: Arc<wealthfolio_core::custom_provider::CustomProviderService>,

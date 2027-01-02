@@ -57,6 +57,9 @@ vi.mock("./subscription-plans", () => ({
 vi.mock("@/features/devices-sync", () => ({
   DeviceSyncSection: () => <div data-testid="device-sync" />,
 }));
+vi.mock("@/features/household-sharing", () => ({
+  HouseholdSharingSummaryCard: () => <div data-testid="household-sharing-summary" />,
+}));
 vi.mock("@/adapters", () => ({
   isTauri: true,
   openUrlInBrowser: sync.openUrlInBrowser,

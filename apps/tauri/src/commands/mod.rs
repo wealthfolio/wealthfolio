@@ -21,6 +21,8 @@ pub mod error;
 pub mod fire;
 pub mod goal;
 pub mod health;
+#[cfg(any(feature = "connect-sync", feature = "device-sync"))]
+pub mod household_sharing;
 pub mod institutions;
 pub mod limits;
 pub mod market_data;

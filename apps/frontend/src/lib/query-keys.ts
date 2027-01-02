@@ -122,6 +122,7 @@ export const QueryKeys = {
   BROKER_CONNECTIONS: "brokerConnections",
   BROKER_ACCOUNTS: "brokerAccounts",
   BROKER_RELINK_CANDIDATES: "brokerRelinkCandidates",
+  HOUSEHOLD_SHARED_NET_WORTH: "householdSharedNetWorth",
   PLATFORMS: "platforms",
   SYNCED_ACCOUNTS: "syncedAccounts",
   SUBSCRIPTION_PLANS: "subscriptionPlans",

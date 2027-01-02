@@ -488,5 +488,141 @@
     "dontSync": "Nicht synchronisieren",
     "dontSyncSubtitle": "Wird nicht automatisch synchronisiert",
     "moreOptions": "Weitere Optionen für {{name}}"
+  },
+  "householdSharing": {
+    "pageTitle": "Gemeinsames Nettovermögen",
+    "pageSubtitle": "Ende-zu-Ende-verschlüsselte Salden, die mit Ihrem Haushalt geteilt werden.",
+    "partnerFallback": "Haushaltspartner",
+    "loadErrorTitle": "Gemeinsames Nettovermögen konnte nicht geladen werden",
+    "disabledTitle": "Haushalts-Saldenfreigabe ist noch nicht aktiviert",
+    "disabledDescription": "Die verschlüsselte Saldenfreigabe für Haushalte wird zusammen mit dem geräteautorisierten Schutz eingeführt.",
+    "planRequiredTitle": "Haushalts-Tarif erforderlich",
+    "planRequiredDescription": "Ein aktiver Duo- oder Plus-Tarif ist erforderlich, um verschlüsselte Haushaltssalden zu teilen oder anzuzeigen. Bestehende Freigaben können unten weiterhin beendet werden.",
+    "trustRequiredTitle": "Gerätevertrauen für Freigaben einrichten",
+    "trustRequiredDescription": "Dieses Gerät benötigt Gerätevertrauen, bevor Haushaltssalden verschlüsselt oder entschlüsselt werden können. Vollständige Portfolio-Synchronisierung ist dafür nicht erforderlich.",
+    "summaryCard": {
+      "title": "Haushalts-Saldenfreigabe",
+      "activeBadge": "Aktiv",
+      "description": "Teilen Sie ausgewählte Kontosalden Ende-zu-Ende-verschlüsselt mit Ihrem Partner.",
+      "sharedNetWorthValue": "Gemeinsames Nettovermögen: {{amount}}",
+      "openButton": "Gemeinsames Nettovermögen öffnen",
+      "setUpButton": "Freigabe einrichten"
+    },
+    "summary": {
+      "title": "Haushaltsübersicht",
+      "noSharedBalancesYet": "Noch keine geteilten Salden",
+      "jointGuidance": "Um Gemeinschaftskonten nicht doppelt zu zählen, sollte nur ein Partner sie teilen und als Gemeinschaftskonto markieren.",
+      "yourShare": "Ihre geteilten Konten",
+      "partnerShare": "Geteilte Konten des Partners",
+      "jointShare": "Gemeinschaftskonten"
+    },
+    "outgoing": {
+      "title": "Mit Ihrem Haushalt geteilt",
+      "noOtherMembers": "Laden Sie in Wealthfolio Connect einen Partner in Ihren Haushalt ein, um Salden zu teilen.",
+      "readyToShare": "Vertrauenswürdiges Gerät bereit",
+      "partnerNeedsTrust": "Partner muss zuerst ein vertrauenswürdiges Gerät einrichten"
+    },
+    "incoming": {
+      "title": "Mit Ihnen geteilt",
+      "empty": "Noch kein Partner hat Salden mit diesem Gerät geteilt. Geben Sie einen Einladungscode Ihres Partners ein."
+    },
+    "ownership": {
+      "personal": "Persönlich",
+      "joint": "Gemeinsam"
+    },
+    "status": {
+      "active": "Verschlüsselt und aktiv",
+      "pendingLink": "Wartet auf Partner",
+      "stale": "Veraltet",
+      "incomplete": "Unvollständig",
+      "unavailable": "Nicht verfügbar",
+      "missingFx": "Wechselkurs fehlt",
+      "asOf": "Stand {{time}}",
+      "updatedAgo": "Aktualisiert {{time}}",
+      "awaitingPartnerAcceptance": "Wartet darauf, dass Ihr Partner den Einladungscode annimmt.",
+      "awaitingFirstUpdate": "Verbunden. Wartet auf die erste Saldenaktualisierung.",
+      "boundToOtherDevice": "Auf einem anderen vertrauenswürdigen Gerät verknüpft.",
+      "missingKeyOnDevice": "Schlüssel auf diesem Gerät nicht gefunden. Neu verknüpfen zum Anzeigen.",
+      "unableToDecrypt": "Die letzte Saldenaktualisierung konnte nicht entschlüsselt werden."
+    },
+    "actions": {
+      "refreshNow": "Jetzt aktualisieren",
+      "enterInviteCode": "Einladungscode eingeben",
+      "setUpDeviceTrust": "Gerätevertrauen einrichten",
+      "shareBalances": "Salden teilen",
+      "shareBack": "Auch teilen",
+      "editAccounts": "Konten bearbeiten",
+      "stopSharing": "Freigabe beenden",
+      "stopReceiving": "Empfang beenden",
+      "copy": "Kopieren",
+      "copied": "Kopiert",
+      "done": "Fertig"
+    },
+    "manageDialog": {
+      "createTitle": "Salden mit {{name}} teilen",
+      "editTitle": "Mit {{name}} geteilte Konten bearbeiten",
+      "description": "Wählen Sie die Konten aus. Es werden nur Bezeichnung, Währung und aktueller Nettosaldo geteilt.",
+      "noEligibleAccounts": "Sie haben keine aktiven Konten, die geteilt werden können.",
+      "previouslyShared": "Zuvor geteilt",
+      "sharedLabelAria": "Freigegebener Name für {{name}}",
+      "previewTitle": "Was {{name}} sieht",
+      "previewCount_one": "{{count}} Konto",
+      "previewCount_other": "{{count}} Konten",
+      "previewPrivacyNote": "Kontonummern, Institute, Positionen und Transaktionen werden niemals geteilt.",
+      "continueButton": "Einladungscode erstellen",
+      "saveButton": "Speichern & aktualisieren"
+    },
+    "pairing": {
+      "inviteTitle": "Mit {{name}} verbinden",
+      "inviteDescription": "Bitten Sie {{name}}, Gemeinsames Nettovermögen zu öffnen und diesen Einmalcode einzugeben oder den QR-Code zu scannen.",
+      "connectedTitle": "Mit {{name}} verbunden",
+      "connectedDescription": "Verschlüsselte Saldenfreigabe mit {{name}} ist jetzt aktiv.",
+      "activeNotice": "Salden werden auf Ihrem Gerät verschlüsselt und mit {{name}} geteilt.",
+      "expiredNotice": "Dieser Code ist abgelaufen oder wurde abgebrochen. Starten Sie eine neue Verknüpfung.",
+      "codeLabel": "Einmaliger Einladungscode",
+      "copied": "Einladungscode kopiert",
+      "statusWaiting": "Wartet darauf, dass {{name}} den Code eingibt...",
+      "statusSecuring": "Verschlüsselte Verbindung mit {{name}} wird gesichert..."
+    },
+    "claimDialog": {
+      "title": "Einladungscode des Partners eingeben",
+      "description": "Fügen Sie den Einmalcode vom Gerät Ihres Partners ein, um verschlüsselte Salden zu empfangen.",
+      "connectedTitle": "Verbunden",
+      "connectedDescription": "Sie können jetzt Salden von {{name}} anzeigen.",
+      "readyNotice": "Verschlüsselte Verbindung mit {{name}} ist auf diesem Gerät aktiv.",
+      "waitingForPartner": "Verschlüsselten Schlüssel mit {{name}} bestätigen...",
+      "codeLabel": "Einladungscode",
+      "submitButton": "Partner verbinden"
+    },
+    "revoke": {
+      "confirmTitle": "Saldenfreigabe beenden?",
+      "confirmMessage": "Dadurch wird die verschlüsselte Freigabe mit {{name}} sofort beendet und der geteilte Schnappschuss in Connect gelöscht.",
+      "confirmButton": "Freigabe beenden",
+      "revoking": "Wird beendet..."
+    },
+    "toasts": {
+      "paired": "Mit {{name}} verbunden",
+      "pairingStartError": "Haushaltsverknüpfung konnte nicht gestartet werden",
+      "claimError": "Einladungscode konnte nicht angenommen werden",
+      "accountsUpdated": "Geteilte Salden aktualisiert",
+      "updateError": "Geteilte Konten konnten nicht aktualisiert werden",
+      "refreshed": "Geteilte Salden aktualisiert",
+      "refreshError": "Geteilte Salden konnten nicht aktualisiert werden",
+      "revoked": "Haushaltsfreigabe beendet",
+      "revokeError": "Haushaltsfreigabe konnte nicht beendet werden"
+    },
+    "errors": {
+      "disabled": "Verschlüsselte Haushalts-Saldenfreigabe ist noch nicht aktiviert.",
+      "planRequired": "Ein aktiver Duo- oder Plus-Tarif ist erforderlich.",
+      "notFound": "Diese Haushaltsfreigabe wurde nicht gefunden.",
+      "notActive": "Diese Haushaltsfreigabe ist nicht mehr aktiv.",
+      "alreadyExists": "Eine Freigabe mit diesem Partner ist bereits aktiv oder ausstehend.",
+      "revisionConflict": "Salden wurden anderswo aktualisiert. Bitte aktualisieren und erneut versuchen.",
+      "snapshotTooLarge": "Zu viele Konten für eine einzelne Saldenübersicht ausgewählt.",
+      "digestMismatch": "Integritätsprüfung fehlgeschlagen. Bitte erneut versuchen.",
+      "pairingExpired": "Dieser Einladungscode ist abgelaufen. Bitten Sie um einen neuen.",
+      "pairingInvalidState": "Dieser Einladungscode ist nicht mehr gültig. Starten Sie eine neue Verknüpfung.",
+      "pairingMaxAttempts": "Zu viele Versuche. Starten Sie eine neue Verknüpfung."
+    }
   }
 }

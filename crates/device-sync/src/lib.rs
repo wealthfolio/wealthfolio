@@ -41,6 +41,8 @@ pub mod engine;
 mod enroll_service;
 mod error;
 pub mod event_envelope;
+pub mod household_client;
+pub mod household_crypto;
 pub mod limits;
 pub mod pairing;
 pub mod signing;
@@ -56,7 +58,33 @@ pub use enroll_service::{
     EnrollServiceError, EnrollmentBinding, EnrollmentClearGuard, SyncIdentity, SyncIdentityStatus,
     SyncState, SyncStateResult,
 };
-pub use error::{ApiRetryClass, DeviceSyncError, Result};
+pub use error::{
+    ApiRetryClass, DeviceSyncError, Result, HOUSEHOLD_PAIRING_EXPIRED,
+    HOUSEHOLD_PAIRING_INVALID_STATE, HOUSEHOLD_PAIRING_MAX_ATTEMPTS,
+    HOUSEHOLD_SHARE_ALREADY_EXISTS, HOUSEHOLD_SHARE_DIGEST_MISMATCH, HOUSEHOLD_SHARE_NOT_ACTIVE,
+    HOUSEHOLD_SHARE_NOT_FOUND, HOUSEHOLD_SHARE_REVISION_CONFLICT,
+    HOUSEHOLD_SHARE_SNAPSHOT_TOO_LARGE, HOUSEHOLD_SHARING_DISABLED,
+    HOUSEHOLD_SHARING_PLAN_REQUIRED,
+};
+pub use household_client::{
+    ActivateHouseholdGrantResponse, ClaimHouseholdPairingResponse, CreateHouseholdPairingResponse,
+    HouseholdMemberStatus, HouseholdPairingStatusResponse, HouseholdPairingSummaryDto,
+    HouseholdShareGrantDto, HouseholdSharingOverviewResponse, HouseholdSnapshotCiphertextDto,
+    HouseholdSnapshotEnvelopeResponse, InvalidateHouseholdSnapshotResponse,
+    PublishHouseholdSnapshotRequest, PublishHouseholdSnapshotResponse,
+    RevokeHouseholdGrantResponse, SendHouseholdWrappedKeyResponse,
+    SubmitHouseholdPairingReceiptResponse,
+};
+pub use household_crypto::{
+    compute_household_pairing_receipt, decrypt_household_balance_snapshot,
+    derive_household_share_key, encrypt_household_balance_snapshot,
+    generate_household_invite_token, parse_household_invite_token, unwrap_household_share_key,
+    verify_household_pairing_receipt, wrap_household_share_key, HouseholdInviteToken,
+    HouseholdPairingContext, HouseholdSharedAccountSnapshot, HouseholdSnapshotPayload,
+    SharedAccountOwnership, SharedAccountValuationStatus, HOUSEHOLD_INVITE_TOKEN_PREFIX,
+    HOUSEHOLD_MAX_SHARED_ACCOUNTS, HOUSEHOLD_MAX_SNAPSHOT_CIPHERTEXT_BYTES,
+    HOUSEHOLD_SNAPSHOT_FORMAT_VERSION,
+};
 pub use pairing::{
     ClaimedPairingSession, PolledPairingKeys, PolledPairingSession, StartedPairingSession,
 };

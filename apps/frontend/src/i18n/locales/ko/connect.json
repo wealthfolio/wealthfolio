@@ -486,5 +486,141 @@
     "dontSync": "동기화 안 함",
     "dontSyncSubtitle": "자동으로 동기화되지 않습니다",
     "moreOptions": "{{name}} 추가 옵션"
+  },
+  "householdSharing": {
+    "pageTitle": "가구 공유 순자산",
+    "pageSubtitle": "가구 구성원과 종단 간 암호화된 잔액을 공유합니다.",
+    "partnerFallback": "가구 파트너",
+    "loadErrorTitle": "공유 순자산을 불러올 수 없습니다",
+    "disabledTitle": "가구 잔액 공유가 아직 활성화되지 않았습니다",
+    "disabledDescription": "암호화된 가구 잔액 공유는 기기 인증 보호 기능과 함께 순차 제공됩니다.",
+    "planRequiredTitle": "가구 플랜 필요",
+    "planRequiredDescription": "암호화된 가구 잔액을 공유하거나 보려면 활성 Duo 또는 Plus 플랜이 필요합니다. 기존 공유는 아래에서 언제든 중지할 수 있습니다.",
+    "trustRequiredTitle": "잔액 공유를 위해 기기 신뢰를 설정하세요",
+    "trustRequiredDescription": "가구 잔액을 암호화하거나 복호화하려면 먼저 이 기기를 신뢰할 수 있는 기기로 설정해야 합니다. 전체 포트폴리오 동기화를 켤 필요는 없습니다.",
+    "summaryCard": {
+      "title": "가구 잔액 공유",
+      "activeBadge": "활성",
+      "description": "선택한 계좌 잔액을 파트너와 종단 간 암호화로 안전하게 공유하세요.",
+      "sharedNetWorthValue": "공유 순자산: {{amount}}",
+      "openButton": "공유 순자산 보기",
+      "setUpButton": "공유 설정"
+    },
+    "summary": {
+      "title": "가구 요약",
+      "noSharedBalancesYet": "공유된 잔액이 아직 없습니다",
+      "jointGuidance": "공동 계좌가 중복 집계되지 않도록 한 사람만 공유하고 '공동'으로 표시하세요.",
+      "yourShare": "내 공유 계좌",
+      "partnerShare": "파트너 공유 계좌",
+      "jointShare": "공동 계좌"
+    },
+    "outgoing": {
+      "title": "가구와 공유 중",
+      "noOtherMembers": "Wealthfolio Connect에서 파트너를 초대해 잔액을 공유하세요.",
+      "readyToShare": "신뢰된 기기 준비 완료",
+      "partnerNeedsTrust": "파트너가 먼저 신뢰된 기기를 설정해야 합니다"
+    },
+    "incoming": {
+      "title": "나와 공유됨",
+      "empty": "아직 이 기기와 공유된 잔액이 없습니다. 파트너의 초대 코드를 입력해 연결하세요."
+    },
+    "ownership": {
+      "personal": "개인",
+      "joint": "공동"
+    },
+    "status": {
+      "active": "암호화됨 · 활성",
+      "pendingLink": "파트너 대기 중",
+      "stale": "오래됨",
+      "incomplete": "불완전",
+      "unavailable": "사용 불가",
+      "missingFx": "환율 없음",
+      "asOf": "{{time}} 기준",
+      "updatedAgo": "{{time}} 업데이트됨",
+      "awaitingPartnerAcceptance": "파트너가 초대 코드를 수락하기를 기다리는 중입니다.",
+      "awaitingFirstUpdate": "연결됨. 첫 잔액 업데이트를 기다리는 중입니다.",
+      "boundToOtherDevice": "다른 신뢰된 기기에 연결되어 있습니다.",
+      "missingKeyOnDevice": "이 기기에 암호화 키가 없습니다. 잔액을 보려면 다시 연결하세요.",
+      "unableToDecrypt": "최신 잔액 업데이트를 복호화할 수 없습니다."
+    },
+    "actions": {
+      "refreshNow": "지금 새로고침",
+      "enterInviteCode": "초대 코드 입력",
+      "setUpDeviceTrust": "기기 신뢰 설정",
+      "shareBalances": "잔액 공유",
+      "shareBack": "내 잔액도 공유",
+      "editAccounts": "계좌 편집",
+      "stopSharing": "공유 중지",
+      "stopReceiving": "수신 중지",
+      "copy": "복사",
+      "copied": "복사됨",
+      "done": "완료"
+    },
+    "manageDialog": {
+      "createTitle": "{{name}}님과 잔액 공유",
+      "editTitle": "{{name}}님과 공유한 계좌 편집",
+      "description": "포함할 계좌를 선택하세요. 계좌 이름, 통화, 현재 순잔액만 공유됩니다.",
+      "noEligibleAccounts": "공유할 수 있는 활성 계좌가 없습니다.",
+      "previouslyShared": "이전 공유됨",
+      "sharedLabelAria": "{{name}}의 공유 이름",
+      "previewTitle": "{{name}}님에게 표시되는 내용",
+      "previewCount_one": "{{count}}개 계좌",
+      "previewCount_other": "{{count}}개 계좌",
+      "previewPrivacyNote": "계좌 번호, 금융 기관, 보유 종목 및 거래 내역은 절대 공유되지 않습니다.",
+      "continueButton": "초대 코드 만들기",
+      "saveButton": "저장 및 업데이트"
+    },
+    "pairing": {
+      "inviteTitle": "{{name}}님과 연결",
+      "inviteDescription": "{{name}}님이 가구 공유 순자산을 열고 이 일회용 코드를 입력하거나 QR 코드를 스캔하도록 안내하세요.",
+      "connectedTitle": "{{name}}님과 연결됨",
+      "connectedDescription": "{{name}}님과의 암호화된 잔액 공유가 활성화되었습니다.",
+      "activeNotice": "잔액이 이 기기에서 암호화되어 {{name}}님과 공유됩니다.",
+      "expiredNotice": "이 초대 코드는 만료되었거나 취소되었습니다. 새 연결을 시작하세요.",
+      "codeLabel": "일회용 초대 코드",
+      "copied": "초대 코드가 복사되었습니다",
+      "statusWaiting": "{{name}}님이 코드를 입력하기를 기다리는 중...",
+      "statusSecuring": "{{name}}님과의 암호화 연결을 설정하는 중..."
+    },
+    "claimDialog": {
+      "title": "파트너 초대 코드 입력",
+      "description": "파트너 기기에 표시된 일회용 코드를 붙여넣어 암호화된 잔액을 받으세요.",
+      "connectedTitle": "연결됨",
+      "connectedDescription": "이제 {{name}}님이 공유한 잔액을 볼 수 있습니다.",
+      "readyNotice": "{{name}}님과의 암호화 연결이 이 기기에서 활성화되었습니다.",
+      "waitingForPartner": "{{name}}님과 암호화 키 확인 중...",
+      "codeLabel": "초대 코드",
+      "submitButton": "파트너 연결"
+    },
+    "revoke": {
+      "confirmTitle": "잔액 공유를 중지할까요?",
+      "confirmMessage": "{{name}}님과의 암호화된 잔액 공유가 즉시 중지되고 Connect의 공유 스냅샷이 삭제됩니다.",
+      "confirmButton": "공유 중지",
+      "revoking": "중지 중..."
+    },
+    "toasts": {
+      "paired": "{{name}}님과 연결됨",
+      "pairingStartError": "가구 연결을 시작할 수 없습니다",
+      "claimError": "초대 코드를 수락할 수 없습니다",
+      "accountsUpdated": "공유 잔액이 업데이트되었습니다",
+      "updateError": "공유 계좌를 업데이트할 수 없습니다",
+      "refreshed": "공유 잔액을 새로고침했습니다",
+      "refreshError": "공유 잔액을 새로고침할 수 없습니다",
+      "revoked": "가구 공유가 중지되었습니다",
+      "revokeError": "가구 공유를 중지할 수 없습니다"
+    },
+    "errors": {
+      "disabled": "암호화된 가구 잔액 공유가 아직 활성화되지 않았습니다.",
+      "planRequired": "잔액을 공유하려면 활성 Duo 또는 Plus 플랜이 필요합니다.",
+      "notFound": "이 가구 공유를 찾을 수 없습니다.",
+      "notActive": "이 가구 공유는 더 이상 활성화되어 있지 않습니다.",
+      "alreadyExists": "이 파트너와의 공유가 이미 활성 상태이거나 대기 중입니다.",
+      "revisionConflict": "다른 곳에서 잔액이 업데이트되었습니다. 새로고침 후 다시 시도하세요.",
+      "snapshotTooLarge": "단일 잔액 요약에 선택한 계좌가 너무 많습니다.",
+      "digestMismatch": "잔액 무결성 확인에 실패했습니다. 다시 시도하세요.",
+      "pairingExpired": "초대 코드가 만료되었습니다. 파트너에게 새 코드를 요청하세요.",
+      "pairingInvalidState": "이 초대 코드는 더 이상 유효하지 않습니다. 새 연결을 시작하세요.",
+      "pairingMaxAttempts": "시도 횟수가 너무 많습니다. 새 가구 연결을 시작하세요."
+    }
   }
 }

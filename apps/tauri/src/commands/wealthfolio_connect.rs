@@ -107,6 +107,7 @@ pub async fn store_sync_session(
                     .await;
                 context.sync_approvals.clear()?;
             }
+            context.household_sharing_runtime.clear().await;
             context
                 .app_sync_repository()
                 .clear_connect_binding_state()
@@ -351,6 +352,7 @@ async fn disconnect_cloud_session(context: &ServiceContext) -> Result<(), String
                 .device_sync_runtime()
                 .ensure_background_stopped()
                 .await;
+            context.household_sharing_runtime.clear().await;
         })
         .await
         .map(|_| {

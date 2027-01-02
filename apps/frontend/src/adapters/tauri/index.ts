@@ -302,6 +302,9 @@ export {
 } from "../shared/cloud-backups";
 export { downloadCloudBackup, previewCloudBackupRestore } from "./cloud-backups";
 
+// Household Balance Sharing Commands
+export * from "../shared/household-sharing";
+
 // Native navigation (the iOS app's tab bar, list sheets and pull to refresh)
 export {
   dismissNativeSheet,

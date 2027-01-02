@@ -137,6 +137,7 @@ pub struct AppState {
     pub device_enroll_service: Arc<DeviceEnrollService>,
     pub app_sync_repository: Arc<AppSyncRepository>,
     pub device_sync_runtime: Arc<DeviceSyncRuntimeState>,
+    pub household_sharing_runtime: Arc<wealthfolio_connect::household::HouseholdSharingRuntime>,
     pub broker_sync_running: Arc<AtomicBool>,
     pub health_service: Arc<dyn HealthServiceTrait + Send + Sync>,
     pub token_lifecycle: Arc<TokenLifecycleState>,
@@ -1287,6 +1288,9 @@ async fn initialize_profile_state(
         device_enroll_service,
         app_sync_repository,
         device_sync_runtime,
+        household_sharing_runtime: Arc::new(
+            wealthfolio_connect::household::HouseholdSharingRuntime::new(),
+        ),
         broker_sync_running,
         health_service,
         token_lifecycle,

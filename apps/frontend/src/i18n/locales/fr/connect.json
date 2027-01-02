@@ -522,5 +522,142 @@
     "dontSync": "Ne pas synchroniser",
     "dontSyncSubtitle": "Ne sera pas synchronisé automatiquement",
     "moreOptions": "Plus d'options pour {{name}}"
+  },
+  "householdSharing": {
+    "pageTitle": "Patrimoine net partagé",
+    "pageSubtitle": "Soldes chiffrés de bout en bout partagés avec votre foyer.",
+    "partnerFallback": "Partenaire du foyer",
+    "loadErrorTitle": "Impossible de charger le patrimoine net partagé",
+    "disabledTitle": "Le partage des soldes du foyer n'est pas encore activé",
+    "disabledDescription": "Le partage chiffré des soldes du foyer est déployé avec la protection par appareil de confiance.",
+    "planRequiredTitle": "Forfait foyer requis",
+    "planRequiredDescription": "Un forfait Duo ou Plus actif est requis pour partager ou consulter les soldes chiffrés du foyer. Vous pouvez toujours arrêter un partage existant ci-dessous.",
+    "trustRequiredTitle": "Configurez la confiance de l'appareil pour partager",
+    "trustRequiredDescription": "Cet appareil doit être approuvé avant de chiffrer ou déchiffrer les soldes du foyer. Vous n'avez pas besoin d'activer la synchronisation complète du portefeuille.",
+    "summaryCard": {
+      "title": "Partage des soldes du foyer",
+      "activeBadge": "Actif",
+      "description": "Partagez les soldes de comptes choisis avec votre partenaire, chiffrés de bout en bout.",
+      "sharedNetWorthValue": "Patrimoine net partagé : {{amount}}",
+      "openButton": "Voir le patrimoine partagé",
+      "setUpButton": "Configurer le partage"
+    },
+    "summary": {
+      "title": "Résumé du foyer",
+      "noSharedBalancesYet": "Aucun solde partagé pour le moment",
+      "jointGuidance": "Pour éviter de compter un compte joint deux fois, un seul partenaire doit le partager et le marquer comme Joint.",
+      "yourShare": "Vos comptes partagés",
+      "partnerShare": "Comptes partagés du partenaire",
+      "jointShare": "Comptes joints"
+    },
+    "outgoing": {
+      "title": "Partagé avec votre foyer",
+      "noOtherMembers": "Invitez un partenaire dans votre foyer via Wealthfolio Connect pour partager des soldes.",
+      "readyToShare": "Appareil de confiance prêt",
+      "partnerNeedsTrust": "Votre partenaire doit d'abord configurer un appareil de confiance"
+    },
+    "incoming": {
+      "title": "Partagé avec vous",
+      "empty": "Aucun partenaire n'a encore partagé de soldes avec cet appareil. Saisissez un code d'invitation pour vous lier."
+    },
+    "ownership": {
+      "personal": "Personnel",
+      "joint": "Joint"
+    },
+    "status": {
+      "active": "Chiffré et actif",
+      "pendingLink": "En attente du partenaire",
+      "stale": "Obsolète",
+      "incomplete": "Incomplet",
+      "unavailable": "Indisponible",
+      "missingFx": "Taux de change manquant",
+      "asOf": "Au {{time}}",
+      "updatedAgo": "Mis à jour {{time}}",
+      "awaitingPartnerAcceptance": "En attente de l'acceptation du code par votre partenaire.",
+      "awaitingFirstUpdate": "Lié. En attente de la première mise à jour des soldes.",
+      "boundToOtherDevice": "Lié sur un autre appareil de confiance.",
+      "missingKeyOnDevice": "Clé de chiffrement absente sur cet appareil. Reliez pour consulter les soldes.",
+      "unableToDecrypt": "Impossible de déchiffrer la dernière mise à jour des soldes."
+    },
+    "actions": {
+      "refreshNow": "Actualiser",
+      "enterInviteCode": "Saisir un code d'invitation",
+      "setUpDeviceTrust": "Configurer la confiance",
+      "shareBalances": "Partager des soldes",
+      "shareBack": "Partager en retour",
+      "editAccounts": "Modifier les comptes",
+      "stopSharing": "Arrêter le partage",
+      "stopReceiving": "Arrêter de recevoir",
+      "copy": "Copier",
+      "copied": "Copié",
+      "done": "Terminé"
+    },
+    "manageDialog": {
+      "createTitle": "Partager des soldes avec {{name}}",
+      "editTitle": "Modifier les comptes partagés avec {{name}}",
+      "description": "Choisissez les comptes à inclure. Seuls le libellé, la devise et le solde net actuel sont partagés.",
+      "noEligibleAccounts": "Vous n'avez aucun compte actif éligible au partage.",
+      "previouslyShared": "Déjà partagé auparavant",
+      "sharedLabelAria": "Libellé partagé pour {{name}}",
+      "previewTitle": "Ce que {{name}} verra",
+      "previewCount_one": "{{count}} compte",
+      "previewCount_many": "{{count}} comptes",
+      "previewCount_other": "{{count}} comptes",
+      "previewPrivacyNote": "Les numéros de compte, institutions, positions et transactions ne sont jamais partagés.",
+      "continueButton": "Créer un code d'invitation",
+      "saveButton": "Enregistrer et publier"
+    },
+    "pairing": {
+      "inviteTitle": "Lier avec {{name}}",
+      "inviteDescription": "Demandez à {{name}} d'ouvrir Patrimoine net partagé et de saisir ce code à usage unique ou scanner le QR code.",
+      "connectedTitle": "Connecté avec {{name}}",
+      "connectedDescription": "Le partage chiffré des soldes est actif avec {{name}}.",
+      "activeNotice": "Les soldes sont chiffrés sur votre appareil et partagés avec {{name}}.",
+      "expiredNotice": "Ce code a expiré ou a été annulé. Créez un nouveau lien pour réessayer.",
+      "codeLabel": "Code d'invitation à usage unique",
+      "copied": "Code d'invitation copié",
+      "statusWaiting": "En attente que {{name}} saisisse le code...",
+      "statusSecuring": "Sécurisation du lien chiffré avec {{name}}..."
+    },
+    "claimDialog": {
+      "title": "Saisir le code du partenaire",
+      "description": "Collez le code à usage unique affiché sur l'appareil de votre partenaire pour recevoir ses soldes chiffrés.",
+      "connectedTitle": "Connecté",
+      "connectedDescription": "Vous pouvez maintenant consulter les soldes partagés par {{name}}.",
+      "readyNotice": "Le lien chiffré avec {{name}} est actif sur cet appareil.",
+      "waitingForPartner": "Confirmation de la clé chiffrée avec {{name}}...",
+      "codeLabel": "Code d'invitation",
+      "submitButton": "Lier le partenaire"
+    },
+    "revoke": {
+      "confirmTitle": "Arrêter le partage des soldes ?",
+      "confirmMessage": "Cela arrête immédiatement le partage chiffré avec {{name}} et supprime l'instantané partagé de Connect.",
+      "confirmButton": "Arrêter le partage",
+      "revoking": "Arrêt en cours..."
+    },
+    "toasts": {
+      "paired": "Connecté avec {{name}}",
+      "pairingStartError": "Impossible de démarrer le lien du foyer",
+      "claimError": "Impossible d'accepter le code d'invitation",
+      "accountsUpdated": "Soldes partagés mis à jour",
+      "updateError": "Impossible de mettre à jour les comptes partagés",
+      "refreshed": "Soldes partagés actualisés",
+      "refreshError": "Impossible d'actualiser les soldes partagés",
+      "revoked": "Partage du foyer arrêté",
+      "revokeError": "Impossible d'arrêter le partage du foyer"
+    },
+    "errors": {
+      "disabled": "Le partage chiffré des soldes du foyer n'est pas encore activé.",
+      "planRequired": "Un forfait Duo ou Plus actif est requis pour partager des soldes.",
+      "notFound": "Ce partage du foyer est introuvable.",
+      "notActive": "Ce partage du foyer n'est plus actif.",
+      "alreadyExists": "Un partage avec ce partenaire est déjà actif ou en attente.",
+      "revisionConflict": "Les soldes ont été mis à jour ailleurs. Actualisez et réessayez.",
+      "snapshotTooLarge": "Trop de comptes sélectionnés pour un seul instantané de soldes.",
+      "digestMismatch": "La vérification d'intégrité a échoué. Veuillez réessayer.",
+      "pairingExpired": "Ce code d'invitation a expiré. Demandez-en un nouveau à votre partenaire.",
+      "pairingInvalidState": "Ce code d'invitation n'est plus valide. Créez un nouveau lien.",
+      "pairingMaxAttempts": "Trop de tentatives. Créez un nouveau lien du foyer."
+    }
   }
 }

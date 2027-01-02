@@ -328,6 +328,7 @@ function EnabledWealthfolioConnectProvider({ children }: { children: ReactNode }
       } else {
         await clearSyncSession();
         queryClient.removeQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
+        queryClient.removeQueries({ queryKey: [QueryKeys.HOUSEHOLD_SHARED_NET_WORTH] });
       }
       return true;
     },
@@ -795,6 +796,7 @@ function EnabledWealthfolioConnectProvider({ children }: { children: ReactNode }
     setIsLoadingUserInfo(false);
     clearProcessedAuthCodes();
     queryClient.removeQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
+    queryClient.removeQueries({ queryKey: [QueryKeys.HOUSEHOLD_SHARED_NET_WORTH] });
   }, [setSession, clearProcessedAuthCodes, queryClient]);
 
   const signOut = useCallback(async () => {
