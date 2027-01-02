@@ -57,6 +57,7 @@ import {
 } from "../hooks/use-broker-readiness";
 import { useBrokerRelinkCandidates } from "../hooks/use-broker-relink";
 import { REVIEW_ACCOUNTS_URL } from "../lib/account-review";
+import { getConnectionName, isBrokerAccountPreparing } from "../lib/connect-overview";
 import { hasBrokerSync, isSubscriptionStatusActive } from "../lib/plan-capabilities";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 import { listBrokerAccounts, listBrokerConnections } from "../services/broker-service";
@@ -198,10 +199,17 @@ function BrokerAccountCard({
 
   // Find the connection that matches this account's brokerage_authorization
   const connection = connections.find((c) => c.id === account.brokerage_authorization);
+  const brokerName = connection
+    ? getConnectionName(connection, t("connect:connections.unknownBroker"))
+    : account.institution_name || t("connect:connections.unknownBroker");
+  const isWaitingForBroker =
+    !lastSyncDate && account.sync_enabled && isBrokerAccountPreparing(account);
 
-  const lastSyncedText = lastSyncDate
-    ? t("connect:accounts.dataAsOf", { date: formatDate(lastSyncDate, dateFormatting) })
-    : t("connect:accounts.noDataYet");
+  const lastSyncedText = isWaitingForBroker
+    ? t("connect:status.waitingForBroker", { broker: brokerName })
+    : lastSyncDate
+      ? t("connect:accounts.dataAsOf", { date: formatDate(lastSyncDate, dateFormatting) })
+      : t("connect:accounts.noDataYet");
 
   const accountId = account.id;
   const authorizationId = account.brokerage_authorization;

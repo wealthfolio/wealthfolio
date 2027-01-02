@@ -1201,6 +1201,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn holdings_mode_keeps_the_preparing_reason_when_nothing_is_ready() {
+        let service = Arc::new(MockSyncService {
+            accounts: vec![synced_account(
+                "account-1",
+                "broker-1",
+                TrackingMode::Holdings,
+            )],
+            ..MockSyncService::default()
+        });
+        let preparing = || {
+            HashMap::from([(
+                "broker-1".to_string(),
+                BrokerSyncStatusDetail {
+                    initial_sync_completed: Some(false),
+                    last_successful_sync: None,
+                    first_transaction_date: None,
+                },
+            )])
+        };
+
+        orchestrator(service.clone())
+            .sync_account_data(
+                &MockBrokerApiClient::default(),
+                &HashSet::from(["broker-1".to_string()]),
+                &preparing(),
+                &preparing(),
+            )
+            .await
+            .unwrap();
+
+        let calls = service.calls.lock().unwrap();
+        let (_, last_warning, _) = calls.activity_needs_review.last().unwrap();
+        assert!(last_warning.contains("still preparing"), "{last_warning}");
+    }
+
+    #[tokio::test]
     async fn holdings_mode_continues_holdings_after_activity_warning() {
         let service = Arc::new(MockSyncService {
             accounts: vec![synced_account(
@@ -1253,7 +1289,8 @@ mod tests {
         assert!(calls
             .activity_needs_review
             .iter()
-            .any(|(_, warning, _)| warning.contains("Holdings synced")));
+            .any(|(_, warning, _)| warning.starts_with("Holdings synced")
+                && warning.contains("still preparing")));
         assert_eq!(
             *api_client.holdings_calls.lock().unwrap(),
             vec![BrokerTrackingMode::Holdings]

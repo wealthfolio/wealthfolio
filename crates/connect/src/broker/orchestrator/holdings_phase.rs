@@ -30,7 +30,10 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
                         "Holdings sync deferred for '{}' because activity reference sync needs review: {}; provider holdings status: {}",
                         job.account_name, activity_warning, reason
                     );
-                    HOLDINGS_DEFERRED_ACTIVITY_ATTENTION_MESSAGE.to_string()
+                    format!(
+                        "{} ({})",
+                        HOLDINGS_DEFERRED_ACTIVITY_ATTENTION_MESSAGE, reason
+                    )
                 } else {
                     format!("Holdings sync deferred: {}", reason)
                 };
@@ -160,7 +163,9 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
                         .sync_service
                         .finalize_activity_sync_needs_review(
                             job.account_id.clone(),
-                            warning_message.clone(),
+                            // Keep the reason: the app shows "still preparing" as waiting, not
+                            // as a problem, before it has loaded the broker's own status.
+                            format!("{} ({})", warning_message, warning),
                             context.activity_import_run_id,
                         )
                         .await

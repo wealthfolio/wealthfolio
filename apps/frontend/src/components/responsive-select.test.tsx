@@ -49,4 +49,41 @@ describe("ResponsiveSelect on a phone", () => {
     expect(classes).not.toContain("bg-(--button-outline-bg)");
     expect(classes).not.toContain("shadow-(--button-outline-shadow)");
   });
+
+  it("renders trailing labels, separators, and disabled options in the phone sheet", () => {
+    const onValueChange = vi.fn();
+    render(
+      <ResponsiveSelect
+        displayMode="mobile"
+        aria-label="Destination"
+        sheetTitle="Where should Questrade RRSP go?"
+        options={[
+          { value: "acc-1", label: "My RRSP" },
+          {
+            value: "acc-2",
+            label: "Joint account",
+            trailingLabel: "Already syncing",
+            disabled: true,
+          },
+          { value: "new", label: "New account", separatorBefore: true },
+        ]}
+        value=""
+        placeholder="Choose account"
+        onValueChange={onValueChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Destination" }));
+    expect(screen.getByText("Where should Questrade RRSP go?")).toBeInTheDocument();
+    expect(screen.getByText("Already syncing")).toBeInTheDocument();
+    expect(screen.getByRole("separator")).toBeInTheDocument();
+
+    const disabledBtn = screen.getByRole("button", { name: /Joint account/ });
+    expect(disabledBtn).toBeDisabled();
+    fireEvent.click(disabledBtn);
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "New account" }));
+    expect(onValueChange).toHaveBeenCalledWith("new");
+  });
 });

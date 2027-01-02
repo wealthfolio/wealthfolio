@@ -7,7 +7,12 @@ import type {
   ImportRun,
   PendingBrokerRelink,
 } from "../types";
-import { buildAttentionItems, buildBrokerageRows, getLastBrokerSyncAt } from "./connect-overview";
+import {
+  buildAttentionItems,
+  buildBrokerageRows,
+  getLastBrokerSyncAt,
+  isBrokerAccountPreparing,
+} from "./connect-overview";
 
 const connection = (id: string, name: string, extra: Partial<BrokerConnection> = {}) =>
   ({ id, status: "connected", disabled: false, brokerage: { name }, ...extra }) as BrokerConnection;
@@ -253,6 +258,171 @@ describe("buildAttentionItems", () => {
     expect(rows[0]?.accounts[0]?.state).toBe("needsSetup");
     expect(buildAttentionItems(rows, [], [], [], [relink])).toEqual([
       { kind: "relink", key: "relink", pendingRelinks: [relink] },
+    ]);
+  });
+
+  it("marks accounts waiting when sync_status.*.initial_sync_completed is false and omits them from Needs attention", () => {
+    const preparingBrokerAcc: BrokerAccount = {
+      ...brokerAccount("a1", "c"),
+      sync_status: {
+        transactions: { initial_sync_completed: false },
+        holdings: { initial_sync_completed: true },
+      },
+    };
+    const accounts = [localAccount("l1", "a1")];
+    // Even if backend stored generic NEEDS_REVIEW error text, sync_status takes precedence.
+    const states = [
+      {
+        ...syncState("l1", "NEEDS_REVIEW"),
+        lastError: "Holdings synced, but activity sync needs attention.",
+      },
+    ];
+    const rows = buildBrokerageRows(
+      [connection("c", "Questrade")],
+      [preparingBrokerAcc],
+      accounts,
+      states,
+      "Unknown",
+    );
+
+    expect(isBrokerAccountPreparing(preparingBrokerAcc, states[0])).toBe(true);
+    expect(rows[0]?.state).toBe("waiting");
+    expect(rows[0]?.accounts[0]?.state).toBe("waiting");
+    expect(buildAttentionItems(rows, states, accounts, [])).toEqual([]);
+  });
+
+  it.each([
+    ["HOLDINGS", { transactions: false, holdings: true }, "syncing"],
+    ["HOLDINGS", { transactions: false, holdings: false }, "waiting"],
+    ["TRANSACTIONS", { transactions: false, holdings: true }, "waiting"],
+    ["TRANSACTIONS", { transactions: true, holdings: false }, "syncing"],
+  ])("bases waiting on the data %s mode shows: %j is %s", (trackingMode, ready, expected) => {
+    const account = {
+      ...brokerAccount("a1", "c"),
+      sync_status: {
+        transactions: { initial_sync_completed: ready.transactions },
+        holdings: { initial_sync_completed: ready.holdings },
+      },
+    };
+    const locals = [localAccount("l1", "a1", trackingMode)];
+    const rowsFor = (states: BrokerSyncState[]) =>
+      buildBrokerageRows([connection("c", "Questrade")], [account], locals, states, "Unknown");
+
+    expect(rowsFor([])[0]?.accounts[0]?.state).toBe(expected);
+  });
+
+  it("does not warn about a Holdings account whose transactions are still being prepared", () => {
+    const account = {
+      ...brokerAccount("a1", "c"),
+      sync_status: {
+        transactions: { initial_sync_completed: false },
+        holdings: { initial_sync_completed: true },
+      },
+    };
+    const locals = [localAccount("l1", "a1", "HOLDINGS")];
+    const states = [
+      {
+        ...syncState("l1", "NEEDS_REVIEW"),
+        lastError: "Holdings synced, but activity sync needs attention.",
+      },
+    ];
+    const rows = buildBrokerageRows(
+      [connection("c", "Questrade")],
+      [account],
+      locals,
+      states,
+      "Unknown",
+    );
+
+    expect(rows[0]?.state).toBe("ok");
+    expect(buildAttentionItems(rows, states, locals, [])).toEqual([]);
+  });
+
+  it("still warns about a Transactions account with a real problem while holdings are pending", () => {
+    const account = {
+      ...brokerAccount("a1", "c"),
+      sync_status: {
+        transactions: { initial_sync_completed: true },
+        holdings: { initial_sync_completed: false },
+      },
+    };
+    const locals = [localAccount("l1", "a1")];
+    const states = [syncState("l1", "NEEDS_REVIEW")];
+    const rows = buildBrokerageRows(
+      [connection("c", "Questrade")],
+      [account],
+      locals,
+      states,
+      "Unknown",
+    );
+
+    expect(buildAttentionItems(rows, states, locals, [])).toMatchObject([
+      { kind: "needsReview", accountId: "l1" },
+    ]);
+  });
+
+  it("prefers sync_status initial_sync_completed === true over stale preparing error text", () => {
+    const readyBrokerAcc: BrokerAccount = {
+      ...brokerAccount("a1", "c"),
+      sync_status: {
+        transactions: { initial_sync_completed: true },
+        holdings: { initial_sync_completed: true },
+      },
+    };
+    const staleState = {
+      ...syncState("l1", "NEEDS_REVIEW"),
+      lastError: "Activity sync deferred: Provider transaction sync is still preparing",
+    };
+
+    expect(isBrokerAccountPreparing(readyBrokerAcc, staleState)).toBe(false);
+  });
+
+  it("keeps unresolved possible duplicates in Needs attention even after a later sync sets the account to IDLE", () => {
+    const accounts = [localAccount("l1", "a1")];
+    // Later sync succeeded and reset sync_status to IDLE with 0 warnings on the latest run.
+    const states = [syncState("l1", "IDLE", "2026-10-14T10:00:00Z")];
+    const rows = buildBrokerageRows(
+      [connection("c", "Questrade")],
+      [brokerAccount("a1", "c")],
+      accounts,
+      states,
+      "Unknown",
+    );
+    const runs = [run("l1", 0, "2026-10-14T10:00:00Z", "APPLIED")];
+
+    expect(buildAttentionItems(rows, states, accounts, runs, [], { l1: 2 })).toEqual([
+      {
+        kind: "possibleDuplicates",
+        key: "duplicates:l1",
+        accountId: "l1",
+        name: "Local l1",
+        brokerage: "Questrade",
+        count: 2,
+      },
+    ]);
+  });
+
+  it("does not double-list an account when NEEDS_REVIEW warnings are all unresolved possible duplicates", () => {
+    const accounts = [localAccount("l1", "a1")];
+    const states = [{ ...syncState("l1", "NEEDS_REVIEW"), lastRunId: "l1-2026-10-13T10:00:00Z" }];
+    const rows = buildBrokerageRows(
+      [connection("c", "Questrade")],
+      [brokerAccount("a1", "c")],
+      accounts,
+      states,
+      "Unknown",
+    );
+    const runs = [run("l1", 2, "2026-10-13T10:00:00Z", "NEEDS_REVIEW")];
+
+    expect(buildAttentionItems(rows, states, accounts, runs, [], { l1: 2 })).toEqual([
+      {
+        kind: "possibleDuplicates",
+        key: "duplicates:l1",
+        accountId: "l1",
+        name: "Local l1",
+        brokerage: "Questrade",
+        count: 2,
+      },
     ]);
   });
 });

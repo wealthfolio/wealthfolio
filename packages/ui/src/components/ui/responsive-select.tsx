@@ -6,7 +6,7 @@ import { Button } from "./button";
 import { Command, CommandGroup, CommandItem, CommandList } from "./command";
 import { Icons } from "./icons";
 import { ScrollArea } from "./scroll-area";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "./select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./sheet";
 import { SheetScreen, useInSheetNavigation } from "./sheet-navigation";
 
@@ -14,6 +14,12 @@ export interface ResponsiveSelectOption {
   value: string;
   label: string;
   description?: string;
+  /** Muted secondary text shown at the end of the option row (e.g. "Archived"). */
+  trailingLabel?: string;
+  /** Prevents picking this option while keeping it visible for context. */
+  disabled?: boolean;
+  /** Draws a subtle divider above this option. */
+  separatorBefore?: boolean;
 }
 
 interface ResponsiveSelectProps {
@@ -99,23 +105,31 @@ export function ResponsiveSelect({
               <CommandList className="max-h-none min-h-0 flex-1">
                 <CommandGroup>
                   {options.map((option) => (
-                    <CommandItem
-                      key={option.value}
-                      value={option.value}
-                      keywords={[option.label]}
-                      onSelect={() => handleSelect(option.value)}
-                      className="flex items-center gap-2"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate">{option.label}</div>
-                        {option.description ? (
-                          <div className="text-muted-foreground truncate text-xs">{option.description}</div>
+                    <React.Fragment key={option.value}>
+                      {option.separatorBefore ? <div className="border-border my-1 border-t" role="separator" /> : null}
+                      <CommandItem
+                        value={option.value}
+                        keywords={[option.label]}
+                        disabled={option.disabled}
+                        onSelect={() => {
+                          if (!option.disabled) handleSelect(option.value);
+                        }}
+                        className="flex items-center gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate">{option.label}</div>
+                          {option.description ? (
+                            <div className="text-muted-foreground truncate text-xs">{option.description}</div>
+                          ) : null}
+                        </div>
+                        {option.trailingLabel ? (
+                          <span className="text-muted-foreground shrink-0 text-xs">{option.trailingLabel}</span>
                         ) : null}
-                      </div>
-                      {option.value === value ? (
-                        <Icons.Check className="text-muted-foreground h-4 w-4 shrink-0" />
-                      ) : null}
-                    </CommandItem>
+                        {option.value === value ? (
+                          <Icons.Check className="text-muted-foreground h-4 w-4 shrink-0" />
+                        ) : null}
+                      </CommandItem>
+                    </React.Fragment>
                   ))}
                 </CommandGroup>
               </CommandList>
@@ -125,7 +139,8 @@ export function ResponsiveSelect({
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetContent side={mobileSide} className="mx-1 h-[80vh] rounded-t-4xl p-0">
               <SheetHeader className="border-border border-b px-6 pt-6 pb-4">
-                <SheetTitle>{sheetTitle}</SheetTitle>
+                {/* Clear of the close button. */}
+                <SheetTitle className="pe-8">{sheetTitle}</SheetTitle>
                 {sheetDescription ? <SheetDescription>{sheetDescription}</SheetDescription> : null}
               </SheetHeader>
 
@@ -135,25 +150,37 @@ export function ResponsiveSelect({
                     {options.map((option) => {
                       const isSelected = option.value === value;
                       return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          onClick={() => handleSelect(option.value)}
-                          className={cn(
-                            "card-mobile flex w-full items-center justify-between gap-3 border border-transparent px-4 py-3 text-start transition-colors",
-                            isSelected
-                              ? "border-primary bg-primary/10 text-primary"
-                              : "hover:bg-accent active:bg-accent/80 focus:border-primary focus:outline-none",
-                          )}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-semibold">{option.label}</div>
-                            {option.description ? (
-                              <div className="text-muted-foreground mt-0.5 truncate text-sm">{option.description}</div>
+                        <React.Fragment key={option.value}>
+                          {option.separatorBefore ? (
+                            <div className="border-border mx-2 my-2 border-t" role="separator" />
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={option.disabled}
+                            onClick={() => handleSelect(option.value)}
+                            className={cn(
+                              "card-mobile flex w-full items-center justify-between gap-3 border border-transparent px-4 py-3 text-start transition-colors",
+                              option.disabled
+                                ? "pointer-events-none opacity-50"
+                                : isSelected
+                                  ? "border-primary bg-primary/10 text-primary"
+                                  : "hover:bg-accent active:bg-accent/80 focus:border-primary focus:outline-none",
+                            )}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-semibold">{option.label}</div>
+                              {option.description ? (
+                                <div className="text-muted-foreground mt-0.5 truncate text-sm">
+                                  {option.description}
+                                </div>
+                              ) : null}
+                            </div>
+                            {option.trailingLabel ? (
+                              <span className="text-muted-foreground shrink-0 text-xs">{option.trailingLabel}</span>
                             ) : null}
-                          </div>
-                          {isSelected ? <Icons.Check className="h-5 w-5 shrink-0" /> : null}
-                        </button>
+                            {isSelected ? <Icons.Check className="h-5 w-5 shrink-0" /> : null}
+                          </button>
+                        </React.Fragment>
                       );
                     })}
 
@@ -187,12 +214,22 @@ export function ResponsiveSelect({
       </SelectTrigger>
       <SelectContent className={contentClassName}>
         {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            <div className="flex flex-col">
-              <span>{option.label}</span>
-              {option.description ? <span className="text-muted-foreground text-xs">{option.description}</span> : null}
-            </div>
-          </SelectItem>
+          <React.Fragment key={option.value}>
+            {option.separatorBefore ? <SelectSeparator /> : null}
+            <SelectItem value={option.value} disabled={option.disabled}>
+              <div className="flex w-full items-center justify-between gap-4">
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate">{option.label}</span>
+                  {option.description ? (
+                    <span className="text-muted-foreground truncate text-xs">{option.description}</span>
+                  ) : null}
+                </div>
+                {option.trailingLabel ? (
+                  <span className="text-muted-foreground shrink-0 text-xs">{option.trailingLabel}</span>
+                ) : null}
+              </div>
+            </SelectItem>
+          </React.Fragment>
         ))}
       </SelectContent>
     </Select>
