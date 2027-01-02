@@ -505,6 +505,7 @@
       "keptBothToast": "두 거래를 모두 유지했습니다",
       "resolveFailed": "거래를 업데이트할 수 없습니다"
     },
-    "willUnarchiveHint": "보관된 이 계좌는 연결 시 보관이 해제됩니다."
+    "willUnarchiveHint": "보관된 이 계좌는 연결 시 보관이 해제됩니다.",
+    "startDateNotReady": "증권사에서 아직 이 계좌의 데이터를 준비 중입니다. 잠시 후 다시 시도하거나 시작 날짜를 비우고 지금 연결하세요."
   }
 }

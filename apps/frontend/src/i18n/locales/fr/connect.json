@@ -541,6 +541,7 @@
       "keptBothToast": "Les deux opérations ont été conservées",
       "resolveFailed": "Impossible de mettre à jour l'opération"
     },
-    "willUnarchiveHint": "Ce compte archivé sera désarchivé lors de la connexion."
+    "willUnarchiveHint": "Ce compte archivé sera désarchivé lors de la connexion.",
+    "startDateNotReady": "Votre courtier prépare encore les données de ce compte. Réessayez dans un instant ou effacez la date de début pour connecter maintenant."
   }
 }

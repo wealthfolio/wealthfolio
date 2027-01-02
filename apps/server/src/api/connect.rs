@@ -2110,6 +2110,20 @@ mod tests {
         let validation_resp = connect_domain_error(validation).into_response();
         assert_eq!(validation_resp.status(), StatusCode::BAD_REQUEST);
 
+        let start_date_not_ready = wealthfolio_core::Error::Validation(
+            wealthfolio_core::errors::ValidationError::BrokerRelinkStartDateNotReady,
+        );
+        let not_ready_resp = connect_domain_error(start_date_not_ready).into_response();
+        assert_eq!(not_ready_resp.status(), StatusCode::BAD_REQUEST);
+        let not_ready_body = axum::body::to_bytes(not_ready_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let not_ready_json: serde_json::Value = serde_json::from_slice(&not_ready_body).unwrap();
+        assert_eq!(
+            not_ready_json["errorCode"],
+            wealthfolio_core::errors::BROKER_RELINK_START_DATE_NOT_READY
+        );
+
         let control = wealthfolio_core::Error::Unexpected(
             "API error 403: SUBSCRIPTION_CANCELED: Subscription required".to_string(),
         );

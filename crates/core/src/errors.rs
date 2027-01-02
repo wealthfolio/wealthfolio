@@ -337,6 +337,10 @@ impl Error {
             Self::Validation(ValidationError::SpreadsheetEmpty) => {
                 PublicError::new(SPREADSHEET_EMPTY, SPREADSHEET_EMPTY_MESSAGE)
             }
+            Self::Validation(ValidationError::BrokerRelinkStartDateNotReady) => PublicError::new(
+                BROKER_RELINK_START_DATE_NOT_READY,
+                "Your brokerage is still preparing this account's data. Try again shortly, or clear the start date to connect now.",
+            ),
             Self::Validation(_) => PublicError::invalid_input(),
             // The activity form names this refusal; only the static text is compared.
             Self::Activity(ActivityError::InvalidData(message))
@@ -407,6 +411,10 @@ pub const SPREADSHEET_UNREADABLE_MESSAGE: &str =
 pub const SPREADSHEET_EMPTY: &str = "SPREADSHEET_EMPTY";
 pub const SPREADSHEET_EMPTY_MESSAGE: &str =
     "The first visible sheet of this spreadsheet is empty. Move your data there and try again.";
+
+/// Refusal raised when linking a broker account with an explicit start date
+/// before the provider has finished preparing transaction history.
+pub const BROKER_RELINK_START_DATE_NOT_READY: &str = "BROKER_RELINK_START_DATE_NOT_READY";
 
 /// The activity refusal for a security saved without a quote currency.
 pub const QUOTE_CURRENCY_REQUIRED_MESSAGE: &str =
@@ -618,6 +626,10 @@ pub enum ValidationError {
     #[error("This provider code is reserved. Choose a different code.")]
     CustomProviderCodeReserved,
 
+    /// Provider transaction history is not ready to apply a start-date cutoff during relink.
+    #[error("Broker data is still preparing for this account. Try again shortly, or clear the start date to connect now.")]
+    BrokerRelinkStartDateNotReady,
+
     /// A crash-path request made from figures the saved retirement goal no longer gives.
     #[error("The retirement projection has changed since the page loaded")]
     RetirementProjectionChanged,
@@ -789,6 +801,10 @@ mod public_error_tests {
             (
                 ValidationError::RetirementProjectionChanged,
                 "RETIREMENT_PROJECTION_CHANGED",
+            ),
+            (
+                ValidationError::BrokerRelinkStartDateNotReady,
+                BROKER_RELINK_START_DATE_NOT_READY,
             ),
         ] {
             assert_eq!(Error::from(error).public_error().error_code, code);

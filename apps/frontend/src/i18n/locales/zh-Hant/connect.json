@@ -507,6 +507,7 @@
       "keptBothToast": "已保留兩筆交易",
       "resolveFailed": "無法更新交易"
     },
-    "willUnarchiveHint": "連結後將自動取消此帳戶的封存狀態。"
+    "willUnarchiveHint": "連結後將自動取消此帳戶的封存狀態。",
+    "startDateNotReady": "您的券商仍在準備此帳戶的資料。請稍後再試，或清除開始日期以立即連結。"
   }
 }

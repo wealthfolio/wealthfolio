@@ -505,6 +505,7 @@
       "keptBothToast": "已保留两笔交易",
       "resolveFailed": "无法更新交易"
     },
-    "willUnarchiveHint": "连接后将自动取消此账户的归档状态。"
+    "willUnarchiveHint": "连接后将自动取消此账户的归档状态。",
+    "startDateNotReady": "您的券商仍在准备此账户的数据。请稍后重试，或清空起始日期以立即连接。"
   }
 }

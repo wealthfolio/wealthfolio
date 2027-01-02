@@ -29,6 +29,7 @@ export const DEVICE_NOT_TRUSTED = "DEVICE_NOT_TRUSTED";
 export const DEVICE_SIGNATURE_REQUIRED = "DEVICE_SIGNATURE_REQUIRED";
 export const VAULT_CONFLICT = "VAULT_CONFLICT";
 export const IDEMPOTENCY_KEY_CONFLICT = "IDEMPOTENCY_KEY_CONFLICT";
+export const BROKER_RELINK_START_DATE_NOT_READY = "BROKER_RELINK_START_DATE_NOT_READY";
 export const ACCOUNT_PERFORMANCE_PENDING = "ACCOUNT_PERFORMANCE_PENDING";
 
 // Backend identifiers are an API contract; translation keys belong to the UI.
@@ -97,6 +98,7 @@ const ERROR_KEYS: Record<string, string> = {
   [DEVICE_SIGNATURE_REQUIRED]: "connect:vaultErrors.deviceSignatureRequired",
   [VAULT_CONFLICT]: "connect:vaultErrors.vaultConflict",
   [IDEMPOTENCY_KEY_CONFLICT]: "connect:vaultErrors.idempotencyConflict",
+  [BROKER_RELINK_START_DATE_NOT_READY]: "connect:relink.startDateNotReady",
 };
 
 /** Retains a code, never the server's arbitrary message, cause, or parameters. */

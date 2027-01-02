@@ -228,10 +228,9 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
                             resolve_activity_readiness(tx_status),
                             Ok(ProviderReadiness::Ready(_))
                         ) {
-                            return Err(Error::Validation(ValidationError::InvalidInput(
-                                "Broker data is still preparing for this account. Try connecting with a start date again shortly, or clear the start date to connect now."
-                                    .to_string(),
-                            )));
+                            return Err(Error::Validation(
+                                ValidationError::BrokerRelinkStartDateNotReady,
+                            ));
                         }
                     }
                 }
@@ -307,8 +306,6 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
                     "Holdings refresh failed after relinking. Retry sync to refresh positions."
                         .to_string(),
                 )
-            } else if holdings_summary.accounts_warned > 0 {
-                Some("Broker holdings are still preparing. They will refresh automatically on the next sync.".to_string())
             } else {
                 None
             };
@@ -328,18 +325,14 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
         let waterline = match resolve_activity_readiness(tx_status) {
             Ok(ProviderReadiness::Ready(date)) => date,
             Ok(ProviderReadiness::NotReady(reason)) => {
-                let warning = format!("Activity reconciliation deferred: {}", reason);
+                let diagnostic = format!("Activity reconciliation deferred: {}", reason);
                 let _ = self
                     .sync_service
-                    .finalize_activity_sync_needs_review(
-                        job.account_id.clone(),
-                        warning.clone(),
-                        None,
-                    )
+                    .finalize_activity_sync_needs_review(job.account_id.clone(), diagnostic, None)
                     .await;
                 return Ok(Some(BrokerAccountReconcileSummary {
                     provider_ready: false,
-                    warning: Some(warning),
+                    warning: None,
                     ..Default::default()
                 }));
             }

@@ -541,6 +541,7 @@
       "keptBothToast": "Se conservaron ambas transacciones",
       "resolveFailed": "No se pudo actualizar la transacción"
     },
-    "willUnarchiveHint": "Esta cuenta archivada se desarchivará al conectarla."
+    "willUnarchiveHint": "Esta cuenta archivada se desarchivará al conectarla.",
+    "startDateNotReady": "Tu bróker aún está preparando los datos de esta cuenta. Inténtalo de nuevo en un momento o borra la fecha de inicio para conectar ahora."
   }
 }

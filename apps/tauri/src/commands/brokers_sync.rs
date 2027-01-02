@@ -121,6 +121,13 @@ impl SyncProgressReporter for TauriProgressReporter {
 /// their reviewed code alone; other failures keep their text. The Connect
 /// client reports a refusal as `Unexpected("API error 403: CODE: …")`.
 fn connect_error(error: wealthfolio_core::Error) -> String {
+    let public = error.public_error();
+    if !matches!(
+        public.error_code.as_str(),
+        "internal_error" | "invalid_input"
+    ) {
+        return public.error_code;
+    }
     let message = match error {
         wealthfolio_core::Error::Unexpected(message) => message,
         other => other.to_string(),
@@ -772,6 +779,12 @@ mod tests {
         ] {
             assert_eq!(connect_error(Error::Unexpected(message.into())), expected);
         }
+        assert_eq!(
+            connect_error(Error::Validation(
+                wealthfolio_core::errors::ValidationError::BrokerRelinkStartDateNotReady
+            )),
+            wealthfolio_core::errors::BROKER_RELINK_START_DATE_NOT_READY
+        );
         assert_eq!(
             connect_error(Error::Unexpected("Request failed: reset".into())),
             "Request failed: reset"
