@@ -443,10 +443,8 @@
       "institutionAndNumber": "Gleiche Bank und Kontonummer",
       "disconnectedInstitutionAndType": "Zuvor verbundenes Konto gleichen Typs"
     },
-    "reactivateArchived": "Konto aus dem Archiv holen",
-    "stayArchivedHint": "Es bleibt archiviert, der Verlauf wird dennoch aktualisiert.",
     "replaceConnectionWarningTitle": "Bereits verbunden",
-    "replaceConnectionWarningDescription": "Dieses Konto wird bereits über eine andere Verbindung synchronisiert. Hier zu verbinden wechselt zur neuen Verbindung.",
+    "replaceConnectionWarningDescription": "Dieses Konto wird bereits über eine andere Verbindung synchronisiert. Hier zu verbinden wechselt zur neuen Verbindung. Trennen oder deaktivieren Sie danach die alte Verbindung, damit das Konto nicht erneut erscheint.",
     "replaceConnectionConfirm": "Dieses Konto auf die neue Verbindung umstellen",
     "startDateToggle": "Nur Transaktionen ab einem bestimmten Datum importieren",
     "startDateLabel": "Import ab",
@@ -488,7 +486,10 @@
       "holdingsRefreshed": "Aktuelle Bestände aktualisiert, bisheriger Saldenverlauf bleibt erhalten.",
       "reviewDuplicates_one": "{{count}} mögliches Duplikat prüfen",
       "reviewDuplicates_other": "{{count}} mögliche Duplikate prüfen",
-      "viewAccount": "Konto anzeigen"
+      "viewAccount": "Konto anzeigen",
+      "syncPending": "Verbunden. Ihr Verlauf wird bei der nächsten Synchronisierung aktualisiert.",
+      "addedTransactionsCount_one": "{{count}} neue Transaktion hinzugefügt",
+      "addedTransactionsCount_other": "{{count}} neue Transaktionen hinzugefügt"
     },
     "duplicate": {
       "reviewMenuItem": "Mögliches Duplikat prüfen",
@@ -505,6 +506,7 @@
       "discardedToast": "Duplikat entfernt",
       "keptBothToast": "Beide Transaktionen behalten",
       "resolveFailed": "Transaktion konnte nicht aktualisiert werden"
-    }
+    },
+    "willUnarchiveHint": "Dieses archivierte Konto wird beim Verbinden aus dem Archiv geholt."
   }
 }

@@ -441,10 +441,8 @@
       "institutionAndNumber": "同じ金融機関と口座番号です",
       "disconnectedInstitutionAndType": "以前接続していた同じ種類の口座です"
     },
-    "reactivateArchived": "アーカイブを解除する",
-    "stayArchivedHint": "アーカイブ済みのままでも履歴は更新されます。",
     "replaceConnectionWarningTitle": "すでに接続されています",
-    "replaceConnectionWarningDescription": "この口座は別の接続で同期中です。ここに接続すると新しい接続に切り替わります。",
+    "replaceConnectionWarningDescription": "この口座は別の接続で同期中です。ここに接続すると新しい接続に切り替わります。再表示されないよう、あとで古い接続を解除するか同期をオフにしてください。",
     "replaceConnectionConfirm": "この口座を新しい接続に切り替える",
     "startDateToggle": "指定した日付以降の取引のみ取り込む",
     "startDateLabel": "取り込み開始日",
@@ -486,7 +484,10 @@
       "holdingsRefreshed": "過去の残高履歴を残したまま、現在の保有状況を更新しました。",
       "reviewDuplicates_one": "{{count}}件の重複候補を確認",
       "reviewDuplicates_other": "{{count}}件の重複候補を確認",
-      "viewAccount": "口座を見る"
+      "viewAccount": "口座を見る",
+      "syncPending": "接続しました。履歴は次回の同期で更新されます。",
+      "addedTransactionsCount_one": "{{count}}件の新しい取引を追加しました",
+      "addedTransactionsCount_other": "{{count}}件の新しい取引を追加しました"
     },
     "duplicate": {
       "reviewMenuItem": "重複候補を確認",
@@ -503,6 +504,7 @@
       "discardedToast": "重複を削除しました",
       "keptBothToast": "両方の取引を残しました",
       "resolveFailed": "取引を更新できませんでした"
-    }
+    },
+    "willUnarchiveHint": "このアーカイブ済み口座は接続時にアーカイブ解除されます。"
   }
 }

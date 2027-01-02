@@ -36,7 +36,7 @@ export function useResolveBrokerRelink() {
 
   return useMutation<ResolveBrokerRelinkResponse, Error, ResolveBrokerRelinkRequest>({
     mutationFn: (request) => resolveBrokerRelink(request),
-    onSuccess: () => {
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTS] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTS_SUMMARY] });

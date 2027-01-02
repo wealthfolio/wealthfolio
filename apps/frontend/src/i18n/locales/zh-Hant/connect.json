@@ -443,10 +443,8 @@
       "institutionAndNumber": "相同機構與帳號",
       "disconnectedInstitutionAndType": "相同類型的先前已連線帳戶"
     },
-    "reactivateArchived": "取消封存此帳戶",
-    "stayArchivedHint": "帳戶會維持封存，但歷史紀錄仍會更新。",
     "replaceConnectionWarningTitle": "目前已連線",
-    "replaceConnectionWarningDescription": "此帳戶目前正透過其他連線同步。連結至此將切換為新的連線。",
+    "replaceConnectionWarningDescription": "此帳戶目前正透過其他連線同步。連結至此將切換為新的連線。之後請中斷或關閉舊連線的同步，以免此帳戶再次出現。",
     "replaceConnectionConfirm": "將此帳戶切換至新的連線",
     "startDateToggle": "僅匯入指定日期之後的交易",
     "startDateLabel": "開始匯入日期",
@@ -488,7 +486,10 @@
       "holdingsRefreshed": "已更新目前持股，並保留過去的餘額紀錄。",
       "reviewDuplicates_one": "檢視 {{count}} 筆疑似重複",
       "reviewDuplicates_other": "檢視 {{count}} 筆疑似重複",
-      "viewAccount": "檢視帳戶"
+      "viewAccount": "檢視帳戶",
+      "syncPending": "已連結。歷史紀錄將在下次同步時更新。",
+      "addedTransactionsCount_one": "已新增 {{count}} 筆交易",
+      "addedTransactionsCount_other": "已新增 {{count}} 筆交易"
     },
     "duplicate": {
       "reviewMenuItem": "檢視疑似重複",
@@ -505,6 +506,7 @@
       "discardedToast": "已移除重複項目",
       "keptBothToast": "已保留兩筆交易",
       "resolveFailed": "無法更新交易"
-    }
+    },
+    "willUnarchiveHint": "連結後將自動取消此帳戶的封存狀態。"
   }
 }

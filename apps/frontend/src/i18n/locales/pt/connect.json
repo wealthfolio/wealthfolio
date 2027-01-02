@@ -470,10 +470,8 @@
       "institutionAndNumber": "Mesma instituição e número da conta",
       "disconnectedInstitutionAndType": "Conta conectada anteriormente do mesmo tipo"
     },
-    "reactivateArchived": "Desarquivar esta conta",
-    "stayArchivedHint": "Ela continuará arquivada, e o histórico ainda será atualizado.",
     "replaceConnectionWarningTitle": "Já conectada",
-    "replaceConnectionWarningDescription": "Esta conta já sincroniza por outra conexão. Conectar aqui vai trocá-la para a nova.",
+    "replaceConnectionWarningDescription": "Esta conta já sincroniza por outra conexão. Conectar aqui vai trocá-la para a nova. Desconecte ou desative a sincronização da conexão antiga depois para que ela não volte a aparecer.",
     "replaceConnectionConfirm": "Trocar esta conta para a nova conexão",
     "startDateToggle": "Importar apenas transações após uma data específica",
     "startDateLabel": "Importar a partir de",
@@ -521,7 +519,11 @@
       "reviewDuplicates_one": "Revisar {{count}} possível duplicata",
       "reviewDuplicates_many": "Revisar {{count}} possíveis duplicatas",
       "reviewDuplicates_other": "Revisar {{count}} possíveis duplicatas",
-      "viewAccount": "Ver conta"
+      "viewAccount": "Ver conta",
+      "syncPending": "Conectada. Seu histórico será atualizado na próxima sincronização.",
+      "addedTransactionsCount_one": "{{count}} nova transação adicionada",
+      "addedTransactionsCount_many": "{{count}} novas transações adicionadas",
+      "addedTransactionsCount_other": "{{count}} novas transações adicionadas"
     },
     "duplicate": {
       "reviewMenuItem": "Revisar possível duplicata",
@@ -538,6 +540,7 @@
       "discardedToast": "Duplicata removida",
       "keptBothToast": "Ambas as transações foram mantidas",
       "resolveFailed": "Não foi possível atualizar a transação"
-    }
+    },
+    "willUnarchiveHint": "Esta conta arquivada será desarquivada ao conectar."
   }
 }

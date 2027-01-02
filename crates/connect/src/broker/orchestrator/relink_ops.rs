@@ -217,6 +217,24 @@ impl<P: SyncProgressReporter> SyncOrchestrator<P> {
                                 .to_string(),
                         ))
                     })?;
+                if requested_start_date.is_some() && request.sync_after_resolve {
+                    let target_account = self.sync_service.get_account(target_account_id)?;
+                    if target_account.tracking_mode != TrackingMode::Holdings {
+                        let tx_status = broker_account
+                            .sync_status
+                            .as_ref()
+                            .and_then(|s| s.transactions.as_ref());
+                        if !matches!(
+                            resolve_activity_readiness(tx_status),
+                            Ok(ProviderReadiness::Ready(_))
+                        ) {
+                            return Err(Error::Validation(ValidationError::InvalidInput(
+                                "Broker data is still preparing for this account. Try connecting with a start date again shortly, or clear the start date to connect now."
+                                    .to_string(),
+                            )));
+                        }
+                    }
+                }
                 if !connections.is_empty() {
                     if let Err(err) = self.sync_service.sync_connections(connections).await {
                         warn!(

@@ -441,10 +441,8 @@
       "institutionAndNumber": "同一机构且账号相同",
       "disconnectedInstitutionAndType": "同一类型的先前已连接账户"
     },
-    "reactivateArchived": "取消归档此账户",
-    "stayArchivedHint": "账户将保持归档，但其历史记录仍会更新。",
     "replaceConnectionWarningTitle": "已连接",
-    "replaceConnectionWarningDescription": "此账户当前正通过其他连接同步。连接到此处将切换到新连接。",
+    "replaceConnectionWarningDescription": "此账户当前正通过其他连接同步。连接到此处将切换到新连接。之后请断开或关闭旧连接的同步，以免该账户再次出现。",
     "replaceConnectionConfirm": "将此账户切换到新连接",
     "startDateToggle": "仅导入指定日期之后的交易",
     "startDateLabel": "起始日期",
@@ -486,7 +484,10 @@
       "holdingsRefreshed": "已更新当前持仓，并保留过去的余额记录。",
       "reviewDuplicates_one": "查看 {{count}} 笔疑似重复",
       "reviewDuplicates_other": "查看 {{count}} 笔疑似重复",
-      "viewAccount": "查看账户"
+      "viewAccount": "查看账户",
+      "syncPending": "已连接。历史记录将在下次同步时更新。",
+      "addedTransactionsCount_one": "已新增 {{count}} 笔交易",
+      "addedTransactionsCount_other": "已新增 {{count}} 笔交易"
     },
     "duplicate": {
       "reviewMenuItem": "查看疑似重复",
@@ -503,6 +504,7 @@
       "discardedToast": "已移除重复项",
       "keptBothToast": "已保留两笔交易",
       "resolveFailed": "无法更新交易"
-    }
+    },
+    "willUnarchiveHint": "连接后将自动取消此账户的归档状态。"
   }
 }
