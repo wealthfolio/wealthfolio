@@ -738,7 +738,11 @@ describe("a part year shown as a full year's rates", () => {
         ],
       },
     };
-    expect(rowAsFullYear(withBill, partYear)).toBe(partYear);
+    const settled = rowAsFullYear(withBill, partYear);
+    expect(settled.plannedExpenses).toBe(partYear.plannedExpenses);
+    expect(settled.annualIncome).toBe(partYear.annualIncome);
+    // What a repeating stream pays is still listed for a full year.
+    expect(settled.incomeByStream).toEqual([{ streamId: "pension", amount: 12_000 }]);
     // The year after is whole, and scaled like any other would be.
     expect(rowAsFullYear(withBill, { ...partYear, age: 66 }).plannedExpenses).toBe(48_000);
   });

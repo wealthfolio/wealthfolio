@@ -2578,6 +2578,22 @@ mod tests {
                     sorr[0].survived, funded,
                     "{as_of} {label}: stress base case"
                 );
+
+                // A simulated path on the plan's own return and inflation asks the
+                // same question of the same opening.
+                let path = simulate_path_years(
+                    &plan,
+                    balance,
+                    RetirementTimingMode::Fire,
+                    &payouts_by_age(&plan),
+                    |mean, _| (mean, plan.investment.inflation_rate),
+                    |_| {},
+                );
+                assert_eq!(
+                    path.retired_at == Some(55),
+                    funded,
+                    "{as_of} {label}: simulated path"
+                );
             }
 
             // The first row spends only the part of the year it covers, and income is

@@ -145,8 +145,8 @@ export function annualizeRowFlow(value: number | undefined, row: { yearFraction?
 /**
  * A projected row with its flows as a full year's rates, for what shows a year's
  * amounts. Only the first row can cover less than a year. A row with a one-time amount
- * dated in it is left as settled: that amount is paid whole, so it cannot be scaled up
- * with the rest.
+ * dated in it keeps its totals as settled: that amount is paid whole, so they cannot be
+ * scaled up. What each repeating stream pays is still listed for a full year.
  */
 export function rowAsFullYear(
   plan: RetirementPlan,
@@ -154,14 +154,23 @@ export function rowAsFullYear(
 ): RetirementTrajectoryPoint {
   const fraction = row.yearFraction ?? 1;
   if (!(fraction > 0 && fraction < 1)) return row;
+  const oneTimeStreamIds = new Set(
+    plan.incomeStreams
+      .filter(
+        (stream) =>
+          stream.startAge === row.age &&
+          isOneTime({ startAge: stream.startAge, endAge: incomeEndAge(stream) }),
+      )
+      .map((stream) => stream.id),
+  );
+  const incomeByStream = row.incomeByStream?.map((payment) =>
+    oneTimeStreamIds.has(payment.streamId)
+      ? payment
+      : { ...payment, amount: annualizeRowFlow(payment.amount, row) },
+  );
   const oneTimeDated =
-    activeExpenseItems(plan.expenses, row.age).some(isOneTime) ||
-    plan.incomeStreams.some(
-      (stream) =>
-        stream.startAge === row.age &&
-        isOneTime({ startAge: stream.startAge, endAge: incomeEndAge(stream) }),
-    );
-  if (oneTimeDated) return row;
+    oneTimeStreamIds.size > 0 || activeExpenseItems(plan.expenses, row.age).some(isOneTime);
+  if (oneTimeDated) return { ...row, incomeByStream };
   return {
     ...row,
     annualExpenses: annualizeRowFlow(row.annualExpenses, row),
@@ -172,10 +181,7 @@ export function rowAsFullYear(
     grossWithdrawal: annualizeRowFlow(row.grossWithdrawal, row),
     annualTaxes: annualizeRowFlow(row.annualTaxes, row),
     annualShortfall: annualizeRowFlow(row.annualShortfall, row),
-    incomeByStream: row.incomeByStream?.map((payment) => ({
-      ...payment,
-      amount: annualizeRowFlow(payment.amount, row),
-    })),
+    incomeByStream,
   };
 }
 

@@ -519,6 +519,7 @@ function RetirementDetail({
           retirementOverview={retirementOverview}
           plannerMode={plannerMode}
           goalId={goalId}
+          today={today}
         />
       </TabsContent>
     </>
