@@ -280,10 +280,66 @@ async fn recurring_income_counts_only_the_included_split() {
     assert!(view.late.is_none());
     assert_eq!(view.subscription.expected_amount, amount("100"));
     assert_eq!(view.last_payment.as_ref().unwrap().amount, amount("20"));
+    assert_eq!(view.category_id.as_deref(), Some("cat_income_salary"));
     assert_eq!(
         overview.totals[0].this_month.as_ref().unwrap().paid,
         amount("20")
     );
+}
+
+#[tokio::test]
+async fn changing_a_schedule_keeps_hidden_income_payments() {
+    for hidden in [0, 3] {
+        let f = Fixture::new().await;
+        let ids = ["2026-01-05", "2026-02-05", "2026-03-05", "2026-04-05"]
+            .map(|day| f.pay("checking", "DEPOSIT", "employer", day, "100"));
+        let proposal = f.proposal().await;
+        let subscription = f
+            .service
+            .decide(decision(&proposal, SubscriptionStatus::Active))
+            .await
+            .unwrap();
+        let id = &ids[hidden];
+        f.execute(&format!("INSERT INTO spending_activity_splits (id,activity_id,taxonomy_id,category_id,amount,sort_order,created_at,updated_at) VALUES
+            ('gift-{id}','{id}','income_sources','cat_income_gifts','100',0,'2026','2026')"));
+        exclude_other_income(&f).await;
+        let visible = f.overview().await;
+        if hidden == 3 {
+            assert!(visible.subscriptions.is_empty());
+        } else {
+            assert_eq!(visible.subscriptions[0].payments.len(), 3);
+        }
+        f.service
+            .update_at(
+                &subscription.id,
+                UpdateSubscription {
+                    anchor_date: Some("2026-04-20".parse().unwrap()),
+                    ..Default::default()
+                },
+                "UTC",
+                "2026-04-10".parse().unwrap(),
+            )
+            .await
+            .unwrap();
+        f.settings
+            .update(SpendingSettingsUpdate {
+                enabled: None,
+                account_ids: None,
+                excluded_category_ids: None,
+                excluded_income_category_ids: Some(vec![]),
+            })
+            .await
+            .unwrap();
+        let restored = f.overview().await;
+        let payments = &restored.subscriptions[0].payments;
+        assert_eq!(
+            payments
+                .iter()
+                .map(|p| p.activity_id.clone())
+                .collect::<Vec<_>>(),
+            ids
+        );
+    }
 }
 
 async fn exclude_other_income(f: &Fixture) {

@@ -334,6 +334,11 @@ async fn all_time_payee_income_respects_splits_without_changing_the_ledger() {
     f.activity("draft", "checking", "DEPOSIT", "100");
     f.execute("UPDATE activities SET status='DRAFT' WHERE id='draft'");
     f.link("draft", Some("employer"), None, "manual");
+    let context = serde_json::to_value(f.cash.context().await.unwrap()).unwrap();
+    assert_eq!(
+        context["excludedIncomeCategoryIds"],
+        serde_json::json!(["cat_income_other"])
+    );
     let usage = f.cash.payee_usage("EUR", "UTC").await.unwrap();
     assert_eq!(usage[0].income, 20.0);
     assert_eq!(f.insight(None).await.headline.income, 20.0);

@@ -13,6 +13,7 @@ import SpendingCategoriesPage from "./spending-categories-page";
 const mocks = vi.hoisted(() => ({
   category: { id: "food", name: "Food" },
   saveSettings: vi.fn(),
+  settingsLoading: false,
   create:
     vi.fn<(category: { key: string; name: string; parentId: string | null }) => Promise<void>>(),
   name: "Travel",
@@ -36,7 +37,7 @@ vi.mock("sonner", () => ({ toast: mocks.toast }));
 vi.mock("@/features/spending/hooks/use-spending-settings", () => ({
   useSpendingSettings: () => ({
     isEnabled: true,
-    isLoading: false,
+    isLoading: mocks.settingsLoading,
     excludedCategoryIds: ["income_sources"],
     excludedIncomeCategoryIds: ["food"],
   }),
@@ -153,6 +154,7 @@ vi.mock("@/features/spending/components/category-item", () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.settingsLoading = false;
   mocks.name = "Travel";
   mocks.category = { id: "food", name: "Food" };
 });
@@ -312,4 +314,20 @@ it("keeps savings outside category exclusions", () => {
   renderKept("/?tab=savings");
   fireEvent.click(screen.getByRole("button", { name: "Edit savings_categories" }));
   expect(screen.queryByRole("button", { name: "Exclude" })).not.toBeInTheDocument();
+});
+
+it("waits for saved exclusions before allowing income edits", async () => {
+  mocks.settingsLoading = true;
+  const page = renderKept("/?tab=income");
+  const edit = { name: "Edit income_sources" };
+  expect(screen.queryByRole("button", edit)).not.toBeInTheDocument();
+  mocks.settingsLoading = false;
+  page.show();
+  fireEvent.click(screen.getByRole("button", edit));
+  fireEvent.click(screen.getByRole("button", { name: "Exclude" }));
+  await waitFor(() =>
+    expect(mocks.saveSettings).toHaveBeenCalledWith({
+      excludedIncomeCategoryIds: ["food", "income_sources"],
+    }),
+  );
 });

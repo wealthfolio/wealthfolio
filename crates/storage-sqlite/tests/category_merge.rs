@@ -868,6 +868,25 @@ async fn inherited_exclusions_are_compared_and_obsolete_raw_source_is_removed() 
     f.seed("UPDATE taxonomy_categories SET parent_id='cat_food' WHERE id='merge-destination';
         UPDATE app_settings SET setting_value='[\"cat_food\",\"merge-source\"]' WHERE setting_key='spending.excluded_category_ids'");
     f.service.commit(f.prepared().await).await.unwrap();
+    // Replaying the pre-merge settings must not pin the destination
+    // independently of its parent.
+    use wealthfolio_spending::settings::{
+        SpendingSettingsRepositoryTrait, SETTING_KEY_EXCLUDED_CATEGORY_IDS,
+    };
+    let settings = wealthfolio_storage_sqlite::spending::settings::SpendingSettingsRepository::new(
+        f.pool.clone(),
+        f.writer.clone(),
+    );
+    settings
+        .save(
+            vec![(
+                SETTING_KEY_EXCLUDED_CATEGORY_IDS.into(),
+                serde_json::to_string(&["cat_food", SOURCE]).unwrap(),
+            )],
+            None,
+        )
+        .await
+        .unwrap();
     assert_eq!(f.count("SELECT COUNT(*) n FROM app_settings WHERE setting_key='spending.excluded_category_ids' AND setting_value='[\"cat_food\"]'"),1);
     assert_eq!(
         f.taxonomy

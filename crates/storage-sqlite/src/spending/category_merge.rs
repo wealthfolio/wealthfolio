@@ -921,22 +921,21 @@ fn normalized_exclusions(
         .into_iter()
         .map(Into::into)
         .collect::<Vec<_>>();
+    let mut normalized = Vec::new();
     for id in &ids {
         let destination = redirected_category(&redirects, taxonomy, id)?;
-        if destination != id
-            && !wealthfolio_spending::category_merge::category_is_excluded(
-                &ids,
-                &categories,
-                destination,
-            )
-        {
+        if destination == id {
+            normalized.push(id.clone());
+        } else if !wealthfolio_spending::category_merge::category_is_excluded(
+            &ids,
+            &categories,
+            destination,
+        ) {
             return Ok(None);
         }
+        // A redirected source is redundant. Its destination is already
+        // excluded directly or through a parent. Keep that choice intact.
     }
-    let mut normalized = ids
-        .iter()
-        .map(|id| redirected_category(&redirects, taxonomy, id).map(str::to_string))
-        .collect::<Result<Vec<_>>>()?;
     normalized.sort();
     normalized.dedup();
     serde_json::to_string(&normalized)

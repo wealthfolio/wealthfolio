@@ -506,11 +506,14 @@ impl CashActivityService {
         let accounts = self.resolve_target_accounts(None, &settings.account_ids)?;
         // A day more, as `since` starts earlier where the user is east of UTC.
         let start = since.checked_sub_days(Days::new(1)).unwrap_or(since);
-        let rows = self
-            .list_without_payees(CashActivityFilter {
-                start_date: Some(format!("{start}T00:00:00Z")),
-                ..CashActivityFilter::default()
-            })
+        let (rows, exclusions) = self
+            .list_with_settings(
+                CashActivityFilter {
+                    start_date: Some(format!("{start}T00:00:00Z")),
+                    ..CashActivityFilter::default()
+                },
+                &settings,
+            )
             .await?;
         let payees = self
             .payees_of(rows.iter().map(|row| &row.activity.id))
@@ -546,6 +549,7 @@ impl CashActivityService {
             let category_id = row
                 .effective_allocations()
                 .into_iter()
+                .filter(|a| !exclusions.excludes(&a.taxonomy_id, &a.category_id))
                 .max_by(|a, b| a.amount.abs().cmp(&b.amount.abs()))
                 .map(|allocation| allocation.category_id);
             found.payments.push(PayeePayment {
@@ -605,6 +609,7 @@ impl CashActivityService {
             enabled: settings.enabled,
             account_ids,
             excluded_category_ids: settings.excluded_category_ids,
+            excluded_income_category_ids: settings.excluded_income_category_ids,
         })
     }
 
@@ -630,18 +635,29 @@ impl CashActivityService {
         &self,
         filter: CashActivityFilter,
     ) -> Result<Vec<CashActivity>> {
-        let s = self.settings.get().await?;
-        if !s.enabled || s.account_ids.is_empty() {
-            return Ok(Vec::new());
+        let settings = self.settings.get().await?;
+        let (rows, _) = self.list_with_settings(filter, &settings).await?;
+        Ok(rows)
+    }
+
+    // Recurring payments need the same exclusions for the displayed category
+    // and amount, including when settings change during the read.
+    async fn list_with_settings(
+        &self,
+        filter: CashActivityFilter,
+        settings: &SpendingSettings,
+    ) -> Result<(Vec<CashActivity>, ExclusionIndex)> {
+        if !settings.enabled || settings.account_ids.is_empty() {
+            return Ok(Default::default());
         }
 
         let TargetAccounts {
             ids: all_spending_accounts,
             types: account_types,
             ..
-        } = self.resolve_target_accounts(None, &s.account_ids)?;
+        } = self.resolve_target_accounts(None, &settings.account_ids)?;
         if all_spending_accounts.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         }
         let all_spending_account_ids: HashSet<&str> =
             all_spending_accounts.iter().map(String::as_str).collect();
@@ -653,7 +669,7 @@ impl CashActivityService {
             .filter(|id| all_spending_account_ids.contains(id.as_str()))
             .collect();
         if target_accounts.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         }
 
         let mut activities = self
@@ -693,7 +709,7 @@ impl CashActivityService {
         let splits = self.splits.list_for_activities(&ids).await?;
         let mut splits_by_activity = group_splits_owned(splits);
         let mut tag_map = self.activity_events.list_for_activities(&ids).await?;
-        let exclusions = self.spending_exclusions(&s)?;
+        let exclusions = self.spending_exclusions(settings)?;
         let items: Vec<CashActivity> = activities
             .into_iter()
             .map(|a| {
@@ -732,7 +748,7 @@ impl CashActivityService {
                 }
             })
             .collect();
-        Ok(items)
+        Ok((items, exclusions))
     }
 
     /// `net_amount` in `base`, converted at the activity's own date.

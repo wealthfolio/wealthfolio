@@ -1197,3 +1197,24 @@ async fn same_id_in_both_taxonomies_keeps_separate_groups() {
     assert!(savings_row(group(&moved, NEEDS_ID)).is_some());
     assert!(spending_row(group(&moved, SAVINGS_ID), "cat_savings").is_some());
 }
+
+#[tokio::test]
+async fn budget_rows_and_actuals_use_one_settings_snapshot() {
+    let f = Fixture::new().await;
+    f.expense("pay", "2026-06-15T12:00:00Z", "100", "cat_groceries");
+    // Repair of the Other group happens between loading settings and reading
+    // actuals. Change the setting there to exercise that interleaving exactly.
+    f.seed(
+        r#"UPDATE activities SET activity_type='DEPOSIT' WHERE id='pay';
+        UPDATE activity_taxonomy_assignments SET taxonomy_id='income_sources',
+            category_id='cat_income_gifts' WHERE activity_id='pay';
+        DELETE FROM budget_groups WHERE key='other';
+        CREATE TRIGGER change_income AFTER INSERT ON budget_groups WHEN NEW.key='other'
+        BEGIN
+          INSERT OR REPLACE INTO app_settings(setting_key,setting_value)
+          VALUES ('spending.excluded_income_category_ids','["cat_income_other"]');
+        END;"#,
+    );
+    assert_eq!(f.budget(MONTH).await.computed.totals.income_actual, 100.0);
+    assert_eq!(f.budget(MONTH).await.computed.totals.income_actual, 0.0);
+}

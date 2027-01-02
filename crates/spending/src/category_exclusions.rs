@@ -127,6 +127,14 @@ impl ExclusionIndex {
         self.excluded.is_empty() && self.income.is_empty()
     }
 
+    pub(crate) fn excludes(&self, taxonomy_id: &str, category_id: &str) -> bool {
+        match taxonomy_id {
+            "income_sources" => self.income.contains(category_id),
+            "spending_categories" => self.is_excluded(category_id),
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_excluded(&self, category_id: &str) -> bool {
         self.excluded.contains(category_id)
     }
@@ -158,16 +166,11 @@ pub(crate) fn split_spending_allocations(
     if exclusions.is_empty() {
         return (allocations, Decimal::ZERO);
     }
-    let ids = match taxonomy_id {
-        "income_sources" => &exclusions.income,
-        "spending_categories" => &exclusions.excluded,
-        _ => return (allocations, Decimal::ZERO),
-    };
     let mut excluded_native = Decimal::ZERO;
     let included = allocations
         .into_iter()
         .filter(|allocation| {
-            if ids.contains(&allocation.category_id) {
+            if exclusions.excludes(taxonomy_id, &allocation.category_id) {
                 excluded_native += allocation.amount;
                 false
             } else {

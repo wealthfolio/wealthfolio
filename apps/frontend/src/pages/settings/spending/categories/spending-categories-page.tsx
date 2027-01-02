@@ -121,7 +121,7 @@ export default function SpendingCategoriesPage() {
     () => buildTree(savings.data?.categories ?? []),
     [savings.data?.categories],
   );
-  const isLoading = spending.isLoading || income.isLoading || savings.isLoading;
+  const isLoading = settingsLoading || spending.isLoading || income.isLoading || savings.isLoading;
   const total = expenseTree.length + incomeTree.length + savingsTree.length;
   const activeTaxonomyId =
     activeTab === "expense"

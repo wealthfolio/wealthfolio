@@ -28,7 +28,7 @@ use crate::activity_classification::{
 use crate::activity_splits::ActivitySplitRepositoryTrait;
 use crate::category_exclusions::{split_spending_allocations, ExclusionIndex};
 use crate::error::SpendingError;
-use crate::settings::SpendingSettingsService;
+use crate::settings::{SpendingSettings, SpendingSettingsService};
 
 const SPENDING_TAXONOMY: &str = "spending_categories";
 const INCOME_TAXONOMY: &str = "income_sources";
@@ -301,6 +301,7 @@ impl BudgetService {
                 .min()
                 .unwrap_or_else(|| period_key.clone());
             self.actuals_by_month(
+                &settings,
                 &earliest_rollover_month,
                 &period_key,
                 &ActualsMeta {
@@ -1104,14 +1105,14 @@ impl BudgetService {
     /// month the user perceives, not the UTC month.
     async fn actuals_by_month(
         &self,
+        settings: &SpendingSettings,
         start_period: &str,
         end_period: &str,
         meta: &ActualsMeta<'_>,
         currency: &str,
         timezone: &str,
     ) -> Result<(HashMap<String, MonthActuals>, crate::CalculationQuality)> {
-        let settings = self.spending_settings.get().await?;
-        if !settings.enabled || settings.account_ids.is_empty() {
+        if settings.account_ids.is_empty() {
             return Ok((HashMap::new(), Default::default()));
         }
         let accounts = self

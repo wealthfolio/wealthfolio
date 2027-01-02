@@ -1926,6 +1926,7 @@ export interface SpendingContext {
   enabled: boolean;
   accountIds: string[];
   excludedCategoryIds: string[];
+  excludedIncomeCategoryIds: string[];
 }
 
 // Allocation targets shared by the public host API. Read-only; targets are

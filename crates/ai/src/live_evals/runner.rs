@@ -712,6 +712,7 @@ fn seed_payees_fixture(env: &mut MockEnvironment) {
             enabled: true,
             account_ids: vec!["acc-checking".to_string()],
             excluded_category_ids: Vec::new(),
+            excluded_income_category_ids: Vec::new(),
         },
         usage: vec![
             usage(

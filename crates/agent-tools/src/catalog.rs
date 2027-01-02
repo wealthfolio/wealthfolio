@@ -294,6 +294,7 @@ mod tests {
                 enabled: true,
                 account_ids: self.spending_account_ids.clone(),
                 excluded_category_ids: Vec::new(),
+                excluded_income_category_ids: Vec::new(),
             })
         }
         async fn search(

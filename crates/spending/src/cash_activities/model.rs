@@ -357,6 +357,8 @@ pub struct SpendingContext {
     pub enabled: bool,
     pub account_ids: Vec<String>,
     pub excluded_category_ids: Vec<String>,
+    #[serde(default)]
+    pub excluded_income_category_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
