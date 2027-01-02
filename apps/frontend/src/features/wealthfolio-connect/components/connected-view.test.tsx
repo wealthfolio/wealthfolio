@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { brokerUi } from "../lib/broker-ui-state.fixture";
 import { ConnectedView } from "./connected-view";
@@ -21,6 +22,7 @@ const sync = vi.hoisted(() => ({
   emergencyDisconnectAllBrokerages: vi.fn(),
   listBrokerAccounts: vi.fn(),
   listBrokerConnections: vi.fn(),
+  listBrokerRelinkCandidates: vi.fn(),
 }));
 vi.mock("@wealthfolio/ui/components/ui/use-toast", () => ({
   toast: { error: sync.error, success: sync.success, info: sync.info, loading: sync.loading },
@@ -64,6 +66,7 @@ vi.mock("@/adapters", () => ({
 vi.mock("../services/broker-service", () => ({
   listBrokerAccounts: sync.listBrokerAccounts,
   listBrokerConnections: sync.listBrokerConnections,
+  listBrokerRelinkCandidates: sync.listBrokerRelinkCandidates,
   syncBrokerData: sync.trigger,
   getBrokerReadiness: sync.getBrokerReadiness,
   upgradeBrokerVault: vi.fn(),
@@ -110,6 +113,7 @@ afterEach(() => {
 function setDefaultBrokerMocks() {
   sync.listBrokerAccounts.mockResolvedValue([]);
   sync.listBrokerConnections.mockResolvedValue([]);
+  sync.listBrokerRelinkCandidates.mockResolvedValue([]);
   sync.getBrokerReadiness.mockResolvedValue({
     uiState: brokerUi({ managedIn: "website" }),
     status: {
@@ -137,15 +141,19 @@ function setDefaultBrokerMocks() {
 function renderView(direction: "ltr" | "rtl" = "ltr") {
   if (!sync.listBrokerAccounts.getMockImplementation()) {
     setDefaultBrokerMocks();
+  } else if (!sync.listBrokerRelinkCandidates.getMockImplementation()) {
+    sync.listBrokerRelinkCandidates.mockResolvedValue([]);
   }
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
-      <div dir={direction}>
-        <ConnectedView />
-      </div>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <div dir={direction}>
+          <ConnectedView />
+        </div>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -853,5 +861,81 @@ describe("authenticated subscription view", () => {
 
     expect(await screen.findByTestId("broker-deletion-failed-banner")).toBeInTheDocument();
     expect(screen.getByTestId("emergency-disconnect-card")).toBeInTheDocument();
+  });
+
+  it("shows pending relinks callout when discovered broker accounts match local accounts", async () => {
+    setDefaultBrokerMocks();
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.listBrokerRelinkCandidates.mockResolvedValue([
+      {
+        providerAccountId: "prov-1",
+        institutionAccountId: "inst-1",
+        brokerageAuthorization: "auth-1",
+        name: "Questrade TFSA",
+        accountType: "SECURITIES",
+        rawType: "TFSA",
+        currency: "CAD",
+        institutionName: "Questrade",
+        platformId: null,
+        accountNumber: "1234",
+        isPaper: false,
+        candidates: [],
+        recommendedAccountId: null,
+      },
+    ]);
+
+    renderView();
+
+    expect(await screen.findByTestId("pending-relinks-banner")).toBeInTheDocument();
+  });
+
+  it("does not query broker relink candidates or inventory when refreshing a gated untrusted device", async () => {
+    setDefaultBrokerMocks();
+    context.userInfo = { team: { plan: "essentials", subscription_status: "active" } };
+    sync.getBrokerReadiness.mockResolvedValue({
+      uiState: brokerUi({
+        managedIn: "app",
+        connectAction: "pair_again",
+        canManageConnections: false,
+        message: "device_revoked",
+      }),
+      status: {
+        connect_in: "app",
+        vault_schema_version: 2,
+        vault_v2_enabled: true,
+        vault_v2_required: true,
+        upgrade_eligible: false,
+        current_root_epoch: 1,
+        e2ee_enabled: true,
+        trusted_device_count: 1,
+        broker_plan_active: true,
+        active_connection_count: 1,
+        deletion_status: "none",
+        recent_auth_valid: true,
+        device: {
+          trusted: false,
+          signing_key_bound: false,
+          signing_key_id: null,
+          trusted_key_version: null,
+        },
+        destructive_reset_confirmation: null,
+      },
+      hasLocalDeviceTrust: false,
+      hasStagedTrustReset: false,
+      silentUpgradeCompleted: false,
+    });
+
+    renderView();
+
+    expect(await screen.findByTestId("broker-device-revoked-banner")).toBeInTheDocument();
+    expect(sync.listBrokerRelinkCandidates).not.toHaveBeenCalled();
+    expect(sync.listBrokerConnections).not.toHaveBeenCalled();
+    expect(sync.listBrokerAccounts).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "common:refresh" }));
+    await waitFor(() => expect(sync.getBrokerReadiness).toHaveBeenCalledTimes(2));
+    expect(sync.listBrokerRelinkCandidates).not.toHaveBeenCalled();
+    expect(sync.listBrokerConnections).not.toHaveBeenCalled();
+    expect(sync.listBrokerAccounts).not.toHaveBeenCalled();
   });
 });

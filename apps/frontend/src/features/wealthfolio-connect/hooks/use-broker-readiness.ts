@@ -98,6 +98,7 @@ export function useBrokerReadiness(options?: {
         // Drop cached remote broker inventory when this device loses trust (local SQLite accounts stay untouched).
         queryClient.removeQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
         queryClient.removeQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+        queryClient.removeQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
       }
 
       const wasPendingDeletion = isDisconnecting(previous);
@@ -111,6 +112,7 @@ export function useBrokerReadiness(options?: {
         // Deletion finished: clear/refresh remote broker inventory (local accounts stay untouched).
         void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
         void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
       }
 
       if (allowSilentUpgrade && next.silentUpgradeCompleted) {
@@ -124,6 +126,7 @@ export function useBrokerReadiness(options?: {
           });
         void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
         void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+        void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
         onSilentUpgrade?.(next);
       }
 
@@ -147,6 +150,7 @@ export function useUpgradeBrokerVault() {
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
     },
     onError: (error) => {
       const normalized = backendError(error);
@@ -218,6 +222,7 @@ function refreshBrokersOnReturn(queryClient: QueryClient, baseline: PortalReturn
     void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
     void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
     void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+    void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
     void checkAndAutoSync();
   };
 
@@ -327,6 +332,7 @@ export function useRemoveBrokerConnection() {
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.SYNCED_ACCOUNTS] });
     },
     onError: (error) => {
@@ -367,6 +373,7 @@ export function useUpdateBrokerAccountPreferences() {
         ),
       );
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
       toast.success(
         updated.syncEnabled
           ? t("connect:accounts.syncEnabledToast")
@@ -401,6 +408,7 @@ export function useEmergencyDisconnectAll() {
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_READINESS] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
       void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_ACCOUNTS] });
+      void queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
     },
     onError: (error) => {
       const normalized = backendError(error);

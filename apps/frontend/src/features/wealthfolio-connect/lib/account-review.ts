@@ -16,6 +16,9 @@ export const REVIEW_ACCOUNTS_URL = "/connect/review";
 /** Id of the toast announcing new accounts, so finishing the review can close it. */
 export const NEW_ACCOUNTS_TOAST_ID = "new-accounts";
 
+/** Id of the toast announcing pending broker relinks, so resolving them can close it. */
+export const PENDING_RELINKS_TOAST_ID = "pending-relinks";
+
 /** Pages where the user is looking at their connections, so new accounts open the review. */
 const CONNECT_PAGE_PATHS = new Set(["/connect", "/settings/connect"]);
 

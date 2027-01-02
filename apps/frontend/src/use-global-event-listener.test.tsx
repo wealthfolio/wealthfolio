@@ -404,6 +404,64 @@ describe("new accounts after a broker sync", () => {
     expect(mocks.toast.custom).not.toHaveBeenCalled();
     mocks.getAccounts.mockResolvedValue([]);
   });
+
+  it("opens review once on Connect pages when pending relinks are discovered, and toasts on other pages", async () => {
+    mocks.pathname = "/connect";
+    const { rerender } = await setup();
+
+    const payload = {
+      success: true,
+      message: "done",
+      accountsSynced: {
+        created: 0,
+        updated: 0,
+        skipped: 0,
+        pendingRelinks: [{ providerAccountId: "prov-relink-1", name: "Questrade TFSA" }],
+      },
+    };
+
+    fire("listenBrokerSyncComplete", payload);
+    expect(mocks.navigate).toHaveBeenCalledWith("/connect/review");
+
+    // A repeated background sync for the same unresolved pending relink must not reopen review.
+    mocks.navigate.mockClear();
+    fire("listenBrokerSyncComplete", payload);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+
+    // Elsewhere in the app, a newly seen pending relink shows a toast with a review action.
+    mocks.pathname = "/activities";
+    rerender();
+    fire("listenBrokerSyncComplete", {
+      ...payload,
+      accountsSynced: {
+        ...payload.accountsSynced,
+        pendingRelinks: [{ providerAccountId: "prov-relink-2", name: "Questrade RRSP" }],
+      },
+    });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.toast.info).toHaveBeenCalledWith(
+      "connect:relink.attentionTitle",
+      expect.objectContaining({ id: "pending-relinks", duration: Infinity }),
+    );
+
+    // When a later sync clears pending relinks, the persistent toast is dismissed.
+    mocks.toast.dismiss.mockClear();
+    fire("listenBrokerSyncComplete", {
+      success: true,
+      message: "done",
+      accountsSynced: { created: 0, updated: 1, skipped: 0, pendingRelinks: [] },
+    });
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith("pending-relinks");
+  });
+
+  it("invalidates pending relink candidates when broker sync ends with an error", async () => {
+    const { client } = await setup();
+    client.setQueryData([QueryKeys.BROKER_RELINK_CANDIDATES], []);
+
+    fire("listenBrokerSyncError", { error: "partial failure" });
+
+    expect(client.getQueryState([QueryKeys.BROKER_RELINK_CANDIDATES])?.isInvalidated).toBe(true);
+  });
 });
 
 describe("device sync pull cache invalidation", () => {

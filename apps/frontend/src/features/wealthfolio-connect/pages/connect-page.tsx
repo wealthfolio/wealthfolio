@@ -26,6 +26,7 @@ import {
   useAggregatedSyncStatus,
   useBrokerAccounts,
   useBrokerReadiness,
+  useBrokerRelinkCandidates,
   useCreateBrokerPortal,
   useImportRunsInfinite,
 } from "@/features/wealthfolio-connect/hooks";
@@ -108,6 +109,9 @@ export default function ConnectPage() {
     isError: hasBrokerAccountsError,
     refetch: refetchBrokerAccounts,
   } = useBrokerAccounts({ enabled: canFetchBrokerInventory });
+  const { data: pendingRelinks = [] } = useBrokerRelinkCandidates({
+    enabled: canFetchBrokerInventory,
+  });
   const { mutate: syncBrokerData, isPending: isSyncing } = useSyncBrokerData();
   const deviceSyncStatus = useSyncStatus();
   const showConnectDeviceAction =
@@ -132,6 +136,7 @@ export default function ConnectPage() {
       setIsTriggeringDeviceSync(false);
       queryClient.invalidateQueries({ queryKey: ["sync", "devices"] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_CONNECTIONS] });
+      queryClient.invalidateQueries({ queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES] });
       queryClient.invalidateQueries({ queryKey: [QueryKeys.ACCOUNTS] });
     }
   }, [showBrokerSync, syncBrokerData, queryClient]);
@@ -166,13 +171,15 @@ export default function ConnectPage() {
         localAccounts,
         syncStates,
         t("connect:connections.unknown"),
+        pendingRelinks,
       ),
-    [brokerConnections, brokerAccounts, localAccounts, syncStates, t],
+    [brokerConnections, brokerAccounts, localAccounts, syncStates, t, pendingRelinks],
   );
 
   const attentionItems = useMemo(
-    () => buildAttentionItems(brokerageRows, syncStates, localAccounts, recentActivity),
-    [brokerageRows, syncStates, localAccounts, recentActivity, t],
+    () =>
+      buildAttentionItems(brokerageRows, syncStates, localAccounts, recentActivity, pendingRelinks),
+    [brokerageRows, syncStates, localAccounts, recentActivity, pendingRelinks],
   );
 
   const lastBrokerSyncAt = useMemo(
@@ -657,6 +664,19 @@ function AttentionRow({
         ) : (
           retry
         );
+      break;
+    case "relink":
+      icon = <WarningIcon weight="duotone" className="text-warning size-5 shrink-0" />;
+      title = t("connect:relink.attentionTitle", { count: item.pendingRelinks.length });
+      details = [item.pendingRelinks.map((entry) => entry.name).join(", ")];
+      action = (
+        <Link
+          to={REVIEW_ACCOUNTS_URL}
+          className={cn(buttonVariants({ size: "sm", variant: "outline" }), buttonClass)}
+        >
+          {t("connect:relink.reviewAction")}
+        </Link>
+      );
       break;
     case "setup":
       icon = <InfoIcon weight="duotone" className="text-muted-foreground size-5 shrink-0" />;

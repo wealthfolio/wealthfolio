@@ -121,6 +121,7 @@ export const QueryKeys = {
   BROKER_READINESS: "brokerReadiness",
   BROKER_CONNECTIONS: "brokerConnections",
   BROKER_ACCOUNTS: "brokerAccounts",
+  BROKER_RELINK_CANDIDATES: "brokerRelinkCandidates",
   PLATFORMS: "platforms",
   SYNCED_ACCOUNTS: "syncedAccounts",
   SUBSCRIPTION_PLANS: "subscriptionPlans",

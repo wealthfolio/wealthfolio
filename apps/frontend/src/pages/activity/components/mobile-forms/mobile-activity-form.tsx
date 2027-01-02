@@ -43,6 +43,7 @@ import type { PickerActivityType } from "../../config/activity-form-config";
 import { mapActivityTypeToPicker } from "../../utils";
 import { ActivityForm } from "../activity-form";
 import { ActivityTypeField } from "../activity-type-field";
+import { RelinkDuplicateResolutionPanel } from "@/features/wealthfolio-connect/components/relink-duplicate-resolution-panel";
 import { CHANGEABLE_ACTIVITY_TYPES } from "../activity-type-picker";
 import {
   CashActivityReclassification,
@@ -1235,6 +1236,9 @@ export function MobileActivityForm({
           <div className="isolate min-h-0 flex-auto scroll-pt-(--sheet-header-height) scroll-pb-12 overflow-y-auto pt-(--sheet-header-height)">
             {/* Each step pads itself: what scrolls it would cut its cards' shadows otherwise. */}
             <div>
+              <div className="px-4 pt-4 empty:hidden">
+                <RelinkDuplicateResolutionPanel activity={activity} onResolved={onClose} />
+              </div>
               {/* The type field below covers this, except for a row that has no type yet. */}
               {!canChangeType && (
                 <div className="px-4 pt-4 empty:hidden">

@@ -44,6 +44,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@wealthfolio/ui/compone
 import { toast } from "@wealthfolio/ui/components/ui/use-toast";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import {
   getBrokerUiState,
   isBrokerAccessGated,
@@ -54,6 +55,8 @@ import {
   useRemoveBrokerConnection,
   useUpdateBrokerAccountPreferences,
 } from "../hooks/use-broker-readiness";
+import { useBrokerRelinkCandidates } from "../hooks/use-broker-relink";
+import { REVIEW_ACCOUNTS_URL } from "../lib/account-review";
 import { hasBrokerSync, isSubscriptionStatusActive } from "../lib/plan-capabilities";
 import { useWealthfolioConnect } from "../providers/wealthfolio-connect-provider";
 import { listBrokerAccounts, listBrokerConnections } from "../services/broker-service";
@@ -329,6 +332,8 @@ interface BrokerConnectionsCardProps {
   onToggleAccountSync?: (accountId: string, authorizationId: string, syncEnabled: boolean) => void;
   onEmergencyDisconnect?: () => void;
   isEmergencyDisconnecting?: boolean;
+  pendingRelinksCount?: number;
+  onReviewRelinks?: () => void;
 }
 
 function BrokerConnectionsCard({
@@ -356,6 +361,8 @@ function BrokerConnectionsCard({
   onToggleAccountSync,
   onEmergencyDisconnect,
   isEmergencyDisconnecting = false,
+  pendingRelinksCount = 0,
+  onReviewRelinks,
 }: BrokerConnectionsCardProps) {
   const { t } = useTranslation();
   const [disconnectTarget, setDisconnectTarget] = useState<{
@@ -457,6 +464,29 @@ function BrokerConnectionsCard({
 
           <div className="mt-4 space-y-3">
             {readinessBanner}
+            {!isBrokerGated && pendingRelinksCount > 0 && onReviewRelinks && (
+              <Alert variant="warning" role="status" data-testid="pending-relinks-banner">
+                <Icons.Link className="h-4 w-4" aria-hidden="true" />
+                <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <AlertTitle>
+                      {t("connect:relink.attentionTitle", { count: pendingRelinksCount })}
+                    </AlertTitle>
+                    <AlertDescription className="text-xs">
+                      {t("connect:relink.attentionDescription", { count: pendingRelinksCount })}
+                    </AlertDescription>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0 self-start sm:self-center"
+                    onClick={onReviewRelinks}
+                  >
+                    {t("connect:relink.reviewAction")}
+                  </Button>
+                </div>
+              </Alert>
+            )}
             {isBrokerGated ? null : isLoading ? (
               <>
                 <BrokerConnectionSkeleton />
@@ -677,6 +707,7 @@ function BrokerConnectionsCard({
 
 export function ConnectedView() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const {
     user,
     session,
@@ -738,6 +769,7 @@ export function ConnectedView() {
     showBrokerSync && shouldFetchBrokerInventory(brokerReadinessQuery);
   const connectionsQuery = useBrokerConnections(canFetchBrokerInventory);
   const accountsQuery = useBrokerAccountsQuery(canFetchBrokerInventory);
+  const relinkCandidatesQuery = useBrokerRelinkCandidates({ enabled: canFetchBrokerInventory });
   const createBrokerPortalMutation = useCreateBrokerPortal();
   const removeBrokerConnectionMutation = useRemoveBrokerConnection();
   const updateAccountPrefsMutation = useUpdateBrokerAccountPreferences();
@@ -1067,13 +1099,17 @@ export function ConnectedView() {
           isLoading={isLoadingConnections}
           isLoadingAccounts={isLoadingAccounts}
           onRefresh={() => {
-            void connectionsQuery.refetch();
-            void accountsQuery.refetch();
+            if (canFetchBrokerInventory) {
+              void connectionsQuery.refetch();
+              void accountsQuery.refetch();
+              void relinkCandidatesQuery.refetch();
+            }
             void brokerReadinessQuery.refetch();
           }}
           isRefreshing={
             connectionsQuery.isFetching ||
             accountsQuery.isFetching ||
+            relinkCandidatesQuery.isFetching ||
             brokerReadinessQuery.isFetching
           }
           onSyncNow={() => syncToLocalMutation.mutate()}
@@ -1122,6 +1158,8 @@ export function ConnectedView() {
             showEmergencyDisconnectMenu ? () => setShowEmergencyDisconnectDialog(true) : undefined
           }
           isEmergencyDisconnecting={emergencyDisconnectMutation.isPending}
+          pendingRelinksCount={relinkCandidatesQuery.data?.length ?? 0}
+          onReviewRelinks={() => navigate(REVIEW_ACCOUNTS_URL)}
         />
       )}
 
