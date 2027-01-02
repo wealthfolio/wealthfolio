@@ -1428,6 +1428,8 @@ pub(crate) mod tests {
         /// Writes fail as SQLite does when another writer stored the same
         /// idempotency key after the service's duplicate check.
         idempotency_conflict_on_write: Arc<std::sync::atomic::AtomicBool>,
+        /// Reads of an account's rows between two dates fail.
+        date_range_read_fails: Arc<std::sync::atomic::AtomicBool>,
         /// When this "device" applied the description migration, as storage
         /// reads it from Diesel's migration table.
         description_migrated_at: Arc<Mutex<Option<DateTime<Utc>>>>,
@@ -1541,6 +1543,27 @@ pub(crate) mod tests {
 
     #[async_trait]
     impl ActivityRepositoryTrait for MockActivityRepository {
+        fn get_activities_by_account_ids_in_date_range(
+            &self,
+            account_ids: &[String],
+            start_utc: DateTime<Utc>,
+            end_utc: DateTime<Utc>,
+        ) -> Result<Vec<Activity>> {
+            if self
+                .date_range_read_fails
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(crate::Error::Unexpected("database is locked".to_string()));
+            }
+            let mut rows = self.get_activities()?;
+            rows.retain(|row| {
+                account_ids.contains(&row.account_id)
+                    && row.activity_date >= start_utc
+                    && row.activity_date <= end_utc
+            });
+            Ok(rows)
+        }
+
         fn imported_payee_names(&self, activity_ids: &[String]) -> Result<HashMap<String, String>> {
             let names = self.imported_payees.lock().unwrap();
             Ok(activity_ids
@@ -7361,6 +7384,19 @@ pub(crate) mod tests {
         );
 
         update.activity_type = "CREDIT".to_string();
+        let mut reward = update.clone();
+        reward.subtype = Some("BONUS".into());
+        let cashback = activity_service.update_activity(reward).await.unwrap();
+        assert_eq!(cashback.subtype.as_deref(), Some("BONUS"));
+        assert_eq!(cashback.amount, payment.amount);
+
+        update.activity_type = "TRANSFER_IN".to_string();
+        let payment = activity_service
+            .update_activity(update.clone())
+            .await
+            .unwrap();
+        assert_eq!(payment.subtype, None);
+        update.activity_type = "CREDIT".to_string();
         let refund = activity_service
             .update_activity(update)
             .await
@@ -7420,7 +7456,7 @@ pub(crate) mod tests {
     }
 
     /// On a bank a credit is income or a refund: turning a one-sided transfer
-    /// into one keeps the subtype the edit sends, unlike a card's payment.
+    /// into one keeps the subtype the edit sends.
     #[tokio::test]
     async fn bank_transfer_in_becoming_a_credit_keeps_its_subtype() {
         let account_service = Arc::new(MockAccountService::new());
@@ -16103,6 +16139,16 @@ pub(crate) mod tests {
                     "2024-03-02T12:00:00Z",
                     dec!(450),
                 ),
+                Activity {
+                    subtype: Some("BONUS".into()),
+                    ..review_leg(
+                        "reward",
+                        "card",
+                        "CREDIT",
+                        "2024-03-01T12:00:00Z",
+                        dec!(450),
+                    )
+                },
                 // Another card's charge is spending, not the payment's other side.
                 review_leg(
                     "card-2-charge",
@@ -27578,5 +27624,277 @@ pub(crate) mod tests {
         let stored = stored_rows(&repository);
         assert!(stored[0].source_group_id.is_some());
         assert_eq!(stored[0].source_group_id, stored[1].source_group_id);
+    }
+
+    // ── Possible duplicates: a stored activity's values under other text ─────
+
+    fn msft_service() -> (ActivityService, Arc<MockActivityRepository>) {
+        let mut asset = create_test_asset_with_instrument(
+            "qa-msft",
+            "MSFT",
+            Some("XNAS"),
+            Some(InstrumentType::Equity),
+            "USD",
+        );
+        asset.instrument_key = Some("EQUITY:MSFT@XNAS".to_string());
+        let (service, repository, _) = qa_import_service("USD", vec![asset]);
+        (service, repository)
+    }
+
+    fn msft_buy(line: i32, description: Option<&str>) -> ActivityImport {
+        let mut row = qa_msft_buy_row();
+        row.line_number = Some(line);
+        row.description = description.map(str::to_string);
+        row
+    }
+
+    /// The lines the check marks as possible duplicates. None of them may
+    /// also be marked as a duplicate, which the import would skip.
+    fn possible_duplicate_lines(checked: &[ActivityImport]) -> Vec<i32> {
+        checked
+            .iter()
+            .filter(|row| {
+                row.warnings
+                    .as_ref()
+                    .is_some_and(|warnings| warnings.contains_key("_possible_duplicate"))
+            })
+            .map(|row| {
+                assert!(row.is_valid);
+                assert!(row.duplicate_of_id.is_none() && row.duplicate_of_line_number.is_none());
+                row.line_number.unwrap()
+            })
+            .collect()
+    }
+
+    /// The warning is advice: when its read fails, the rows keep what the check
+    /// already found.
+    #[tokio::test]
+    async fn possible_duplicate_read_failure_leaves_the_check_as_it_was() {
+        let (service, repository) = msft_service();
+        service
+            .import_activities(vec![msft_buy(1, Some("Bought"))])
+            .await
+            .unwrap();
+        repository
+            .date_range_read_fails
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let checked = service
+            .check_activities_import(vec![
+                msft_buy(1, Some("Bought")),
+                msft_buy(2, Some("Microsoft Corp")),
+            ])
+            .await
+            .unwrap();
+        assert!(checked[0].is_valid && checked[0].duplicate_of_id.is_some());
+        assert!(checked[1].is_valid && checked[1].errors.is_none());
+        assert!(possible_duplicate_lines(&checked).is_empty());
+    }
+
+    /// A total the file leaves out is derived with the contract's multiplier, as
+    /// the import stored it.
+    #[tokio::test]
+    async fn possible_duplicate_option_without_a_total() {
+        let mut asset = create_test_asset_with_instrument(
+            "qa-msft",
+            "MSFT",
+            Some("XNAS"),
+            Some(InstrumentType::Option),
+            "USD",
+        );
+        asset.instrument_key = Some("OPTION:MSFT@XNAS".to_string());
+        let (service, repository, _) = qa_import_service("USD", vec![asset]);
+        let row = |text| {
+            let mut row = msft_buy(1, Some(text));
+            row.asset_id = Some("qa-msft".to_string());
+            row.instrument_type = Some("OPTION".to_string());
+            row.amount = None;
+            row
+        };
+        service
+            .import_activities(vec![row("Bought")])
+            .await
+            .unwrap();
+        assert_eq!(stored_rows(&repository)[0].amount, Some(dec!(80000)));
+
+        let checked = service
+            .check_activities_import(vec![row("Microsoft call")])
+            .await
+            .unwrap();
+        assert_eq!(possible_duplicate_lines(&checked), [1]);
+    }
+
+    /// The same export imported again with another column mapped as the
+    /// description. The check only warns, and the import adds the row, which
+    /// keeps its key and is an exact duplicate from then on.
+    #[tokio::test]
+    async fn possible_duplicate_trade_imported_with_another_text_column() {
+        let (service, repository) = msft_service();
+        // A total before charges, which the import stores with them.
+        let row = |text| {
+            let mut row = msft_buy(1, Some(text));
+            row.fee = Some(dec!(2));
+            row
+        };
+        service
+            .import_activities(vec![row("Bought 2 shares of Microsoft at $400")])
+            .await
+            .unwrap();
+        assert_eq!(stored_rows(&repository)[0].amount, Some(dec!(802)));
+
+        let checked = service
+            .check_activities_import(vec![row("Microsoft Corp")])
+            .await
+            .unwrap();
+        assert_eq!(possible_duplicate_lines(&checked), [1]);
+
+        let result = service.import_activities(checked.clone()).await.unwrap();
+        assert_eq!(result.summary.imported, 1);
+        assert_eq!(result.summary.duplicates, 0);
+        assert_eq!(stored_rows(&repository).len(), 2);
+
+        // Checking the row the last check returned drops its stale warning.
+        let again = service.check_activities_import(checked).await.unwrap();
+        assert!(again[0].duplicate_of_id.is_some());
+        assert!(possible_duplicate_lines(&again).is_empty());
+    }
+
+    #[tokio::test]
+    async fn possible_duplicate_trade_entered_by_hand_without_text() {
+        for amount in [None, Some(dec!(800)), Some(dec!(803))] {
+            let (service, repository) = msft_service();
+            let mut by_hand = msft_buy(1, None);
+            by_hand.asset_id = Some("qa-msft".to_string());
+            by_hand.date = "2024-05-02T14:30:00Z".to_string();
+            by_hand.fee = Some(dec!(3));
+            by_hand.amount = None;
+            service
+                .create_activity(NewActivity::from(by_hand))
+                .await
+                .unwrap();
+            assert_eq!(stored_rows(&repository)[0].amount, Some(dec!(803)));
+
+            let mut row = msft_buy(1, Some("Microsoft Corp"));
+            row.fee = Some(dec!(3));
+            row.amount = amount;
+            let checked = service.check_activities_import(vec![row]).await.unwrap();
+            assert_eq!(possible_duplicate_lines(&checked), [1], "{amount:?}");
+        }
+    }
+
+    /// Two real trades of one day with the same values: the stored one takes
+    /// one row, by exact match first, and both can be imported.
+    #[tokio::test]
+    async fn possible_duplicates_leave_identical_trades_importable() {
+        let (service, repository) = msft_service();
+        let fills = vec![msft_buy(1, Some("Fill 1")), msft_buy(2, Some("Fill 2"))];
+
+        // Rows of one file are not possible duplicates of each other.
+        let checked = service
+            .check_activities_import(fills.clone())
+            .await
+            .unwrap();
+        assert!(possible_duplicate_lines(&checked).is_empty());
+
+        // One stored trade under a third text takes only the first row.
+        service
+            .import_activities(vec![msft_buy(1, Some("Microsoft Corp"))])
+            .await
+            .unwrap();
+        let checked = service
+            .check_activities_import(fills.clone())
+            .await
+            .unwrap();
+        assert_eq!(possible_duplicate_lines(&checked), [1]);
+        let result = service.import_activities(checked).await.unwrap();
+        assert_eq!(result.summary.imported, 2);
+        assert_eq!(stored_rows(&repository).len(), 3);
+
+        // A stored trade an exact match holds is not offered to another row.
+        let (service, _) = msft_service();
+        service
+            .import_activities(vec![fills[1].clone()])
+            .await
+            .unwrap();
+        let checked = service.check_activities_import(fills).await.unwrap();
+        assert!(possible_duplicate_lines(&checked).is_empty());
+        assert!(checked[0].duplicate_of_id.is_none());
+        assert!(checked[1].duplicate_of_id.is_some());
+    }
+
+    #[tokio::test]
+    async fn possible_duplicate_has_every_value_but_its_text() {
+        let (service, repository) = msft_service();
+        service
+            .import_activities(vec![msft_buy(1, Some("Microsoft Corp"))])
+            .await
+            .unwrap();
+        type Change = fn(&mut ActivityImport);
+        let changes: [(&str, bool, Change); 8] = [
+            ("text", true, |_| {}),
+            ("type", false, |row| row.activity_type = "SELL".to_string()),
+            ("date", false, |row| row.date = "2024-05-03".to_string()),
+            ("quantity", false, |row| row.quantity = Some(dec!(2.001))),
+            ("price", false, |row| row.unit_price = Some(dec!(400.01))),
+            ("amount", false, |row| row.amount = Some(dec!(801))),
+            ("fee", false, |row| row.fee = Some(dec!(1))),
+            ("currency", false, |row| row.currency = "CAD".to_string()),
+        ];
+        for (name, expected, change) in changes {
+            let mut row = msft_buy(1, Some("Other text"));
+            change(&mut row);
+            let checked = service.check_activities_import(vec![row]).await.unwrap();
+            assert_eq!(
+                !possible_duplicate_lines(&checked).is_empty(),
+                expected,
+                "{name}"
+            );
+        }
+
+        let row = msft_buy(1, Some("Other text"));
+        // A row with a source record ID is identified by it.
+        let mut with_id = row.clone();
+        with_id.source_record_id = Some("r-1".to_string());
+        let checked = service
+            .check_activities_import(vec![with_id])
+            .await
+            .unwrap();
+        assert!(possible_duplicate_lines(&checked).is_empty());
+
+        // A trade in another asset, or a voided one, does not count.
+        repository.activities.lock().unwrap()[0].asset_id = Some("qa-other".to_string());
+        let checked = service
+            .check_activities_import(vec![row.clone()])
+            .await
+            .unwrap();
+        assert!(possible_duplicate_lines(&checked).is_empty());
+        {
+            let mut stored = repository.activities.lock().unwrap();
+            stored[0].asset_id = Some("qa-msft".to_string());
+            stored[0].status = ActivityStatus::Void;
+        }
+        let checked = service.check_activities_import(vec![row]).await.unwrap();
+        assert!(possible_duplicate_lines(&checked).is_empty());
+    }
+
+    #[tokio::test]
+    async fn possible_duplicate_cash_row_is_imported() {
+        let (service, repository) = statement_service();
+        service
+            .import_activities(vec![statement_row(1, Some("CAFE A"), None)])
+            .await
+            .unwrap();
+
+        let checked = service
+            .check_activities_import(vec![
+                statement_row(1, Some("CAFE B"), None),
+                statement_row(2, Some("CAFE C"), None),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(possible_duplicate_lines(&checked), [1]);
+        let result = service.import_activities(checked).await.unwrap();
+        assert_eq!(result.summary.imported, 2);
+        assert_eq!(stored_rows(&repository).len(), 3);
     }
 }

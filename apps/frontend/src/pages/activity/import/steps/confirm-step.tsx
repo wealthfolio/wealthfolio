@@ -67,13 +67,10 @@ function hasDuplicateWarning(draft: DraftActivity): boolean {
 const DROPPED_DUPLICATE = "DroppedDuplicate";
 
 /**
- * `dropDuplicates` counts only what the import adds: a duplicate not marked
- * "import anyway" is left out, as the backend does.
+ * Counts only what the import adds: a duplicate not marked "import anyway" is
+ * left out, as the backend does.
  */
-function computeSummary(
-  draftActivities: DraftActivity[],
-  { dropDuplicates = false }: { dropDuplicates?: boolean } = {},
-): ImportSummary {
+function computeSummary(draftActivities: DraftActivity[]): ImportSummary {
   const summary: ImportSummary = {
     total: draftActivities.length,
     toImport: 0,
@@ -113,7 +110,7 @@ function computeSummary(
         break;
       }
       case "duplicate": {
-        if (dropDuplicates && !draft.forceImport) {
+        if (!draft.forceImport) {
           summary.skipped++;
           summary.bySkipReason[DROPPED_DUPLICATE] =
             (summary.bySkipReason[DROPPED_DUPLICATE] ?? 0) + 1;
@@ -121,11 +118,7 @@ function computeSummary(
         }
         summary.toImport++;
         summary.duplicates++;
-        if (draft.forceImport) {
-          summary.forcedDuplicates++;
-        } else {
-          summary.warnings++;
-        }
+        summary.forcedDuplicates++;
         const duplicateType = draft.activityType ?? "UNKNOWN";
         summary.byType[duplicateType] = (summary.byType[duplicateType] ?? 0) + 1;
         break;
@@ -312,11 +305,7 @@ export function ConfirmStep() {
   const isProcessing = confirmImportMutation.isPending || isPreparingAssets;
 
   const isPhone = useIsMobileViewport();
-  // Phones count what the import adds; the desktop tiles keep their counts.
-  const summary = useMemo(
-    () => computeSummary(state.draftActivities, { dropDuplicates: isPhone }),
-    [state.draftActivities, isPhone],
-  );
+  const summary = useMemo(() => computeSummary(state.draftActivities), [state.draftActivities]);
 
   const skippedTotal = summary.skipped + summary.errors;
 

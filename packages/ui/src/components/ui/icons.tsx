@@ -59,6 +59,7 @@ import {
   FileText,
   FileVideo,
   FileX,
+  Fingerprint,
   Folder,
   FolderOpen,
   Fullscreen,
@@ -112,6 +113,7 @@ import {
   RefreshCw,
   Rows3,
   Save,
+  ScanFace,
   Scissors,
   Search,
   Settings2,
@@ -405,10 +407,12 @@ const IconsInternal = {
   ImageUp: ImageUp,
   FileSpreadsheet: FileSpreadsheet,
   FileVideo: FileVideo,
+  Fingerprint: Fingerprint,
   Folder: Folder,
   FolderOpen: FolderOpen,
   List: List,
   Lock: Lock,
+  ScanFace: ScanFace,
   LockOpen: LockOpen,
   Pin: Pin,
   PinOff: PinOff,
@@ -1105,10 +1109,12 @@ export type IconName =
   | "ImageUp"
   | "FileSpreadsheet"
   | "FileVideo"
+  | "Fingerprint"
   | "Folder"
   | "FolderOpen"
   | "List"
   | "Lock"
+  | "ScanFace"
   | "LockOpen"
   | "Pin"
   | "PinOff"

@@ -166,7 +166,9 @@ fn reads_a_card_row_against_its_type_by_its_sign() {
         "2026-03-02,Wealthsimple credit card,Refund,Completed,Shoe Shop,-20.00,CAD,,Clothing,",
         "2026-03-03,Wealthsimple credit card,Payment,Completed,,-250.00,CAD,,Uncategorized,",
         "2026-03-04,Wealthsimple credit card,Cash advance,Completed,,-60.00,CAD,,Uncategorized,",
+        "2026-03-05,Wealthsimple credit card,Cashback,Completed,,5.00,CAD,,Uncategorized,",
     ].join("\n"));
+    assert_eq!(result.rows[4].subtype.as_deref(), Some("BONUS"));
     assert_eq!(
         kinds(&result),
         vec![
@@ -174,6 +176,7 @@ fn reads_a_card_row_against_its_type_by_its_sign() {
             Some(ActivityKind::Withdrawal),
             Some(ActivityKind::TransferOut),
             None,
+            Some(ActivityKind::Credit),
         ]
     );
     assert_eq!(

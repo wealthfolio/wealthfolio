@@ -3,9 +3,9 @@ import { createAccount, uniqueName } from "./api";
 import { BASE_URL, completeOnboardingIfNeeded } from "./helpers";
 
 // The Wealthsimple activities export is read by its built-in importer: the
-// wizard picks it on its own, asks only which account each of the file's
-// accounts is, and imports the rows once. It reads the credit card export
-// too. Made-up values, real headers.
+// wizard picks it on its own, sends the file's only account to the one chosen at
+// upload, and imports the rows once. It reads the credit card export too.
+// Made-up values, real headers.
 
 const REFERENCE = "WK0000009CAD";
 
@@ -40,14 +40,10 @@ async function openImporter(page: Page, accountId: string, file = EXPORT) {
   await expect(page.getByText("Read by the Wealthsimple importer")).toBeVisible();
 }
 
-async function assignAccount(page: Page, accountName: string, reference = REFERENCE) {
+/** The file's only account goes to the one chosen at upload, with nothing to assign. */
+async function expectAssigned(page: Page, accountName: string, reference = REFERENCE) {
   const row = page.getByRole("listitem").filter({ hasText: reference });
-  await row.getByRole("combobox").click();
-  await page.getByPlaceholder("Search accounts...").fill(accountName);
-  await page
-    .getByRole("option", { name: new RegExp(accountName, "i") })
-    .first()
-    .click();
+  await expect(row.getByRole("combobox")).toContainText(accountName);
 }
 
 async function importAll(page: Page, expectedCount: number) {
@@ -92,9 +88,7 @@ test("the Wealthsimple importer reads its export once and links the conversion",
   });
 
   await openImporter(page, account.id);
-  // The file's account is not one of the app's: the wizard stops until it is assigned.
-  await expect(page.getByRole("button", { name: /Review Assets/i })).toBeDisabled();
-  await assignAccount(page, account.name);
+  await expectAssigned(page, account.name);
   await importAll(page, 4);
 
   const stored = await storedActivities(page, account.id);
@@ -111,7 +105,6 @@ test("the Wealthsimple importer reads its export once and links the conversion",
 
   // The same file again brings in nothing new.
   await openImporter(page, account.id);
-  await assignAccount(page, account.name);
   await page.getByRole("button", { name: /Review Assets/i }).click();
   const reviewActivities = page.getByRole("button", { name: /Review Activities/i });
   await expect(reviewActivities).toBeEnabled({ timeout: 30_000 });
@@ -132,7 +125,7 @@ test("the Wealthsimple importer reads the credit card export with the card's typ
   });
 
   await openImporter(page, account.id, CARD_EXPORT);
-  await assignAccount(page, account.name, CARD);
+  await expectAssigned(page, account.name, CARD);
   await page.getByRole("button", { name: /Review Transactions/i }).click();
   const continueToImport = page.getByRole("button", { name: /Continue to Import/i });
   await expect(continueToImport).toBeEnabled({ timeout: 30_000 });

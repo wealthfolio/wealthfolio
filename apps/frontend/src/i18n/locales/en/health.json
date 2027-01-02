@@ -98,7 +98,7 @@
     },
     "cash_and_holdings_went_negative": {
       "title": "Cash and holdings went below zero",
-      "explanation": "Activities on this day used cash and shares the account didn't have. Add the missing deposits, buys or transfers, dated on or before this day."
+      "explanation": "Activities on or before this day used cash and shares the account didn't have. Add the missing deposits, buys or transfers, dated on or before this day."
     },
     "transfer_date_needs_review": {
       "title": "Transfer needs review",

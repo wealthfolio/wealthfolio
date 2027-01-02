@@ -168,7 +168,9 @@ pub async fn check_addon_update(
                     is_critical: None,
                     has_breaking_changes: None,
                     min_wealthfolio_version: None,
+                    release_url: None,
                 },
+                rating: None,
                 error: Some(error),
             })
         }
@@ -210,7 +212,9 @@ pub async fn check_all_addon_updates(
                         is_critical: None,
                         has_breaking_changes: None,
                         min_wealthfolio_version: None,
+                        release_url: None,
                     },
+                    rating: None,
                     error: Some(error),
                 });
             }

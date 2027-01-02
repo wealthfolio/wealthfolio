@@ -43,9 +43,9 @@
   "subtype_drip": "配当再投資(DRIP)",
   "subtype_dividend_in_kind": "現物配当",
   "subtype_staking_reward": "ステーキング報酬",
-  "subtype_bonus": "ボーナス",
+  "subtype_bonus": "キャッシュバック・特典・ボーナス",
   "subtype_rebate": "取引リベート",
-  "subtype_refund": "手数料返金",
+  "subtype_refund": "返金",
   "subtype_reimbursement": "払い戻し",
   "subtype_option_expiry": "オプション満期",
   "subtype_position_open": "新規建て",
@@ -324,7 +324,7 @@
     "investments": "投資",
     "spending": "支出",
     "health_filter_single": "ヘルスセンターが指摘した取引を表示しています",
-    "health_filter_multiple": "ヘルスセンターが指摘した取引を表示しています"
+    "health_filter_multiple": "ヘルスセンターが適用したフィルター"
   },
   "delete_modal": {
     "title": "取引を削除しますか?",
@@ -1218,6 +1218,7 @@
       "warningsBadge_other": "{{count}}件の警告",
       "duplicatesBadge_one": "{{count}}件の重複",
       "duplicatesBadge_other": "{{count}}件の重複",
+      "duplicatesLeftOut": "重複は「強制インポート」に指定しない限りインポートされません。",
       "willBeImportedTitle": "{{all}}件中{{count}}件の取引がインポートされます",
       "excludedDescription_one": "{{count}}件の取引が除外されています。データはインポートの準備ができています。",
       "excludedDescription_other": "{{count}}件の取引が除外されています。データはインポートの準備ができています。",
@@ -1249,11 +1250,12 @@
       "duplicate": "重複",
       "forcedDuplicate": "インポートされます – 重複検出を上書きします",
       "duplicateOfLine": "このインポートバッチ内の{{line}}行目と重複",
-      "duplicateExisting": "ポートフォリオ内の既存の取引と重複"
+      "duplicateExisting": "ポートフォリオ内の既存の取引と重複",
+      "possibleDuplicate": "重複の可能性：日付、種類、値が同じ取引がすでに存在します"
     },
     "confirm": {
       "noActivitiesTitle": "インポートする取引がありません",
-      "noActivitiesDescription": "すべての取引がスキップされたか、検証エラーがあります。前に戻って問題を確認・修正してください。",
+      "noActivitiesDescription": "すべての取引がスキップされたか、重複しているか、検証エラーがあります。前に戻って問題を確認・修正してください。",
       "readyTitle": "{{count}}件の取引をインポートする準備ができました",
       "warningsDescription": "{{count}}件の取引に警告がありますが、そのままインポートされます。",
       "forcedDuplicatesDescription_one": "「強制インポート」に指定された重複{{count}}件を含みます。",
@@ -1541,7 +1543,6 @@
       "charge": "ショッピング",
       "payment": "支払い",
       "transfer": "キャッシング / 残高移行",
-      "refund": "返金",
       "interest": "利息"
     },
     "statementAccounts": {
@@ -1685,7 +1686,7 @@
     "type_in_file_not_imported": "ファイルの種類は「{{type}}」で、そのままではインポートされません。この行の種類を選ぶか、この行をスキップしてください。",
     "date_not_recognized": "日付を認識できません",
     "map_type": "続行する前にCSVの取引種類を対応付けてください",
-    "credit_card_types": "クレジットカードのインポートは利用、支払、出金振替、返金、手数料、利息のみ対応しています",
+    "credit_card_types": "クレジットカードのインポートは利用、支払、出金振替、返金、特典、手数料、利息のみ対応しています",
     "fee_or_amount": "手数料取引には手数料または金額が必要です",
     "amount_or_fee": "税金取引には金額または手数料が必要です",
     "amount_or_quantity": "振替取引には金額または数量が必要です",

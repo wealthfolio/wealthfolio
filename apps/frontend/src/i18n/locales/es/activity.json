@@ -45,9 +45,9 @@
   "subtype_drip": "Dividendo reinvertido (DRIP)",
   "subtype_dividend_in_kind": "Dividendo en especie",
   "subtype_staking_reward": "Recompensa de staking",
-  "subtype_bonus": "Bonificación",
+  "subtype_bonus": "Cashback, recompensas o bonificación",
   "subtype_rebate": "Devolución por operación",
-  "subtype_refund": "Reembolso de comisión",
+  "subtype_refund": "Devolución",
   "subtype_reimbursement": "Reembolso",
   "subtype_option_expiry": "Vencimiento de opción",
   "subtype_position_open": "Abrir posición",
@@ -326,7 +326,7 @@
     "investments": "Inversiones",
     "spending": "Gastos",
     "health_filter_single": "Se muestra la transacción marcada por el Centro de salud",
-    "health_filter_multiple": "Se muestran las transacciones marcadas por el Centro de salud"
+    "health_filter_multiple": "Filtros aplicados por el Centro de salud"
   },
   "delete_modal": {
     "title": "¿Eliminar actividad?",
@@ -1272,6 +1272,7 @@
       "warningsBadge_many": "{{count}} advertencias",
       "duplicatesBadge_one": "{{count}} duplicada",
       "duplicatesBadge_other": "{{count}} duplicadas",
+      "duplicatesLeftOut": "Las duplicadas no se importarán a menos que las marques como \"Importar de todos modos\".",
       "duplicatesBadge_many": "{{count}} duplicadas",
       "willBeImportedTitle": "Se importarán {{count}} de {{all}} actividades",
       "excludedDescription_one": "{{count}} actividad está excluida. Tus datos están listos para importar.",
@@ -1309,11 +1310,12 @@
       "duplicate": "Duplicada",
       "forcedDuplicate": "Se importará – anula la detección de duplicados",
       "duplicateOfLine": "Duplicada de la línea {{line}} en este lote de importación",
-      "duplicateExisting": "Duplicada de una actividad existente en tu cartera"
+      "duplicateExisting": "Duplicada de una actividad existente en tu cartera",
+      "possibleDuplicate": "Posible duplicado: ya existe una actividad con la misma fecha, tipo y valores"
     },
     "confirm": {
       "noActivitiesTitle": "No hay actividades para importar",
-      "noActivitiesDescription": "Todas las actividades se han omitido o tienen errores de validación. Vuelve a la revisión y corrige los problemas.",
+      "noActivitiesDescription": "Todas las actividades se han omitido, están duplicadas o tienen errores de validación. Vuelve a la revisión y corrige los problemas.",
       "readyTitle": "{{count}} actividades listas para importar",
       "warningsDescription": "{{count}} actividades tienen advertencias pero se importarán de todos modos.",
       "forcedDuplicatesDescription_one": "Incluye {{count}} duplicada marcada como \"importar de todos modos\".",
@@ -1625,7 +1627,6 @@
       "charge": "Compra",
       "payment": "Pago",
       "transfer": "Adelanto de efectivo / Transferencia de saldo",
-      "refund": "Devolución",
       "interest": "Intereses"
     },
     "statementAccounts": {
@@ -1797,7 +1798,7 @@
     "type_in_file_not_imported": "El archivo indica «{{type}}», que no se importa tal cual. Elige un tipo para esta fila u omítela.",
     "date_not_recognized": "Fecha no reconocida",
     "map_type": "Asigne el tipo de actividad CSV antes de continuar",
-    "credit_card_types": "Las importaciones de tarjetas solo admiten cargos, pagos, transferencias salientes, reembolsos, comisiones e intereses",
+    "credit_card_types": "Las importaciones de tarjetas solo admiten cargos, pagos, transferencias salientes, reembolsos, recompensas, comisiones e intereses",
     "fee_or_amount": "Indique una comisión o un importe para esta actividad",
     "amount_or_fee": "Indique un importe o una comisión para el impuesto",
     "amount_or_quantity": "Indique un importe o una cantidad para la transferencia",

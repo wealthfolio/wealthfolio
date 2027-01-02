@@ -28,8 +28,9 @@ use wealthfolio_core::{
     },
     errors::DatabaseError,
     goals::{
-        AccountValuationMap, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan,
-        GoalServiceTrait, GoalUpdate, NewGoal, PreparedRetirementSimulationInput, SaveGoalPlan,
+        AccountValuationMap, ApplyRetirementProposal, Goal, GoalFundingRule, GoalFundingRuleInput,
+        GoalPlan, GoalServiceTrait, GoalUpdate, NewGoal, PreparedRetirementSimulationInput,
+        RetirementComparison, RetirementProposal, RetirementProposalPlans, SaveGoalPlan,
     },
     health::{
         checks::{
@@ -1023,6 +1024,39 @@ impl GoalServiceTrait for MockGoalService {
     ) -> CoreResult<PreparedRetirementSimulationInput> {
         Err(CoreError::Unexpected(
             "MockGoalService::prepare_retirement_simulation_input is not implemented".to_string(),
+        ))
+    }
+
+    async fn compare_retirement_proposal(
+        &self,
+        _goal_id: &str,
+        _proposal: &RetirementProposal,
+        _valuation_map: &AccountValuationMap,
+    ) -> CoreResult<RetirementComparison> {
+        Err(CoreError::Unexpected(
+            "MockGoalService::compare_retirement_proposal is not implemented".to_string(),
+        ))
+    }
+
+    async fn prepare_retirement_proposal_plans(
+        &self,
+        _goal_id: &str,
+        _proposal: &RetirementProposal,
+        _valuation_map: &AccountValuationMap,
+    ) -> CoreResult<RetirementProposalPlans> {
+        Err(CoreError::Unexpected(
+            "MockGoalService::prepare_retirement_proposal_plans is not implemented".to_string(),
+        ))
+    }
+
+    async fn apply_retirement_proposal(
+        &self,
+        _goal_id: &str,
+        _request: &ApplyRetirementProposal,
+        _valuation_map: &AccountValuationMap,
+    ) -> CoreResult<GoalPlan> {
+        Err(CoreError::Unexpected(
+            "MockGoalService::apply_retirement_proposal is not implemented".to_string(),
         ))
     }
 
@@ -2065,7 +2099,9 @@ impl AgentEnvironment for MockEnvironment {
     }
 
     fn portfolio_service(&self) -> Arc<dyn wealthfolio_core::portfolios::PortfolioServiceTrait> {
-        Arc::new(EmptyPortfolioService)
+        Arc::new(MockPortfolioService {
+            account_service: self.account_service.clone(),
+        })
     }
 
     fn net_worth_service(
@@ -2198,9 +2234,12 @@ impl HealthServiceTrait for MockHealthService {
     }
 }
 
-struct EmptyPortfolioService;
+/// Has no saved portfolios. "All accounts" covers every seeded account.
+struct MockPortfolioService {
+    account_service: Arc<dyn AccountServiceTrait>,
+}
 #[async_trait::async_trait]
-impl wealthfolio_core::portfolios::PortfolioServiceTrait for EmptyPortfolioService {
+impl wealthfolio_core::portfolios::PortfolioServiceTrait for MockPortfolioService {
     async fn create_portfolio(
         &self,
         _: wealthfolio_core::portfolios::NewPortfolio,
@@ -2230,9 +2269,13 @@ impl wealthfolio_core::portfolios::PortfolioServiceTrait for EmptyPortfolioServi
     }
     fn resolve_account_filter(
         &self,
-        _: &wealthfolio_core::portfolios::AccountScope,
+        filter: &wealthfolio_core::portfolios::AccountScope,
     ) -> wealthfolio_core::errors::Result<Vec<String>> {
-        Ok(vec![])
+        if !matches!(filter, wealthfolio_core::portfolios::AccountScope::All) {
+            return Ok(vec![]);
+        }
+        let accounts = self.account_service.list_accounts(None, None, None)?;
+        Ok(accounts.into_iter().map(|account| account.id).collect())
     }
     fn resolve_account_scope_for_purpose(
         &self,

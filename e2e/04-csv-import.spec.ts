@@ -13,6 +13,8 @@ const SEMICOLON_CSV = path.join(FIXTURES, "semicolon-delimiter.csv");
 const DUPLICATE_CSV = path.join(FIXTURES, "duplicate-detection.csv");
 
 const IMPORT_ACCOUNT = uniqueName("Import USD Account");
+// The semicolon file holds the happy path's rows, which one account skips as duplicates
+const SEMICOLON_ACCOUNT = uniqueName("Import Semicolon Account");
 
 async function selectImportAccount(page: Page, accountName: string) {
   // The AccountSelector card variant renders with role="combobox" and aria-label="Select an account"
@@ -69,6 +71,7 @@ test.describe("CSV Import Wizard", () => {
     test.setTimeout(180000);
     await loginIfNeeded(page);
     await createAccount(page, { name: IMPORT_ACCOUNT });
+    await createAccount(page, { name: SEMICOLON_ACCOUNT });
   });
 
   test("2. Happy path: upload CSV, auto-map, review, confirm import", async () => {
@@ -126,7 +129,7 @@ test.describe("CSV Import Wizard", () => {
     });
     await page.waitForTimeout(1000);
 
-    await selectImportAccount(page, IMPORT_ACCOUNT);
+    await selectImportAccount(page, SEMICOLON_ACCOUNT);
 
     // Upload semicolon-delimited CSV
     const fileInput = page.locator('input[type="file"]');
@@ -182,7 +185,7 @@ test.describe("CSV Import Wizard", () => {
     await expect(page.getByText("Import Complete")).toBeVisible({ timeout: 60000 });
   });
 
-  test("4. Duplicate detection: re-import same CSV, see duplicates stat", async () => {
+  test("4. Duplicate detection: re-import same CSV, nothing left to import", async () => {
     test.setTimeout(120000);
 
     await page.goto(`${BASE_URL}/import`, { waitUntil: "domcontentloaded" });
@@ -241,15 +244,11 @@ test.describe("CSV Import Wizard", () => {
       timeout: 10000,
     });
 
-    const importBtn = page.getByRole("button", { name: /Import \d+ Activit/i });
-    await expect(importBtn).toBeEnabled({ timeout: 10000 });
-    await importBtn.click();
-
-    // Result page shows "Duplicates" stat
-    await expect(page.getByText("Import Complete")).toBeVisible({ timeout: 60000 });
+    // Every row is already stored, so the import would add nothing
     await expect(page.getByText("Duplicates", { exact: true }).first()).toBeVisible({
       timeout: 5000,
     });
+    await expect(page.getByRole("button", { name: "Import 0 Activities" })).toBeDisabled();
   });
 
   test("5. Cancel mid-wizard: Continue Importing keeps wizard open", async () => {

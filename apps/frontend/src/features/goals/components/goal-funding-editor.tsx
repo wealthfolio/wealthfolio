@@ -28,7 +28,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Alert, AlertDescription } from "@wealthfolio/ui/components/ui/alert";
-import { computeAccountShares, SHARE_EPSILON, type AccountShares } from "./goal-funding-shares";
+import {
+  countedRetirementShare,
+  computeAccountShares,
+  SHARE_EPSILON,
+  type AccountShares,
+} from "./goal-funding-shares";
 
 const TAX_BUCKET_COLORS: Record<string, string> = {
   taxable: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
@@ -63,6 +68,8 @@ interface Props {
   goalId: string;
   goalType: string;
   dcLinkedAccountIds?: string[];
+  fundingReviewOpen?: boolean;
+  onCloseFundingReview?: () => void;
   editing?: boolean;
   onEditingChange?: (editing: boolean) => void;
 }
@@ -135,14 +142,20 @@ export function GoalFundingEditor({
   goalId,
   goalType,
   dcLinkedAccountIds = [],
+  fundingReviewOpen = false,
+  onCloseFundingReview,
   editing,
   onEditingChange,
 }: Props) {
   const { t } = useTranslation();
   const numbers = useNumberFormatting();
-  const { accounts } = useAccounts({ accountPurpose: AccountPurpose.GOAL_FUNDING });
-  const { goals } = useGoals();
-  const { fundingRules } = useGoalDetail(goalId);
+  const {
+    accounts,
+    isLoading: accountsLoading,
+    error: accountsError,
+  } = useAccounts({ accountPurpose: AccountPurpose.GOAL_FUNDING });
+  const { goals, isLoading: goalsLoading, error: goalsError } = useGoals();
+  const { fundingRules, isLoading: fundingLoading, error: fundingError } = useGoalDetail(goalId);
   const { saveFundingMutation } = useGoalPlanMutations(goalId);
   const isRetirement = goalType === "retirement";
 
@@ -151,13 +164,14 @@ export function GoalFundingEditor({
   const { isBalanceHidden } = useBalancePrivacy();
   const accountIds = useMemo(() => activeAccounts.map((account) => account.id), [activeAccounts]);
   // The same current values core computes goal values from, in base currency.
-  const { currentValuation } = useCurrentValuation(
-    { type: "accounts", accountIds },
-    { includeAccounts: true },
-  );
+  const {
+    currentValuation,
+    isLoading: valuationLoading,
+    error: valuationError,
+  } = useCurrentValuation({ type: "accounts", accountIds }, { includeAccounts: true });
   const amountForShare = useCallback(
     (accountId: string, percent: number): string | null => {
-      if (isBalanceHidden) return null;
+      if (isBalanceHidden || valuationError) return null;
       const valuation = currentValuation?.accounts.find((v) => v.accountId === accountId);
       if (
         !valuation ||
@@ -170,7 +184,7 @@ export function GoalFundingEditor({
         valuation.baseCurrency,
       );
     },
-    [amountFormatting, currentValuation, isBalanceHidden],
+    [amountFormatting, currentValuation, isBalanceHidden, valuationError],
   );
 
   const [sharePercents, setSharePercents] = useState<Map<string, number>>(new Map());
@@ -400,6 +414,66 @@ export function GoalFundingEditor({
 
     return columns;
   }, [currentGoal?.title, goalId, otherFundingRules, participatingGoals, sharePercents.size, t]);
+
+  // The dashboard describes saved shares, even if an independent edit is in progress.
+  const renderFundingReview = () => {
+    if (accountsError || goalsError || fundingError || otherFundingQueries.some((q) => q.isError)) {
+      return <p role="alert">{t("goals:funding.review_error")}</p>;
+    }
+    if (
+      accountsLoading ||
+      goalsLoading ||
+      fundingLoading ||
+      valuationLoading ||
+      otherFundingQueries.some((q) => q.isPending)
+    ) {
+      return <p role="status">{t("common:loading")}</p>;
+    }
+    if (activeAccounts.length === 0) return <p>{t("goals:funding.no_active_accounts")}</p>;
+
+    const savedShares = new Map(fundingRules.map((rule) => [rule.accountId, rule.sharePercent]));
+    return (
+      <ul className="divide-border divide-y">
+        {activeAccounts.map(({ id, name }) => {
+          const requested = savedShares.get(id) ?? 0;
+          const reserved = otherReservedByAccount.get(id) ?? 0;
+          const counted = countedRetirementShare(requested, reserved);
+          const pension = dcLinkedSet.has(id);
+          return (
+            <li key={id} className="space-y-1 py-3 text-sm">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 font-medium">
+                <span className="min-w-0 wrap-anywhere">{name}</span>
+                {!pension && counted > 0 && !isBalanceHidden && (
+                  <span className="tabular-nums">
+                    {amountForShare(id, counted) ?? t("goals:dashboard.progress.not_available")}
+                  </span>
+                )}
+              </div>
+              <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+                {pension ? (
+                  t("goals:funding.pension_tooltip")
+                ) : (
+                  <>
+                    <span>
+                      {t("goals:funding.requested", { percent: formatShare(requested, numbers) })}
+                    </span>
+                    <span>
+                      {t("goals:funding.used_by_other_goals", {
+                        percent: formatShare(reserved, numbers),
+                      })}
+                    </span>
+                    <span className="text-foreground font-medium">
+                      {t("goals:funding.counting", { percent: formatShare(counted, numbers) })}
+                    </span>
+                  </>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
 
   return (
     <>
@@ -717,8 +791,12 @@ export function GoalFundingEditor({
         </CardContent>
       </Card>
       <AllocationDetailsSheet
-        open={detailsOpen}
-        onOpenChange={setDetailsOpen}
+        open={detailsOpen || fundingReviewOpen}
+        onOpenChange={(open) => {
+          if (fundingReviewOpen && !open) onCloseFundingReview?.();
+          else setDetailsOpen(open);
+        }}
+        fundingReview={fundingReviewOpen ? renderFundingReview() : null}
         rows={allocationRows}
         goalColumns={allocationGoalColumns}
         currentGoalId={goalId}
@@ -732,6 +810,7 @@ function AllocationDetailsSheet({
   open,
   onOpenChange,
   rows,
+  fundingReview,
   goalColumns,
   currentGoalId,
   retirementGoalIds,
@@ -739,6 +818,7 @@ function AllocationDetailsSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   rows: AccountAllocationRow[];
+  fundingReview: React.ReactNode;
   goalColumns: { id: string; title: string }[];
   currentGoalId: string;
   retirementGoalIds: ReadonlySet<string>;
@@ -757,11 +837,17 @@ function AllocationDetailsSheet({
       >
         <SheetHeader className="border-border border-b px-6 py-5">
           <SheetTitle>{t("goals:funding.allocation_details")}</SheetTitle>
-          <SheetDescription>{t("goals:funding.allocation_details_description")}</SheetDescription>
+          <SheetDescription>
+            {fundingReview
+              ? t("goals:funding.retirement_share_note")
+              : t("goals:funding.allocation_details_description")}
+          </SheetDescription>
         </SheetHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-          {rows.length === 0 ? (
+          {fundingReview ? (
+            fundingReview
+          ) : rows.length === 0 ? (
             <p className="text-muted-foreground text-sm">{t("goals:funding.no_active_shares")}</p>
           ) : (
             <div className="overflow-x-auto">

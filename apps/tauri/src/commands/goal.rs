@@ -4,7 +4,8 @@ use std::sync::Arc;
 use crate::context::ServiceContext;
 use log::{debug, warn};
 use wealthfolio_core::goals::{
-    Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan, GoalUpdate, NewGoal, SaveGoalPlan,
+    ApplyRetirementProposal, Goal, GoalFundingRule, GoalFundingRuleInput, GoalPlan, GoalUpdate,
+    NewGoal, RetirementComparison, RetirementProposal, SaveGoalPlan,
 };
 use wealthfolio_core::planning::{
     compute_save_up_overview, validate_save_up_input, SaveUpInput, SaveUpOverview,
@@ -256,6 +257,54 @@ pub async fn get_retirement_overview(
         .compute_retirement_overview(&goal_id, &valuation_map)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn compare_retirement_proposal(
+    goal_id: String,
+    proposal: RetirementProposal,
+    state: ProfileAccess,
+) -> Result<RetirementComparison, String> {
+    let context = state.context()?;
+    debug!("Comparing a retirement proposal for goal {}...", goal_id);
+    let valuation_map = context
+        .goal_service()
+        .current_valuation_map()
+        .await
+        .map_err(|e| e.to_string())?;
+    context
+        .goal_service()
+        .compare_retirement_proposal(&goal_id, &proposal, &valuation_map)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Saves a reviewed proposal. Refused with `GOAL_PLAN_CHANGED`, and nothing written,
+/// when the plan, its funding or the account values moved since the review.
+#[tauri::command]
+pub async fn apply_retirement_proposal(
+    app_handle: tauri::AppHandle,
+    goal_id: String,
+    request: ApplyRetirementProposal,
+    state: ProfileAccess,
+) -> Result<GoalPlan, String> {
+    let context = state.context()?;
+    debug!("Applying a retirement proposal to goal {}...", goal_id);
+    let valuation_map = context
+        .goal_service()
+        .current_valuation_map()
+        .await
+        .map_err(|e| e.to_string())?;
+    let plan = context
+        .goal_service()
+        .apply_retirement_proposal(&goal_id, &request, &valuation_map)
+        .await
+        // The refusal's code, which the page turns into its own words.
+        .map_err(String::from)?;
+
+    refresh_summary_after_save(&app_handle, &context, &goal_id).await;
+
+    Ok(plan)
 }
 
 #[tauri::command]

@@ -45,9 +45,9 @@
   "subtype_drip": "Dividendo reinvestito (DRIP)",
   "subtype_dividend_in_kind": "Dividendo in natura",
   "subtype_staking_reward": "Ricompensa da staking",
-  "subtype_bonus": "Bonus",
+  "subtype_bonus": "Cashback, premi o bonus",
   "subtype_rebate": "Rimborso su operazione",
-  "subtype_refund": "Rimborso commissione",
+  "subtype_refund": "Rimborso",
   "subtype_reimbursement": "Rimborso",
   "subtype_option_expiry": "Scadenza opzione",
   "subtype_position_open": "Apertura posizione",
@@ -326,7 +326,7 @@
     "investments": "Investimenti",
     "spending": "Spese",
     "health_filter_single": "Visualizzazione della transazione segnalata dal Centro salute",
-    "health_filter_multiple": "Visualizzazione delle transazioni segnalate dal Centro salute"
+    "health_filter_multiple": "Filtri applicati dal Centro salute"
   },
   "delete_modal": {
     "title": "Eliminare il movimento?",
@@ -1273,6 +1273,7 @@
       "duplicatesBadge_one": "{{count}} duplicato",
       "duplicatesBadge_many": "{{count}} duplicati",
       "duplicatesBadge_other": "{{count}} duplicati",
+      "duplicatesLeftOut": "I duplicati non verranno importati, a meno che non li contrassegni come \"Importa comunque\".",
       "willBeImportedTitle": "Verranno importati {{count}} di {{all}} movimenti",
       "excludedDescription_one": "{{count}} movimento è escluso. I tuoi dati sono pronti per l'importazione.",
       "excludedDescription_many": "{{count}} movimenti sono esclusi. I tuoi dati sono pronti per l'importazione.",
@@ -1309,11 +1310,12 @@
       "duplicate": "Duplicata",
       "forcedDuplicate": "Verrà importata – ignora il rilevamento dei duplicati",
       "duplicateOfLine": "Duplicata della riga {{line}} in questo lotto di importazione",
-      "duplicateExisting": "Duplicata di un movimento esistente nel tuo portafoglio"
+      "duplicateExisting": "Duplicata di un movimento esistente nel tuo portafoglio",
+      "possibleDuplicate": "Possibile duplicato: esiste già un movimento con la stessa data, lo stesso tipo e gli stessi valori"
     },
     "confirm": {
       "noActivitiesTitle": "Nessun movimento da importare",
-      "noActivitiesDescription": "Tutti i movimenti sono stati saltati o presentano errori di convalida. Torna alla revisione e correggi eventuali problemi.",
+      "noActivitiesDescription": "Tutti i movimenti sono stati saltati, sono duplicati o presentano errori di convalida. Torna alla revisione e correggi eventuali problemi.",
       "readyTitle": "{{count}} movimenti pronti per l'importazione",
       "warningsDescription": "{{count}} movimenti presentano avvisi ma verranno comunque importati.",
       "forcedDuplicatesDescription_one": "Include {{count}} duplicato contrassegnato come \"importa comunque\".",
@@ -1625,7 +1627,6 @@
       "charge": "Acquisto",
       "payment": "Pagamento",
       "transfer": "Anticipo contante / Trasferimento saldo",
-      "refund": "Rimborso",
       "interest": "Interessi"
     },
     "statementAccounts": {
@@ -1797,7 +1798,7 @@
     "type_in_file_not_imported": "Il file indica «{{type}}», che non viene importato così com’è. Scegli un tipo per questa riga oppure saltala.",
     "date_not_recognized": "Data non riconosciuta",
     "map_type": "Associa il tipo di attività CSV prima di continuare",
-    "credit_card_types": "Le importazioni di carte supportano solo addebiti, pagamenti, trasferimenti in uscita, rimborsi, commissioni e interessi",
+    "credit_card_types": "Le importazioni di carte supportano solo addebiti, pagamenti, trasferimenti in uscita, rimborsi, premi, commissioni e interessi",
     "fee_or_amount": "Indica una commissione o un importo per questa attività",
     "amount_or_fee": "Indica un importo o una commissione per l’imposta",
     "amount_or_quantity": "Indica un importo o una quantità per il trasferimento",

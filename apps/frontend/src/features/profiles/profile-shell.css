@@ -53,7 +53,7 @@
   /* The body blocks scroll chaining, so long forms need their own viewport. */
   height: 100dvh;
   overflow-y: auto;
-  padding-top: calc(2rem + env(safe-area-inset-top, 0px));
+  padding-top: calc(2rem + var(--inset-top));
   padding-bottom: calc(7rem + var(--inset-bottom));
 }
 
@@ -120,4 +120,10 @@
 .profile-centering > [aria-hidden],
 .profile-centering > div > :not(.profile-selection-list) {
   visibility: hidden;
+}
+/* Buttons animate every property, so they would stay on screen for the length
+   of that animation. Hide them at once, like the fields beside them. */
+.profile-centering > div > :not(.profile-selection-list),
+.profile-centering > div > :not(.profile-selection-list) * {
+  transition: none;
 }

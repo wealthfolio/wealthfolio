@@ -45,9 +45,9 @@
   "subtype_drip": "Dividendo reinvestido (DRIP)",
   "subtype_dividend_in_kind": "Dividendo em ativos",
   "subtype_staking_reward": "Recompensa de staking",
-  "subtype_bonus": "Bônus",
+  "subtype_bonus": "Cashback, recompensas ou bônus",
   "subtype_rebate": "Reembolso por operação",
-  "subtype_refund": "Reembolso de taxa",
+  "subtype_refund": "Estorno",
   "subtype_reimbursement": "Reembolso",
   "subtype_option_expiry": "Vencimento de opção",
   "subtype_position_open": "Abrir posição",
@@ -326,7 +326,7 @@
     "investments": "Investimentos",
     "spending": "Gastos",
     "health_filter_single": "Exibindo a transação sinalizada pelo Centro de integridade",
-    "health_filter_multiple": "Exibindo as transações sinalizadas pelo Centro de integridade"
+    "health_filter_multiple": "Filtros aplicados pelo Centro de integridade"
   },
   "delete_modal": {
     "title": "Excluir atividade?",
@@ -1272,6 +1272,7 @@
       "warningsBadge_many": "{{count}} avisos",
       "duplicatesBadge_one": "{{count}} duplicada",
       "duplicatesBadge_other": "{{count}} duplicadas",
+      "duplicatesLeftOut": "As duplicadas não serão importadas, a menos que você as marque como \"Importar mesmo assim\".",
       "duplicatesBadge_many": "{{count}} duplicadas",
       "willBeImportedTitle": "{{count}} de {{all}} atividades serão importadas",
       "excludedDescription_one": "{{count}} atividade está excluída. Seus dados estão prontos para importar.",
@@ -1309,11 +1310,12 @@
       "duplicate": "Duplicada",
       "forcedDuplicate": "Será importada – ignora a detecção de duplicatas",
       "duplicateOfLine": "Duplicada da linha {{line}} neste lote de importação",
-      "duplicateExisting": "Duplicada de uma atividade existente na sua carteira"
+      "duplicateExisting": "Duplicada de uma atividade existente na sua carteira",
+      "possibleDuplicate": "Possível duplicata: já existe uma atividade com a mesma data, tipo e valores"
     },
     "confirm": {
       "noActivitiesTitle": "Nenhuma atividade para importar",
-      "noActivitiesDescription": "Todas as atividades foram ignoradas ou têm erros de validação. Volte para a revisão e corrija os problemas.",
+      "noActivitiesDescription": "Todas as atividades foram ignoradas, são duplicadas ou têm erros de validação. Volte para a revisão e corrija os problemas.",
       "readyTitle": "{{count}} atividades prontas para importar",
       "warningsDescription": "{{count}} atividades têm avisos, mas serão importadas mesmo assim.",
       "forcedDuplicatesDescription_one": "Inclui {{count}} duplicada marcada como \"importar mesmo assim\".",
@@ -1625,7 +1627,6 @@
       "charge": "Compra",
       "payment": "Pagamento",
       "transfer": "Saque / Transferência de saldo",
-      "refund": "Estorno",
       "interest": "Juros"
     },
     "statementAccounts": {
@@ -1797,7 +1798,7 @@
     "type_in_file_not_imported": "O arquivo indica \"{{type}}\", que não é importado como está. Escolha um tipo para esta linha ou ignore-a.",
     "date_not_recognized": "Data não reconhecida",
     "map_type": "Mapeie o tipo de atividade CSV antes de continuar",
-    "credit_card_types": "As importações de cartões aceitam apenas cobranças, pagamentos, transferências de saída, reembolsos, tarifas e juros",
+    "credit_card_types": "As importações de cartões aceitam apenas cobranças, pagamentos, transferências de saída, reembolsos, recompensas, tarifas e juros",
     "fee_or_amount": "Informe uma tarifa ou um valor para esta atividade",
     "amount_or_fee": "Informe um valor ou uma tarifa para o imposto",
     "amount_or_quantity": "Informe um valor ou uma quantidade para a transferência",

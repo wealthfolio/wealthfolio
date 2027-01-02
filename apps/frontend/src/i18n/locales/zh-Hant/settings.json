@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "切換到淺色",
   "appearance_theme_suggests": "{{theme}} 建議使用{{value}}",
   "appearance_use_theme_defaults": "使用主題預設值",
+  "appearance_haptics_title": "觸覺回饋",
+  "appearance_haptics_description": "點按、滑動或查看圖表時輕微震動。",
   "appearance_menu_bar": "顯示選單列",
   "appearance_menu_bar_description": "顯示應用程式選單列。",
   "appearance_gain_colors_title": "漲跌顏色",
@@ -156,9 +158,6 @@
   "addons_security_message": "請只安裝來自受信任來源的擴充功能。擴充功能可能存取你的應用程式資料。",
   "addons_tab_installed": "已安裝",
   "addons_tab_available": "可用",
-  "addons_installed_title": "已安裝的擴充功能",
-  "addons_installed_count_one": "已安裝 {{count}} 個擴充功能",
-  "addons_installed_count_other": "已安裝 {{count}} 個擴充功能",
   "addons_updates_available_one": "{{count}} 項更新可用",
   "addons_updates_available_other": "{{count}} 項更新可用",
   "addons_updates_critical": "（{{count}} 項重大更新）",
@@ -167,7 +166,6 @@
   "addons_install_from_file": "從檔案安裝",
   "addons_install_from_file_description": "從本機 ZIP 檔案安裝擴充功能。僅從受信任來源安裝擴充功能。",
   "addons_browse_button": "瀏覽擴充功能",
-  "addons_browse_short": "瀏覽",
   "addons_loading": "正在載入擴充功能……",
   "addons_empty_title": "未安裝任何擴充功能",
   "addons_empty_description": "安裝第一個擴充功能，為 Wealthfolio 加入更多功能。",
@@ -178,8 +176,6 @@
   "addons_remove_confirm_title": "移除擴充功能",
   "addons_remove_confirm_message": "確定要移除 <strong>{{name}}</strong> 嗎？",
   "addons_remove_confirm_description": "此操作無法復原。系統會完整移除此擴充功能。",
-  "addons_rating_thanks": "謝謝你！",
-  "addons_rating_success": "已送出評分。",
   "addons_install_cancelled": "安裝已取消",
   "addons_install_cancelled_description": "使用者已取消安裝擴充功能。",
   "export_title": "資料匯出",
@@ -397,6 +393,8 @@
   "addon_store_no_match": "找不到符合「{{query}}」的擴充功能。請改用其他關鍵字，或清除搜尋。",
   "addon_store_no_filters": "找不到符合目前篩選條件的擴充功能。請調整篩選條件，或重新整理商店。",
   "addon_store_clear_search_button": "清除搜尋",
+  "addon_store_community_description": "銀行匯入、分析、稅務工具等。由各開發者發布與支援，而非 Wealthfolio。",
+  "addon_store_community_title": "探索社群擴充功能",
   "addon_store_show_all": "顯示所有擴充功能",
   "addon_store_categories": "類別",
   "addon_store_clear_filter": "清除篩選",
@@ -410,7 +408,8 @@
   "addon_update_successful": "更新成功",
   "addon_update_success_message": "{{name}} 已更新至版本 {{version}}。",
   "addon_update_failed": "更新失敗",
-  "addon_update_available": "有新的更新",
+  "addon_update_version_available": "新版本 {{version}} 可用",
+  "addon_update_current_version": "目前版本：{{version}}",
   "addon_update_critical": "重大更新",
   "addon_update_breaking": "重大變更",
   "addon_update_release_notes": "發行說明",
@@ -418,6 +417,10 @@
   "addon_update_updating": "正在更新……",
   "addon_update_update_button": "更新",
   "addon_update_requires": "需要 Wealthfolio {{version}} 或更高版本",
+  "addon_update_get_on_github": "前往 GitHub 取得",
+  "addon_update_install_zip": "安裝 ZIP",
+  "addon_update_trust": "請僅安裝您信任的擴充功能。",
+  "addon_update_not_reviewed": "此擴充功能由其開發者製作與支援，未經 Wealthfolio 審核。",
   "addon_card_by": "作者：{{author}}",
   "addon_card_details": "詳細資訊",
   "addon_card_screenshots": "截圖",
@@ -988,6 +991,7 @@
     "imported_count_one": "已匯入 {{count}} 筆",
     "failed_count_one": "{{count}} 筆失敗",
     "feature_dividends": "股利",
+    "feature_upcoming_dividends": "即將發放的股利",
     "providerDescriptions": {
       "US_TREASURY_CALC": "根據美國財政部公佈的殖利率曲線計算美國國債價格。",
       "BOERSE_FRANKFURT": "法蘭克福交易所提供歐洲市場的債券和證券定價資料。",
@@ -1494,7 +1498,7 @@
       },
       "market_data_write": {
         "label": "市場資料 — 寫入",
-        "description": "儲存已審核的價格（報價），重新整理或取代資產的歷史價格，並變更資產的報價方式：代號、交易所、報價幣別、報價模式或資料來源。需要持有部位與價值（讀取）範圍。"
+        "description": "儲存或移除已審核的價格（報價），重新整理或取代資產的歷史價格，並變更資產的報價方式：代號、交易所、報價幣別、報價模式或資料來源。需要持有部位與價值（讀取）範圍。"
       },
       "spending_read": {
         "label": "查看支出",
@@ -1514,7 +1518,7 @@
       },
       "holdings_write": {
         "label": "持有部位 — 寫入",
-        "description": "為以持有部位追蹤的帳戶儲存持有部位快照（某一日期的部位與現金），並新增另類資產與負債。需要持有部位與價值（讀取）範圍。"
+        "description": "為以持有部位追蹤的帳戶儲存或刪除持有部位快照（某一日期的部位與現金），並新增或編輯另類資產與負債。需要持有部位與價值（讀取）範圍。"
       }
     },
     "preset": {

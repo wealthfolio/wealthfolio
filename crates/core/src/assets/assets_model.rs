@@ -470,6 +470,13 @@ impl Asset {
         self.kind.is_alternative()
     }
 
+    /// Whether this is an alternative asset or liability priced by hand: its
+    /// values are manual quotes. Such a value can be zero (a paid-off loan),
+    /// which the price of a security cannot.
+    pub fn has_manual_values(&self) -> bool {
+        self.is_alternative() && self.quote_mode == QuoteMode::Manual
+    }
+
     /// Check if this asset is included in investment performance calculations.
     pub fn is_investment(&self) -> bool {
         self.kind.is_investment()
@@ -521,6 +528,34 @@ impl Asset {
             self.instrument_type.as_ref(),
             self.metadata.as_ref(),
         )
+    }
+
+    /// An option contract's expiration: its metadata's `option.expiration`,
+    /// else the date in its OCC symbol. None for anything but an option.
+    pub fn option_expiration(&self) -> Option<chrono::NaiveDate> {
+        if !self.is_option() {
+            return None;
+        }
+        self.metadata
+            .as_ref()
+            .and_then(|m| m.get("option"))
+            .and_then(|o| o.get("expiration"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+            .or_else(|| {
+                [
+                    self.instrument_symbol.as_deref(),
+                    self.display_code.as_deref(),
+                    Some(self.id.as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                .find_map(|symbol| {
+                    crate::utils::occ_symbol::parse_occ_symbol(symbol)
+                        .ok()
+                        .map(|parsed| parsed.expiration)
+                })
+            })
     }
 
     /// Get option metadata if this is an option (instrument_type = OPTION)

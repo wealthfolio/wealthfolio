@@ -13,7 +13,11 @@ import {
 
 /** The goal's deterministic projection, as the goal screen shows it. */
 export type GoalProjection =
-  | { kind: "retirement"; trajectory: readonly RetirementTrajectoryPoint[] }
+  | {
+      kind: "retirement";
+      trajectory: readonly RetirementTrajectoryPoint[];
+      incomeStreams: readonly { id: string; label: string }[];
+    }
   | { kind: "save_up"; trajectory: readonly SaveUpTrajectoryPointDTO[] };
 
 /**
@@ -38,29 +42,34 @@ export function useGoalProjectionExport(
       };
       const rows =
         projection.kind === "retirement"
-          ? retirementProjectionExportRows(projection.trajectory, context, {
-              ...shared,
-              title: t("goals:export.retirement_title"),
-              note: t("goals:export.retirement_note"),
-              age: t("goals:export.age"),
-              year: t("goals:export.year"),
-              phase: t("goals:export.phase"),
-              phaseAccumulation: t("goals:export.phase_accumulation"),
-              phaseRetirement: t("goals:export.phase_retirement"),
-              portfolioStart: t("goals:export.portfolio_start"),
-              annualContribution: t("goals:export.annual_contribution"),
-              annualIncome: t("goals:export.annual_income"),
-              annualExpenses: t("goals:export.annual_expenses"),
-              plannedExpenses: t("goals:export.planned_expenses"),
-              fundedExpenses: t("goals:export.funded_expenses"),
-              annualShortfall: t("goals:export.annual_shortfall"),
-              netWithdrawal: t("goals:export.net_withdrawal"),
-              grossWithdrawal: t("goals:export.gross_withdrawal"),
-              annualTaxes: t("goals:export.annual_taxes"),
-              portfolioEnd: t("goals:export.portfolio_end"),
-              requiredCapital: t("goals:export.required_capital"),
-              pensionAssets: t("goals:export.pension_assets"),
-            })
+          ? retirementProjectionExportRows(
+              projection.trajectory,
+              context,
+              {
+                ...shared,
+                title: t("goals:export.retirement_title"),
+                note: t("goals:export.retirement_note"),
+                age: t("goals:export.age"),
+                year: t("goals:export.year"),
+                phase: t("goals:export.phase"),
+                phaseAccumulation: t("goals:export.phase_accumulation"),
+                phaseRetirement: t("goals:export.phase_retirement"),
+                portfolioStart: t("goals:export.portfolio_start"),
+                annualContribution: t("goals:export.annual_contribution"),
+                annualIncome: t("goals:export.annual_income"),
+                annualExpenses: t("goals:export.annual_expenses"),
+                plannedExpenses: t("goals:export.planned_expenses"),
+                fundedExpenses: t("goals:export.funded_expenses"),
+                annualShortfall: t("goals:export.annual_shortfall"),
+                netWithdrawal: t("goals:export.net_withdrawal"),
+                grossWithdrawal: t("goals:export.gross_withdrawal"),
+                annualTaxes: t("goals:export.annual_taxes"),
+                portfolioEnd: t("goals:export.portfolio_end"),
+                requiredCapital: t("goals:export.required_capital"),
+                pensionAssets: t("goals:export.pension_assets"),
+              },
+              projection.incomeStreams,
+            )
           : saveUpProjectionExportRows(projection.trajectory, context, {
               ...shared,
               title: t("goals:export.save_up_title"),

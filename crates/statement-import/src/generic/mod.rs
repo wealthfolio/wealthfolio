@@ -236,17 +236,34 @@ const REIMBURSEMENT_LABELS: [&str; 4] = [
     "REIMBURSE",
     "EXPENSEREIMBURSEMENT",
 ];
-const REFUND_LABELS: [&str; 8] = [
+const REFUND_LABELS: [&str; 6] = [
     "REFUND",
     "RETURN",
     "REVERSAL",
-    "STATEMENTCREDIT",
-    "CREDITADJUSTMENT",
     "MERCHANTREFUND",
     "PURCHASEREFUND",
     "PURCHASERETURN",
 ];
-const REBATE_LABELS: [&str; 3] = ["REBATE", "CASHBACK", "REWARDS"];
+
+fn credit_subtype(labels: [&str; 2]) -> Option<&'static str> {
+    // Preserve the converter's precedence for expense reversals in either
+    // column. A generic statement credit alone doesn't identify the reason.
+    let has = |options: &[&str]| labels.iter().any(|label| options.contains(label));
+    if has(&REIMBURSEMENT_LABELS) {
+        Some(symbols::REIMBURSEMENT)
+    } else if has(&REFUND_LABELS) {
+        Some(symbols::REFUND)
+    } else if labels.contains(&"REBATE") {
+        Some(symbols::REBATE)
+    } else if has(&["CASHBACK", "REWARDS", "REWARDSREDEMPTION", "BONUS"]) {
+        Some(symbols::BONUS)
+    } else if has(&["STATEMENTCREDIT", "CREDITADJUSTMENT"]) {
+        Some(symbols::REFUND)
+    } else {
+        None
+    }
+}
+
 const CASH_LIKE_TYPES: [&str; 7] = [
     "DIVIDEND",
     "INTEREST",
@@ -604,20 +621,12 @@ fn interpret_table(
             .map(str::to_string)
             .or(position_intent_subtype)
             .or(signed_fx_subtype);
-        let normalized_raw_type = normalize_label(raw_type.unwrap_or(""));
-        let normalized_raw_subtype = normalize_label(raw_subtype.unwrap_or(""));
-        let labelled = |labels: &[&str]| {
-            labels.contains(&normalized_raw_type.as_str())
-                || labels.contains(&normalized_raw_subtype.as_str())
-        };
-        let inferred_credit_subtype = if activity_type != Some("CREDIT") {
-            None
-        } else if labelled(&REIMBURSEMENT_LABELS) {
-            Some(symbols::REIMBURSEMENT.to_string())
-        } else if labelled(&REFUND_LABELS) {
-            Some(symbols::REFUND.to_string())
-        } else if labelled(&REBATE_LABELS) {
-            Some(symbols::REBATE.to_string())
+        let inferred_credit_subtype = if activity_type == Some("CREDIT") {
+            credit_subtype([
+                &normalize_label(raw_type.unwrap_or("")),
+                &normalize_label(raw_subtype.unwrap_or("")),
+            ])
+            .map(str::to_string)
         } else {
             None
         };

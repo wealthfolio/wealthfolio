@@ -23,6 +23,19 @@ afterEach(async () => {
 });
 
 describe("public backend errors", () => {
+  it("keeps the out-of-date retirement refusal from both hosts", () => {
+    const code = "RETIREMENT_PROJECTION_CHANGED";
+    // The web server sends the code in a body, the desktop app as a bare string.
+    expect(backendError({ errorCode: code, message: privateMessage })?.errorCode).toBe(code);
+    expect(backendError(code)?.errorCode).toBe(code);
+  });
+
+  it("keeps the changed-plan refusal from both hosts", () => {
+    const code = "GOAL_PLAN_CHANGED";
+    expect(backendError({ errorCode: code, message: privateMessage })?.errorCode).toBe(code);
+    expect(backendError(code)?.errorCode).toBe(code);
+  });
+
   it("preserves pending account performance across HTTP and Tauri errors", () => {
     const code = "ACCOUNT_PERFORMANCE_PENDING";
     expect(backendError({ errorCode: code })?.errorCode).toBe(code);

@@ -610,6 +610,7 @@ impl MarketDataProvider for FinnhubProvider {
             supports_search: true,
             supports_profile: true,
             supports_dividends: true,
+            supports_upcoming_dividends: false,
         }
     }
 
@@ -745,6 +746,7 @@ mod tests {
         assert!(caps.supports_search);
         assert!(caps.supports_profile);
         assert!(caps.supports_dividends);
+        assert!(!caps.supports_upcoming_dividends);
     }
 
     #[test]

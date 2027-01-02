@@ -1,11 +1,9 @@
-import { AccountSelector } from "@/components/account-selector";
-import { useIsMobileViewport } from "@/hooks/use-platform";
 import type { Account, ImportTemplateData } from "@/lib/types";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
 import { Label } from "@wealthfolio/ui/components/ui/label";
 import { useTranslation } from "react-i18next";
+import { AccountAssignmentRow } from "./account-assignment-row";
 import { ImportAlert } from "./import-alert";
-import { PhoneAccountField, PhoneAccountPicker } from "./phone-account-picker";
 import { TemplatePicker } from "./template-picker";
 
 interface StatementAccount {
@@ -48,7 +46,6 @@ export function ImporterMappingPanel({
   unassignedRowsCount,
 }: ImporterMappingPanelProps) {
   const { t } = useTranslation();
-  const isPhone = useIsMobileViewport();
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -103,38 +100,18 @@ export function ImporterMappingPanel({
           </div>
           <ul className="divide-y">
             {statementAccounts.map(({ reference, count, mappedAccountId }) => (
-              <li key={reference} className="flex flex-wrap items-center gap-3 px-4 py-2">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-sm" title={reference}>
+              <AccountAssignmentRow
+                key={reference}
+                reference={
+                  <span className="font-mono" title={reference}>
                     {reference}
-                  </p>
-                  <p className="text-muted-foreground text-xs">
-                    {t("activity:import.mapping.totalRows", { count })}
-                  </p>
-                </div>
-                {isPhone ? (
-                  <div className="w-full">
-                    <PhoneAccountPicker
-                      selectedAccountId={mappedAccountId}
-                      onSelect={(account) => onAccountChange(reference, account.id)}
-                      description={reference}
-                      trigger={
-                        <PhoneAccountField
-                          account={accounts.find((account) => account.id === mappedAccountId)}
-                        />
-                      }
-                    />
-                  </div>
-                ) : (
-                  <div className="min-w-45">
-                    <AccountSelector
-                      selectedAccount={accounts.find((account) => account.id === mappedAccountId)}
-                      setSelectedAccount={(account) => onAccountChange(reference, account.id)}
-                      variant="form"
-                    />
-                  </div>
-                )}
-              </li>
+                  </span>
+                }
+                description={reference}
+                detail={t("activity:import.mapping.totalRows", { count })}
+                account={accounts.find((account) => account.id === mappedAccountId)}
+                onSelect={(account) => onAccountChange(reference, account.id)}
+              />
             ))}
           </ul>
         </div>

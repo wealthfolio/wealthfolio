@@ -125,22 +125,25 @@ function CoverageProjectionTooltip({
           </span>
         </div>
       )}
-      <div className="flex items-center justify-between gap-5 border-t pt-1">
-        <span className="text-muted-foreground text-xs">
-          {t("goals:coverage_chart.spending_covered")}
-        </span>
-        <span
-          className={`text-xs font-semibold tabular-nums ${
-            coveragePct >= 100
-              ? "text-success"
-              : coveragePct >= 75
-                ? "text-warning"
-                : "text-destructive"
-          }`}
-        >
-          {numberFormatting.formatPercent(coveragePct / 100, { digits: 0 })}
-        </span>
-      </div>
+      {/* A year with nothing planned has nothing to cover. */}
+      {point.plannedSpending > 0 && (
+        <div className="flex items-center justify-between gap-5 border-t pt-1">
+          <span className="text-muted-foreground text-xs">
+            {t("goals:coverage_chart.spending_covered")}
+          </span>
+          <span
+            className={`text-xs font-semibold tabular-nums ${
+              coveragePct >= 100
+                ? "text-success"
+                : coveragePct >= 75
+                  ? "text-warning"
+                  : "text-destructive"
+            }`}
+          >
+            {numberFormatting.formatPercent(coveragePct / 100, { digits: 0 })}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -152,6 +155,7 @@ export function RetirementCoverageChart({
   valueMode,
   fireAgeForBudget,
   referenceLabelPrefix,
+  onSelectAge,
 }: {
   data: CoverageProjectionPoint[];
   ticks: number[];
@@ -159,11 +163,20 @@ export function RetirementCoverageChart({
   valueMode: ChartValueMode;
   fireAgeForBudget: number;
   referenceLabelPrefix: string;
+  /** Called with the age of the year that was clicked or tapped. */
+  onSelectAge?: (age: number) => void;
 }) {
   const formatting = usePrivateAmountFormatting();
   return (
     <ResponsiveContainer width="100%" height={280}>
-      <AreaChart data={data} margin={{ top: 16, right: 28, left: 0, bottom: 0 }}>
+      <AreaChart
+        data={data}
+        margin={{ top: 16, right: 28, left: 0, bottom: 0 }}
+        className={onSelectAge ? "cursor-pointer" : undefined}
+        onClick={({ activeLabel }) => {
+          if (activeLabel !== undefined) onSelectAge?.(Number(activeLabel));
+        }}
+      >
         <defs>
           <linearGradient id="coverageIncome" x1="0" y1="0" x2="0" y2="1">
             <stop offset="5%" stopColor={COVERAGE_COLORS.income} stopOpacity={0.38} />

@@ -139,15 +139,18 @@ export function usePullToRefresh({
         target.style.touchAction = "none";
         currentYRef.current = touchY;
 
-        const effectiveDelta = Math.max(deltaY - startPullDistance, 0);
+        // A swipe that is more than a little sideways is meant for something else.
+        const isVertical = deltaY > 2 * deltaX;
+        const effectiveDelta = isVertical ? Math.max(deltaY - startPullDistance, 0) : 0;
         const distance = Math.min(effectiveDelta * 0.5, threshold);
         const isPastStartDistance = distance > 0;
+        const isPastActivation = isVertical && deltaY > activationDistance;
 
         setIsPulling(isPastStartDistance);
         setPullDistance(distance);
-        setIsActivated(deltaY > activationDistance);
+        setIsActivated(isPastActivation);
 
-        if (deltaY > activationDistance && !hasTriggeredHapticRef.current) {
+        if (isPastActivation && !hasTriggeredHapticRef.current) {
           triggerHapticFeedback();
           hasTriggeredHapticRef.current = true;
         }

@@ -57,7 +57,7 @@
 use crate::dates;
 use crate::js;
 use crate::numbers;
-use crate::symbols::{self, looks_like_occ_symbol, normalize_label};
+use crate::symbols::{self, looks_like_occ_symbol, normalize_label, BONUS};
 use crate::{
     ActivityKind, Diagnostic, Interpretation, StatementDate, StatementImporter, StatementInput,
     StatementRow, StatementTable,
@@ -143,7 +143,6 @@ const NOTIONAL_DISTRIBUTION: &str = "NOTIONAL_DISTRIBUTION";
 const FX_EXCHANGE: &str = "FxExchange";
 const STAKING_REWARD: &str = "STAKING_REWARD";
 const REFUND: &str = "REFUND";
-const BONUS: &str = "BONUS";
 const OPTION_EXPIRY: &str = "OPTION_EXPIRY";
 
 /// The labels the export writes, normalized (upper case, no spaces, `_` or

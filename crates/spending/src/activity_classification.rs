@@ -5,7 +5,10 @@ use rust_decimal::Decimal;
 use wealthfolio_core::accounts::{
     account_types, is_liability_account_type, AccountRepositoryTrait,
 };
-use wealthfolio_core::activities::{Activity, ActivityRepositoryTrait, TransferPairResolution};
+use wealthfolio_core::activities::{
+    is_cash_symbol, Activity, ActivityRepositoryTrait, TransferPairResolution,
+    ACTIVITY_SUBTYPE_BONUS, MANUAL_SAVING_KEY,
+};
 use wealthfolio_core::portfolio::economic_events::ActivityEconomicsResolver;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,13 +196,38 @@ pub(crate) fn classify_activity(activity: &Activity, account_type: &str) -> Spen
         return SpendingClassification::InternalTransfer;
     }
 
+    // A one-sided cash outflow can be saving without a tracked destination.
+    // Never infer it from a category: assignments survive links and type edits.
+    if account_type == account_types::CASH
+        && matches!(activity_type, "WITHDRAWAL" | "TRANSFER_OUT")
+        && activity.source_group_id.is_none()
+        && activity.is_posted()
+        && activity.get_meta::<bool>(MANUAL_SAVING_KEY) == Some(true)
+        && activity.asset_id.as_deref().is_none_or(is_cash_symbol)
+        && activity_abs_amount(activity) > Decimal::ZERO
+        && activity
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get(wealthfolio_core::assets::loan::LOAN_PAYMENT_TAG_KEY))
+            .is_none()
+    {
+        return SpendingClassification::Saving;
+    }
+
+    // A redeemed reward is one credit, even when it reduces a card balance.
+    if matches!(
+        account_type,
+        account_types::CASH | account_types::CREDIT_CARD
+    ) && activity_type == "CREDIT"
+        && activity.subtype.as_deref() == Some(ACTIVITY_SUBTYPE_BONUS)
+    {
+        return SpendingClassification::Income;
+    }
+
     match account_type {
         account_types::CASH => match activity_type {
             "DEPOSIT" | "TRANSFER_IN" | "INTEREST" => SpendingClassification::Income,
             "WITHDRAWAL" | "TRANSFER_OUT" | "FEE" | "TAX" => SpendingClassification::Expense,
-            "CREDIT" if activity.subtype.as_deref() == Some("BONUS") => {
-                SpendingClassification::Income
-            }
             "CREDIT"
                 if matches!(
                     activity.subtype.as_deref(),
@@ -489,12 +517,78 @@ mod tests {
     }
 
     #[test]
-    fn credit_card_credit_reduces_spending() {
-        let card_refund = classify_activity(&activity("CREDIT", None), account_types::CREDIT_CARD);
+    fn manual_saving_only_changes_unlinked_cash_outflows() {
+        let cash = HashMap::from([("account-1".into(), account_types::CASH.into())]);
+        for kind in ["WITHDRAWAL", "TRANSFER_OUT"] {
+            for boundary in [None, Some(true), Some(false)] {
+                let mut out = activity(kind, None);
+                out.metadata = Some(serde_json::json!({"flow": {"is_external": boundary}}));
+                assert_eq!(
+                    classify_activity(&out, account_types::CASH),
+                    SpendingClassification::Expense
+                );
+                let original = net_amount(&out, &cash);
+                out.metadata.as_mut().unwrap()[MANUAL_SAVING_KEY] = true.into();
+                assert_eq!(
+                    classify_activity(&out, account_types::CASH),
+                    SpendingClassification::Saving
+                );
+                assert_eq!(net_amount(&out, &cash), original);
+                assert_eq!(out.explicit_external_transfer(), boundary);
+                assert_ne!(
+                    classify_activity(&out, account_types::CREDIT_CARD),
+                    SpendingClassification::Saving
+                );
+                let mut linked = out.clone();
+                linked.activity_type = "TRANSFER_OUT".into();
+                linked.source_group_id = Some("paid-card".into());
+                let groups = HashSet::from(["paid-card".into()]);
+                assert_eq!(
+                    classify_activity_for_aggregation(&linked, account_types::CASH, &groups),
+                    SpendingClassification::InternalTransfer
+                );
+                out.metadata.as_mut().unwrap()[MANUAL_SAVING_KEY] = false.into();
+                assert_eq!(
+                    classify_activity(&out, account_types::CASH),
+                    SpendingClassification::Expense
+                );
+            }
+        }
+    }
 
+    #[test]
+    fn card_rewards_change_reporting_without_changing_the_credit() {
+        let card = HashMap::from([("account-1".into(), account_types::CREDIT_CARD.into())]);
+        for cents in [9999, 10000, 10001] {
+            let amount = Decimal::new(cents, 2);
+            for subtype in [
+                None,
+                Some("ADJUSTMENT"),
+                Some("REFUND"),
+                Some("REBATE"),
+                Some("REIMBURSEMENT"),
+                Some("BONUS"),
+            ] {
+                let mut credit = activity_with_subtype("CREDIT", subtype, None);
+                credit.amount = Some(amount);
+                let class = classify_activity(&credit, account_types::CREDIT_CARD);
+                let reward = subtype == Some("BONUS");
+                assert_eq!(
+                    class.spending_amount(amount),
+                    if reward { Decimal::ZERO } else { -amount }
+                );
+                assert_eq!(
+                    class.income_amount(amount),
+                    if reward { amount } else { Decimal::ZERO }
+                );
+                assert_eq!(net_amount(&credit, &card), amount);
+            }
+        }
+        let mut payment = activity_with_subtype("CREDIT", Some("BONUS"), None);
+        payment.activity_type_override = Some("TRANSFER_IN".into());
         assert_eq!(
-            card_refund.spending_amount(Decimal::new(100, 0)),
-            Decimal::new(-100, 0)
+            classify_activity(&payment, account_types::CREDIT_CARD),
+            SpendingClassification::Ignored
         );
     }
 

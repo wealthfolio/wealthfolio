@@ -354,10 +354,12 @@ impl AgentTool for CommitActivityDrafts {
             env.health_service().clear_cache().await;
         }
 
-        let output = CommitActivityDraftsOutput { created, errors };
-        Ok(AgentToolResult {
-            content: serde_json::to_value(output)?,
-        })
+        let (saved, failed) = (created.len(), errors.len());
+        super::batch_result(
+            CommitActivityDraftsOutput { created, errors },
+            saved,
+            failed,
+        )
     }
 }
 

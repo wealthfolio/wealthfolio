@@ -72,6 +72,7 @@ fn schwab_facts(activities: Vec<RawActivity>, as_of: NaiveDate) -> RawFacts {
             instrument_type: Some("EQUITY".into()),
             contract_multiplier: None,
             alternative: false,
+            option_expiration: None,
         }],
         activities,
         quotes: vec![],
@@ -389,6 +390,7 @@ fn same_instant_bidirectional_security_transfers_preserve_basis_and_leave_empty_
                 instrument_type: Some("EQUITY".into()),
                 contract_multiplier: None,
                 alternative: false,
+                option_expiration: None,
             },
             RawAsset {
                 id: "MSFT".into(),
@@ -397,6 +399,7 @@ fn same_instant_bidirectional_security_transfers_preserve_basis_and_leave_empty_
                 instrument_type: Some("EQUITY".into()),
                 contract_multiplier: None,
                 alternative: false,
+                option_expiration: None,
             },
         ],
         activities: vec![buy_aapl, buy_msft, aapl_out, aapl_in, msft_out, msft_in],
@@ -662,6 +665,7 @@ fn same_instant_reciprocal_same_security_transfers_preserve_basis_and_leave_empt
             instrument_type: Some("EQUITY".into()),
             contract_multiplier: None,
             alternative: false,
+            option_expiration: None,
         }],
         activities: vec![buy_a, buy_b, a_out, b_in, b_out, a_in],
         quotes: vec![],
@@ -805,6 +809,7 @@ fn same_instant_drip_stays_atomic_when_buy_leg_rejects_alongside_buy_to_close() 
         instrument_type: Some("EQUITY".into()),
         contract_multiplier: None,
         alternative: false,
+        option_expiration: None,
     });
     let engine = Engine::new(facts).expect("engine");
     let bundle = engine.project().expect("projection");

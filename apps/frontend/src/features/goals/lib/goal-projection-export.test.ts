@@ -45,6 +45,7 @@ const point = (
 ): RetirementTrajectoryPoint => ({
   age,
   year: 2026 + age - 40,
+  yearFraction: 1,
   phase: "accumulation",
   portfolioStart: 100000,
   annualContribution: 12000,
@@ -119,6 +120,42 @@ describe("retirementProjectionExportRows", () => {
       '"Currency","EUR"',
       '"Note","Amounts are nominal."',
     ]);
+  });
+
+  it("adds what each income stream paid in a retirement year, summing to the year's income", () => {
+    const rows = retirementProjectionExportRows(
+      [
+        // A saving year names income the plan does not count, so its cells stay empty.
+        point(40, { incomeByStream: [{ streamId: "job", amount: 30_000 }] }),
+        point(41, {
+          phase: "fire",
+          annualIncome: 9_500.5,
+          annualTaxes: 0,
+          incomeByStream: [
+            { streamId: "pension", amount: 6_000 },
+            { streamId: "fund", amount: 3_500.5 },
+          ],
+        }),
+      ],
+      context,
+      retirementLabels,
+      [
+        { id: "pension", label: "Pension" },
+        { id: "job", label: "Job" },
+        { id: "fund", label: "Fund" },
+      ],
+    );
+    const cells = (line: number) => toCsv(rows).split("\n")[line].split(",");
+    // After the columns every export has, in plan order.
+    expect(cells(0).slice(16)).toEqual([
+      '"Retirement income: Pension (EUR)"',
+      '"Retirement income: Job (EUR)"',
+      '"Retirement income: Fund (EUR)"',
+    ]);
+    expect(cells(1).slice(16)).toEqual(['""', '""', '""']);
+    expect(cells(2).slice(16)).toEqual(['"6000.00"', '""', '"3500.50"']);
+    expect(cells(2)[5]).toBe('"9500.50"');
+    expect(cells(2)[12]).toBe('"0.00"');
   });
 
   it("writes numbers with the user's decimal mark and no group separators", () => {

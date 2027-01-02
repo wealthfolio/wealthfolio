@@ -1,6 +1,7 @@
 import { createInstance } from "i18next";
 import { I18nextProvider, initReactI18next } from "react-i18next";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
+import enActivity from "@/i18n/locales/en/activity.json";
 import enCommon from "@/i18n/locales/en/common.json";
 import enCommonTaxonomies from "@/i18n/locales/en/taxonomies.json";
 import zhCommon from "@/i18n/locales/zh/common.json";
@@ -15,6 +16,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createActivity, findTransferMatchCandidates, updateActivity } from "@/adapters";
+import { ActivityStatus } from "@/lib/constants";
 import type { Activity } from "@/lib/types";
 import { CashActivityForm } from "./cash-activity-form";
 
@@ -78,7 +80,13 @@ vi.mock("../hooks/use-spending-settings", () => {
 });
 vi.mock("../hooks/use-spending-events", () => {
   const empty = { data: [] };
-  return { useSpendingEvents: () => empty, useEventTypes: () => empty };
+  const events = {
+    data: [
+      { id: "trip", eventTypeId: "travel", name: "Weekend trip", startDate: "2026-07-13" },
+      { id: "vacation", eventTypeId: "travel", name: "Vacation", startDate: "2026-07-01" },
+    ],
+  };
+  return { useSpendingEvents: () => events, useEventTypes: () => empty };
 });
 const payeeAdapters = vi.hoisted(() => ({
   createPayee: vi.fn(),
@@ -89,6 +97,7 @@ vi.mock("../adapters/payees", () => ({
   ...payeeAdapters,
   listPayees: () => Promise.resolve([{ id: "p-cafe", name: "Corner Cafe", mergedIds: [] }]),
 }));
+const setActivityEvent = vi.hoisted(() => vi.fn());
 const categoryAdapters = vi.hoisted(() => ({
   assignActivityCategory: vi.fn(),
   unassignActivityCategory: vi.fn(),
@@ -96,13 +105,42 @@ const categoryAdapters = vi.hoisted(() => ({
 vi.mock("../adapters/cash-activities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../adapters/cash-activities")>()),
   ...categoryAdapters,
+  setActivityEvent,
 }));
 // The picker loads its own data; its trigger and clear action are what the
 // form wires up.
 vi.mock("./quick-categorize-popover", () => ({
-  QuickCategorizePopover: ({ trigger, onClear }: { trigger: ReactNode; onClear?: () => void }) => (
+  QuickCategorizePopover: ({
+    trigger,
+    onClear,
+    onSelect,
+    onSavingChange,
+    selectedCategoryId,
+    scope,
+  }: {
+    trigger: ReactNode;
+    onClear?: () => void;
+    onSelect: (taxonomy: string, id: string) => void;
+    onSavingChange?: (id: string | null) => void;
+    selectedCategoryId: string | null;
+    scope: string;
+  }) => (
     <>
       {trigger}
+      {selectedCategoryId && <span>{selectedCategoryId}</span>}
+      {onSavingChange && (
+        <button
+          type="button"
+          onClick={() => onSavingChange(scope === "saving" ? null : "cat_savings_emergency")}
+        >
+          {scope === "saving" ? "Use automatic classification" : "Count as savings"}
+        </button>
+      )}
+      {scope === "income" && (
+        <button type="button" onClick={() => onSelect("income_sources", "cat_income_cashback")}>
+          Pick rewards
+        </button>
+      )}
       <button type="button" onClick={onClear}>
         Unpick
       </button>
@@ -192,7 +230,9 @@ describe("CashActivityForm currency", () => {
         { wrapper },
       );
 
-      expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("Credit");
+      expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent(
+        subtype === "BONUS" ? "Cashback, rewards or bonus" : "Credit",
+      );
       expect(screen.queryByText("Reimbursement / refund")).not.toBeInTheDocument();
       expect(screen.queryByText("Neutral transfer")).not.toBeInTheDocument();
       if (subtype !== "BONUS") expect(screen.getByText("Neutral")).toBeInTheDocument();
@@ -367,6 +407,59 @@ describe("CashActivityForm type change", () => {
     fxRate: null,
   } as unknown as Activity;
 
+  it("reclassifies a refund in place without deleting its old category or rounding the credit", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{
+          ...cardCredit,
+          amount: "9.59000000000000001",
+          categoryTaxonomyId: "spending_categories",
+          categoryId: "cat_groceries",
+        }}
+      />,
+      { wrapper },
+    );
+    await chooseType(user, "Cashback, rewards or bonus");
+    expect(screen.getByText(typeChange.income)).toBeInTheDocument();
+    expect(screen.getByText("Income Source")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(updateActivity).toHaveBeenCalledOnce());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0]).toMatchObject({
+      id: "act-1",
+      activityType: "CREDIT",
+      subtype: "BONUS",
+      amount: "9.59000000000000001",
+    });
+    expect(categoryAdapters.unassignActivityCategory).not.toHaveBeenCalled();
+    expect(createActivity).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original refund category if a reward selection is cancelled", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{
+          ...cardCredit,
+          categoryTaxonomyId: "spending_categories",
+          categoryId: "cat_groceries",
+        }}
+      />,
+      { wrapper },
+    );
+    await chooseType(user, "Cashback, rewards or bonus");
+    await user.click(screen.getByRole("button", { name: "Pick rewards" }));
+    await chooseType(user, "Refund");
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(updateActivity).toHaveBeenCalledOnce());
+    expect(categoryAdapters.unassignActivityCategory).not.toHaveBeenCalled();
+    expect(categoryAdapters.assignActivityCategory).not.toHaveBeenCalled();
+  });
+
   it("lets a card's refund/credit become its payment, saying how it will count (#2740)", async () => {
     const user = userEvent.setup();
     render(
@@ -413,6 +506,37 @@ describe("CashActivityForm type change", () => {
     await user.click(screen.getByRole("button", { name: "Update" }));
     await waitFor(() => expect(updateActivity).toHaveBeenCalled());
     expect(vi.mocked(updateActivity).mock.lastCall?.[0].activityType).toBe("TRANSFER_IN");
+  });
+
+  it("keeps a manual saving in the savings picker when changed to a one-sided transfer", async () => {
+    const user = userEvent.setup();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={vi.fn()}
+        activity={{
+          ...foreignCharge,
+          accountId: "chequing",
+          currency: "CAD",
+          status: ActivityStatus.POSTED,
+          metadata: { manual_saving: true },
+          cashFlowBucket: "saving",
+          categoryTaxonomyId: "savings_categories",
+          categoryId: "cat_savings_emergency",
+        }}
+      />,
+      { wrapper },
+    );
+    await chooseType(user, "Transfer Out");
+    expect(screen.getByText("Savings Category")).toBeInTheDocument();
+    expect(screen.queryByText(typeChange.transferOut)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(updateActivity).toHaveBeenCalledOnce());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0]).toMatchObject({
+      activityType: "TRANSFER_OUT",
+      metadata: { manual_saving: true, flow: { is_external: true } },
+    });
+    expect(categoryAdapters.unassignActivityCategory).not.toHaveBeenCalled();
   });
 
   it("says a bank's one-sided transfer still counts as spending until linked", async () => {
@@ -676,7 +800,12 @@ describe("CashActivityForm category display", () => {
         fallbackLng: "en",
         interpolation: { escapeValue: false },
         resources: {
-          en: { common: enCommon, taxonomies: enCommonTaxonomies, spending: enSpending },
+          en: {
+            activity: enActivity,
+            common: enCommon,
+            taxonomies: enCommonTaxonomies,
+            spending: enSpending,
+          },
           zh: { common: zhCommon, taxonomies: zhCommonTaxonomies, spending: zhSpending },
         },
       });
@@ -746,6 +875,41 @@ describe("CashActivityForm direct entry", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(createActivity).mockResolvedValue({ id: "quick-created" } as Activity);
+  });
+
+  it("keeps one new card reward when assigning its category fails", async () => {
+    vi.spyOn(toast, "error");
+    categoryAdapters.assignActivityCategory.mockRejectedValueOnce(new Error("unknown category"));
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    const onSaved = vi.fn();
+    render(
+      <CashActivityForm
+        open
+        onOpenChange={onOpenChange}
+        onSaved={onSaved}
+        defaultAccountId="card"
+      />,
+      { wrapper },
+    );
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "Cashback, rewards or bonus" }));
+    await user.type(screen.getByLabelText("Amount"), "12.50");
+    await user.click(screen.getByRole("button", { name: "Pick rewards" }));
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(toast.error).toHaveBeenCalledWith(enSpending.cashForm.categoryNotSaved);
+    expect(onSaved).toHaveBeenCalledWith("quick-created", { category: undefined, payee: false });
+    await waitFor(() =>
+      expect(createActivity).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          accountId: "card",
+          activityType: "CREDIT",
+          subtype: "BONUS",
+          amount: 12.5,
+        }),
+      ),
+    );
   });
 
   it("requires an explicit expense account and places the amount first", async () => {
@@ -994,6 +1158,106 @@ describe("CashActivityForm payee", () => {
   const save = (user: ReturnType<typeof userEvent.setup>) =>
     user.click(screen.getByRole("button", { name: /^(Update|Create)$/ }));
 
+  it("keeps the new expense and its payee when the event tag fails", async () => {
+    vi.spyOn(toast, "warning");
+    vi.spyOn(toast, "success");
+    setActivityEvent.mockRejectedValueOnce(new Error("Event removed"));
+    const { onOpenChange, onSaved, user } = renderPayeeForm();
+    await chooseAccount(user, /WS Chequing/);
+    await user.type(screen.getByLabelText("Amount"), "12");
+    await openPayees(user);
+    await user.click(await screen.findByText("Corner Cafe"));
+    await user.click(screen.getByRole("button", { name: "Tag an event" }));
+    await user.click(await screen.findByText("Weekend trip"));
+    await save(user);
+    await waitFor(() => expect(setActivityEvent).toHaveBeenCalledExactlyOnceWith("new-1", "trip"));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(createActivity).toHaveBeenCalledOnce();
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledExactlyOnceWith(
+      ["new-1"],
+      "p-cafe",
+      true,
+    );
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith("new-1", { category: undefined, payee: true });
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(enSpending.cashForm.expenseAdded, {
+      description: enCommon.notifications.failed_to_set_event,
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("keeps an edit open when the event tag fails and lets the user retry", async () => {
+    setActivityEvent.mockRejectedValueOnce(new Error("Event removed"));
+    const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
+    await user.click(screen.getByRole("button", { name: "Tag an event" }));
+    await user.click(await screen.findByText("Weekend trip"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(onSaved).not.toHaveBeenCalled();
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(setActivityEvent).toHaveBeenNthCalledWith(2, "act-1", "trip");
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(createActivity).not.toHaveBeenCalled();
+  });
+
+  it("sends automatic classification on retry after saving the activity but not its category", async () => {
+    categoryAdapters.assignActivityCategory.mockRejectedValueOnce(new Error("Category removed"));
+    const { user, onOpenChange } = renderPayeeForm({
+      ...charge,
+      accountId: "chequing",
+      status: ActivityStatus.POSTED,
+    });
+    await user.click(screen.getByText("Count as savings"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0].metadata).toMatchObject({
+      manual_saving: true,
+    });
+    await user.click(screen.getByText("Use automatic classification"));
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(vi.mocked(updateActivity).mock.lastCall?.[0].metadata).toMatchObject({
+      manual_saving: false,
+    });
+  });
+
+  it("shows the restored expense category and lets a retry undo a category change", async () => {
+    setActivityEvent.mockRejectedValueOnce(new Error("Tag unavailable"));
+    const { user, onOpenChange } = renderPayeeForm({
+      ...charge,
+      accountId: "chequing",
+      status: ActivityStatus.POSTED,
+      cashFlowBucket: "saving",
+      metadata: { manual_saving: true },
+      categoryTaxonomyId: "savings_categories",
+      categoryId: "cat_savings_emergency",
+      assignments: [{ taxonomyId: "spending_categories", categoryId: "cat_groceries" }],
+    } as Activity);
+    await user.click(screen.getByText("Use automatic classification"));
+    expect(screen.getByText("cat_groceries")).toBeInTheDocument();
+    await user.click(screen.getByText("Count as savings"));
+    await user.click(screen.getByText("Unpick"));
+    await user.click(screen.getByRole("button", { name: "Tag an event" }));
+    await user.click(await screen.findByText("Weekend trip"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(categoryAdapters.unassignActivityCategory).toHaveBeenCalledWith(
+      "act-1",
+      "savings_categories",
+    );
+    await user.click(screen.getByText("Use automatic classification"));
+    await user.click(screen.getByText("Count as savings"));
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(categoryAdapters.assignActivityCategory).toHaveBeenCalledWith(
+      "act-1",
+      "savings_categories",
+      "cat_savings_emergency",
+    );
+  });
+
   it("leaves the payee alone when something else is edited", async () => {
     const { onOpenChange, onSaved, user } = renderPayeeForm(charge);
     expect(await screen.findByText("Corner Cafe")).toBeInTheDocument();
@@ -1154,6 +1418,51 @@ describe("CashActivityForm payee", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
     expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      action: "restores the original event",
+      original: "vacation",
+      choice: "Vacation",
+      writes: ["trip", "vacation"],
+    },
+    {
+      action: "clears the newly saved event",
+      original: null,
+      choice: "Clear event",
+      writes: ["trip", null],
+    },
+    {
+      action: "keeps the saved event without rewriting it",
+      original: null,
+      choice: null,
+      writes: ["trip"],
+    },
+  ])("$action when retrying a failed payee edit", async ({ original, choice, writes }) => {
+    payeeAdapters.setActivityPayees.mockRejectedValueOnce(new Error("Payee update failed"));
+    const { onOpenChange, onSaved, user } = renderPayeeForm({ ...charge, eventId: original });
+    await user.click(
+      screen.getByRole("button", { name: original ? "Change event (Vacation)" : "Tag an event" }),
+    );
+    await user.click(await screen.findByText("Weekend trip"));
+    await openPayees(user);
+    await user.click(await screen.findByText("No payee"));
+    await save(user);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(setActivityEvent).toHaveBeenCalledExactlyOnceWith("act-1", "trip");
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+
+    if (choice) {
+      await user.click(screen.getByRole("button", { name: "Change event (Weekend trip)" }));
+      await user.click(await screen.findByText(choice));
+    }
+    await save(user);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(setActivityEvent.mock.calls).toEqual(writes.map((id) => ["act-1", id]));
+    expect(payeeAdapters.setActivityPayees).toHaveBeenCalledTimes(2);
+    expect(onSaved).toHaveBeenCalledOnce();
+    expect(createActivity).not.toHaveBeenCalled();
   });
 });
 

@@ -8,10 +8,13 @@ import {
   saveGoalFunding,
   saveGoalPlan,
   refreshGoalSummary,
+  applyRetirementProposal,
 } from "@/adapters";
+import { backendError } from "@/lib/backend-error";
 import { QueryKeys } from "@/lib/query-keys";
 import { invalidateRetirementGoal } from "./use-goals";
 import type {
+  ApplyRetirementProposal,
   Goal,
   GoalFundingRule,
   GoalFundingRuleInput,
@@ -77,6 +80,20 @@ export function useGoalPlanMutations(goalId: string) {
     onError: () => toast.error(t("goals:plan_error")),
   });
 
+  // A reviewed proposal, saved by the backend only if nothing moved since the review.
+  // It is sent once: a refusal or a failure leaves it to the page to send it again.
+  const applyProposalMutation = useMutation({
+    mutationFn: (request: ApplyRetirementProposal) => applyRetirementProposal(goalId, request),
+    onSuccess: () => {
+      invalidateGoal();
+      toast.success(t("goals:plan_saved"));
+    },
+    // The page holds a plan or values that are no longer the stored ones.
+    onError: (error) => {
+      if (backendError(error)?.errorCode === "GOAL_PLAN_CHANGED") invalidateGoal();
+    },
+  });
+
   const saveFundingMutation = useMutation({
     mutationFn: (rules: GoalFundingRuleInput[]) => saveGoalFunding(goalId, rules),
     onSuccess: () => {
@@ -95,7 +112,7 @@ export function useGoalPlanMutations(goalId: string) {
     },
   });
 
-  return { savePlanMutation, saveFundingMutation, refreshSummaryMutation };
+  return { savePlanMutation, applyProposalMutation, saveFundingMutation, refreshSummaryMutation };
 }
 
 export function useRetirementOverview(goalId: string | undefined) {

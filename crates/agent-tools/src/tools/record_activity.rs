@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use wealthfolio_core::activities::{
     ACTIVITY_SUBTYPE_BONUS, ACTIVITY_SUBTYPE_DIVIDEND_IN_KIND, ACTIVITY_SUBTYPE_DRIP,
+    ACTIVITY_SUBTYPE_REBATE, ACTIVITY_SUBTYPE_REFUND, ACTIVITY_SUBTYPE_REIMBURSEMENT,
     ACTIVITY_SUBTYPE_RETURN_OF_CAPITAL, ACTIVITY_SUBTYPE_STAKING_REWARD, ACTIVITY_TYPE_ADJUSTMENT,
     ACTIVITY_TYPE_BUY, ACTIVITY_TYPE_CREDIT, ACTIVITY_TYPE_DEPOSIT, ACTIVITY_TYPE_DIVIDEND,
     ACTIVITY_TYPE_FEE, ACTIVITY_TYPE_INTEREST, ACTIVITY_TYPE_SELL, ACTIVITY_TYPE_SPLIT,
@@ -212,6 +213,9 @@ pub struct ResolvedAsset {
     pub provider_id: Option<String>,
     /// Exact provider-native symbol returned by the provider.
     pub provider_symbol: Option<String>,
+    /// How the asset is priced. Reported as the draft's `pricing_mode`.
+    #[serde(skip)]
+    pub quote_mode: Option<String>,
 }
 
 /// A subtype option for the dropdown.
@@ -324,6 +328,7 @@ fn resolved_asset_from_search_result(
             .provider_symbol
             .clone()
             .or_else(|| Some(result.symbol.clone())),
+        quote_mode: result.quote_mode.clone(),
     }
 }
 
@@ -356,11 +361,21 @@ pub(crate) fn get_subtypes_for_activity_type(activity_type: &str) -> Vec<Subtype
             value: ACTIVITY_SUBTYPE_STAKING_REWARD.to_string(),
             label: "Staking Reward".to_string(),
         }],
-        // BONUS is external flow (affects TWR)
-        s if s == ACTIVITY_TYPE_CREDIT => vec![SubtypeOption {
-            value: ACTIVITY_SUBTYPE_BONUS.to_string(),
-            label: "Bonus".to_string(),
-        }],
+        ACTIVITY_TYPE_CREDIT => [
+            (
+                ACTIVITY_SUBTYPE_BONUS,
+                "Bonus, cashback or redeemed rewards",
+            ),
+            (ACTIVITY_SUBTYPE_REFUND, "Refund"),
+            (ACTIVITY_SUBTYPE_REBATE, "Rebate"),
+            (ACTIVITY_SUBTYPE_REIMBURSEMENT, "Reimbursement"),
+        ]
+        .into_iter()
+        .map(|(value, label)| SubtypeOption {
+            value: value.into(),
+            label: label.into(),
+        })
+        .collect(),
         _ => vec![],
     }
 }
@@ -421,7 +436,7 @@ pub(crate) fn record_activity_schema() -> serde_json::Value {
             },
             "subtype": {
                 "type": "string",
-                "description": "Activity subtype for semantic variations: DRIP (dividend reinvested), DIVIDEND_IN_KIND (dividend paid as additional units of the same asset), STAKING_REWARD (staking income received as more units of the same asset), BONUS (promotional credit), RETURN_OF_CAPITAL (a dividend that pays back capital: it reduces cost basis and is not income)"
+                "description": "Activity subtype for semantic variations: DRIP (dividend reinvested), DIVIDEND_IN_KIND (dividend paid as additional units of the same asset), STAKING_REWARD (staking income received as more units of the same asset), CREDIT subtypes BONUS (promotion, cashback or redeemed rewards), REFUND, REBATE, REIMBURSEMENT, RETURN_OF_CAPITAL (a dividend that pays back capital: it reduces cost basis and is not income)"
             },
             "notes": {
                 "type": "string",
@@ -463,7 +478,9 @@ const RECORD_ACTIVITY_DESCRIPTION: &str = "Record investment transactions from n
     `symbolCandidates`. \
     \n\nSUBTYPES: \"reinvested dividend\" → DRIP, \"dividend in kind\"/\"spinoff\" → \
     DIVIDEND_IN_KIND, \"staking reward\" → STAKING_REWARD, \"bonus\"/\"promo credit\" \
-    → BONUS. \
+    → CREDIT + BONUS. Use CREDIT + BONUS for general cashback and redeemed card rewards, \
+    including statement credits. Use CREDIT + REFUND for merchant refunds or purchase discounts, \
+    and TRANSFER_IN for a card payment. Do not guess from a generic credit. \
     \n\nCURRENCY: pass `currency` only when the amounts are in a currency other than \
     the asset's (or the account's, for cash). Pass `fxRate` only when the user or \
     statement gives the conversion rate to the account currency. \
@@ -621,6 +638,12 @@ impl RecordActivity {
             .or_else(|| resolved_asset.as_ref().map(|a| a.currency.clone()))
             .unwrap_or(currency);
 
+        // A stored asset's own mode; the save sets it only on a new asset.
+        let pricing_mode = resolved_asset
+            .as_ref()
+            .and_then(|asset| asset.quote_mode.clone())
+            .unwrap_or_else(|| "MARKET".to_string());
+
         let draft = ActivityDraft {
             activity_type: activity_type.clone(),
             activity_date: args.activity_date,
@@ -659,7 +682,7 @@ impl RecordActivity {
                 .map(|payee| payee.trim().to_string())
                 .filter(|payee| !payee.is_empty()),
             price_source: price_source.to_string(),
-            pricing_mode: "MARKET".to_string(),
+            pricing_mode,
             is_custom_asset,
             asset_kind: None,
         };
@@ -1060,6 +1083,10 @@ mod tests {
         let subtypes = get_subtypes_for_activity_type("INTEREST");
         assert!(subtypes.iter().any(|s| s.value == "STAKING_REWARD"));
 
+        let credits = get_subtypes_for_activity_type("CREDIT");
+        for value in ["BONUS", "REFUND", "REBATE", "REIMBURSEMENT"] {
+            assert!(credits.iter().any(|s| s.value == value));
+        }
         let subtypes = get_subtypes_for_activity_type("DEPOSIT");
         assert!(subtypes.is_empty());
     }

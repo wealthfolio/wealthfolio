@@ -43,9 +43,9 @@
   "subtype_drip": "배당금 재투자 (DRIP)",
   "subtype_dividend_in_kind": "현물 배당",
   "subtype_staking_reward": "스테이킹 보상",
-  "subtype_bonus": "보너스",
+  "subtype_bonus": "캐시백, 리워드 또는 보너스",
   "subtype_rebate": "거래 리베이트",
-  "subtype_refund": "수수료 환불",
+  "subtype_refund": "환불",
   "subtype_reimbursement": "환급",
   "subtype_option_expiry": "옵션 만기",
   "subtype_position_open": "포지션 개설",
@@ -324,7 +324,7 @@
     "investments": "투자",
     "spending": "지출",
     "health_filter_single": "건강 센터가 표시한 거래를 표시하고 있습니다",
-    "health_filter_multiple": "건강 센터가 표시한 거래를 표시하고 있습니다"
+    "health_filter_multiple": "건강 센터에서 적용한 필터"
   },
   "delete_modal": {
     "title": "활동을 삭제하시겠습니까?",
@@ -1218,6 +1218,7 @@
       "warningsBadge_other": "경고 {{count}}건",
       "duplicatesBadge_one": "중복 {{count}}건",
       "duplicatesBadge_other": "중복 {{count}}건",
+      "duplicatesLeftOut": "중복은 \"그래도 가져오기\"로 표시하지 않으면 가져오지 않습니다.",
       "willBeImportedTitle": "전체 {{all}}건 중 {{count}}건의 활동을 가져옵니다",
       "excludedDescription_one": "활동 {{count}}건이 제외되었습니다. 데이터를 가져올 준비가 되었습니다.",
       "excludedDescription_other": "활동 {{count}}건이 제외되었습니다. 데이터를 가져올 준비가 되었습니다.",
@@ -1249,11 +1250,12 @@
       "duplicate": "중복",
       "forcedDuplicate": "가져와집니다 – 중복 감지를 무시함",
       "duplicateOfLine": "이번 가져오기 배치의 {{line}}번째 줄과 중복됨",
-      "duplicateExisting": "포트폴리오에 있는 기존 활동과 중복됨"
+      "duplicateExisting": "포트폴리오에 있는 기존 활동과 중복됨",
+      "possibleDuplicate": "중복 가능성: 날짜, 유형, 값이 같은 활동이 이미 있습니다"
     },
     "confirm": {
       "noActivitiesTitle": "가져올 활동 없음",
-      "noActivitiesDescription": "모든 활동이 건너뛰어졌거나 검증 오류가 있습니다. 검토로 돌아가 문제를 해결하세요.",
+      "noActivitiesDescription": "모든 활동이 건너뛰어졌거나 중복이거나 검증 오류가 있습니다. 검토로 돌아가 문제를 해결하세요.",
       "readyTitle": "가져올 준비가 된 활동 {{count}}건",
       "warningsDescription": "활동 {{count}}건에 경고가 있지만 그대로 가져옵니다.",
       "forcedDuplicatesDescription_one": "\"그래도 가져오기\"로 표시된 중복 {{count}}건이 포함됩니다.",
@@ -1541,7 +1543,6 @@
       "charge": "구매",
       "payment": "대금 납부",
       "transfer": "현금서비스 / 잔액 이체",
-      "refund": "환불",
       "interest": "이자"
     },
     "statementAccounts": {
@@ -1685,7 +1686,7 @@
     "type_in_file_not_imported": "파일에 적힌 유형은 \"{{type}}\"이며 그대로 가져오지 않습니다. 이 행의 유형을 선택하거나 이 행을 건너뛰세요.",
     "date_not_recognized": "날짜를 인식할 수 없습니다",
     "map_type": "계속하기 전에 CSV 거래 유형을 매핑하세요",
-    "credit_card_types": "신용카드 가져오기는 청구, 결제, 출금 이체, 환불, 수수료 및 이자만 지원합니다",
+    "credit_card_types": "신용카드 가져오기는 청구, 결제, 출금 이체, 환불, 리워드, 수수료 및 이자만 지원합니다",
     "fee_or_amount": "수수료 거래에는 수수료 또는 금액이 필요합니다",
     "amount_or_fee": "세금 거래에는 금액 또는 수수료가 필요합니다",
     "amount_or_quantity": "이체 거래에는 금액 또는 수량이 필요합니다",

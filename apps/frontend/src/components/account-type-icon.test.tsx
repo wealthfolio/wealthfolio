@@ -35,6 +35,7 @@ describe("AccountTypeIconTile", () => {
       <AccountTypeIconTile accountType="SECURITIES" accountId="acc" platformId="IBKR" />,
     );
     expect(imageSrc(container)).toBe("data:image/png;base64,acc");
+    expect(container.querySelector('[data-slot="icon-tile"]')?.className).not.toContain("bg-white");
   });
 
   it("falls back to its platform's uploaded logo", () => {

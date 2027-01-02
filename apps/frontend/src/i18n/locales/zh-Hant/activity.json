@@ -44,10 +44,10 @@
   "subtype_drip": "股利再投資（DRIP）",
   "subtype_dividend_in_kind": "實物股利",
   "subtype_staking_reward": "質押獎勵",
-  "subtype_bonus": "贈金",
+  "subtype_bonus": "現金回饋、獎勵或獎金",
   "subtype_rebate": "交易手續費回饋",
-  "subtype_refund": "手續費退還",
-  "subtype_reimbursement": "費用補償",
+  "subtype_refund": "退款",
+  "subtype_reimbursement": "費用核銷",
   "subtype_option_expiry": "選擇權到期",
   "subtype_position_open": "建立部位",
   "subtype_position_close": "平倉",
@@ -325,7 +325,7 @@
     "investments": "投資",
     "spending": "支出",
     "health_filter_single": "正在顯示健康中心標記的交易",
-    "health_filter_multiple": "正在顯示健康中心標記的交易"
+    "health_filter_multiple": "健康中心已套用篩選條件"
   },
   "delete_modal": {
     "title": "刪除交易紀錄？",
@@ -1229,6 +1229,7 @@
       "warningsBadge_other": "{{count}} 項警告",
       "duplicatesBadge_one": "{{count}} 項重複",
       "duplicatesBadge_other": "{{count}} 項重複",
+      "duplicatesLeftOut": "除非標記為「仍然匯入」，否則不會匯入重複項目。",
       "willBeImportedTitle": "將匯入 {{all}} 筆交易紀錄中的 {{count}} 筆",
       "excludedDescription_one": "已排除 {{count}} 筆交易紀錄。你的資料已準備好匯入。",
       "excludedDescription_other": "已排除 {{count}} 筆交易紀錄。你的資料已準備好匯入。",
@@ -1262,11 +1263,12 @@
       "duplicate": "重複",
       "forcedDuplicate": "將匯入（略過重複檢查）",
       "duplicateOfLine": "與本次匯入批次中第 {{line}} 行重複",
-      "duplicateExisting": "與你投資組合中現有交易紀錄重複"
+      "duplicateExisting": "與你投資組合中現有交易紀錄重複",
+      "possibleDuplicate": "可能重複：已有日期、類型和數值皆相同的交易紀錄"
     },
     "confirm": {
       "noActivitiesTitle": "沒有可匯入的交易紀錄",
-      "noActivitiesDescription": "所有交易紀錄都已略過或有驗證錯誤。請返回檢查並修正問題。",
+      "noActivitiesDescription": "所有交易紀錄都已略過、重複或有驗證錯誤。請返回檢查並修正問題。",
       "readyTitle": "{{count}} 筆交易紀錄已準備好匯入",
       "warningsDescription": "{{count}} 筆交易紀錄有警告，但系統仍會匯入。",
       "forcedDuplicatesDescription_one": "包含 {{count}} 項標記為「仍然匯入」的重複。",
@@ -1560,7 +1562,6 @@
       "charge": "消費",
       "payment": "繳款",
       "transfer": "預借現金 / 餘額代償",
-      "refund": "退款",
       "interest": "利息"
     },
     "statementAccounts": {
@@ -1709,7 +1710,7 @@
     "type_in_file_not_imported": "檔案中的類型為「{{type}}」，不會按原樣匯入。請為此列選擇類型，或略過此列。",
     "date_not_recognized": "無法辨識日期",
     "map_type": "請先對應 CSV 活動類型再繼續",
-    "credit_card_types": "信用卡匯入僅支援消費、還款、轉出、退款、費用及利息",
+    "credit_card_types": "信用卡匯入僅支援消費、還款、轉出、退款、獎勵、費用及利息",
     "fee_or_amount": "費用活動必須填寫費用或金額",
     "amount_or_fee": "稅費活動必須填寫金額或費用",
     "amount_or_quantity": "轉帳活動必須填寫金額或數量",

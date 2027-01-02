@@ -104,7 +104,10 @@ export function resolveTickerLogoFilename(
   return marketMic ? `${filenameSymbol}-${marketMic}` : filenameSymbol;
 }
 
-/** Exact market logo first, then the unsuffixed logo used by US and shared listings. */
+/**
+ * Exact market logo first, then the unsuffixed logo used by US and shared listings.
+ * The iOS and macOS widgets port these rules in `apps/tauri/src/widget.rs`.
+ */
 export function resolveTickerLogoFilenames(
   symbol: unknown,
   exchangeMic?: unknown,

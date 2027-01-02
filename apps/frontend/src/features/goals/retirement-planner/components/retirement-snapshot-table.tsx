@@ -54,6 +54,9 @@ export function RetirementSnapshotTable({
   const pagedSnapshots = snapshots.slice(tablePage * PAGE_SIZE, (tablePage + 1) * PAGE_SIZE);
 
   if (snapshots.length === 0) return null;
+  // Only this year's row covers less than a whole year: today to 31 December.
+  const isPartYear = (snap: RetirementTrajectoryPoint) => (snap.yearFraction ?? 1) < 1;
+  const partYear = snapshots.find(isPartYear);
 
   return (
     <Card>
@@ -63,6 +66,11 @@ export function RetirementSnapshotTable({
             {t("goals:snapshot.table")}
           </div>
           <CardTitle className="text-sm">{t("goals:snapshot.title")}</CardTitle>
+          {partYear && (
+            <p className="text-muted-foreground mt-1 text-xs">
+              {t("goals:snapshot.part_year_note", { year: partYear.year })}
+            </p>
+          )}
           {hasPensionFunds && (
             <p className="text-muted-foreground mt-1 text-xs">{t("goals:snapshot.pension_note")}</p>
           )}
@@ -126,6 +134,11 @@ export function RetirementSnapshotTable({
                   </div>
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span className="text-xs font-medium tabular-nums">{snap.year}</span>
+                    {isPartYear(snap) && (
+                      <span className="text-muted-foreground text-2xs shrink-0">
+                        {t("goals:snapshot.from_today")}
+                      </span>
+                    )}
                     <Badge
                       variant={isFire ? "default" : "secondary"}
                       className="text-2xs h-5 shrink-0 px-2"
@@ -215,7 +228,14 @@ export function RetirementSnapshotTable({
                     }`}
                   >
                     <td className="py-1.5">{snap.age}</td>
-                    <td className="py-1.5">{snap.year}</td>
+                    <td className="py-1.5">
+                      {snap.year}
+                      {isPartYear(snap) && (
+                        <span className="text-muted-foreground text-2xs ms-1.5">
+                          {t("goals:snapshot.from_today")}
+                        </span>
+                      )}
+                    </td>
                     <td className="py-1.5">
                       <Badge variant={isFire ? "default" : "secondary"} className="text-xs">
                         {isFire ? phaseLabel : t("goals:snapshot.phase_acc")}

@@ -1,3 +1,4 @@
+import { ACTIVITY_SUBTYPES } from "@/lib/constants";
 import {
   getActivitySpendingAmount,
   isCashActivityIncome,
@@ -18,7 +19,7 @@ export function resolveCashActivitySubtype({
   existingActivityType,
   existingSubtype,
 }: ResolveCashActivitySubtypeInput): string | null {
-  if (activityType !== "CREDIT" || isCreditCardAccountType(accountType)) {
+  if (activityType !== "CREDIT") {
     return null;
   }
 
@@ -26,7 +27,22 @@ export function resolveCashActivitySubtype({
     return existingSubtype ?? null;
   }
 
-  return "REIMBURSEMENT";
+  return isCreditCardAccountType(accountType) ? null : ACTIVITY_SUBTYPES.REIMBURSEMENT;
+}
+
+/** REWARD is a form choice only. Both choices book a single credit. */
+export function resolveCashActivityChoice(input: ResolveCashActivitySubtypeInput) {
+  if (input.activityType === "REWARD") {
+    return { activityType: "CREDIT", subtype: ACTIVITY_SUBTYPES.BONUS };
+  }
+  const revertingReward =
+    input.activityType === "CREDIT" &&
+    input.existingActivityType === "CREDIT" &&
+    input.existingSubtype === ACTIVITY_SUBTYPES.BONUS;
+  return {
+    activityType: input.activityType,
+    subtype: revertingReward ? ACTIVITY_SUBTYPES.REFUND : resolveCashActivitySubtype(input),
+  };
 }
 
 function isTransferType(activityType: string | undefined): boolean {
@@ -130,7 +146,6 @@ export function describeTypeChange(
   next: TypeChangeSide,
   accountType?: string,
 ): { effect?: ReportingEffect; reversesBalance: boolean } | null {
-  if (saved.activityType === next.activityType) return null;
   const before = reportingEffect(saved.activityType, accountType, saved.subtype);
   const after = reportingEffect(next.activityType, accountType, next.subtype);
   const reversesBalance =

@@ -150,6 +150,8 @@ zlib-rs = { version = "0.6", default-features = false, features = ["std"] }
 
 [target.aarch64-apple-darwin.dependencies]
 bitflags = { version = "2", default-features = false, features = ["serde", "std"] }
+cookie = { version = "0.18", default-features = false, features = ["percent-encode"] }
+core-foundation-sys = { version = "0.8" }
 errno = { version = "0.3" }
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 idna = { version = "1" }

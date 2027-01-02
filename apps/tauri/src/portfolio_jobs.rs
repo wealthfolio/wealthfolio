@@ -108,6 +108,7 @@ impl JobObserver for TauriJobObserver {
                 wealthfolio_core::goals::summary_refresh_error_kind(&error)
             ),
         }
+        crate::widget::publish(&self.app_handle, &self.context).await;
     }
 }
 
@@ -136,7 +137,7 @@ pub async fn run_portfolio_request(
     }
 }
 
-/// The app's periodic market sync plus portfolio update (6h, after a 2min delay).
+/// The app's periodic market sync plus portfolio update (hourly, after a 2min delay).
 pub fn spawn_periodic_update(
     app_handle: AppHandle,
     context: Arc<ServiceContext>,
@@ -147,7 +148,7 @@ pub fn spawn_periodic_update(
         context.portfolio_coordinator(),
         observer,
         Duration::from_secs(120),
-        Duration::from_secs(6 * 3600),
+        Duration::from_secs(3600),
     ))
 }
 

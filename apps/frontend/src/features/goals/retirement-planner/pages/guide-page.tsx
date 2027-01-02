@@ -86,6 +86,9 @@ export default function GuidePage({ country }: { country?: string }) {
 
       <Section title={t("goals:guide.what_if.title")}>
         <div className="space-y-4">
+          <Term t={t("goals:guide.what_if.try_change_title")}>
+            {t("goals:guide.what_if.try_change_desc")}
+          </Term>
           <Term t={t("goals:guide.what_if.market_paths_title")}>
             {t("goals:guide.what_if.market_paths_desc")}
           </Term>
@@ -111,6 +114,9 @@ export default function GuidePage({ country }: { country?: string }) {
           </Term>
           <Term t={t("goals:guide.concepts.target_calc_title")}>
             {t("goals:guide.concepts.target_calc_desc")}
+          </Term>
+          <Term t={t("goals:guide.concepts.one_time_title")}>
+            {t("goals:guide.concepts.one_time_desc")}
           </Term>
           <Term t={t("goals:guide.concepts.inflation_title")}>
             {t("goals:guide.concepts.inflation_desc")}

@@ -1,6 +1,8 @@
 import i18next, { type TFunction } from "i18next";
 import { DEFAULT_DC_PAYOUT_ESTIMATE_RATE } from "./constants";
-import { activeExpenseItems } from "./expense-items";
+import { activeExpenseItems, isOneTime, overBeforeRetirementLabel } from "./expense-items";
+import { rowYearFraction, yearsUntilRow, type PlanCalendar } from "./plan-adapter";
+import type { RetirementStreamPayment, RetirementTrajectoryPoint } from "@/lib/types";
 import type { RetirementIncomeStream, RetirementPlan } from "../types";
 
 export type PlannerMode = "fire" | "traditional";
@@ -55,87 +57,143 @@ export function payoutPhaseReturn(
   return stream.postPayoutReturn ?? planRetirementReturn(plan);
 }
 
-export function projectedAnnualExpenseNominalAtAge(plan: RetirementPlan, age: number) {
-  const yearsFromNow = Math.max(0, age - plan.personal.currentAge);
+export function projectedAnnualExpenseNominalAtAge(
+  plan: RetirementPlan,
+  age: number,
+  calendar: PlanCalendar,
+) {
+  const yearsFromNow = yearsUntilRow(calendar, age);
   return activeExpenseItems(plan.expenses, age).reduce((sum, item) => {
     const rate = item.inflationRate ?? plan.investment.inflationRate;
     return sum + item.monthlyAmount * 12 * Math.pow(1 + rate, yearsFromNow);
   }, 0);
 }
 
+/** Mirror of the engine's `return_for_fraction`. */
+function returnForFraction(annualReturn: number, yearFraction: number) {
+  if (yearFraction >= 1 || !Number.isFinite(annualReturn)) return annualReturn;
+  return Math.pow(Math.max(0, 1 + annualReturn), yearFraction) - 1;
+}
+
+/** Mirror of the engine's `end_of_year_value_of_monthly_contributions`. */
+function endOfYearValueOfMonthlyContributions(
+  monthlyAmount: number,
+  annualReturn: number,
+  yearFraction: number,
+) {
+  if (monthlyAmount <= 0 || !Number.isFinite(monthlyAmount)) return 0;
+  const monthlyGrowth = Math.pow(Math.max(0.01, 1 + annualReturn), 1 / 12);
+  const monthlyReturn = monthlyGrowth - 1;
+  const valueOfWholeMonths = (wholeMonths: number) =>
+    Math.abs(monthlyReturn) <= 1e-9
+      ? monthlyAmount * wholeMonths
+      : (monthlyAmount * (Math.pow(monthlyGrowth, wholeMonths) - 1)) / monthlyReturn;
+  if (yearFraction >= 1) return valueOfWholeMonths(12);
+  // What is left of a month after the last whole one is paid at the end of the row.
+  const months = 12 * Math.max(0, yearFraction);
+  const wholeMonths = Math.floor(months);
+  const partMonth = months - wholeMonths;
+  return (
+    valueOfWholeMonths(wholeMonths) * Math.pow(monthlyGrowth, partMonth) + monthlyAmount * partMonth
+  );
+}
+
+/** Mirror of the engine's `resolve_plan_dc_payouts`, row by row like the projection. */
 function projectedDcMonthlyPayout(
   stream: RetirementIncomeStream,
-  currentAge: number,
+  calendar: PlanCalendar,
   retirementAge: number,
   defaultAccumulationReturn: number,
 ) {
   const payoutRate = Math.max(0, stream.payoutRate ?? DEFAULT_DC_PAYOUT_ESTIMATE_RATE);
-  if (stream.startAge <= currentAge) {
+  if (stream.startAge <= calendar.firstAge) {
     const fallback = (Math.max(0, stream.currentValue ?? 0) * payoutRate) / 12;
     return Math.max(0, stream.monthlyAmount ?? fallback);
   }
-  const totalYears = Math.max(0, stream.startAge - currentAge);
-  const contribYears = Math.max(0, Math.min(stream.startAge, retirementAge) - currentAge);
-  const growthOnlyYears = totalYears - contribYears;
-  const r = stream.accumulationReturn ?? defaultAccumulationReturn;
-  const initial = stream.currentValue ?? 0;
+  const r = Math.max(-0.99, stream.accumulationReturn ?? defaultAccumulationReturn);
   const monthly = stream.monthlyContribution ?? 0;
-  const fvLump = initial * Math.pow(1 + r, totalYears);
-  const monthlyGrowth = Math.pow(Math.max(0.01, 1 + r), 1 / 12);
-  const monthlyReturn = monthlyGrowth - 1;
-  const annualContributionEndValue =
-    Math.abs(monthlyReturn) <= 1e-9
-      ? monthly * 12
-      : (monthly * (Math.pow(monthlyGrowth, 12) - 1)) / monthlyReturn;
-  const fvAnnuityAtStop =
-    Math.abs(r) > 1e-9
-      ? (annualContributionEndValue * (Math.pow(1 + r, contribYears) - 1)) / r
-      : monthly * 12 * contribYears;
-  const fvAnnuity = fvAnnuityAtStop * Math.pow(1 + r, growthOnlyYears);
-  return ((fvLump + fvAnnuity) * payoutRate) / 12;
+  let balance = stream.currentValue ?? 0;
+  for (let age = calendar.firstAge; age < stream.startAge; age += 1) {
+    const yearFraction = rowYearFraction(calendar, age);
+    const contributions =
+      age < retirementAge ? endOfYearValueOfMonthlyContributions(monthly, r, yearFraction) : 0;
+    balance = balance * (1 + returnForFraction(r, yearFraction)) + contributions;
+  }
+  return (balance * payoutRate) / 12;
 }
 
-export function projectedAnnualIncomeNominalAtAge(
+/** What the streams paying in a projected year pay between them, as core lists them. */
+export function streamIncomeAtPoint(point: { incomeByStream?: RetirementStreamPayment[] }) {
+  return (point.incomeByStream ?? []).reduce((sum, payment) => sum + payment.amount, 0);
+}
+
+/**
+ * A projected row's flow as a full year's rate. The first row covers only what is left
+ * of the current year, so its contributions, income and spending are that part.
+ */
+export function annualizeRowFlow(value: number, row: { yearFraction?: number }): number;
+export function annualizeRowFlow(
+  value: number | undefined,
+  row: { yearFraction?: number },
+): number | undefined;
+export function annualizeRowFlow(value: number | undefined, row: { yearFraction?: number }) {
+  if (value === undefined) return undefined;
+  const fraction = row.yearFraction ?? 1;
+  return fraction > 0 && fraction < 1 ? value / fraction : value;
+}
+
+/**
+ * A projected row with its flows as a full year's rates, for what shows a year's
+ * amounts. Only the first row can cover less than a year. A row with a one-time amount
+ * dated in it keeps its totals as settled: that amount is paid whole, so they cannot be
+ * scaled up. What each repeating stream pays is still listed for a full year.
+ */
+export function rowAsFullYear(
   plan: RetirementPlan,
-  age: number,
-  retirementAge: number,
-) {
-  const yearsFromNow = Math.max(0, age - plan.personal.currentAge);
-
-  return plan.incomeStreams.reduce((sum, stream) => {
-    if (age < stream.startAge) return sum;
-
-    const growthYears =
-      stream.streamType === "dc" && stream.payoutMode === "drawdown"
-        ? Math.max(0, age - Math.max(stream.startAge, plan.personal.currentAge))
-        : yearsFromNow;
-
-    const baseMonthly =
-      stream.streamType === "dc"
-        ? projectedDcMonthlyPayout(
-            stream,
-            plan.personal.currentAge,
-            retirementAge,
-            planAccumulationReturn(plan),
-          )
-        : (stream.monthlyAmount ?? 0);
-    const annual = baseMonthly * 12;
-
-    if (stream.annualGrowthRate !== undefined) {
-      return sum + annual * Math.pow(1 + stream.annualGrowthRate, growthYears);
-    }
-    if (stream.adjustForInflation) {
-      return sum + annual * Math.pow(1 + plan.investment.inflationRate, growthYears);
-    }
-    return sum + annual;
-  }, 0);
+  row: RetirementTrajectoryPoint,
+): RetirementTrajectoryPoint {
+  const fraction = row.yearFraction ?? 1;
+  if (!(fraction > 0 && fraction < 1)) return row;
+  const oneTimeStreamIds = new Set(
+    plan.incomeStreams
+      .filter(
+        (stream) =>
+          stream.startAge === row.age &&
+          isOneTime({ startAge: stream.startAge, endAge: incomeEndAge(stream) }),
+      )
+      .map((stream) => stream.id),
+  );
+  const incomeByStream = row.incomeByStream?.map((payment) =>
+    oneTimeStreamIds.has(payment.streamId)
+      ? payment
+      : { ...payment, amount: annualizeRowFlow(payment.amount, row) },
+  );
+  const oneTimeDated =
+    oneTimeStreamIds.size > 0 || activeExpenseItems(plan.expenses, row.age).some(isOneTime);
+  if (oneTimeDated) return { ...row, incomeByStream };
+  return {
+    ...row,
+    annualExpenses: annualizeRowFlow(row.annualExpenses, row),
+    annualIncome: annualizeRowFlow(row.annualIncome, row),
+    netWithdrawalFromPortfolio: annualizeRowFlow(row.netWithdrawalFromPortfolio, row),
+    plannedExpenses: annualizeRowFlow(row.plannedExpenses, row),
+    fundedExpenses: annualizeRowFlow(row.fundedExpenses, row),
+    grossWithdrawal: annualizeRowFlow(row.grossWithdrawal, row),
+    annualTaxes: annualizeRowFlow(row.annualTaxes, row),
+    annualShortfall: annualizeRowFlow(row.annualShortfall, row),
+    incomeByStream,
+  };
 }
 
-export function incomeStreamMonthlyAmount(plan: RetirementPlan, stream: RetirementIncomeStream) {
+export function incomeStreamMonthlyAmount(
+  plan: RetirementPlan,
+  stream: RetirementIncomeStream,
+  calendar: PlanCalendar,
+) {
   if (stream.streamType === "dc") {
     return projectedDcMonthlyPayout(
       stream,
-      plan.personal.currentAge,
+      calendar,
       plan.personal.targetRetirementAge,
       planAccumulationReturn(plan),
     );
@@ -148,11 +206,24 @@ export function incomeAgeRangeLabel(
   horizonAge: number,
   t: TFunction = i18next.t,
 ) {
-  return t("goals:dashboard.coverage.age_range", { start: stream.startAge, end: horizonAge });
+  const endAge = incomeEndAge(stream);
+  if (isOneTime({ startAge: stream.startAge, endAge })) {
+    return t("goals:sidebar.once_at_age", { age: stream.startAge });
+  }
+  return t("goals:dashboard.coverage.age_range", {
+    start: stream.startAge,
+    end: endAge ?? horizonAge,
+  });
+}
+
+/** Ordinary income stops at its end age. A fund stops by its own payout rules. */
+export function incomeEndAge(stream: RetirementIncomeStream) {
+  return stream.streamType === "dc" ? undefined : stream.endAge;
 }
 
 export function isIncomeActiveAtAge(stream: RetirementIncomeStream, age: number) {
-  return age >= stream.startAge;
+  const endAge = incomeEndAge(stream);
+  return age >= stream.startAge && (endAge === undefined || age < endAge);
 }
 
 export function coverageTimingLabel(
@@ -160,14 +231,92 @@ export function coverageTimingLabel(
   startAge: number | undefined,
   endAge: number | undefined,
   age: number,
+  countedWhileSaving = false,
   t: TFunction = i18next.t,
+  retirementAge = age,
 ) {
   if (isActive) return null;
   if (startAge !== undefined && age < startAge)
     return t("goals:dashboard.coverage.starts_at", { age: startAge });
-  if (endAge !== undefined && age >= endAge)
-    return t("goals:dashboard.coverage.ended_at", { age: endAge });
+  // An item over before retirement started is read only if it is a one-time amount
+  // the plan counts at its own age. One that ended later is simply over.
+  if (endAge !== undefined && endAge <= retirementAge)
+    return overBeforeRetirementLabel(countedWhileSaving, t);
   return t("goals:dashboard.coverage.not_active");
+}
+
+interface CoverageChartSource {
+  age: number;
+  phase: string;
+  annualIncome: number;
+  netWithdrawalFromPortfolio: number;
+  plannedExpenses?: number;
+  fundedExpenses?: number;
+  annualShortfall?: number;
+  annualTaxes?: number;
+  incomeByStream?: RetirementStreamPayment[];
+}
+
+/**
+ * The first age on the coverage chart: the goal age, or the first working year that
+ * settled a confirmed one-time bill when that comes sooner. A receipt alone is not
+ * spending to cover.
+ */
+export function coverageChartStartAge(
+  trajectory: Pick<CoverageChartSource, "age" | "phase" | "plannedExpenses">[],
+  goalAge: number,
+) {
+  const firstBillAge = trajectory.find(
+    (point) => point.phase !== "fire" && (point.plannedExpenses ?? 0) > 0,
+  )?.age;
+  return Math.min(goalAge, firstBillAge ?? goalAge);
+}
+
+/**
+ * One year of the coverage chart, in that year's money.
+ *
+ * A retirement year is the engine's own. A year still waiting to be funded, at or after
+ * the goal age, shows what retiring would cost against what is there to pay it. A
+ * working year before the goal age shows only what it really settled: a confirmed
+ * one-time bill, the receipts that paid it and what was drawn for the rest. A bill a
+ * waiting year left unpaid stays unpaid in its budget.
+ */
+export function coverageChartYear(
+  plan: RetirementPlan,
+  point: CoverageChartSource,
+  calendar: PlanCalendar,
+) {
+  const drawn = Math.max(0, point.netWithdrawalFromPortfolio);
+  let planned: number;
+  let incomeAvailable: number;
+  let unpaid: number | undefined;
+  if (point.phase === "fire") {
+    planned =
+      point.plannedExpenses ?? projectedAnnualExpenseNominalAtAge(plan, point.age, calendar);
+    incomeAvailable = point.annualIncome;
+    unpaid = point.annualShortfall;
+  } else if (point.age >= plan.personal.targetRetirementAge) {
+    planned = projectedAnnualExpenseNominalAtAge(plan, point.age, calendar);
+    // Income that retiring would bring did not pay a bill this year left unpaid.
+    incomeAvailable = Math.min(
+      streamIncomeAtPoint(point),
+      planned - drawn - (point.annualShortfall ?? 0),
+    );
+  } else {
+    planned = point.plannedExpenses ?? 0;
+    incomeAvailable = (point.fundedExpenses ?? 0) - drawn;
+    unpaid = point.annualShortfall;
+  }
+  const plannedSpending = Math.max(0, planned);
+  const retirementIncome = Math.min(plannedSpending, Math.max(0, incomeAvailable));
+  const portfolioWithdrawal = Math.min(plannedSpending - retirementIncome, drawn);
+  return {
+    plannedSpending,
+    retirementIncome,
+    portfolioWithdrawal,
+    shortfall: Math.max(0, unpaid ?? plannedSpending - retirementIncome - portfolioWithdrawal),
+    taxes: Math.max(0, point.annualTaxes ?? 0),
+  };
 }
 
 interface CoverageSnapshotLike {
@@ -201,11 +350,14 @@ export function resolveCoverageAnnualNominalValues({
   fallbackMonthlyIncome,
   effectiveTaxRate,
 }: CoverageAnnualNominalValuesInput): CoverageAnnualNominalValues {
+  // A saving year's own figures are a confirmed one-time amount it settled, not the
+  // budget this card is about.
   const snapshotSpending =
-    snapshot?.plannedExpenses ?? (snapshot?.phase === "fire" ? snapshot.annualExpenses : undefined);
+    snapshot?.phase === "fire" ? (snapshot.plannedExpenses ?? snapshot.annualExpenses) : undefined;
   const snapshotIncome = snapshot?.phase === "fire" ? snapshot.annualIncome : undefined;
+  // Zero while still accumulating: a plan that never retires draws nothing for it.
   const snapshotPortfolioGap =
-    snapshot?.phase === "fire" ? snapshot.netWithdrawalFromPortfolio : undefined;
+    snapshot && snapshot.phase !== "fire" ? 0 : snapshot?.netWithdrawalFromPortfolio;
   const snapshotGrossWithdrawal = snapshot?.phase === "fire" ? snapshot.grossWithdrawal : undefined;
   const snapshotTaxes = snapshot?.phase === "fire" ? snapshot.annualTaxes : undefined;
 
@@ -277,6 +429,7 @@ interface RetirementOverviewLike {
   successStatus?: string;
   failureAge?: number | null;
   spendingShortfallAge?: number | null;
+  savingShortfallAge?: number | null;
   incomeStreamExhaustion?: { label: string; exhaustedAge: number }[] | null;
 }
 
@@ -296,6 +449,7 @@ export interface RetirementReadiness {
     | "status-only"
     | "unreachable-target"
     | "spending-gap"
+    | "bill-unpaid"
     | "portfolio-depletion"
     | "fund-exhaustion"
     | "on-track"
@@ -352,6 +506,15 @@ function deriveRetirementGuidance(
       tone: "watch",
       problem: "spending-gap",
       body: t("goals:dashboard.guidance.gap", { age: overview.spendingShortfallAge }),
+    };
+  }
+
+  if (overview.savingShortfallAge != null) {
+    return {
+      // The bill is still the thing to name on a plan that is off track for its timing.
+      tone: overview.status === "off_track" ? "bad" : "watch",
+      problem: "bill-unpaid",
+      body: t("goals:dashboard.guidance.bill", { age: overview.savingShortfallAge }),
     };
   }
 

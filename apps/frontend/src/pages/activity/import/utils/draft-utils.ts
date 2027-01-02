@@ -133,7 +133,7 @@ export function inferExpenseReversalBoundary(
 export function reconcileExpenseReversalBoundary(
   currentDraft: DraftActivity,
   updates: Partial<DraftActivity>,
-  accountTypeById: ReadonlyMap<string, AccountType>,
+  accountTypeById: ReadonlyMap<string, string>,
 ): Partial<DraftActivity> {
   const changesBoundaryInputs = ["accountId", "activityType", "subtype"].some(
     (field) => field in updates,
@@ -203,7 +203,6 @@ const EXTERNAL_EXPENSE_REVERSAL_LABELS = new Set([
   "MERCHANTREFUND",
   "PURCHASEREFUND",
   "PURCHASERETURN",
-  "CASHBACK",
 ]);
 
 function normalizeSignAwareActivityLabel(value: string | undefined): string {

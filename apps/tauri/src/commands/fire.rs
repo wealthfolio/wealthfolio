@@ -4,18 +4,20 @@ use std::sync::Arc;
 use rust_decimal::prelude::ToPrimitive;
 
 use crate::context::ServiceContext;
-use wealthfolio_core::goals::validate_retirement_plan;
+use wealthfolio_core::goals::{
+    validate_retirement_plan, PairedMarketPath, RetirementProposal, RetirementProposalPlans,
+};
 use wealthfolio_core::planning::retirement::{
     normalize_retirement_plan_ages, RetirementPlan, RetirementTimingMode,
 };
 use wealthfolio_core::portfolio::fire::{
     project_retirement_with_mode, run_decision_sensitivity_matrix_with_mode,
     run_monte_carlo_with_mode_and_seed, run_scenario_analysis_with_mode, run_sorr,
-    run_stress_tests_with_mode,
+    run_sorr_from_projection, run_stress_tests_with_mode,
 };
 use wealthfolio_core::portfolio::fire::{
     DecisionSensitivityMap, DecisionSensitivityMatrix, FireProjection, MonteCarloResult,
-    ScenarioResult, SorrScenario, StressTestResult,
+    PairedMarketRisk, ScenarioResult, SorrScenario, StressTestResult,
 };
 use wealthfolio_core::portfolio::valuation::CurrentAccountValuationService;
 use wealthfolio_core::utils::time_utils::{parse_user_timezone_or_default, user_today};
@@ -192,6 +194,49 @@ pub async fn run_retirement_monte_carlo(
     .await
 }
 
+/// The saved plan and a proposal on the same market paths. Saves nothing.
+#[tauri::command]
+pub async fn compare_retirement_market_risk(
+    goal_id: String,
+    proposal: RetirementProposal,
+    n_sims: Option<u32>,
+    state: ProfileAccess,
+) -> Result<PairedMarketRisk, String> {
+    let plans = prepare_proposal_plans(&state, &goal_id, &proposal).await?;
+    let n = normalize_sim_count(n_sims);
+    run_retirement_blocking(move || plans.market_risk(n)).await
+}
+
+/// One market path, year by year, as the saved plan and a proposal go through it.
+#[tauri::command]
+pub async fn replay_retirement_market_path(
+    goal_id: String,
+    proposal: RetirementProposal,
+    path: u32,
+    state: ProfileAccess,
+) -> Result<PairedMarketPath, String> {
+    let plans = prepare_proposal_plans(&state, &goal_id, &proposal).await?;
+    run_retirement_blocking(move || plans.market_path(path)).await
+}
+
+async fn prepare_proposal_plans(
+    state: &ProfileAccess,
+    goal_id: &str,
+    proposal: &RetirementProposal,
+) -> Result<RetirementProposalPlans, String> {
+    let context = state.context()?;
+    let valuation_map = context
+        .goal_service()
+        .current_valuation_map()
+        .await
+        .map_err(|e| e.to_string())?;
+    context
+        .goal_service()
+        .prepare_retirement_proposal_plans(goal_id, proposal, &valuation_map)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn run_retirement_stress_tests(
     plan: RetirementPlan,
@@ -252,17 +297,31 @@ pub async fn run_retirement_sorr(
 ) -> Result<Vec<SorrScenario>, String> {
     let context = state.context()?;
     let as_of = user_today(parse_user_timezone_or_default(&context.get_timezone()));
-    let plan = if let Some(goal_id) = &goal_id {
+    if let Some(goal_id) = &goal_id {
+        // A saved goal's crash paths start from the balances its own projection
+        // retires on. The age and total sent with the request are what the page
+        // shows, and are only checked against it.
         let valuation_map = build_valuation_map(&context).await?;
-        context
+        let prepared = context
             .goal_service()
             .prepare_retirement_simulation_input(goal_id, &valuation_map)
             .await
-            .map_err(|e| e.to_string())?
-            .plan
-    } else {
-        normalize_and_validate_plan(plan, as_of)?
-    };
+            .map_err(|e| e.to_string())?;
+        return run_retirement_blocking(move || {
+            run_sorr_from_projection(
+                &prepared.plan,
+                prepared.current_portfolio,
+                prepared.planner_mode,
+                as_of,
+                retirement_start_age,
+                portfolio_at_fire,
+            )
+        })
+        .await?
+        // The refusal's code, which the page turns into its own words.
+        .map_err(String::from);
+    }
+    let plan = normalize_and_validate_plan(plan, as_of)?;
     run_retirement_blocking(move || run_sorr(&plan, portfolio_at_fire, retirement_start_age)).await
 }
 

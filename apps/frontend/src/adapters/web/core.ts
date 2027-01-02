@@ -70,6 +70,7 @@ export const COMMANDS: CommandMap = {
   get_performance_summaries: { method: "POST", path: "/performance/summaries" },
   get_realized_sales: { method: "POST", path: "/performance/realized-sales" },
   get_income_summary: { method: "POST", path: "/income/summary/query" },
+  get_income_report: { method: "POST", path: "/income/report" },
   // Goals
   get_goals: { method: "GET", path: "/goals" },
   get_goal: { method: "GET", path: "/goals" },
@@ -84,6 +85,10 @@ export const COMMANDS: CommandMap = {
   refresh_goal_summary: { method: "POST", path: "/goals" },
   refresh_all_goal_summaries: { method: "POST", path: "/goals/refresh-summaries" },
   get_retirement_overview: { method: "GET", path: "/goals" },
+  compare_retirement_proposal: { method: "POST", path: "/goals" },
+  apply_retirement_proposal: { method: "POST", path: "/goals" },
+  compare_retirement_market_risk: { method: "POST", path: "/goals" },
+  replay_retirement_market_path: { method: "POST", path: "/goals" },
   get_save_up_overview: { method: "GET", path: "/goals" },
   preview_save_up_overview: { method: "POST", path: "/goals/save-up/preview" },
   // Retirement plan simulations
@@ -255,6 +260,7 @@ export const COMMANDS: CommandMap = {
   delete_categorization_rule: { method: "DELETE", path: "/spending/rules" },
   rerun_categorization_rules: { method: "POST", path: "/spending/rules/rerun" },
   rerun_categorization_rules_detailed: { method: "POST", path: "/spending/rules/rerun/detailed" },
+  get_rule_offer: { method: "GET", path: "/spending/rules/offer" },
   preview_categorization_rule: { method: "POST", path: "/spending/rules/preview" },
   preview_categorization_rule_counts: { method: "POST", path: "/spending/rules/preview/counts" },
   list_rule_presets: { method: "GET", path: "/spending/rule-presets" },
@@ -842,6 +848,7 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
       body = JSON.stringify({ scopes, startDate, endDate, profile });
       break;
     }
+    case "get_income_report":
     case "get_realized_sales": {
       const { filter, startDate, endDate } = payload as {
         filter: unknown;
@@ -913,6 +920,32 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "get_retirement_overview": {
       const { goalId } = payload as { goalId: string };
       url += `/${encodeURIComponent(goalId)}/retirement/overview`;
+      break;
+    }
+    case "compare_retirement_proposal": {
+      const { goalId, proposal } = payload as {
+        goalId: string;
+        proposal: Record<string, unknown>;
+      };
+      url += `/${encodeURIComponent(goalId)}/retirement/compare`;
+      body = JSON.stringify(proposal);
+      break;
+    }
+    case "compare_retirement_market_risk":
+    case "replay_retirement_market_path": {
+      const { goalId, ...request } = payload as { goalId: string } & Record<string, unknown>;
+      const route = command === "compare_retirement_market_risk" ? "market-risk" : "market-path";
+      url += `/${encodeURIComponent(goalId)}/retirement/compare/${route}`;
+      body = JSON.stringify(request);
+      break;
+    }
+    case "apply_retirement_proposal": {
+      const { goalId, request } = payload as {
+        goalId: string;
+        request: Record<string, unknown>;
+      };
+      url += `/${encodeURIComponent(goalId)}/retirement/apply`;
+      body = JSON.stringify(request);
       break;
     }
     case "get_save_up_overview": {
@@ -1634,6 +1667,11 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "preview_categorization_rule": {
       const { rule } = payload as { rule: Record<string, unknown> };
       body = JSON.stringify(rule);
+      break;
+    }
+    case "get_rule_offer": {
+      const { activityId } = payload as { activityId: string };
+      url += `/${encodeURIComponent(activityId)}`;
       break;
     }
     case "preview_categorization_rule_counts": {

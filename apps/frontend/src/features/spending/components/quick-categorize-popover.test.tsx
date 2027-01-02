@@ -26,7 +26,7 @@ vi.mock("@/hooks/use-taxonomies", () => {
       { id: "orphan", name: "Orphan", parentId: "deleted", sortOrder: 0 },
     ],
     income_sources: [],
-    savings_categories: [],
+    savings_categories: [{ id: "reserve", name: "Emergency Fund", parentId: null, sortOrder: 1 }],
   };
   return {
     useTaxonomy: (id: keyof typeof categories) => ({ data: { categories: categories[id] } }),
@@ -55,6 +55,22 @@ function renderPicker(props: Partial<QuickCategorizePopoverProps> = {}) {
     />,
   );
 }
+
+it("offers savings explicitly without changing the spending category on cancel", async () => {
+  const user = userEvent.setup();
+  const onSavingChange = vi.fn();
+  const onSelect = vi.fn();
+  renderPicker({ selectedCategoryId: "coffee", onSavingChange, onSelect });
+  await user.click(screen.getByRole("button", { name: "Pick" }));
+  await user.click(screen.getByText("Count as savings"));
+  expect(screen.queryByText("Coffee")).not.toBeInTheDocument();
+  await user.click(screen.getByText("Use automatic classification"));
+  expect(onSavingChange).not.toHaveBeenCalled();
+  await user.click(screen.getByText("Count as savings"));
+  await user.click(screen.getByText("Emergency Fund"));
+  expect(onSavingChange).toHaveBeenCalledExactlyOnceWith("reserve");
+  expect(onSelect).not.toHaveBeenCalled();
+});
 
 it("lists each parent followed by its children in sibling order", async () => {
   const user = userEvent.setup();

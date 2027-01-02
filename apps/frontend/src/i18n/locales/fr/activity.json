@@ -45,9 +45,9 @@
   "subtype_drip": "Dividende réinvesti (DRIP)",
   "subtype_dividend_in_kind": "Dividende en nature",
   "subtype_staking_reward": "Récompense de staking",
-  "subtype_bonus": "Bonus",
+  "subtype_bonus": "Remise en argent, récompense ou bonus",
   "subtype_rebate": "Ristourne sur transaction",
-  "subtype_refund": "Remboursement de frais",
+  "subtype_refund": "Remboursement",
   "subtype_reimbursement": "Remboursement",
   "subtype_option_expiry": "Expiration d'option",
   "subtype_position_open": "Ouverture de position",
@@ -326,7 +326,7 @@
     "investments": "Investissements",
     "spending": "Dépenses",
     "health_filter_single": "Affichage de la transaction signalée par le Centre de santé",
-    "health_filter_multiple": "Affichage des transactions signalées par le Centre de santé"
+    "health_filter_multiple": "Filtres appliqués par le Centre de santé"
   },
   "delete_modal": {
     "title": "Supprimer l'activité ?",
@@ -1272,6 +1272,7 @@
       "warningsBadge_many": "{{count}} avertissements",
       "duplicatesBadge_one": "{{count}} doublon",
       "duplicatesBadge_other": "{{count}} doublons",
+      "duplicatesLeftOut": "Les doublons ne seront pas importés, sauf si vous les marquez « Importer quand même ».",
       "duplicatesBadge_many": "{{count}} doublons",
       "willBeImportedTitle": "{{count}} activités sur {{all}} seront importées",
       "excludedDescription_one": "{{count}} activité est exclue. Vos données sont prêtes à être importées.",
@@ -1309,11 +1310,12 @@
       "duplicate": "Doublon",
       "forcedDuplicate": "Sera importé – contourne la détection de doublons",
       "duplicateOfLine": "Doublon de la ligne {{line}} dans ce lot d'import",
-      "duplicateExisting": "Doublon d'une activité existante dans votre portefeuille"
+      "duplicateExisting": "Doublon d'une activité existante dans votre portefeuille",
+      "possibleDuplicate": "Doublon possible : une activité avec la même date, le même type et les mêmes valeurs existe déjà"
     },
     "confirm": {
       "noActivitiesTitle": "Aucune activité à importer",
-      "noActivitiesDescription": "Toutes les activités ont été ignorées ou comportent des erreurs de validation. Revenez à la vérification et corrigez les problèmes.",
+      "noActivitiesDescription": "Toutes les activités ont été ignorées, sont des doublons ou comportent des erreurs de validation. Revenez à la vérification et corrigez les problèmes.",
       "readyTitle": "{{count}} activités prêtes à être importées",
       "warningsDescription": "{{count}} activités comportent des avertissements mais seront tout de même importées.",
       "forcedDuplicatesDescription_one": "Comprend {{count}} doublon marqué « importer quand même ».",
@@ -1625,7 +1627,6 @@
       "charge": "Achat",
       "payment": "Paiement",
       "transfer": "Avance de fonds / Transfert de solde",
-      "refund": "Remboursement",
       "interest": "Intérêts"
     },
     "statementAccounts": {
@@ -1797,7 +1798,7 @@
     "type_in_file_not_imported": "Le fichier indique « {{type}} », qui n'est pas importé tel quel. Choisissez un type pour cette ligne, ou ignorez-la.",
     "date_not_recognized": "Date non reconnue",
     "map_type": "Associez le type d’activité CSV avant de continuer",
-    "credit_card_types": "Les imports de cartes de crédit acceptent uniquement les achats, paiements, virements sortants, remboursements, frais et intérêts",
+    "credit_card_types": "Les imports de cartes de crédit acceptent uniquement les achats, paiements, virements sortants, remboursements, récompenses, frais et intérêts",
     "fee_or_amount": "Indiquez des frais ou un montant pour cette activité",
     "amount_or_fee": "Indiquez un montant ou des frais pour l’impôt",
     "amount_or_quantity": "Indiquez un montant ou une quantité pour le transfert",

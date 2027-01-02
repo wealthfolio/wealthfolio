@@ -4,6 +4,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `accounts.getAll(includeArchived?)`: pass `true` to include archived accounts,
+  which have `isArchived: true`. An add-on that keeps a link to an account can
+  then tell an archived account from a deleted one. Without the argument,
+  archived accounts are left out, as before.
+
+### Changed
+
+- Saving an activity or a holdings snapshot no longer changes how a stored asset
+  is priced. `quoteMode` on an activity's `asset`, and `dataSource: 'MANUAL'` on
+  a snapshot holding, apply only to an asset the save creates. To change a
+  stored asset, call `assets.updateQuoteMode()`.
+- `IncomeSummary.yoyGrowth` for `YTD` compares income through today with last
+  year's through the same day, instead of with the whole of last year. It is
+  `null` when last year had no converted income by that day.
+- `portfolio.getIncomeSummary()` leaves income dated after today out of every
+  period, in totals, averages and breakdowns, until its day.
+
 ## [3.14.1] - 2026-12-22
 
 ### Added

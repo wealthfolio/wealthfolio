@@ -5,6 +5,7 @@ import {
   describeTypeChange,
   linkableTransferType,
   resolveCashActivitySubtype,
+  resolveCashActivityChoice,
 } from "./cash-activity-form-utils";
 
 describe("resolveCashActivitySubtype", () => {
@@ -28,7 +29,7 @@ describe("resolveCashActivitySubtype", () => {
     ).toBe("BONUS");
   });
 
-  it("does not assign reimbursement subtype to credit-card credits", () => {
+  it("preserves a saved card reward on unrelated edits", () => {
     expect(
       resolveCashActivitySubtype({
         activityType: "CREDIT",
@@ -36,8 +37,31 @@ describe("resolveCashActivitySubtype", () => {
         existingActivityType: "CREDIT",
         existingSubtype: "BONUS",
       }),
-    ).toBeNull();
+    ).toBe("BONUS");
   });
+
+  it.each([AccountType.CREDIT_CARD, AccountType.CASH])(
+    "books rewards and refunds as credits on %s",
+    (accountType) => {
+      const reward = resolveCashActivityChoice({ activityType: "REWARD", accountType });
+      expect(reward).toEqual({ activityType: "CREDIT", subtype: "BONUS" });
+      const refund = resolveCashActivityChoice({
+        activityType: "CREDIT",
+        accountType,
+        existingActivityType: "CREDIT",
+        existingSubtype: "BONUS",
+      });
+      expect(refund).toEqual({ activityType: "CREDIT", subtype: "REFUND" });
+      expect(describeTypeChange(refund, reward, accountType)).toEqual({
+        effect: "income",
+        reversesBalance: false,
+      });
+      expect(describeTypeChange(reward, refund, accountType)).toEqual({
+        effect: "refund",
+        reversesBalance: false,
+      });
+    },
+  );
 });
 
 describe("cashActivityFlowMetadata", () => {

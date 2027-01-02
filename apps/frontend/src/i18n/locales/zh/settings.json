@@ -61,6 +61,8 @@
   "appearance_switch_to_light": "切换到浅色",
   "appearance_theme_suggests": "{{theme}} 建议使用{{value}}",
   "appearance_use_theme_defaults": "使用主题默认设置",
+  "appearance_haptics_title": "触感反馈",
+  "appearance_haptics_description": "点按、滑动或查看图表时轻微振动。",
   "appearance_menu_bar": "显示菜单栏",
   "appearance_menu_bar_description": "切换以显示应用菜单栏。",
   "appearance_gain_colors_title": "涨跌颜色",
@@ -156,9 +158,6 @@
   "addons_security_message": "仅从可信来源安装插件。插件可以访问您的应用数据。",
   "addons_tab_installed": "已安装",
   "addons_tab_available": "可用",
-  "addons_installed_title": "已安装的插件",
-  "addons_installed_count_one": "已安装 {{count}} 个插件",
-  "addons_installed_count_other": "已安装 {{count}} 个插件",
   "addons_updates_available_one": "{{count}} 项更新可用",
   "addons_updates_available_other": "{{count}} 项更新可用",
   "addons_updates_critical": "（{{count}} 项关键）",
@@ -167,7 +166,6 @@
   "addons_install_from_file": "从文件安装",
   "addons_install_from_file_description": "从本地 ZIP 文件安装插件。仅从可信来源安装插件。",
   "addons_browse_button": "浏览插件",
-  "addons_browse_short": "浏览",
   "addons_loading": "正在加载插件...",
   "addons_empty_title": "未安装任何插件",
   "addons_empty_description": "安装您的第一个插件，以扩展 Wealthfolio 的功能，开始使用吧。",
@@ -178,8 +176,6 @@
   "addons_remove_confirm_title": "移除插件",
   "addons_remove_confirm_message": "确定要移除 <strong>{{name}}</strong> 吗？",
   "addons_remove_confirm_description": "此操作无法撤销。该插件将从您的系统中完全移除。",
-  "addons_rating_thanks": "谢谢您！",
-  "addons_rating_success": "您的评分已成功提交。",
   "addons_install_cancelled": "安装已取消",
   "addons_install_cancelled_description": "插件安装已被用户取消。",
   "export_title": "数据导出",
@@ -397,6 +393,8 @@
   "addon_store_no_match": "没有插件匹配您搜索的“{{query}}”。请尝试其他关键词或清除搜索。",
   "addon_store_no_filters": "没有插件匹配您当前的筛选条件。请尝试调整筛选条件或刷新商店。",
   "addon_store_clear_search_button": "清除搜索",
+  "addon_store_community_description": "银行导入、分析、税务工具等。由各自的开发者发布和支持，而非 Wealthfolio。",
+  "addon_store_community_title": "探索社区插件",
   "addon_store_show_all": "显示所有插件",
   "addon_store_categories": "类别",
   "addon_store_clear_filter": "清除筛选",
@@ -410,7 +408,8 @@
   "addon_update_successful": "更新成功",
   "addon_update_success_message": "{{name}} 已更新至版本 {{version}}。",
   "addon_update_failed": "更新失败",
-  "addon_update_available": "有可用更新",
+  "addon_update_version_available": "新版本 {{version}} 可用",
+  "addon_update_current_version": "当前版本：{{version}}",
   "addon_update_critical": "关键更新",
   "addon_update_breaking": "重大变更",
   "addon_update_release_notes": "发行说明",
@@ -418,6 +417,10 @@
   "addon_update_updating": "更新中...",
   "addon_update_update_button": "更新",
   "addon_update_requires": "需要 Wealthfolio {{version}} 或更高版本",
+  "addon_update_get_on_github": "前往 GitHub 获取",
+  "addon_update_install_zip": "安装 ZIP",
+  "addon_update_trust": "请仅安装您信任的插件。",
+  "addon_update_not_reviewed": "此插件由其开发者制作和支持，未经 Wealthfolio 审核。",
   "addon_card_by": "作者：{{author}}",
   "addon_card_details": "详情",
   "addon_card_screenshots": "截图",
@@ -976,6 +979,7 @@
     "imported_count_other": "已导入 {{count}} 条",
     "failed_count_other": "失败 {{count}} 条",
     "feature_dividends": "股息",
+    "feature_upcoming_dividends": "即将派发的股息",
     "coverageLabels": {
       "User-defined": "用户自定义",
       "Global": "全球",
@@ -1477,7 +1481,7 @@
       },
       "market_data_write": {
         "label": "市场数据——写入",
-        "description": "保存已审核的价格（报价），刷新或替换资产的价格历史，并更改资产的定价方式：代码、交易所、报价货币、报价模式或数据提供商。需要持仓与价值（读取）作用域。"
+        "description": "保存或移除已审核的价格（报价），刷新或替换资产的价格历史，并更改资产的定价方式：代码、交易所、报价货币、报价模式或数据提供商。需要持仓与价值（读取）作用域。"
       },
       "spending_read": {
         "label": "查看支出",
@@ -1497,7 +1501,7 @@
       },
       "holdings_write": {
         "label": "持仓——写入",
-        "description": "为按持仓跟踪的账户保存持仓快照（某一日期的持仓和现金），并添加另类资产和负债。需要持仓与价值（读取）作用域。"
+        "description": "为按持仓跟踪的账户保存或删除持仓快照（某一日期的持仓和现金），并添加或编辑另类资产和负债。需要持仓与价值（读取）作用域。"
       }
     },
     "preset": {

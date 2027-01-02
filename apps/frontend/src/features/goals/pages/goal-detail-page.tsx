@@ -43,6 +43,7 @@ import {
   normalizeRetirementPlan,
   createDefaultRetirementPlan,
   inferBirthYearMonthFromAge,
+  planCalendar,
 } from "@/features/goals/retirement-planner/lib/plan-adapter";
 import { buildGoalMilestones } from "@/features/goals/retirement-planner/lib/goal-milestones";
 import { usePortfolioData } from "@/features/goals/retirement-planner/hooks/use-portfolio";
@@ -71,7 +72,7 @@ export default function GoalDetailPage() {
 
   const { goal, plan, fundingRules, isLoading, error } = useGoalDetail(goalId);
   const { savePlanMutation } = useGoalPlanMutations(goalId ?? "");
-  const { mutate: savePlan } = savePlanMutation;
+  const { mutateAsync: savePlan } = savePlanMutation;
   const { deleteMutation } = useGoalMutations();
   // Back to the list once the goal is deleted, from the result rather than the
   // delete's own callback: React Query skips that callback while a phone screen
@@ -92,7 +93,10 @@ export default function GoalDetailPage() {
 
   // Fetch backend-computed retirement overview when a retirement plan exists
   const retirementOverviewQuery = useRetirementOverview(isRetirement && plan ? goalId : undefined);
-  const { data: retirementOverview } = retirementOverviewQuery;
+  const valuationIncomplete = goal?.summaryCurrentValue == null;
+  // A failed refresh can leave a previous projection in the query cache.
+  const projectionUnavailable = valuationIncomplete || Boolean(retirementOverviewQuery.error);
+  const retirementOverview = projectionUnavailable ? undefined : retirementOverviewQuery.data;
 
   // Fetch backend-computed save-up overview when this is a save-up goal
   const { data: saveUpOverview } = useSaveUpOverview(isSaveUp ? goalId : undefined);
@@ -119,25 +123,23 @@ export default function GoalDetailPage() {
 
   // Retirement pages land on Overview because all primary settings live in the dashboard sidebar.
   const [activeTab, setActiveTab] = useState("overview");
+  // Returning to What If on recovery would discard edits made during the outage.
+  useEffectOnChange(() => {
+    if (projectionUnavailable) setActiveTab("overview");
+  }, [projectionUnavailable]);
 
   const handleSaveRetirementPlan = useCallback(
-    (updated: RetirementPlan, nextPlannerMode?: PlannerMode) => {
+    async (updated: RetirementPlan, nextPlannerMode?: PlannerMode) => {
       if (!goalId) return;
-      savePlan(
-        {
-          goalId,
-          planKind: "retirement",
-          plannerMode: nextPlannerMode ?? plan?.plannerMode ?? "traditional",
-          settingsJson: JSON.stringify(
-            normalizeRetirementPlan({ ...updated, currency: baseCurrency }, today),
-          ),
-        },
-        {
-          onSuccess: () => {
-            // Backend auto-refreshes summary after plan save
-          },
-        },
-      );
+      // Backend auto-refreshes summary after plan save
+      await savePlan({
+        goalId,
+        planKind: "retirement",
+        plannerMode: nextPlannerMode ?? plan?.plannerMode ?? "traditional",
+        settingsJson: JSON.stringify(
+          normalizeRetirementPlan({ ...updated, currency: baseCurrency }, today),
+        ),
+      });
     },
     [baseCurrency, goalId, plan?.plannerMode, savePlan, today],
   );
@@ -153,7 +155,11 @@ export default function GoalDetailPage() {
     goal?.summaryCurrentValue == null
       ? null
       : isRetirement && plan && retirementOverview
-        ? { kind: "retirement", trajectory: retirementOverview.trajectory }
+        ? {
+            kind: "retirement",
+            trajectory: retirementOverview.trajectory,
+            incomeStreams: retirementPlan.incomeStreams,
+          }
         : isSaveUp && saveUpOverview
           ? { kind: "save_up", trajectory: saveUpOverview.trajectory }
           : null;
@@ -227,6 +233,16 @@ export default function GoalDetailPage() {
     },
   ] satisfies ActionPaletteGroup[];
   const hasRetirementTabs = isRetirement && Boolean(plan);
+  const valuationNotice = valuationIncomplete ? (
+    <div className="flex flex-col items-center gap-3 py-12 text-center">
+      <p className="text-2xl font-semibold">N/A</p>
+      <p className="text-muted-foreground text-sm">{t("common:valuation_incomplete")}</p>
+      <Link to="/health" className="text-sm underline underline-offset-4">
+        {t("common:notifications.review_the_details_in_the_health_center")}
+      </Link>
+    </div>
+  ) : null;
+  const showRetirementTabs = hasRetirementTabs && !projectionUnavailable;
   const retirementTabItems = [
     {
       value: "overview",
@@ -247,7 +263,7 @@ export default function GoalDetailPage() {
       ),
     },
   ];
-  const retirementTabs = hasRetirementTabs ? (
+  const retirementTabs = showRetirementTabs ? (
     <div className="hidden md:block">
       <AnimatedToggleGroup
         variant="default"
@@ -273,7 +289,7 @@ export default function GoalDetailPage() {
         <Icons.HelpCircle className="size-4" />
       </Button>
     ) : null;
-  const mobileRetirementTabs = hasRetirementTabs ? (
+  const mobileRetirementTabs = showRetirementTabs ? (
     <div className="mb-4 flex overflow-x-auto pb-1 md:hidden">
       <AnimatedToggleGroup
         variant="default"
@@ -363,15 +379,9 @@ export default function GoalDetailPage() {
         </AlertDialogContent>
       </AlertDialog>
       <PageContent>
-        {goal.summaryCurrentValue == null ? (
+        {valuationNotice && !hasRetirementTabs ? (
           <div className="space-y-6">
-            <div className="flex flex-col items-center gap-3 py-12 text-center">
-              <p className="text-2xl font-semibold">N/A</p>
-              <p className="text-muted-foreground text-sm">{t("common:valuation_incomplete")}</p>
-              <Link to="/health" className="text-sm underline underline-offset-4">
-                {t("common:notifications.review_the_details_in_the_health_center")}
-              </Link>
-            </div>
+            {valuationNotice}
             <GoalFundingEditor
               goalId={goal.id}
               goalType={goal.goalType}
@@ -385,14 +395,18 @@ export default function GoalDetailPage() {
               <RetirementDetail
                 onTabChange={setActiveTab}
                 plan={retirementPlan}
+                planVersion={plan.version}
                 portfolioData={portfolioData}
                 onSavePlan={handleSaveRetirementPlan}
                 plannerMode={plan.plannerMode ?? "traditional"}
                 goalId={goalId!}
                 dcLinkedAccountIds={dcLinkedAccountIds}
+                valuationNotice={valuationNotice}
                 retirementOverview={retirementOverview}
                 retirementOverviewError={retirementOverviewQuery.error}
                 retirementOverviewIsFetching={retirementOverviewQuery.isFetching}
+                onRetryOverview={() => void retirementOverviewQuery.refetch()}
+                today={today}
               />
             </>
           ) : (
@@ -415,7 +429,11 @@ export default function GoalDetailPage() {
   return (
     <Page>
       {hasRetirementTabs ? (
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="contents">
+        <Tabs
+          value={projectionUnavailable ? "overview" : activeTab}
+          onValueChange={setActiveTab}
+          className="contents"
+        >
           {content}
         </Tabs>
       ) : (
@@ -428,25 +446,33 @@ export default function GoalDetailPage() {
 function RetirementDetail({
   onTabChange,
   plan,
+  planVersion,
   portfolioData,
   onSavePlan,
   plannerMode,
   goalId,
   dcLinkedAccountIds,
+  valuationNotice,
   retirementOverview,
   retirementOverviewError,
   retirementOverviewIsFetching,
+  onRetryOverview,
+  today,
 }: {
   onTabChange: (tab: string) => void;
   plan: RetirementPlan;
+  planVersion: number;
   portfolioData: ReturnType<typeof usePortfolioData>;
-  onSavePlan: (p: RetirementPlan, plannerMode?: PlannerMode) => void;
+  onSavePlan: (p: RetirementPlan, plannerMode?: PlannerMode) => Promise<unknown>;
   plannerMode: PlannerMode;
   goalId: string;
   dcLinkedAccountIds: string[];
+  valuationNotice: React.ReactNode;
   retirementOverview?: RetirementOverview;
   retirementOverviewError?: Error | null;
   retirementOverviewIsFetching?: boolean;
+  onRetryOverview?: () => void;
+  today: Date;
 }) {
   const navigate = useNavigate();
   const { goals } = useGoals();
@@ -454,11 +480,12 @@ function RetirementDetail({
     () =>
       buildGoalMilestones(goals, {
         birthYearMonth:
-          plan.personal.birthYearMonth ?? inferBirthYearMonthFromAge(plan.personal.currentAge),
-        startAge: plan.personal.currentAge,
+          plan.personal.birthYearMonth ??
+          inferBirthYearMonthFromAge(plan.personal.currentAge, today),
+        startAge: planCalendar(plan.personal, today).firstAge,
         endAge: plan.personal.planningHorizonAge,
       }),
-    [goals, plan.personal],
+    [goals, plan.personal, today],
   );
   return (
     <>
@@ -470,24 +497,29 @@ function RetirementDetail({
           plannerMode={plannerMode}
           onSavePlan={onSavePlan}
           onNavigateToTab={onTabChange}
+          valuationNotice={valuationNotice}
           retirementOverview={retirementOverview}
           retirementOverviewError={retirementOverviewError}
           retirementOverviewIsFetching={retirementOverviewIsFetching}
+          onRetryOverview={onRetryOverview}
           goalId={goalId}
           dcLinkedAccountIds={dcLinkedAccountIds}
           goalMilestones={goalMilestones}
           onOpenGoal={(id) => navigate(`/goals/${id}`)}
+          today={today}
         />
       </TabsContent>
 
       <TabsContent value="risk-lab">
         <RiskLabPage
           plan={plan}
+          planVersion={planVersion}
           totalValue={portfolioData.totalValue}
           isLoading={portfolioData.isLoading}
           retirementOverview={retirementOverview}
           plannerMode={plannerMode}
           goalId={goalId}
+          today={today}
         />
       </TabsContent>
     </>

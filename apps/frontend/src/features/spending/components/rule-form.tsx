@@ -220,8 +220,13 @@ export function setsPayee(
 
 interface RuleFormProps {
   rule?: CategorizationRule;
-  /** What a new rule starts with. With a payee, the rule sets that payee. */
+  /**
+   * What a new rule starts with, or what to change in the edited one. With a
+   * payee, a new rule sets that payee.
+   */
   initialValues?: Partial<RuleFormValues>;
+  /** The rule that the starting priority puts this one ahead of. */
+  usedBefore?: string;
   /** Flat list of activity-scope categories from spending, income, and savings taxonomies. */
   categoryOptions: RuleFormCategoryOption[];
   /** Tracked spending accounts the rule can be scoped to. */
@@ -244,6 +249,7 @@ const composite = (
 export function RuleForm({
   rule,
   initialValues,
+  usedBefore,
   categoryOptions,
   accountOptions,
   onSubmit,
@@ -685,7 +691,14 @@ export function RuleForm({
                 <FormControl>
                   <Input type="number" min={0} {...field} />
                 </FormControl>
-                <FormDescription>{t("spending:rules.priorityHint")}</FormDescription>
+                <FormDescription>
+                  {usedBefore && Number(field.value) === initialValues?.priority
+                    ? t("spending:rules.priorityUsedBefore", {
+                        priority: initialValues.priority,
+                        rule: usedBefore,
+                      })
+                    : t("spending:rules.priorityHint")}
+                </FormDescription>
                 <FormMessage />
               </FormItem>
             )}

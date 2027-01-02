@@ -5,6 +5,7 @@ import { ExternalLink } from "@/components/external-link";
 import { cn } from "@/lib/utils";
 import type { AddonUpdateInfo, Permission, RiskLevel } from "@wealthfolio/addon-sdk";
 import { useDateFormatting, buttonVariants, Spinner } from "@wealthfolio/ui";
+import { Alert, AlertDescription, AlertTitle } from "@wealthfolio/ui/components/ui/alert";
 import { Badge } from "@wealthfolio/ui/components/ui/badge";
 import { Button } from "@wealthfolio/ui/components/ui/button";
 import { Icons } from "@wealthfolio/ui/components/ui/icons";
@@ -18,6 +19,9 @@ interface AddonUpdateCardProps {
   addonName: string;
   updateInfo: AddonUpdateInfo;
   onUpdateComplete?: () => void;
+  /** Opens the file picker; a community release is installed from its downloaded zip. */
+  onInstallFromFile?: () => void;
+  isInstallingFromFile?: boolean;
   disabled?: boolean;
   enableAfterInstall?: boolean;
   approvedNetworkHosts?: string[];
@@ -28,6 +32,8 @@ export function AddonUpdateCard({
   addonName,
   updateInfo,
   onUpdateComplete,
+  onInstallFromFile,
+  isInstallingFromFile = false,
   disabled = false,
   enableAfterInstall = true,
   approvedNetworkHosts = [],
@@ -180,13 +186,15 @@ export function AddonUpdateCard({
 
   return (
     <>
-      <div className="border-warning-subtle-border bg-warning-subtle rounded-lg border p-4">
-        <div className="flex items-start justify-between">
-          <div className="flex-1 space-y-2">
-            <div className="flex items-center gap-2">
-              <Icons.ArrowUp className="text-warning h-4 w-4" />
-              <h4 className="text-warning-subtle-foreground font-medium">
-                {t("settings:addon_update_available")}
+      {/* The warning or notes are read before the buttons, which sit beside the title in a wide card. */}
+      <div className="bg-background @container rounded-lg border p-4">
+        <div className="grid items-center gap-3 @lg:grid-cols-[1fr_auto]">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="font-medium">
+                {t("settings:addon_update_version_available", {
+                  version: updateInfo.latestVersion,
+                })}
               </h4>
               {getUpdateBadgeText() && (
                 <Badge variant={getUpdateBadgeVariant()} className="text-xs">
@@ -195,74 +203,111 @@ export function AddonUpdateCard({
               )}
             </div>
 
-            <div className="text-warning-subtle-foreground text-sm">
-              <p>
-                {updateInfo.currentVersion} →{" "}
-                <span className="font-medium">{updateInfo.latestVersion}</span>
-              </p>
+            <p className="text-muted-foreground text-xs">
+              {t("settings:addon_update_current_version", { version: updateInfo.currentVersion })}
               {updateInfo.releaseDate && (
-                <p className="text-xs opacity-80">
+                <>
+                  {" · "}
                   {t("settings:addon_update_released", {
                     date: formatting.formatDate(updateInfo.releaseDate),
                   })}
-                </p>
-              )}
-            </div>
-
-            {updateInfo.releaseNotes && (
-              <p className="text-warning-subtle-foreground line-clamp-2 text-sm">
-                {updateInfo.releaseNotes}
-              </p>
-            )}
-          </div>
-
-          <div className="ms-4 flex items-center gap-2">
-            {(updateInfo.releaseNotes || updateInfo.changelogUrl) && (
-              <ExternalLink
-                href={addonDetailUrl}
-                aria-disabled={disabled || undefined}
-                tabIndex={disabled ? -1 : undefined}
-                onClick={(event) => {
-                  if (disabled) event.preventDefault();
-                }}
-                className={cn(
-                  buttonVariants({ variant: "ghost", size: "sm" }),
-                  disabled && "pointer-events-none opacity-50",
-                )}
-              >
-                <span className="inline-flex items-center">
-                  <Icons.FileText className="me-1 h-3 w-3" />
-                  {t("settings:addon_update_release_notes")}
-                </span>
-              </ExternalLink>
-            )}
-
-            <Button onClick={handleUpdate} disabled={isUpdating || disabled} size="sm">
-              {isUpdating ? (
-                <>
-                  <Spinner className="me-1 h-3 w-3" />
-                  {t("settings:addon_update_updating")}
-                </>
-              ) : (
-                <>
-                  <Icons.Download className="me-1 h-3 w-3" />
-                  {t("settings:addon_update_update_button")}
                 </>
               )}
-            </Button>
-          </div>
-        </div>
-
-        {updateInfo.minWealthfolioVersion && (
-          <div className="bg-warning-subtle mt-3 rounded-md p-2">
-            <p className="text-warning-subtle-foreground text-xs">
-              <Icons.Info className="me-1 inline h-3 w-3" />
-              {t("settings:addon_update_requires", {
-                version: updateInfo.minWealthfolioVersion,
-              })}
             </p>
           </div>
-        )}
+
+          {updateInfo.releaseUrl ? (
+            <Alert variant="warning" role="note" className="text-xs @lg:col-span-2 @lg:row-start-2">
+              <Icons.AlertTriangle />
+              <AlertTitle>{t("settings:addon_update_trust")}</AlertTitle>
+              <AlertDescription>{t("settings:addon_update_not_reviewed")}</AlertDescription>
+            </Alert>
+          ) : (
+            // The website announces a community release only to apps that can run it,
+            // so the required version is shown for official add-ons alone.
+            (updateInfo.releaseNotes || updateInfo.minWealthfolioVersion) && (
+              <div className="text-muted-foreground space-y-1 text-sm @lg:col-span-2 @lg:row-start-2">
+                {updateInfo.releaseNotes && (
+                  <p className="line-clamp-2">{updateInfo.releaseNotes}</p>
+                )}
+                {updateInfo.minWealthfolioVersion && (
+                  <p className="text-xs">
+                    {t("settings:addon_update_requires", {
+                      version: updateInfo.minWealthfolioVersion,
+                    })}
+                  </p>
+                )}
+              </div>
+            )
+          )}
+
+          <div className="flex flex-wrap items-center gap-2 *:grow @lg:col-start-2 @lg:row-start-1">
+            {updateInfo.releaseUrl ? (
+              // A community release is downloaded from GitHub and installed by hand.
+              <>
+                <ExternalLink
+                  href={updateInfo.releaseUrl}
+                  aria-disabled={disabled || undefined}
+                  tabIndex={disabled ? -1 : undefined}
+                  onClick={(event) => {
+                    if (disabled) event.preventDefault();
+                  }}
+                  className={cn(
+                    buttonVariants({ size: "sm" }),
+                    disabled && "pointer-events-none opacity-50",
+                  )}
+                >
+                  {t("settings:addon_update_get_on_github")}
+                  <Icons.ExternalLink className="ms-1 h-3 w-3" />
+                </ExternalLink>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={onInstallFromFile}
+                  disabled={disabled || isInstallingFromFile}
+                >
+                  {t("settings:addon_update_install_zip")}
+                </Button>
+              </>
+            ) : (
+              <>
+                {(updateInfo.releaseNotes || updateInfo.changelogUrl) && (
+                  <ExternalLink
+                    href={addonDetailUrl}
+                    aria-disabled={disabled || undefined}
+                    tabIndex={disabled ? -1 : undefined}
+                    onClick={(event) => {
+                      if (disabled) event.preventDefault();
+                    }}
+                    className={cn(
+                      buttonVariants({ variant: "ghost", size: "sm" }),
+                      disabled && "pointer-events-none opacity-50",
+                    )}
+                  >
+                    <span className="inline-flex items-center">
+                      <Icons.FileText className="me-1 h-3 w-3" />
+                      {t("settings:addon_update_release_notes")}
+                    </span>
+                  </ExternalLink>
+                )}
+
+                <Button onClick={handleUpdate} disabled={isUpdating || disabled} size="sm">
+                  {isUpdating ? (
+                    <>
+                      <Spinner className="me-1 h-3 w-3" />
+                      {t("settings:addon_update_updating")}
+                    </>
+                  ) : (
+                    <>
+                      <Icons.Download className="me-1 h-3 w-3" />
+                      {t("settings:addon_update_update_button")}
+                    </>
+                  )}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
       </div>
 
       <PermissionDialog

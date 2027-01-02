@@ -376,6 +376,25 @@ describe("adapter command parity", () => {
     });
   });
 
+  it("routes the income report with the scope and period", async () => {
+    const fetchMock = stubFetch({ currency: "USD", holdings: [], months: [] });
+
+    await invoke("get_income_report", {
+      filter: { type: "account", accountId: "a" },
+      startDate: "2026-01-01",
+      endDate: "2026-06-15",
+    });
+
+    const { url, method, body } = lastCall(fetchMock);
+    expect(url).toBe("/api/v1/income/report");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body as string)).toEqual({
+      filter: { type: "account", accountId: "a" },
+      startDate: "2026-01-01",
+      endDate: "2026-06-15",
+    });
+  });
+
   it("routes historical exchange-rate batches with the request payload", async () => {
     const response = new Response(JSON.stringify([]), {
       status: 200,

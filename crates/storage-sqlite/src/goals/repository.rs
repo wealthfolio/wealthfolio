@@ -373,6 +373,13 @@ impl GoalRepositoryTrait for GoalRepository {
                     .optional()
                     .map_err(StorageError::from)?;
 
+                // A save made from one revision does not overwrite a later one.
+                if plan.expected_version.is_some()
+                    && plan.expected_version != existing.as_ref().map(|e| e.version)
+                {
+                    return Err(ValidationError::GoalPlanChanged.into());
+                }
+
                 let new_version = existing.as_ref().map_or(1, |e| e.version + 1);
                 let created = existing
                     .as_ref()

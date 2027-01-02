@@ -7,7 +7,11 @@ import { AccountType } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { Icons, PrivacyAmount } from "@wealthfolio/ui";
 
-import { getEffectiveCashActivityType, isCreditCardAccountType } from "../lib/constants";
+import {
+  canChooseSaving,
+  getEffectiveCashActivityType,
+  isCreditCardAccountType,
+} from "../lib/constants";
 import {
   amountColorClass,
   getTransactionDisplay,
@@ -51,6 +55,7 @@ interface TransactionCardProps {
   onToggleSelect: (id: string) => void;
   /** Starts selecting, with this row as the first one. */
   onStartSelecting?: (id: string) => void;
+  onSavingChange?: (categoryId: string | null) => void;
   onAssignCategory: (activityId: string, taxonomyId: string, categoryId: string) => void;
   onClearCategory: (activityId: string, taxonomyId: string) => void;
   onMarkReimbursement: (row: TransactionRowVM) => void;
@@ -89,6 +94,7 @@ function TransactionCardImpl({
   isSelected,
   onToggleSelect,
   onStartSelecting,
+  onSavingChange,
   onAssignCategory,
   onClearCategory,
   onMarkReimbursement,
@@ -247,6 +253,7 @@ function TransactionCardImpl({
             </button>
           ) : (
             <QuickCategorizePopover
+              onSavingChange={canChooseSaving(a, account?.accountType) ? onSavingChange : undefined}
               scope={isIncome ? "income" : isSaving ? "saving" : "expense"}
               selectedCategoryId={row.category?.id ?? null}
               onSelect={(taxonomyId, categoryId) => onAssignCategory(a.id, taxonomyId, categoryId)}

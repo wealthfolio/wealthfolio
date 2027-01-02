@@ -1,3 +1,4 @@
+import { canChooseSaving } from "../lib/constants";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { Fragment, memo, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
@@ -49,6 +50,7 @@ interface TransactionRowProps {
   columns?: readonly TransactionColumnId[];
   isSelected: boolean;
   onToggleSelect: (id: string) => void;
+  onSavingChange?: (categoryId: string | null) => void;
   onAssignCategory: (activityId: string, taxonomyId: string, categoryId: string) => void;
   onClearCategory: (activityId: string, taxonomyId: string) => void;
   onSetEvent: (activityId: string, eventId: string | null) => void;
@@ -88,6 +90,7 @@ function TransactionRowImpl({
   columns = DEFAULT_TRANSACTION_COLUMNS,
   isSelected,
   onToggleSelect,
+  onSavingChange,
   onAssignCategory,
   onClearCategory,
   onSetEvent,
@@ -219,6 +222,7 @@ function TransactionRowImpl({
           </button>
         ) : (
           <QuickCategorizePopover
+            onSavingChange={canChooseSaving(a, account?.accountType) ? onSavingChange : undefined}
             scope={isIncome ? "income" : isSaving ? "saving" : "expense"}
             selectedCategoryId={row.category?.id ?? null}
             onSelect={(taxonomyId, categoryId) => onAssignCategory(a.id, taxonomyId, categoryId)}

@@ -44,6 +44,8 @@ export interface QuickCategorizePopoverProps {
   scope?: QuickCategorizeScope;
   onSelect: (taxonomyId: string, categoryId: string) => void;
   onClear?: () => void;
+  /** A savings category for a one-sided outflow, or null to restore automatic reporting. */
+  onSavingChange?: (categoryId: string | null) => void;
   align?: "start" | "center" | "end";
   /** The screen's title on phones; the field's own label, so the two match. */
   title?: string;
@@ -77,7 +79,8 @@ export function flattenTaxonomy(
 export function QuickCategorizePopover({
   trigger,
   selectedCategoryId,
-  scope = "both",
+  scope: initialScope = "both",
+  onSavingChange,
   onSelect,
   onClear,
   align = "start",
@@ -93,6 +96,8 @@ export function QuickCategorizePopover({
   const inSheetNavigation = useInSheetNavigation();
   const fillsSheet = isMobile || inSheetNavigation;
   const [open, setOpen] = useState(false);
+  const [choosingSaving, setChoosingSaving] = useState(false);
+  const scope = choosingSaving ? "saving" : initialScope;
   const [search, setSearch] = useState("");
   const spending = useTaxonomy(SPENDING_TAXONOMY);
   const income = useTaxonomy(INCOME_TAXONOMY);
@@ -158,11 +163,15 @@ export function QuickCategorizePopover({
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
-    if (!next) setSearch("");
+    if (!next) {
+      setSearch("");
+      setChoosingSaving(false);
+    }
   };
 
   const handleSelect = (opt: FlatOption) => {
-    onSelect(opt.taxonomyId, opt.category.id);
+    if (choosingSaving && onSavingChange) onSavingChange(opt.category.id);
+    else onSelect(opt.taxonomyId, opt.category.id);
     handleOpenChange(false);
   };
 
@@ -185,6 +194,24 @@ export function QuickCategorizePopover({
         placeholder={t("spending:category.searchCategories")}
       />
       <CommandList className={cn(fillsSheet && "max-h-none min-h-0 flex-auto")}>
+        {onSavingChange && !search.trim() && (
+          <CommandGroup>
+            <CommandItem
+              onSelect={() => {
+                if (initialScope === "saving") {
+                  onSavingChange(null);
+                  handleOpenChange(false);
+                } else {
+                  setChoosingSaving(!choosingSaving);
+                }
+              }}
+            >
+              {scope === "saving"
+                ? t("spending:category.automatic")
+                : t("spending:category.countAsSaving")}
+            </CommandItem>
+          </CommandGroup>
+        )}
         <CommandEmpty>{t("spending:category.noCategoriesFound")}</CommandEmpty>
         {(["Expense", "Savings", "Income"] as const).map((groupKey) => {
           const items = grouped[groupKey];
@@ -230,7 +257,7 @@ export function QuickCategorizePopover({
         })}
         {/* Hidden while searching: with no match it would be the only row, and
             Enter would clear the category. */}
-        {selectedCategoryId && onClear && !search.trim() && (
+        {!choosingSaving && selectedCategoryId && onClear && !search.trim() && (
           <>
             <CommandSeparator />
             <CommandGroup>

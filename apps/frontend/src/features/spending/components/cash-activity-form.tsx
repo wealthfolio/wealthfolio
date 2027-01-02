@@ -19,7 +19,7 @@ import { DiscardChangesDialog } from "@/components/discard-changes-dialog";
 import { TypeChoice } from "@/components/type-choice";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
 import { editableNote } from "@/lib/activity-utils";
-import { ActivityStatus } from "@/lib/constants";
+import { ACTIVITY_SUBTYPES, ActivityStatus } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { cn, currentMinute } from "@/lib/utils";
 import { invalidateSpendingCaches } from "../lib/invalidation";
@@ -78,6 +78,8 @@ import {
   unassignActivityCategory,
 } from "../adapters/cash-activities";
 import {
+  canChooseSaving,
+  MANUAL_SAVING_KEY,
   getActivityTypesForAccount,
   getCashActivityLabel,
   isCreditCardAccountType,
@@ -97,12 +99,17 @@ import { CategoryIconTile } from "./category-chips";
 import { QuickCategorizePopover } from "./quick-categorize-popover";
 import { QuickEventPopover } from "./quick-event-popover";
 import { PayeeField } from "./payee-picker";
-import type { ActivitySplit, CashFlowBucket, TransferLinkStatus } from "../types/cash-activity";
+import type {
+  ActivitySplit,
+  CashActivity,
+  CashFlowBucket,
+  TransferLinkStatus,
+} from "../types/cash-activity";
 import {
   cashActivityFlowMetadata,
   describeTypeChange,
   linkableTransferType,
-  resolveCashActivitySubtype,
+  resolveCashActivityChoice,
 } from "../lib/cash-activity-form-utils";
 
 const SPENDING_TAXONOMY = "spending_categories";
@@ -122,6 +129,7 @@ function buildFormSchema(t: TFunction) {
       "TAX",
       "INTEREST",
       "CREDIT",
+      "REWARD",
     ]),
     activityDate: z.date({ error: requiredError(t("spending:cashForm.pickDate")) }),
     amount: z
@@ -136,8 +144,9 @@ function buildFormSchema(t: TFunction) {
       .number({ error: invalidTypeError(t("activity:form.err_fxrate_number")) })
       .positive({ message: t("activity:form.err_fxrate_positive") })
       .optional(),
-    /** "<taxonomyId>:<categoryId>" or "" */
-    category: z.string().optional(),
+    // Switching between a refund and a reward should never clear the other choice.
+    manualSaving: z.boolean().optional(),
+    categories: z.record(z.string(), z.string().optional()),
   });
 }
 
@@ -152,7 +161,8 @@ interface FormValues {
     | "FEE"
     | "TAX"
     | "INTEREST"
-    | "CREDIT";
+    | "CREDIT"
+    | "REWARD";
   activityDate: Date;
   /** Null while the field is empty, which is not the same as a 0. */
   amount: number | null;
@@ -161,7 +171,8 @@ interface FormValues {
   notes?: string;
   /** Undefined until loaded or typed; a save then leaves the stored one alone. */
   description?: string;
-  category?: string;
+  manualSaving?: boolean;
+  categories: Record<string, string | undefined>;
 }
 
 function getMobileTypeIcon(type: FormValues["activityType"]) {
@@ -172,6 +183,7 @@ function getMobileTypeIcon(type: FormValues["activityType"]) {
       return Icons.ArrowUpRight;
     case "INTEREST":
       return Icons.Percent;
+    case "REWARD":
     case "CREDIT":
       return Icons.Coins;
     case "FEE":
@@ -192,6 +204,8 @@ function getMobileTypeDescription(type: FormValues["activityType"], t: TFunction
       return t("spending:cashForm.descWithdrawal");
     case "INTEREST":
       return t("spending:cashForm.descInterest");
+    case "REWARD":
+      return t("spending:cashForm.descReward");
     case "CREDIT":
       return t("spending:cashForm.descCredit");
     case "FEE":
@@ -212,6 +226,7 @@ interface CashActivityFormProps {
   onOpenChange: (open: boolean) => void;
   activity?: Activity & {
     cashFlowBucket?: CashFlowBucket;
+    assignments?: CashActivity["assignments"];
     splits?: ActivitySplit[];
     categoryAssignmentId?: string;
     categoryTaxonomyId?: string;
@@ -260,6 +275,8 @@ export function CashActivityForm({
   const savedType = activity
     ? (getEffectiveType(activity) as FormValues["activityType"])
     : undefined;
+  const savedChoice =
+    savedType === "CREDIT" && activity?.subtype === ACTIVITY_SUBTYPES.BONUS ? "REWARD" : savedType;
   const isQuickEntry = !isEditing && !!intent;
   const initialType = intent === "income" ? "DEPOSIT" : "WITHDRAWAL";
   const isMobile = useIsMobileViewport();
@@ -324,6 +341,8 @@ export function CashActivityForm({
   // Event id stored separately (not part of the form schema since it's persisted
   // via setActivityEvent rather than the activity create/update payload).
   const [eventId, setEventId] = useState<string | null>(activity?.eventId ?? null);
+  // The event may already be saved when a later payee edit fails.
+  const savedEventId = useRef(eventId);
   // The payee is saved apart too. Undefined leaves it as it is, so a save of
   // anything else never turns an automatic payee into one set by hand.
   const [payeeChange, setPayeeChange] = useState<PayeeChange>();
@@ -338,31 +357,38 @@ export function CashActivityForm({
 
   // Empty for a new entry, and for a draft an import or sync got no amount for.
   const initialAmount = activity?.amount != null ? Math.abs(parseFloat(activity.amount)) : null;
+  // Switching back to a bucket restores its existing category.
+  const initialCategories = Object.fromEntries(
+    (activity?.assignments ?? []).map(({ taxonomyId, categoryId }) => [taxonomyId, categoryId]),
+  );
+  if (activity?.categoryTaxonomyId && activity.categoryId) {
+    initialCategories[activity.categoryTaxonomyId] = activity.categoryId;
+  }
+  // A category can already be saved when a later edit step fails.
+  const savedCategories = useRef(initialCategories);
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as Resolver<FormValues>,
     defaultValues: {
       accountId: presetAccountId ?? "",
-      activityType: savedType ?? initialType,
+      activityType: savedChoice ?? initialType,
       activityDate: activity?.activityDate ? new Date(activity.activityDate) : currentMinute(),
       amount: initialAmount,
       currency: activity?.currency ?? "",
       fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
       notes: editableNote(activity?.notes, activity) ?? "",
       description: activity?.description ?? undefined,
-      category:
-        activity?.categoryTaxonomyId && activity?.categoryId
-          ? `${activity.categoryTaxonomyId}:${activity.categoryId}`
-          : "",
+      categories: initialCategories,
     },
   });
 
   useEffectOnChange(() => {
     if (open) {
+      savedCategories.current = initialCategories;
       form.reset({
         accountId:
           presetAccountId ??
           (isQuickEntry && spendingAccounts.length !== 1 ? "" : (spendingAccounts[0]?.id ?? "")),
-        activityType: savedType ?? initialType,
+        activityType: savedChoice ?? initialType,
         activityDate: activity?.activityDate ? new Date(activity.activityDate) : currentMinute(),
         amount: initialAmount,
         // Seeded from the activity, not the account: recomputing it on save is
@@ -371,12 +397,10 @@ export function CashActivityForm({
         fxRate: activity?.fxRate != null ? Number(activity.fxRate) : undefined,
         notes: editableNote(activity?.notes, activity) ?? "",
         description: activity?.description ?? undefined,
-        category:
-          activity?.categoryTaxonomyId && activity?.categoryId
-            ? `${activity.categoryTaxonomyId}:${activity.categoryId}`
-            : "",
+        categories: initialCategories,
       });
-      setEventId(activity?.eventId ?? null);
+      savedEventId.current = activity?.eventId ?? null;
+      setEventId(savedEventId.current);
       setPayeeChange(undefined);
       setCurrentStep(activity?.id || isQuickEntry ? 2 : 1);
       // A new session starts on the form, with the amount's placeholder showing.
@@ -384,12 +408,18 @@ export function CashActivityForm({
       setConfirmDiscard(false);
       setAmountTapped(false);
     }
-  }, [open, activity, savedType, spendingAccounts, form, initialType, isQuickEntry]);
+  }, [open, activity, savedChoice, spendingAccounts, form, initialType, isQuickEntry]);
 
-  const watchType = form.watch("activityType");
+  const choice = form.watch("activityType");
   const watchAccountId = form.watch("accountId");
   const selectedAccount = spendingAccounts.find((a) => a.id === watchAccountId);
   const isCreditCardAccount = isCreditCardAccountType(selectedAccount?.accountType);
+  const { activityType: watchType, subtype: watchSubtype } = resolveCashActivityChoice({
+    activityType: choice,
+    accountType: selectedAccount?.accountType,
+    existingActivityType: savedType,
+    existingSubtype: activity?.subtype,
+  });
   const needsReview = isEditing && !!activity?.needsReview;
   const clearsReview = needsReview && activity?.status !== ActivityStatus.DRAFT;
   // Amounts are stored without a sign; the type says which way the money goes,
@@ -419,7 +449,10 @@ export function CashActivityForm({
     ? t("spending:cashForm.recordPayment")
     : t("spending:cashForm.transferBetween");
   const activityTypeOptions = useMemo<FormValues["activityType"][]>(() => {
-    const options = getActivityTypesForAccount(selectedAccount?.accountType);
+    const options: FormValues["activityType"][] = [
+      ...getActivityTypesForAccount(selectedAccount?.accountType),
+    ];
+    options.splice(options.indexOf("CREDIT") + 1, 0, "REWARD");
     const currentType = savedType;
     const all = currentType && !options.includes(currentType) ? [...options, currentType] : options;
     // A saved row can become a transfer, or stop being one. A new transfer has
@@ -428,33 +461,52 @@ export function CashActivityForm({
   }, [savedType, isEditing, selectedAccount?.accountType]);
   const mobileTypeOptions = useMemo(
     () =>
-      activityTypeOptions.map((type) => ({
-        type,
-        label: getCashActivityLabel(
-          t,
+      activityTypeOptions.map((type) => {
+        const { activityType, subtype } = resolveCashActivityChoice({
+          activityType: type,
+          accountType: selectedAccount?.accountType,
+          existingActivityType: savedType,
+          existingSubtype: activity?.subtype,
+        });
+        return {
           type,
-          selectedAccount?.accountType,
-          resolveCashActivitySubtype({
-            activityType: type,
-            accountType: selectedAccount?.accountType,
-            existingActivityType: savedType,
-            existingSubtype: activity?.subtype,
-          }),
-        ),
-        description: getMobileTypeDescription(type, t),
-        Icon: getMobileTypeIcon(type),
-      })),
+          label: getCashActivityLabel(t, activityType, selectedAccount?.accountType, subtype),
+          description: getMobileTypeDescription(type, t),
+          Icon: getMobileTypeIcon(type),
+        };
+      }),
     [activityTypeOptions, selectedAccount?.accountType, savedType, activity?.subtype, t],
   );
-  const isIncomeType = isCashActivityIncome(
-    watchType,
-    selectedAccount?.accountType,
-    activity?.subtype,
-  );
-  const cashFlowBucket = activity?.cashFlowBucket;
+  const isIncomeType = isCashActivityIncome(watchType, selectedAccount?.accountType, watchSubtype);
+  // Only the saved classification can use the server's original bucket.
+  const savedBucket =
+    choice === savedChoice && watchAccountId === activity?.accountId
+      ? activity?.cashFlowBucket
+      : undefined;
+  const amount = form.watch("amount");
+  const savingEligible =
+    !!activity &&
+    canChooseSaving(
+      {
+        ...activity,
+        activityType: watchType,
+        activityTypeOverride: undefined,
+        amount: String(amount ?? 0),
+      },
+      selectedAccount?.accountType,
+    );
+  const savedManualSaving = activity?.metadata?.[MANUAL_SAVING_KEY] === true;
+  const manualSaving = form.watch("manualSaving") ?? savedManualSaving;
+  const cashFlowBucket = savingEligible ? (manualSaving ? "saving" : "spending") : savedBucket;
   const isNeutralBucket = cashFlowBucket === "neutral";
   const categoryScope =
     cashFlowBucket === "saving" ? "saving" : isIncomeType ? "income" : "expense";
+  const categoryTaxonomy =
+    categoryScope === "saving"
+      ? SAVINGS_TAXONOMY
+      : isIncomeType
+        ? INCOME_TAXONOMY
+        : SPENDING_TAXONOMY;
   const categoryLabel =
     cashFlowBucket === "saving"
       ? t("spending:cashForm.savingsCategory")
@@ -469,10 +521,10 @@ export function CashActivityForm({
 
   useEffect(() => {
     if (!selectedAccount) return;
-    if (!activityTypeOptions.includes(watchType)) {
+    if (!activityTypeOptions.includes(choice)) {
       form.setValue("activityType", activityTypeOptions[0]);
     }
-  }, [activityTypeOptions, form, selectedAccount, watchType]);
+  }, [activityTypeOptions, choice, form, selectedAccount]);
 
   const saveMutation = useMutation({
     mutationFn: async (values: FormValues) => {
@@ -498,7 +550,7 @@ export function CashActivityForm({
       // Only meaningful when the money moved in something other than the
       // account's own currency; otherwise the rate is 1 and worth nothing.
       const fxRate = currency !== account?.currency && rateHolds ? (values.fxRate ?? null) : null;
-      const subtype = resolveCashActivitySubtype({
+      const { activityType, subtype } = resolveCashActivityChoice({
         activityType: values.activityType,
         accountType: account?.accountType,
         existingActivityType: savedType,
@@ -507,23 +559,31 @@ export function CashActivityForm({
 
       let saved: Activity;
       if (isEditing && activity?.id) {
+        const metadata = cashActivityFlowMetadata(
+          activityType,
+          subtype,
+          activity.metadata,
+          savedType,
+        );
         const update: ActivityUpdate = {
           id: activity.id,
           accountId: values.accountId,
-          activityType: values.activityType,
+          activityType,
           subtype,
           activityDate: dateStr,
-          amount: values.amount,
+          // Keep an unchanged amount at its original precision.
+          amount:
+            (activityType === "CREDIT" || savingEligible) && values.amount === initialAmount
+              ? activity.amount
+              : values.amount,
           currency,
           fxRate,
           comment: values.notes ?? null,
           description: values.description,
-          metadata: cashActivityFlowMetadata(
-            values.activityType,
-            subtype,
-            activity?.metadata,
-            savedType,
-          ),
+          metadata:
+            savingEligible && values.manualSaving !== undefined
+              ? { ...metadata, [MANUAL_SAVING_KEY]: values.manualSaving }
+              : metadata,
           // Saving the form is a review, as on the Investments form: every
           // field was on screen. A draft stays in review until it is approved.
           ...(clearsReview ? { needsReview: false } : {}),
@@ -533,7 +593,7 @@ export function CashActivityForm({
       } else {
         const create: ActivityCreate = {
           accountId: values.accountId,
-          activityType: values.activityType,
+          activityType,
           subtype,
           activityDate: dateStr,
           amount: values.amount,
@@ -541,32 +601,47 @@ export function CashActivityForm({
           fxRate,
           comment: values.notes ?? null,
           description: values.description,
-          metadata: cashActivityFlowMetadata(values.activityType, subtype),
+          metadata: cashActivityFlowMetadata(activityType, subtype),
         };
         saved = await createActivity(create);
       }
 
-      // Sync category assignment
-      const newCategory = values.category;
-      const oldCategory =
-        activity?.categoryTaxonomyId && activity?.categoryId
-          ? `${activity.categoryTaxonomyId}:${activity.categoryId}`
-          : "";
-      if (newCategory !== oldCategory) {
-        if (oldCategory) {
-          const [oldTax] = oldCategory.split(":");
-          await unassignActivityCategory(saved.id, oldTax);
-        }
+      // Keep assignments from other buckets intact. Only the matching one is visible.
+      const oldCategory = initialCategories[categoryTaxonomy] ?? "";
+      const savedCategory = savedCategories.current[categoryTaxonomy] ?? "";
+      const newCategory = showNeutralCategory
+        ? savedCategory
+        : (values.categories[categoryTaxonomy] ?? "");
+      let categorySaved = true;
+      if (newCategory !== savedCategory) {
         if (newCategory) {
-          const [tax, cat] = newCategory.split(":");
-          await assignActivityCategory(saved.id, tax, cat);
+          try {
+            // Assignment upserts the selected taxonomy. Keep the old category if it fails.
+            await assignActivityCategory(saved.id, categoryTaxonomy, newCategory);
+          } catch (error) {
+            if (isEditing) throw error;
+            // The credit already exists. Retrying creation would duplicate it.
+            categorySaved = false;
+            toast.error(t("spending:cashForm.categoryNotSaved"));
+          }
+        } else {
+          await unassignActivityCategory(saved.id, categoryTaxonomy);
+        }
+        if (categorySaved) {
+          savedCategories.current = { ...savedCategories.current, [categoryTaxonomy]: newCategory };
         }
       }
 
-      // Sync event_id if changed
-      const oldEventId = activity?.eventId ?? null;
-      if (eventId !== oldEventId) {
-        await setActivityEvent(saved.id, eventId);
+      let eventSaved = true;
+      if (eventId !== savedEventId.current) {
+        try {
+          await setActivityEvent(saved.id, eventId);
+          savedEventId.current = eventId;
+        } catch (error) {
+          // An edit can retry in place. A new transaction is already saved.
+          if (isEditing) throw error;
+          eventSaved = false;
+        }
       }
 
       // After the activity, so an automatic payee is found by its new text.
@@ -587,29 +662,29 @@ export function CashActivityForm({
         }
       }
 
-      return { saved, payeeSet };
+      const category =
+        categorySaved && newCategory && newCategory !== oldCategory
+          ? { taxonomyId: categoryTaxonomy, categoryId: newCategory }
+          : undefined;
+      return { saved, payeeSet, category, eventSaved };
     },
-    onSuccess: ({ saved, payeeSet }, { category }) => {
+    onSuccess: ({ saved, payeeSet, category, eventSaved }) => {
       invalidateSpendingCaches(qc);
       qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITIES] });
       qc.invalidateQueries({ queryKey: [QueryKeys.ACTIVITY_DATA] });
-      const [taxonomyId, categoryId] = category?.split(":") ?? [];
-      onSaved?.(saved.id, {
-        category:
-          categoryId && category !== `${activity?.categoryTaxonomyId}:${activity?.categoryId}`
-            ? { taxonomyId, categoryId }
-            : undefined,
-        payee: payeeSet,
-      });
-      toast.success(
-        isEditing
-          ? t("spending:cashForm.activityUpdated")
-          : intent === "expense"
-            ? t("spending:cashForm.expenseAdded")
-            : intent === "income"
-              ? t("spending:cashForm.incomeAdded")
-              : t("spending:cashForm.activityCreated"),
-      );
+      onSaved?.(saved.id, { category, payee: payeeSet });
+      const message = isEditing
+        ? t("spending:cashForm.activityUpdated")
+        : intent === "expense"
+          ? t("spending:cashForm.expenseAdded")
+          : intent === "income"
+            ? t("spending:cashForm.incomeAdded")
+            : t("spending:cashForm.activityCreated");
+      if (eventSaved) {
+        toast.success(message);
+      } else {
+        toast.warning(message, { description: t("common:notifications.failed_to_set_event") });
+      }
       onOpenChange(false);
     },
     onError: (e: unknown) => {
@@ -655,7 +730,7 @@ export function CashActivityForm({
     // entry is not input; changing an existing one's type, or its event, is.
     const hasUnsavedInput =
       Object.keys(dirtyFields).some((field) => isEditing || field !== "activityType") ||
-      eventId !== (activity?.eventId ?? null) ||
+      eventId !== savedEventId.current ||
       payeeChange !== undefined;
     if (!next && hasUnsavedInput) {
       setConfirmDiscard(true);
@@ -836,15 +911,7 @@ export function CashActivityForm({
     isEditing && activity
       ? describeTypeChange(
           { activityType: savedType ?? activity.activityType, subtype: activity.subtype },
-          {
-            activityType: watchType,
-            subtype: resolveCashActivitySubtype({
-              activityType: watchType,
-              accountType: selectedAccount?.accountType,
-              existingActivityType: savedType,
-              existingSubtype: activity.subtype,
-            }),
-          },
+          { activityType: watchType, subtype: watchSubtype },
           selectedAccount?.accountType,
         )
       : null;
@@ -867,19 +934,22 @@ export function CashActivityForm({
       </AlertDescription>
     </Alert>
   ) : null;
-  const typeChangeNotice = typeChange ? (
-    <Alert>
-      <Icons.Info className="h-4 w-4" aria-hidden="true" />
-      <AlertDescription>
-        {[
-          typeChange.effect && t(`spending:cashForm.typeChange.${typeChange.effect}`),
-          typeChange.reversesBalance && balanceNote,
-        ]
-          .filter(Boolean)
-          .join(" ")}
-      </AlertDescription>
-    </Alert>
-  ) : null;
+  const typeChangeNotice =
+    typeChange && (cashFlowBucket !== "saving" || typeChange.reversesBalance) ? (
+      <Alert>
+        <Icons.Info className="h-4 w-4" aria-hidden="true" />
+        <AlertDescription>
+          {[
+            cashFlowBucket !== "saving" &&
+              typeChange.effect &&
+              t(`spending:cashForm.typeChange.${typeChange.effect}`),
+            typeChange.reversesBalance && balanceNote,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        </AlertDescription>
+      </Alert>
+    ) : null;
 
   // A transfer's other side: the account the money came from or went to. A
   // saved row links as the transfer it would become. When the chosen transfer
@@ -939,7 +1009,7 @@ export function CashActivityForm({
     }
     const hasOtherInput =
       Object.keys(dirtyFields).some((field) => field !== "activityType") ||
-      eventId !== (activity?.eventId ?? null) ||
+      eventId !== savedEventId.current ||
       payeeChange !== undefined;
     if (hasOtherInput) {
       setPendingLink({ counterpartId });
@@ -1062,9 +1132,9 @@ export function CashActivityForm({
   const categoryField = (
     <FormField
       control={form.control}
-      name="category"
+      name={`categories.${categoryTaxonomy}`}
       render={({ field }) => {
-        const [, currentCatId] = field.value?.split(":") ?? [];
+        const currentCatId = field.value;
         const currentCat = currentCatId ? allCategoriesById.get(currentCatId) : null;
         const currentParent = currentCat?.parentId
           ? allCategoriesById.get(currentCat.parentId)
@@ -1109,8 +1179,19 @@ export function CashActivityForm({
               <QuickCategorizePopover
                 title={categoryRowLabel}
                 scope={categoryScope}
+                onSavingChange={
+                  savingEligible
+                    ? (id) => {
+                        form.setValue("manualSaving", id !== null, { shouldDirty: true });
+                        if (id)
+                          form.setValue(`categories.${SAVINGS_TAXONOMY}`, id, {
+                            shouldDirty: true,
+                          });
+                      }
+                    : undefined
+                }
                 selectedCategoryId={currentCatId ?? null}
-                onSelect={(tax, catId) => field.onChange(`${tax}:${catId}`)}
+                onSelect={(_, catId) => field.onChange(catId)}
                 onClear={() => field.onChange("")}
                 trigger={
                   <FormControl>

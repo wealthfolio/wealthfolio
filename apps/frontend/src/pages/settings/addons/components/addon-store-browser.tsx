@@ -28,6 +28,7 @@ import { useAddonActions } from "../hooks/use-addon-actions";
 import { useAddonStore } from "../hooks/use-addon-store";
 import { PermissionDialog } from "./addon-permission-dialog";
 import { AddonStoreCard } from "./addon-store-card";
+import { CommunityAddonsCard } from "./community-addons-card";
 
 interface AddonStoreBrowserProps {
   installedAddonIds: string[];
@@ -358,6 +359,8 @@ export function AddonStoreBrowser({ installedAddonIds, onInstallSuccess }: Addon
           </div>
         )}
       </div>
+
+      <CommunityAddonsCard />
 
       {/* Popular Categories */}
       {searchQuery === "" && filterBy === "all" && !selectedTag && popularTags.length > 0 && (

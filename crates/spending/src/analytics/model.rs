@@ -18,12 +18,11 @@ pub struct ReportRequest {
 pub struct PeriodSummary {
     #[serde(default)]
     pub calculation_quality: crate::CalculationQuality,
-    /// Sum of DEPOSIT/TRANSFER_IN/INTEREST amounts (absolute)
+    /// Income including cash and card bonuses, excluding linked transfers.
     pub income: f64,
     /// Consumption outflow (WITHDRAWAL/FEE/external TRANSFER_OUT), savings excluded.
     pub outflow: f64,
-    /// Money classified as Saving (cross-boundary cash transfer-outs to
-    /// investing accounts). Its own bucket, parallel to `income`.
+    /// Cash outflows marked as savings and transfers out of Spending to investing accounts.
     #[serde(default)]
     pub saved: f64,
     /// Money brought back from savings (cross-boundary linked transfer-ins

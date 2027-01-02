@@ -152,7 +152,6 @@ export const CREDIT_CARD_TRANSACTION_IMPORT_PROFILE: ActivityImportProfile = {
     [ActivityType.WITHDRAWAL]: "Purchase",
     [ActivityType.TRANSFER_IN]: "Payment",
     [ActivityType.TRANSFER_OUT]: "Cash Advance / Balance Transfer",
-    [ActivityType.CREDIT]: "Refund",
     [ActivityType.INTEREST]: "Interest",
   },
 };
@@ -279,7 +278,6 @@ export function getActivityTypeLabelForImportProfile(
     [ActivityType.WITHDRAWAL]: "activity:import.creditCard.charge",
     [ActivityType.TRANSFER_IN]: "activity:import.creditCard.payment",
     [ActivityType.TRANSFER_OUT]: "activity:import.creditCard.transfer",
-    [ActivityType.CREDIT]: "activity:import.creditCard.refund",
     [ActivityType.INTEREST]: "activity:import.creditCard.interest",
   };
   const override = profile.activityTypeLabels?.[activityType];
@@ -342,12 +340,6 @@ export function getDefaultActivityMappingsForImportProfile(
       "REVERSAL",
       "STATEMENT CREDIT",
       "CREDIT ADJUSTMENT",
-      "CASHBACK",
-      "CASH BACK",
-      "REWARDS",
-      "REIMBURSEMENT",
-      "REIMBURSED",
-      "EXPENSE REIMBURSEMENT",
     ]);
     appendAliases(mappings, ActivityType.FEE, ["ANNUAL FEE", "LATE FEE", "SERVICE FEE"]);
     appendAliases(mappings, ActivityType.INTEREST, ["INTEREST CHARGE", "FINANCE CHARGE"]);
@@ -372,13 +364,18 @@ export function getDefaultActivityMappingsForImportProfile(
     appendAliases(mappings, ActivityType.TRANSFER_IN, ["TRANSFER IN", "TRANSFER_IN"]);
     appendAliases(mappings, ActivityType.TRANSFER_OUT, ["TRANSFER OUT", "TRANSFER_OUT"]);
     appendAliases(mappings, ActivityType.INTEREST, ["INTEREST", "INTEREST EARNED"]);
+    appendAliases(mappings, ActivityType.CREDIT, ["REFUND", "REVERSAL"]);
+  }
+  if (isTransactionImportProfile(profile)) {
     appendAliases(mappings, ActivityType.CREDIT, [
-      "REFUND",
-      "REVERSAL",
-      "CREDIT",
       "CASHBACK",
       "CASH BACK",
       "REWARDS",
+      "REWARDS REDEMPTION",
+      "BONUS",
+      "REBATE",
+      "MERCHANT REFUND",
+      "PURCHASE REFUND",
       "REIMBURSEMENT",
       "REIMBURSED",
       "EXPENSE REIMBURSEMENT",

@@ -169,3 +169,43 @@ it.each([{ accountsLoad: "before the template" }, { accountsLoad: "after the tem
     expect(fieldMappings).not.toHaveProperty(ImportFormat.NOTES);
   },
 );
+
+it("sends a file's only account to the account chosen in Upload", async () => {
+  const accountHeaders = ["account", "date", "activityType", "amount"];
+  const accountRows = [["WK0000009CAD", "2026-01-15", "DEPOSIT", "10.00"]];
+  vi.mocked(getAccounts).mockResolvedValue([cash, savings]);
+  vi.mocked(getAccountImportMapping).mockRejectedValue(new Error("no saved mapping"));
+  vi.mocked(listImportTemplates).mockResolvedValue([]);
+  vi.mocked(parseStatement).mockImplementation(async (_file, config) => ({
+    headers: accountHeaders,
+    rows: accountRows,
+    detectedConfig: config,
+    errors: [],
+    rowCount: accountRows.length,
+  }));
+  vi.mocked(interpretStatement).mockResolvedValue({
+    activities: [{ ...deposit, accountId: "WK0000009CAD", payee: null }],
+    diagnostics: [],
+  });
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = render(
+    <MemoryRouter initialEntries={[`/import?account=${savings.id}`]}>
+      <QueryClientProvider client={queryClient}>
+        <ActivityImportPageV2 />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!input) throw new Error("CSV file input not found");
+  const user = userEvent.setup();
+  const csv = [accountHeaders, ...accountRows].map((row) => row.join(",")).join("\n");
+  await user.upload(input, new File([csv], "bank.csv", { type: "text/csv" }));
+  await user.click(await screen.findByRole("button", { name: "Configure Mapping" }));
+  // Nothing to assign: the next step is open straight away.
+  await user.click(await screen.findByRole("button", { name: "Review Transactions" }));
+
+  await waitFor(() => expect(checkActivitiesImport).toHaveBeenCalled());
+  const { activities } = vi.mocked(checkActivitiesImport).mock.lastCall?.[0] ?? {};
+  expect(activities?.map((activity) => activity.accountId)).toEqual([savings.id]);
+});

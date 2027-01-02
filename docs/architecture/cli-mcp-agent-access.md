@@ -455,6 +455,7 @@ get_net_worth
 get_contribution_limits
 get_allocation_drift
 get_allocation_targets
+list_alternative_assets
 ```
 
 `get_allocation_drift` compares each non-archived allocation target with the
@@ -466,6 +467,14 @@ that the tool is unavailable. Holding-level drift needs a `targetId`, so one
 call stays bounded. Without a `targetId`, a target whose drift cannot be
 computed is reported in `failedTargets` with the reason and the other targets
 are still returned; a target asked for by id fails the call instead.
+
+`list_alternative_assets` returns each alternative asset and liability with its
+id, latest value and date, type, purchase details and the asset a liability
+finances, from `AlternativeAssetServiceTrait::get_alternative_holdings`, the
+call behind the app's own list, so a scheduled loan shows its calculated
+balance. That balance is as of today, so it has no `valueDate`; an asset with no
+stored value has a null `value`, not zero. Notes are left out;
+`prepare_alternative_asset` shows them when an edit changes them.
 
 `get_allocation_targets` returns the non-archived targets as the user defined
 them: settings, weights in percent with category names from the target's
@@ -609,8 +618,8 @@ get these tools.
 ### MCP-only Quote Import Tools
 
 ```text
-prepare_quote_import               -- preview reviewed closing prices
-commit_quote_import                -- save them as manual quotes (batch)
+prepare_quote_import               -- preview reviewed closing prices, or removals
+commit_quote_import                -- save or remove manual quotes (batch)
 ```
 
 These save the closing prices a statement reports for existing assets, so the
@@ -621,8 +630,10 @@ activities, quantities or cost basis. Each row names an asset by `assetId`
 currency, that `currency`, and an optional `overwrite` flag. Investment assets
 are accepted, and so are manually priced alternative assets and liabilities,
 whose values are stored as manual quotes (a gold coin's price, a house's value,
-a mortgage balance). FX rates and market-priced alternative assets keep their
-own paths.
+a mortgage balance). Such a value can be zero (a paid-off loan,
+`Asset::has_manual_values`); the price of an investment must be above zero, and
+the quote CSV import's check keeps that rule for every asset. FX rates and
+market-priced alternative assets keep their own paths.
 
 `prepare_quote_import` (`QuoteServiceTrait::preview_quote_import`) reports per
 row the asset, the quote valuations use for that day (a manual quote before a
@@ -632,11 +643,20 @@ manual quote so a later refetch cannot change the day), `skip` (a manual quote
 with the same price and currency is stored), `update` (a different price is
 stored and the row sets `overwrite`), `conflict` (a different price without
 `overwrite`) or `invalid` (unknown asset, an FX or market-priced alternative
-asset, bad or future date, non-positive price, a currency other than the asset's
-quote currency, or a second row for the same asset and date).
+asset, bad or future date, a price that is not above zero where zero is not
+allowed, a currency other than the asset's quote currency, or a second row for
+the same asset and date).
 
-`commit_quote_import` runs the preview again and saves nothing if any row is
-invalid or a conflict. Otherwise it passes the create and update rows to
+A row with `remove` instead of a price deletes the manual quote of its day, such
+as one saved on the wrong date. Its outcome is `remove`, with the stored price
+in `existing`, or `invalid` when that day has no price or a provider's. Removals
+go through `QuoteServiceTrait::delete_quote`, as in the app, and the batch then
+clears the health cache and queues one portfolio job without a market sync
+(`AgentEnvironment::request_portfolio_job`); the storage trigger on the quote
+has already marked the valuations to rebuild.
+
+`commit_quote_import` runs the preview again and saves or removes nothing if any
+row is invalid or a conflict. Otherwise it passes the create and update rows to
 `QuoteServiceTrait::import_quotes`, the pipeline behind the quote CSV import,
 which saves them as `MANUAL` quotes. A manual quote takes precedence over the
 provider quote of its day, and provider syncs skip days that have one. Creating
@@ -933,10 +953,10 @@ prepare_account_change             -- preview creating or updating one account
 commit_account_change              -- save it
 get_holdings_snapshots             -- list an account's snapshot dates, or read one
 prepare_holdings_snapshot          -- preview one date's positions and cash
-commit_holdings_snapshot           -- save it
+commit_holdings_snapshot           -- save it, or delete the date's snapshot
 get_exchange_rates                 -- read stored exchange rates
-prepare_alternative_asset          -- preview creating an alternative asset or liability
-commit_alternative_asset           -- create it
+prepare_alternative_asset          -- preview creating or editing an alternative asset or liability
+commit_alternative_asset           -- save it
 ```
 
 These let an agent create the accounts it imports into, and fix an account's
@@ -1006,12 +1026,20 @@ app's holdings form, so new assets, FX pair registration and the
 `HoldingsChanged` event (and the recalculation it plans) are the same. That
 includes the form's one price write: a hand-priced asset with no price on or
 before the date gets its average cost as its first price; the preview lists
-these in `firstPrices`. Other prices go through `commit_quote_import`. Up to 200
-positions per snapshot; the audit log keeps the account, date, asset ids,
-symbols and counts, never quantities, costs or cash. The tools reach the
-snapshot and FX services through `AgentEnvironment::snapshot_service` and
-`fx_service`, whose default bodies return `None`, so test environments need no
-change.
+these in `firstPrices`. Other prices go through `commit_quote_import`.
+
+With `remove` and no positions or cash, the same two tools delete the snapshot
+of a date, by the rules of the app's delete: only a saved snapshot, not a
+calculated one, and only in a HOLDINGS-mode account that is not connected to a
+broker. The preview lists the positions and cash that go, and the earlier
+snapshot holdings then follow. The commit deletes it by id through
+`SnapshotServiceTrait::delete_snapshot_for_account_by_id` and queues the same
+job as a quote removal. Dates Health Center reports as invalid in other accounts
+are still deleted only in the app. Up to 200 positions per snapshot; the audit
+log keeps the account, date, asset ids, symbols and counts, never quantities,
+costs or cash. The tools reach the snapshot and FX services through
+`AgentEnvironment::snapshot_service` and `fx_service`, whose default bodies
+return `None`, so test environments need no change.
 
 `get_exchange_rates` (`holdings:read`) reads the stored rates valuations use,
 through `FxServiceTrait`; it never fetches from a provider. Without dates it
@@ -1034,17 +1062,18 @@ unit. A name another asset of the same kind already has is refused unless
 `allowDuplicateName` is set, so a repeated create adds nothing. Dated values and
 balances go through `prepare_quote_import` / `commit_quote_import`
 (`market-data:write`), which accept manual alternative assets: a batch of
-monthly balances is one call and one recalculation. The quote import takes
-prices above zero only, so a paid-off (zero) balance is entered as the
-`currentValue` at creation or in the app. The commit is the one additive MCP
-write besides `commit_categorization_rule`: it creates an asset, its first
-manual price and, for a non-base currency, its FX pair, and changes nothing
-stored. Creating an alternative asset in another currency than the base one
-registers the pair to the base currency in core (`with_fx_registration`), as
-account creation does; before, no pair was registered and net worth history
-counted the value unconverted. The audit log keeps the kind, currency, dates and
-link, never names or amounts. The tools reach the service through
-`AgentEnvironment::alternative_asset_service`, `None` by default.
+monthly balances is one call and one recalculation, and a paid-off balance is
+zero. With `assetId`, the tools edit a stored asset instead: its name, its notes
+(null clears) and, for a liability, the asset it finances (null unlinks), saved
+together through `update_asset_details`. Kind and currency are fixed, and loan
+terms and purchase details stay in the app. The preview lists the fields that
+differ, and only those are saved. Creating an alternative asset in another
+currency than the base one registers the pair to the base currency in core
+(`with_fx_registration`), as account creation does; before, no pair was
+registered and net worth history counted the value unconverted. The audit log
+keeps the kind, currency, dates and link, never names or amounts. The tools
+reach the service through `AgentEnvironment::alternative_asset_service`, `None`
+by default.
 
 ### Deferred Indefinitely
 
@@ -1073,6 +1102,7 @@ Read scopes:
 accounts:read            get_accounts, get_cash_balances, get_portfolios
 holdings:read            get_holdings, get_asset_allocation,
                          get_allocation_drift, get_allocation_targets,
+                         list_alternative_assets,
                          get_valuation_history, get_income, get_net_worth,
                          get_asset, get_quote_history,
                          get_market_data_providers, get_holdings_snapshots,
@@ -1188,7 +1218,7 @@ mcp_audit_log
 - tool
 - scopes_json
 - args_summary        -- sanitized per-tool
-- outcome             -- success | denied | error
+- outcome             -- success | denied | error (a refused commit is an error)
 - error_message
 - created_at
 ```
@@ -1197,6 +1227,13 @@ Rules:
 
 - Never log secrets, full CSV content, or raw tokens.
 - Keep rows forever; manual purge button in settings.
+- A write tool that saves nothing because its input was refused returns
+  `committed: false` with its reasons; so does a batch that saves each row on
+  its own when every row failed. The MCP handler returns that result with
+  `isError: true`, keeping the text and structured content, and audits it as an
+  error, so neither a client nor the log takes a refusal for a save. A batch
+  that saved some rows is a success that lists the others in `errors`. A preview
+  (`ready: false`) is not an error.
 - Index on `(created_at, tool)` for the settings activity view.
 
 The activity view is filtered and paginated **server-side** (`list_paged` /

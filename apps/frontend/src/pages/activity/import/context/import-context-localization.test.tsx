@@ -162,3 +162,18 @@ it("sends a statement's own record id, so review matches duplicates as the impor
     "ofx:bank:021000021:000123456789:202601050001",
   );
 });
+
+it("shows a possible duplicate as a warning, and drops it once a check no longer finds it", async () => {
+  await renderReview();
+  const check = async (warnings: Record<string, string[]>) => {
+    mocks.check.mockResolvedValueOnce([{ lineNumber: 1, isValid: true, warnings }]);
+    await act(() => context.validateDrafts(context.state.draftActivities));
+    return context.state.draftActivities[0];
+  };
+  const flagged = await check({ _possible_duplicate: ["Possible duplicate"] });
+  expect(flagged.status).toBe("warning");
+
+  const cleared = await check({});
+  expect(cleared.status).toBe("valid");
+  expect(cleared.warnings).toEqual({});
+});
