@@ -479,7 +479,7 @@ function BrokerConnectionsCard({
                   <Button
                     size="sm"
                     variant="outline"
-                    className="shrink-0 self-start sm:self-center"
+                    className="min-h-10 w-full shrink-0 sm:min-h-8 sm:w-auto sm:self-center"
                     onClick={onReviewRelinks}
                   >
                     {t("connect:relink.reviewAction")}

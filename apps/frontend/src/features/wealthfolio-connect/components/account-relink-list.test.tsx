@@ -179,11 +179,11 @@ describe("AccountRelinkList", () => {
 
     // Archived target shows reactivation checkbox checked by default.
     const reactivateCheckbox = screen.getByRole("checkbox", {
-      name: "Reactivate this archived account",
+      name: "Unarchive this account",
     });
     expect(reactivateCheckbox).toBeChecked();
 
-    fireEvent.click(screen.getByRole("button", { name: "Preview reconciliation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
     await waitFor(() =>
       expect(mocks.previewBrokerRelink).toHaveBeenCalledWith({
         providerAccountId: "prov-relink-1",
@@ -192,16 +192,16 @@ describe("AccountRelinkList", () => {
       }),
     );
 
-    expect(await screen.findByText("10 existing transactions matched")).toBeInTheDocument();
-    expect(screen.getByText("3 new transactions")).toBeInTheDocument();
-    expect(screen.getByText("4 personal corrections preserved")).toBeInTheDocument();
-    expect(screen.getByText("20 older local transactions retained")).toBeInTheDocument();
-    expect(screen.getByText("2 possible duplicates need review")).toBeInTheDocument();
+    expect(await screen.findByText("10 transactions already recorded")).toBeInTheDocument();
+    expect(screen.getByText("3 new transactions to add")).toBeInTheDocument();
+    expect(screen.getByText("4 personal edits kept")).toBeInTheDocument();
+    expect(screen.getByText("20 older transactions kept")).toBeInTheDocument();
+    expect(screen.getByText("2 possible duplicates to review")).toBeInTheDocument();
     expect(
       screen.getByText("Broker history starts after your latest local transaction."),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Link account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect account" }));
     await waitFor(() =>
       expect(mocks.resolveBrokerRelink).toHaveBeenCalledWith({
         providerAccountId: "prov-relink-1",
@@ -240,13 +240,13 @@ describe("AccountRelinkList", () => {
       localAccounts: [localAccounts[1]],
     });
 
-    expect(screen.getByText("This account is already connected")).toBeInTheDocument();
-    const linkButton = screen.getByRole("button", { name: "Link account" });
+    expect(screen.getByText("Already connected")).toBeInTheDocument();
+    const linkButton = screen.getByRole("button", { name: "Connect account" });
     expect(linkButton).toBeDisabled();
 
     fireEvent.click(
       screen.getByRole("checkbox", {
-        name: "Replace the existing broker connection on this account",
+        name: "Switch this account to the new connection",
       }),
     );
     expect(linkButton).toBeEnabled();
@@ -265,8 +265,8 @@ describe("AccountRelinkList", () => {
   it("hides the skip option when in-app connection management is unavailable (legacy v1)", () => {
     renderList({ canManageConnections: false });
 
-    expect(screen.queryByText("Skip and exclude from sync")).not.toBeInTheDocument();
-    expect(screen.getByText("Create a separate account")).toBeInTheDocument();
+    expect(screen.queryByText("Don't import this account")).not.toBeInTheDocument();
+    expect(screen.getByText("Add as a separate account")).toBeInTheDocument();
   });
 
   it("renders post-resolution summary with duplicate review link and RTL-safe layout", () => {
@@ -292,8 +292,8 @@ describe("AccountRelinkList", () => {
 
     renderList({ pendingRelinks: [], resolvedEntries: [resolvedEntry] }, "rtl");
 
-    expect(screen.getByText("Linked Questrade TFSA to Old TFSA")).toBeInTheDocument();
-    expect(screen.getByText("9 existing transactions matched")).toBeInTheDocument();
+    expect(screen.getByText("Questrade TFSA connected to Old TFSA")).toBeInTheDocument();
+    expect(screen.getByText("9 transactions already recorded")).toBeInTheDocument();
     const reviewLink = screen.getByRole("link", { name: "Review 2 possible duplicates" });
     expect(reviewLink).toHaveAttribute("href", "/activities?account=acc-archived&needsReview=true");
   });
@@ -316,16 +316,18 @@ describe("AccountRelinkList", () => {
     renderList();
 
     // Start preview without a startDate
-    fireEvent.click(screen.getByRole("button", { name: "Preview reconciliation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview changes" }));
     await waitFor(() => expect(mocks.previewBrokerRelink).toHaveBeenCalledTimes(1));
 
     // User opens startDate and enters a date before the first preview resolves
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Import transactions from a specific start date (optional)",
+        name: "Only import transactions after a specific date",
       }),
     );
-    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-01-15" } });
+    fireEvent.change(screen.getByLabelText("Import starting from"), {
+      target: { value: "2026-01-15" },
+    });
 
     // Late response from the outdated preview must be ignored
     resolveSlowPreview({
@@ -347,11 +349,11 @@ describe("AccountRelinkList", () => {
       ambiguousSamples: [],
     });
 
-    await waitFor(() => expect(screen.queryByText("99 existing transactions matched")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("99 transactions already recorded")).toBeNull());
     // Stale preview's replacesActiveConnection=true must not bleed onto the form
-    expect(screen.queryByText("This account is already connected")).toBeNull();
+    expect(screen.queryByText("Already connected")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Link account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect account" }));
     await waitFor(() =>
       expect(mocks.resolveBrokerRelink).toHaveBeenCalledWith(
         expect.objectContaining({

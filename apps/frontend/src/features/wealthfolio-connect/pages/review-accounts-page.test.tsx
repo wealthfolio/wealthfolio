@@ -186,7 +186,7 @@ it("renders pending relink candidates when discovered accounts match existing lo
 
   renderPage();
 
-  expect(await screen.findByText("Reconnect 1 matched account")).toBeInTheDocument();
+  expect(await screen.findByText("Match your account")).toBeInTheDocument();
   expect(screen.getByText("Questrade TFSA")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Link account" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Connect account" })).toBeInTheDocument();
 });
