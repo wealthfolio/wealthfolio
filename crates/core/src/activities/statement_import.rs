@@ -1003,7 +1003,8 @@ mod tests {
 
     /// Rows the TypeScript converter produced for the same inputs, under two
     /// timezones. Written by `statement-parity.generate.test.ts` before that
-    /// converter was removed.
+    /// converter was removed. Explicit cashback credits now expect BONUS
+    /// instead of the legacy REBATE in both snapshots.
     #[test]
     fn matches_the_typescript_converter() {
         use serde_json::Value;

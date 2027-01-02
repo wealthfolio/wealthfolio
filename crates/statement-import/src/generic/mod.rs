@@ -244,13 +244,23 @@ const REFUND_LABELS: [&str; 6] = [
     "PURCHASEREFUND",
     "PURCHASERETURN",
 ];
-fn explicit_credit_subtype(label: &str) -> Option<&'static str> {
-    match label {
-        "CASHBACK" | "REWARDS" | "REWARDSREDEMPTION" | "BONUS" => Some(symbols::BONUS),
-        "REBATE" => Some(symbols::REBATE),
-        _ if REIMBURSEMENT_LABELS.contains(&label) => Some(symbols::REIMBURSEMENT),
-        _ if REFUND_LABELS.contains(&label) => Some(symbols::REFUND),
-        _ => None,
+
+fn credit_subtype(labels: [&str; 2]) -> Option<&'static str> {
+    // Preserve the converter's precedence for expense reversals in either
+    // column. A generic statement credit alone doesn't identify the reason.
+    let has = |options: &[&str]| labels.iter().any(|label| options.contains(label));
+    if has(&REIMBURSEMENT_LABELS) {
+        Some(symbols::REIMBURSEMENT)
+    } else if has(&REFUND_LABELS) {
+        Some(symbols::REFUND)
+    } else if labels.contains(&"REBATE") {
+        Some(symbols::REBATE)
+    } else if has(&["CASHBACK", "REWARDS", "REWARDSREDEMPTION", "BONUS"]) {
+        Some(symbols::BONUS)
+    } else if has(&["STATEMENTCREDIT", "CREDITADJUSTMENT"]) {
+        Some(symbols::REFUND)
+    } else {
+        None
     }
 }
 
@@ -611,25 +621,12 @@ fn interpret_table(
             .map(str::to_string)
             .or(position_intent_subtype)
             .or(signed_fx_subtype);
-        // A statement credit describes how the money arrived. Prefer an explicit
-        // reason in either column, with the subtype breaking ties.
         let inferred_credit_subtype = if activity_type == Some("CREDIT") {
-            let labels = [
-                normalize_label(raw_subtype.unwrap_or("")),
-                normalize_label(raw_type.unwrap_or("")),
-            ];
-            labels
-                .iter()
-                .find_map(|label| explicit_credit_subtype(label))
-                .or_else(|| {
-                    labels
-                        .iter()
-                        .any(|label| {
-                            matches!(label.as_str(), "STATEMENTCREDIT" | "CREDITADJUSTMENT")
-                        })
-                        .then_some(symbols::REFUND)
-                })
-                .map(str::to_string)
+            credit_subtype([
+                &normalize_label(raw_type.unwrap_or("")),
+                &normalize_label(raw_subtype.unwrap_or("")),
+            ])
+            .map(str::to_string)
         } else {
             None
         };

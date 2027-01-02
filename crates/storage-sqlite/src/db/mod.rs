@@ -1285,7 +1285,7 @@ mod migration_tests {
 
     #[test]
     fn cashback_income_migration_respects_existing_categories() {
-        const UP: &str = include_str!("../../migrations/2026-12-31-000001_cashback_income/up.sql");
+        const UP: &str = include_str!("../../migrations/2026-12-31-000002_cashback_income/up.sql");
         let conn = RusqliteConnection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE taxonomy_categories (id TEXT PRIMARY KEY, taxonomy_id TEXT,
