@@ -82,6 +82,11 @@ export function yearsUntilRow(calendar: PlanCalendar, age: number) {
   return age <= calendar.firstAge ? 0 : calendar.firstYearFraction + (age - calendar.firstAge - 1);
 }
 
+/** The calendar year of the row at `age`: the year that age is turned. */
+export function yearOfRow(calendar: PlanCalendar, age: number, asOf = new Date()) {
+  return asOf.getFullYear() + (age - calendar.firstAge);
+}
+
 /** Years from the start of the row at `from` to the start of the row at `to`. */
 export function yearsBetweenRows(calendar: PlanCalendar, from: number, to: number) {
   return Math.max(0, yearsUntilRow(calendar, to) - yearsUntilRow(calendar, from));

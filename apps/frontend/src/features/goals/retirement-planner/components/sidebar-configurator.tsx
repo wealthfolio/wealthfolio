@@ -57,6 +57,7 @@ import {
   inferBirthYearMonthFromAge,
   normalizeDashboardRetirementPlan,
   planCalendar,
+  yearOfRow,
 } from "../lib/plan-adapter";
 import type {
   ExpenseItem,
@@ -232,6 +233,7 @@ function AgeBoundInput({
   min,
   max,
   showLastPayment,
+  yearOf,
 }: {
   label: string;
   value?: number;
@@ -241,6 +243,8 @@ function AgeBoundInput({
   min: number;
   max: number;
   showLastPayment?: boolean;
+  /** The calendar year an age falls in, shown beside it. */
+  yearOf: (age: number) => number;
 }) {
   const { t } = useTranslation();
   const [draftValue, setDraftValue] = useState<string | null>(null);
@@ -256,48 +260,62 @@ function AgeBoundInput({
   // Update the hint while typing so blur cannot move the lower Save button mid-click.
   const pending = pendingAge(displayValue);
   const endAge = pending === null ? value : pending;
+  // An end age is the first age no longer paid, so its year is the last paid one's.
   const visibleHint =
     showLastPayment && endAge !== undefined
       ? t("goals:sidebar.last_paid_age", { age: endAge - 1 })
       : undefined;
+  const shownYear =
+    endAge === undefined ? undefined : yearOf(showLastPayment ? endAge - 1 : endAge);
 
+  // The year sits outside the label when it stands alone, so the field keeps its name.
   return (
-    <label className="block space-y-1.5">
-      <span className="text-muted-foreground text-xs font-medium">{label}</span>
-      <input
-        type="text"
-        inputMode="numeric"
-        value={displayValue}
-        placeholder={placeholder}
-        onFocus={() => {
-          setDraftValue(savedValue);
-        }}
-        onChange={(e) => {
-          const next = e.target.value;
-          if (/^\d*$/.test(next)) {
-            setDraftValue(next);
-            onPendingChange(pendingAge(next));
-          }
-        }}
-        onBlur={() => {
-          onCommit();
-          setDraftValue(null);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.currentTarget.blur();
-          }
-          if (e.key === "Escape") {
-            onPendingChange(null);
+    <div className="space-y-1.5">
+      <label className="block space-y-1.5">
+        <span className="text-muted-foreground text-xs font-medium">{label}</span>
+        <input
+          type="text"
+          inputMode="numeric"
+          value={displayValue}
+          placeholder={placeholder}
+          onFocus={() => {
+            setDraftValue(savedValue);
+          }}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (/^\d*$/.test(next)) {
+              setDraftValue(next);
+              onPendingChange(pendingAge(next));
+            }
+          }}
+          onBlur={() => {
+            onCommit();
             setDraftValue(null);
-          }
-        }}
-        className="bg-muted/70 text-foreground h-8 w-full rounded-md border px-2.5 text-end text-sm tabular-nums outline-none placeholder:text-start placeholder:text-xs"
-      />
-      {visibleHint && (
-        <span className="text-muted-foreground text-2xs block leading-tight">{visibleHint}</span>
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.currentTarget.blur();
+            }
+            if (e.key === "Escape") {
+              onPendingChange(null);
+              setDraftValue(null);
+            }
+          }}
+          className="bg-muted/70 text-foreground h-8 w-full rounded-md border px-2.5 text-end text-sm tabular-nums outline-none placeholder:text-start placeholder:text-xs"
+        />
+        {visibleHint && (
+          <span className="text-muted-foreground text-2xs block leading-tight">
+            {visibleHint}
+            <span className="tabular-nums"> · {shownYear}</span>
+          </span>
+        )}
+      </label>
+      {!visibleHint && shownYear !== undefined && (
+        <span className="text-muted-foreground text-2xs block leading-tight tabular-nums">
+          {shownYear}
+        </span>
       )}
-    </label>
+    </div>
   );
 }
 
@@ -454,6 +472,7 @@ export function SidebarConfigurator({
   const [draft, setDraft] = useState<RetirementPlan>(() => structuredClone(plan));
   const [draftMode, setDraftMode] = useState<PlannerMode>(plannerMode);
   const calendar = planCalendar(draft.personal, today);
+  const yearOf = (age: number) => yearOfRow(calendar, age, today);
   const [dirty, setDirty] = useState(false);
   const [pendingAgeEdit, setPendingAgeEdit] = useState<PlanEdit | null>(null);
   const [saving, setSaving] = useState(false);
@@ -1215,6 +1234,7 @@ export function SidebarConfigurator({
                       {once ? (
                         <>
                           <AgeBoundInput
+                            yearOf={yearOf}
                             label={t("goals:sidebar.at_age")}
                             value={item.startAge}
                             {...ageEdit((v) => {
@@ -1239,6 +1259,7 @@ export function SidebarConfigurator({
                       ) : (
                         <div className="grid grid-cols-2 gap-3">
                           <AgeBoundInput
+                            yearOf={yearOf}
                             label={t("goals:sidebar.spending.from_age")}
                             value={item.startAge}
                             {...ageEdit((v) => patchExpenseItem(item.id, { startAge: v }))}
@@ -1253,6 +1274,7 @@ export function SidebarConfigurator({
                             }
                           />
                           <AgeBoundInput
+                            yearOf={yearOf}
                             label={t("goals:sidebar.spending.to_age")}
                             value={item.endAge}
                             {...ageEdit((v) => patchExpenseItem(item.id, { endAge: v }))}
@@ -1728,6 +1750,7 @@ export function SidebarConfigurator({
                           label={
                             once ? t("goals:sidebar.at_age") : t("goals:sidebar.income.start_age")
                           }
+                          hint={String(yearOf(s.startAge))}
                           value={s.startAge}
                           onChange={(v) => {
                             const startAge = Math.round(v);
@@ -1758,6 +1781,7 @@ export function SidebarConfigurator({
                         )}
                       {s.streamType !== "dc" && !once && (
                         <AgeBoundInput
+                          yearOf={yearOf}
                           label={t("goals:sidebar.income.until_age")}
                           value={s.endAge}
                           {...ageEdit((v) => patchStream(s.id, { endAge: v }))}
