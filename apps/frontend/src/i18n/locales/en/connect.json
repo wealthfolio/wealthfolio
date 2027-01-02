@@ -507,6 +507,7 @@
       "keptBothToast": "Kept both transactions",
       "resolveFailed": "Couldn't update transaction"
     },
-    "willUnarchiveHint": "This archived account will be unarchived when connected."
+    "willUnarchiveHint": "This archived account will be unarchived when connected.",
+    "startDateNotReady": "Your brokerage is still preparing this account's data. Try again shortly, or clear the start date to connect now."
   }
 }

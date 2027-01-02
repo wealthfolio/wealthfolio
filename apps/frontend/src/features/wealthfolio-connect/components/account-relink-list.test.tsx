@@ -462,4 +462,64 @@ describe("AccountRelinkList", () => {
       ),
     );
   });
+
+  it("clears a chosen start date when collapsing the date section and shows holdings copy for unchanged holdings accounts", async () => {
+    mocks.resolveBrokerRelink.mockResolvedValue({
+      action: "link_existing",
+      providerAccountId: "prov-relink-1",
+      localAccountId: "acc-archived",
+      reconciliation: null,
+    });
+
+    const unchangedHoldingsEntry: ResolvedRelinkEntry = {
+      pending: { ...pendingRelink, providerAccountId: "prov-hold", name: "Holdings RRSP" },
+      targetAccountName: "My Holdings RRSP",
+      targetTrackingMode: "HOLDINGS",
+      response: {
+        action: "link_existing",
+        providerAccountId: "prov-hold",
+        localAccountId: "acc-hold",
+        reconciliation: {
+          providerReady: true,
+          fetched: 0,
+          matchedExisting: 0,
+          newInserted: 0,
+          ambiguousStaged: 0,
+          preservedUserEdits: 0,
+          holdingsUpdated: false,
+          warning: null,
+        },
+      },
+    };
+
+    renderList({
+      pendingRelinks: [pendingRelink],
+      resolvedEntries: [unchangedHoldingsEntry],
+    });
+
+    expect(
+      screen.getByText("Current holdings updated while keeping your past balance history."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("0 transactions already recorded")).toBeNull();
+
+    const toggleButton = screen.getByRole("button", {
+      name: "Only import transactions after a specific date",
+    });
+    fireEvent.click(toggleButton);
+    fireEvent.change(screen.getByLabelText("Import starting from"), {
+      target: { value: "2026-02-01" },
+    });
+    // Collapsing the section clears the date so a hidden date is never submitted.
+    fireEvent.click(toggleButton);
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect account" }));
+    await waitFor(() =>
+      expect(mocks.resolveBrokerRelink).toHaveBeenCalledWith(
+        expect.objectContaining({
+          targetAccountId: "acc-archived",
+          startDate: undefined,
+        }),
+      ),
+    );
+  });
 });

@@ -541,6 +541,7 @@
       "keptBothToast": "Ambas as transações foram mantidas",
       "resolveFailed": "Não foi possível atualizar a transação"
     },
-    "willUnarchiveHint": "Esta conta arquivada será desarquivada ao conectar."
+    "willUnarchiveHint": "Esta conta arquivada será desarquivada ao conectar.",
+    "startDateNotReady": "Sua corretora ainda está preparando os dados desta conta. Tente novamente em instantes ou limpe a data inicial para conectar agora."
   }
 }

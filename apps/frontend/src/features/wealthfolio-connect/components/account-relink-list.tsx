@@ -45,6 +45,7 @@ export interface ResolvedRelinkEntry {
   pending: PendingBrokerRelink;
   response: ResolveBrokerRelinkResponse;
   targetAccountName?: string;
+  targetTrackingMode?: Account["trackingMode"];
 }
 
 interface AccountRelinkListProps {
@@ -222,7 +223,7 @@ function RelinkPreviewPanel({ preview }: { preview: BrokerRelinkPreview }) {
 
 function ResolvedRelinkCard({ entry }: { entry: ResolvedRelinkEntry }) {
   const { t } = useTranslation();
-  const { pending, response, targetAccountName } = entry;
+  const { pending, response, targetAccountName, targetTrackingMode } = entry;
   const reconciliation = response.reconciliation;
 
   return (
@@ -266,7 +267,7 @@ function ResolvedRelinkCard({ entry }: { entry: ResolvedRelinkEntry }) {
                     {t("connect:relink.summary.syncPending")}
                   </p>
                 )
-              ) : reconciliation.holdingsUpdated ? (
+              ) : targetTrackingMode === "HOLDINGS" || reconciliation.holdingsUpdated ? (
                 <p className="text-muted-foreground leading-relaxed">
                   {t("connect:relink.summary.holdingsRefreshed")}
                 </p>
@@ -478,6 +479,7 @@ function PendingRelinkRow({
         pending,
         response,
         targetAccountName: selectedTarget?.localAccountName,
+        targetTrackingMode: selectedTarget?.trackingMode,
       });
 
       if (response.action === "link_existing") {
@@ -668,7 +670,16 @@ function PendingRelinkRow({
                   <div>
                     <button
                       type="button"
-                      onClick={() => setShowStartDate((open) => !open)}
+                      onClick={() =>
+                        setShowStartDate((open) => {
+                          if (open && choice.startDate) {
+                            previewRequestSeqRef.current += 1;
+                            setPreview(null);
+                            setChoice((prev) => ({ ...prev, startDate: "" }));
+                          }
+                          return !open;
+                        })
+                      }
                       className="text-muted-foreground hover:text-foreground inline-flex min-h-8 items-center gap-1.5 text-xs underline-offset-2 hover:underline"
                       disabled={isBusy}
                     >

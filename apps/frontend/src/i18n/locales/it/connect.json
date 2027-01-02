@@ -541,6 +541,7 @@
       "keptBothToast": "Entrambe le transazioni mantenute",
       "resolveFailed": "Impossibile aggiornare la transazione"
     },
-    "willUnarchiveHint": "Questo conto archiviato verrà rimosso dall'archivio al collegamento."
+    "willUnarchiveHint": "Questo conto archiviato verrà rimosso dall'archivio al collegamento.",
+    "startDateNotReady": "Il tuo broker sta ancora preparando i dati di questo conto. Riprova tra poco oppure cancella la data di inizio per collegarlo ora."
   }
 }

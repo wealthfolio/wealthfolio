@@ -1909,11 +1909,14 @@ mod tests {
             .await;
         assert!(matches!(
             rejected,
-            Err(wealthfolio_core::Error::Validation(_))
+            Err(wealthfolio_core::Error::Validation(
+                wealthfolio_core::errors::ValidationError::BrokerRelinkStartDateNotReady
+            ))
         ));
         assert!(service.calls.lock().unwrap().rebound_targets.is_empty());
 
-        // Without a start date, linking defers reconciliation cleanly while connecting the account.
+        // Without a start date, linking defers reconciliation cleanly while connecting the account
+        // with no raw English warning string (the UI renders its localized sync-pending text).
         let deferred = orchestrator(service.clone())
             .resolve_relink(
                 &client,
@@ -1932,7 +1935,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(deferred.local_account_id.as_deref(), Some("acc-tx"));
-        assert!(!deferred.reconciliation.unwrap().provider_ready);
+        let summary = deferred.reconciliation.unwrap();
+        assert!(!summary.provider_ready);
+        assert!(summary.warning.is_none());
         assert_eq!(service.calls.lock().unwrap().rebound_targets.len(), 1);
     }
 }

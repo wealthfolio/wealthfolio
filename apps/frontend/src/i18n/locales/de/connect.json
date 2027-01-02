@@ -507,6 +507,7 @@
       "keptBothToast": "Beide Transaktionen behalten",
       "resolveFailed": "Transaktion konnte nicht aktualisiert werden"
     },
-    "willUnarchiveHint": "Dieses archivierte Konto wird beim Verbinden aus dem Archiv geholt."
+    "willUnarchiveHint": "Dieses archivierte Konto wird beim Verbinden aus dem Archiv geholt.",
+    "startDateNotReady": "Ihr Broker bereitet die Daten dieses Kontos noch vor. Versuchen Sie es gleich noch einmal oder entfernen Sie das Startdatum, um jetzt zu verbinden."
   }
 }
