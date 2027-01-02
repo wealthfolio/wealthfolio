@@ -1,4 +1,5 @@
 import { ConnectSessionUnavailable } from "../components/connect-session-unavailable";
+import { HouseholdSharingSummaryCard } from "@/features/household-sharing";
 import { CloudBackupCompactSummary } from "@/pages/settings/exports/cloud-backup-card";
 import { openUrlInBrowser, syncTriggerCycle } from "@/adapters";
 import { Page, PageContent, PageHeader } from "@/components/page";
@@ -452,6 +453,7 @@ export default function ConnectPage() {
             </div>
             <div className="min-w-0 space-y-4">
               {showBrokerSync && devicesCard}
+              <HouseholdSharingSummaryCard />
               <CloudBackupCompactSummary />
             </div>
           </div>

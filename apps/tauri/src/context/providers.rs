@@ -896,6 +896,9 @@ async fn build_context(
             addon_service,
             device_enroll_service,
             device_sync_runtime,
+            household_sharing_runtime: Arc::new(
+                wealthfolio_connect::household::HouseholdSharingRuntime::new(),
+            ),
             broker_sync_running,
             health_service,
             custom_provider_service,

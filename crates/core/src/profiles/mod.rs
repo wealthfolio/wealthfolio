@@ -230,6 +230,15 @@ impl ScopedSecretStore {
 }
 
 impl SecretStore for ScopedSecretStore {
+    fn list_secrets(&self) -> crate::Result<Vec<String>> {
+        self.admitted(|| {
+            let keys = self.inner.list_secrets()?;
+            Ok(keys
+                .into_iter()
+                .filter_map(|key| key.strip_prefix(&self.prefix).map(str::to_string))
+                .collect())
+        })
+    }
     fn get_secret(&self, key: &str) -> crate::Result<Option<String>> {
         self.admitted(|| self.inner.get_secret(&self.key(key)))
     }

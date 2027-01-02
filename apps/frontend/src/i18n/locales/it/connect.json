@@ -522,5 +522,142 @@
     "dontSync": "Non sincronizzare",
     "dontSyncSubtitle": "Non verrà sincronizzato automaticamente",
     "moreOptions": "Altre opzioni per {{name}}"
+  },
+  "householdSharing": {
+    "pageTitle": "Patrimonio netto condiviso",
+    "pageSubtitle": "Saldi crittografati end-to-end condivisi con la tua famiglia.",
+    "partnerFallback": "Partner della famiglia",
+    "loadErrorTitle": "Impossibile caricare il patrimonio condiviso",
+    "disabledTitle": "La condivisione dei saldi non è ancora attiva",
+    "disabledDescription": "La condivisione crittografata dei saldi familiari viene attivata insieme alla protezione autorizzata per dispositivo.",
+    "planRequiredTitle": "Piano famiglia richiesto",
+    "planRequiredDescription": "È necessario un piano Duo o Plus attivo per condividere o visualizzare i saldi crittografati. Puoi comunque interrompere le condivisioni esistenti qui sotto.",
+    "trustRequiredTitle": "Configura l'attendibilità del dispositivo",
+    "trustRequiredDescription": "Questo dispositivo deve essere attendibile prima di crittografare o decrittografare i saldi. Non è necessario attivare la sincronizzazione completa del portafoglio.",
+    "summaryCard": {
+      "title": "Condivisione saldi famiglia",
+      "activeBadge": "Attiva",
+      "description": "Condividi i saldi dei conti selezionati con il partner con crittografia end-to-end.",
+      "sharedNetWorthValue": "Patrimonio condiviso: {{amount}}",
+      "openButton": "Apri patrimonio condiviso",
+      "setUpButton": "Configura"
+    },
+    "summary": {
+      "title": "Riepilogo famiglia",
+      "noSharedBalancesYet": "Nessun saldo condiviso ancora",
+      "jointGuidance": "Per evitare doppi conteggi sui conti cointestati, solo un partner dovrebbe condividerli e contrassegnarli come Cointestato.",
+      "yourShare": "I tuoi conti condivisi",
+      "partnerShare": "Conti del partner",
+      "jointShare": "Conti cointestati"
+    },
+    "outgoing": {
+      "title": "Condiviso con la famiglia",
+      "noOtherMembers": "Invita un partner in Wealthfolio Connect per condividere i saldi.",
+      "readyToShare": "Dispositivo attendibile pronto",
+      "partnerNeedsTrust": "Il partner deve prima configurare un dispositivo attendibile"
+    },
+    "incoming": {
+      "title": "Condiviso con te",
+      "empty": "Nessun partner ha ancora condiviso saldi con questo dispositivo. Inserisci un codice invito per collegarti."
+    },
+    "ownership": {
+      "personal": "Personale",
+      "joint": "Cointestato"
+    },
+    "status": {
+      "active": "Crittografato e attivo",
+      "pendingLink": "In attesa del partner",
+      "stale": "Non aggiornato",
+      "incomplete": "Incompleto",
+      "unavailable": "Non disponibile",
+      "missingFx": "Tasso di cambio mancante",
+      "asOf": "Al {{time}}",
+      "updatedAgo": "Aggiornato {{time}}",
+      "awaitingPartnerAcceptance": "In attesa che il partner accetti il codice invito.",
+      "awaitingFirstUpdate": "Collegato. In attesa del primo aggiornamento.",
+      "boundToOtherDevice": "Collegato su un altro dispositivo attendibile.",
+      "missingKeyOnDevice": "Chiave non trovata su questo dispositivo. Ricollega per vedere i saldi.",
+      "unableToDecrypt": "Impossibile decrittografare l'ultimo aggiornamento."
+    },
+    "actions": {
+      "refreshNow": "Aggiorna ora",
+      "enterInviteCode": "Inserisci codice",
+      "setUpDeviceTrust": "Configura attendibilità",
+      "shareBalances": "Condividi saldi",
+      "shareBack": "Condividi anche tu",
+      "editAccounts": "Modifica conti",
+      "stopSharing": "Interrompi condivisione",
+      "stopReceiving": "Interrompi ricezione",
+      "copy": "Copia",
+      "copied": "Copiato",
+      "done": "Fatto"
+    },
+    "manageDialog": {
+      "createTitle": "Condividi saldi con {{name}}",
+      "editTitle": "Modifica conti condivisi con {{name}}",
+      "description": "Scegli quali conti includere. Vengono condivisi solo etichetta, valuta e saldo netto attuale.",
+      "noEligibleAccounts": "Non hai conti attivi idonei alla condivisione.",
+      "previouslyShared": "Condiviso in precedenza",
+      "sharedLabelAria": "Etichetta condivisa per {{name}}",
+      "previewTitle": "Cosa vedrà {{name}}",
+      "previewCount_one": "{{count}} conto",
+      "previewCount_many": "{{count}} conti",
+      "previewCount_other": "{{count}} conti",
+      "previewPrivacyNote": "Numeri di conto, istituti, posizioni e transazioni non vengono mai condivisi.",
+      "continueButton": "Crea codice invito",
+      "saveButton": "Salva e aggiorna"
+    },
+    "pairing": {
+      "inviteTitle": "Collega con {{name}}",
+      "inviteDescription": "Chiedi a {{name}} di aprire Patrimonio netto condiviso e inserire questo codice monouso o scansionare il QR.",
+      "connectedTitle": "Collegato con {{name}}",
+      "connectedDescription": "La condivisione crittografata dei saldi con {{name}} è attiva.",
+      "activeNotice": "I saldi vengono crittografati sul tuo dispositivo e condivisi con {{name}}.",
+      "expiredNotice": "Questo codice è scaduto o annullato. Avvia un nuovo collegamento.",
+      "codeLabel": "Codice invito monouso",
+      "copied": "Codice copiato",
+      "statusWaiting": "In attesa che {{name}} inserisca il codice...",
+      "statusSecuring": "Protezione del collegamento con {{name}}..."
+    },
+    "claimDialog": {
+      "title": "Inserisci il codice del partner",
+      "description": "Incolla il codice monouso mostrato sul dispositivo del partner per ricevere i saldi crittografati.",
+      "connectedTitle": "Collegato",
+      "connectedDescription": "Ora puoi visualizzare i saldi condivisi da {{name}}.",
+      "readyNotice": "Il collegamento crittografato con {{name}} è attivo su questo dispositivo.",
+      "waitingForPartner": "Conferma della chiave con {{name}}...",
+      "codeLabel": "Codice invito",
+      "submitButton": "Collega partner"
+    },
+    "revoke": {
+      "confirmTitle": "Interrompere la condivisione dei saldi?",
+      "confirmMessage": "Interrompe immediatamente la condivisione crittografata con {{name}} ed elimina lo snapshot da Connect.",
+      "confirmButton": "Interrompi",
+      "revoking": "Interruzione..."
+    },
+    "toasts": {
+      "paired": "Collegato con {{name}}",
+      "pairingStartError": "Impossibile avviare il collegamento",
+      "claimError": "Impossibile accettare il codice",
+      "accountsUpdated": "Saldi condivisi aggiornati",
+      "updateError": "Impossibile aggiornare i conti condivisi",
+      "refreshed": "Saldi aggiornati",
+      "refreshError": "Impossibile aggiornare i saldi",
+      "revoked": "Condivisione interrotta",
+      "revokeError": "Impossibile interrompere la condivisione"
+    },
+    "errors": {
+      "disabled": "La condivisione crittografata dei saldi non è ancora attiva.",
+      "planRequired": "È richiesto un piano Duo o Plus attivo.",
+      "notFound": "Condivisione familiare non trovata.",
+      "notActive": "Questa condivisione non è più attiva.",
+      "alreadyExists": "Esiste già una condivisione attiva o in sospeso con questo partner.",
+      "revisionConflict": "I saldi sono stati aggiornati altrove. Aggiorna e riprova.",
+      "snapshotTooLarge": "Troppi conti selezionati per un singolo riepilogo.",
+      "digestMismatch": "Verifica di integrità non riuscita. Riprova.",
+      "pairingExpired": "Questo codice è scaduto. Chiedine uno nuovo al partner.",
+      "pairingInvalidState": "Questo codice non è più valido. Avvia un nuovo collegamento.",
+      "pairingMaxAttempts": "Troppi tentativi. Avvia un nuovo collegamento."
+    }
   }
 }

@@ -100,7 +100,8 @@ pub fn clear_restored_sync_identity(store: &dyn SecretStore) -> Result<(), Strin
     Ok(())
 }
 
-/// An explicitly confirmed account change also removes the old login.
+/// An explicitly confirmed account change also removes the old login and
+/// recipient-held household share keys from the profile secret store.
 fn clear_connect_binding_credentials(store: &dyn SecretStore) -> Result<(), String> {
     clear_credentials(
         store,
@@ -115,7 +116,17 @@ fn clear_connect_binding_credentials(store: &dyn SecretStore) -> Result<(), Stri
             LEGACY_SYNC_DEVICE_ID_KEY,
             wealthfolio_core::secrets::CLOUD_BACKUP_CONSENT_KEY,
         ],
-    )
+    )?;
+    if let Ok(keys) = store.list_secrets() {
+        for key in keys {
+            if key.starts_with(wealthfolio_core::secrets::HOUSEHOLD_SHARE_KEY_PREFIX)
+                || key.starts_with(wealthfolio_core::secrets::HOUSEHOLD_SHARE_PENDING_KEY_PREFIX)
+            {
+                let _ = store.delete_secret(&key);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn clear_credentials(store: &dyn SecretStore, keys: &[&str]) -> Result<(), String> {

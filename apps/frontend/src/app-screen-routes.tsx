@@ -12,6 +12,7 @@ import { AddonRouteFallback } from "@/addons/addon-route-fallback";
 import { AddonIframeRoute } from "@/addons/iframe/addon-iframe-route";
 import ConnectPage from "@/features/wealthfolio-connect/pages/connect-page";
 import ReviewAccountsPage from "@/features/wealthfolio-connect/pages/review-accounts-page";
+import HouseholdSharingPage from "@/features/household-sharing/pages/household-sharing-page";
 import ActivityManagerPage from "@/pages/activity/activity-manager-page";
 import ActivityPage from "@/pages/activity/activity-page";
 import ActivityImportPage from "@/pages/activity/import/activity-import-page";
@@ -114,6 +115,7 @@ export const AppScreenRoutes = memo(function AppScreenRoutes({ location }: AppSc
       <Route path="assistant" element={<AiAssistantPage />} />
       <Route path="connect" element={<ConnectPage />} />
       <Route path="connect/review" element={<ReviewAccountsPage />} />
+      <Route path="connect/household" element={<HouseholdSharingPage />} />
       <Route path="allocation-targets" element={<Navigate to="/insights?tab=overview" replace />} />
       <Route path="goals" element={<GoalsDashboardPage />} />
       <Route path="goals/new" element={<GoalNewPage />} />

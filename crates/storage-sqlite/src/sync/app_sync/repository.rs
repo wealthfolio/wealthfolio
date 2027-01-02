@@ -1849,6 +1849,13 @@ fn upsert_device_setting(conn: &mut SqliteConnection, key: &str, value: &str) ->
     Ok(())
 }
 
+fn delete_device_setting(conn: &mut SqliteConnection, key: &str) -> Result<()> {
+    diesel::delete(app_settings::table.filter(app_settings::setting_key.eq(key)))
+        .execute(conn)
+        .map_err(StorageError::from)?;
+    Ok(())
+}
+
 /// Applies the page's events in order, except the skipped ones, then checks
 /// foreign keys. Runs inside a savepoint, so an error rolls back this attempt.
 fn apply_replay_attempt_tx(
@@ -4296,6 +4303,26 @@ impl AppSyncRepository {
         self.reset_sync_session(true).await
     }
 
+    /// Read a profile-local setting excluded from Device Sync.
+    pub fn get_local_device_setting(&self, key: &str) -> Result<Option<String>> {
+        let mut conn = get_connection(&self.pool)?;
+        read_device_setting(&mut conn, key)
+    }
+
+    /// Upsert a profile-local setting excluded from Device Sync.
+    pub async fn set_local_device_setting(&self, key: String, value: String) -> Result<()> {
+        self.writer
+            .exec(move |conn| upsert_device_setting(conn, &key, &value))
+            .await
+    }
+
+    /// Delete a profile-local setting excluded from Device Sync.
+    pub async fn delete_local_device_setting(&self, key: String) -> Result<()> {
+        self.writer
+            .exec(move |conn| delete_device_setting(conn, &key))
+            .await
+    }
+
     pub async fn reset_local_sync_session(&self) -> Result<()> {
         self.reset_sync_session(false).await
     }
@@ -4359,6 +4386,12 @@ impl AppSyncRepository {
             diesel::sql_query("UPDATE accounts SET provider=NULL, provider_account_id=NULL WHERE provider IS NOT NULL OR provider_account_id IS NOT NULL")
                 .execute(conn)
                 .map_err(StorageError::from)?;
+            diesel::delete(
+                app_settings::table
+                    .filter(app_settings::setting_key.like("household_share_config:%")),
+            )
+            .execute(conn)
+            .map_err(StorageError::from)?;
             diesel::sql_query("INSERT INTO app_settings(setting_key, setting_value) VALUES ('sync_enabled','false') ON CONFLICT(setting_key) DO UPDATE SET setting_value='false'")
                 .execute(conn)
                 .map_err(StorageError::from)?;

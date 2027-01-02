@@ -488,5 +488,141 @@
     "dontSync": "Don't sync",
     "dontSyncSubtitle": "Won't sync automatically",
     "moreOptions": "More options for {{name}}"
+  },
+  "householdSharing": {
+    "pageTitle": "Shared Net Worth",
+    "pageSubtitle": "End-to-end encrypted balances shared with your household.",
+    "partnerFallback": "Household partner",
+    "loadErrorTitle": "Could not load shared net worth",
+    "disabledTitle": "Household balance sharing is not enabled yet",
+    "disabledDescription": "Encrypted household balance sharing is rolling out alongside device-authorized protection.",
+    "planRequiredTitle": "Household plan required",
+    "planRequiredDescription": "An active Duo or Plus household plan is required to share or view encrypted household balances. You can still stop any existing share below.",
+    "trustRequiredTitle": "Set up device trust to share balances",
+    "trustRequiredDescription": "This device needs device trust before encrypting or decrypting household balances. You do not need to enable full portfolio sync.",
+    "summaryCard": {
+      "title": "Household Balance Sharing",
+      "activeBadge": "Active",
+      "description": "Share selected account balances with your partner, end-to-end encrypted.",
+      "sharedNetWorthValue": "Shared net worth: {{amount}}",
+      "openButton": "View Shared Net Worth",
+      "setUpButton": "Set up sharing"
+    },
+    "summary": {
+      "title": "Household Summary",
+      "noSharedBalancesYet": "No shared balances yet",
+      "jointGuidance": "To avoid counting a joint account twice, have only one partner share it and mark it as Joint.",
+      "yourShare": "Your shared accounts",
+      "partnerShare": "Partner's shared accounts",
+      "jointShare": "Joint accounts"
+    },
+    "outgoing": {
+      "title": "Sharing with your household",
+      "noOtherMembers": "Invite a partner to your household in Wealthfolio Connect to share balances.",
+      "readyToShare": "Trusted device ready",
+      "partnerNeedsTrust": "Partner needs to set up a trusted device first"
+    },
+    "incoming": {
+      "title": "Shared with you",
+      "empty": "No partner has shared balances with this device yet. Enter an invite code from your partner to link."
+    },
+    "ownership": {
+      "personal": "Personal",
+      "joint": "Joint"
+    },
+    "status": {
+      "active": "Encrypted and active",
+      "pendingLink": "Waiting for partner",
+      "stale": "Outdated",
+      "incomplete": "Incomplete",
+      "unavailable": "Unavailable",
+      "missingFx": "Missing exchange rate",
+      "asOf": "As of {{time}}",
+      "updatedAgo": "Updated {{time}}",
+      "awaitingPartnerAcceptance": "Waiting for your partner to accept the invite code.",
+      "awaitingFirstUpdate": "Linked. Waiting for the first balance update.",
+      "boundToOtherDevice": "Linked on another trusted device.",
+      "missingKeyOnDevice": "Encryption key not found on this device. Re-link to view balances.",
+      "unableToDecrypt": "Could not decrypt the latest balance update."
+    },
+    "actions": {
+      "refreshNow": "Refresh now",
+      "enterInviteCode": "Enter invite code",
+      "setUpDeviceTrust": "Set up device trust",
+      "shareBalances": "Share balances",
+      "shareBack": "Share back",
+      "editAccounts": "Edit accounts",
+      "stopSharing": "Stop sharing",
+      "stopReceiving": "Stop receiving",
+      "copy": "Copy",
+      "copied": "Copied",
+      "done": "Done"
+    },
+    "manageDialog": {
+      "createTitle": "Share balances with {{name}}",
+      "editTitle": "Edit accounts shared with {{name}}",
+      "description": "Choose which accounts to include. Only the account label, currency, and current net balance are shared.",
+      "noEligibleAccounts": "You have no active accounts eligible for sharing.",
+      "previouslyShared": "Previously shared",
+      "sharedLabelAria": "Shared label for {{name}}",
+      "previewTitle": "What {{name}} will see",
+      "previewCount_one": "{{count}} account",
+      "previewCount_other": "{{count}} accounts",
+      "previewPrivacyNote": "Account numbers, institutions, holdings, and transactions are never shared.",
+      "continueButton": "Create invite code",
+      "saveButton": "Save & update balances"
+    },
+    "pairing": {
+      "inviteTitle": "Link with {{name}}",
+      "inviteDescription": "Ask {{name}} to open Shared Net Worth and enter this one-time code or scan the QR code.",
+      "connectedTitle": "Connected with {{name}}",
+      "connectedDescription": "Encrypted balance sharing is now active with {{name}}.",
+      "activeNotice": "Balances are encrypted on your device and shared with {{name}}.",
+      "expiredNotice": "This invite code expired or was cancelled. Start a new link to try again.",
+      "codeLabel": "One-time invite code",
+      "copied": "Invite code copied",
+      "statusWaiting": "Waiting for {{name}} to enter the code...",
+      "statusSecuring": "Securing encrypted link with {{name}}..."
+    },
+    "claimDialog": {
+      "title": "Enter partner invite code",
+      "description": "Paste the one-time code shown on your partner's device to receive their encrypted balances.",
+      "connectedTitle": "Connected",
+      "connectedDescription": "You can now view balances shared by {{name}}.",
+      "readyNotice": "Encrypted link with {{name}} is active on this device.",
+      "waitingForPartner": "Confirming encrypted key with {{name}}...",
+      "codeLabel": "Invite code",
+      "submitButton": "Link partner"
+    },
+    "revoke": {
+      "confirmTitle": "Stop sharing balances?",
+      "confirmMessage": "This immediately stops encrypted balance sharing with {{name}} and deletes the shared snapshot from Connect.",
+      "confirmButton": "Stop sharing",
+      "revoking": "Stopping..."
+    },
+    "toasts": {
+      "paired": "Connected with {{name}}",
+      "pairingStartError": "Could not start household link",
+      "claimError": "Could not accept invite code",
+      "accountsUpdated": "Shared balances updated",
+      "updateError": "Could not update shared accounts",
+      "refreshed": "Shared balances refreshed",
+      "refreshError": "Could not refresh shared balances",
+      "revoked": "Household sharing stopped",
+      "revokeError": "Could not stop household sharing"
+    },
+    "errors": {
+      "disabled": "Encrypted household balance sharing is not enabled yet.",
+      "planRequired": "An active Duo or Plus household plan is required to share balances.",
+      "notFound": "This household share could not be found.",
+      "notActive": "This household share is no longer active.",
+      "alreadyExists": "A household share with this partner is already active or pending.",
+      "revisionConflict": "Household balances were updated elsewhere. Please refresh and try again.",
+      "snapshotTooLarge": "Too many accounts selected for a single household balance snapshot.",
+      "digestMismatch": "Balance integrity check failed. Please try again.",
+      "pairingExpired": "This invite code has expired. Ask your partner for a new one.",
+      "pairingInvalidState": "This invite code is no longer valid. Start a new link.",
+      "pairingMaxAttempts": "Too many pairing attempts. Start a new household link."
+    }
   }
 }

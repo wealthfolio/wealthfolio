@@ -365,6 +365,28 @@ export const COMMANDS: CommandMap = {
   clear_sync_session: { method: "DELETE", path: "/connect/session" },
   get_sync_session_status: { method: "GET", path: "/connect/session/status" },
   restore_sync_session: { method: "GET", path: "/connect/session/restore" },
+  get_household_shared_net_worth: { method: "GET", path: "/connect/household-shares/net-worth" },
+  start_household_partner_pairing: { method: "POST", path: "/connect/household-shares/pairings" },
+  claim_household_partner_pairing: {
+    method: "POST",
+    path: "/connect/household-shares/pairings/claim",
+  },
+  poll_household_partner_pairing: {
+    method: "POST",
+    path: "/connect/household-shares/pairings/poll",
+  },
+  update_household_shared_accounts: {
+    method: "POST",
+    path: "/connect/household-shares/accounts",
+  },
+  publish_household_shared_balances: {
+    method: "POST",
+    path: "/connect/household-shares/publish",
+  },
+  revoke_household_share_grant: {
+    method: "POST",
+    path: "/connect/household-shares/revoke",
+  },
   list_broker_connections: { method: "GET", path: "/connect/connections" },
   list_broker_accounts: { method: "GET", path: "/connect/accounts" },
   list_broker_relink_candidates: { method: "GET", path: "/connect/relink-candidates" },
@@ -2032,6 +2054,8 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "clear_sync_session":
     case "get_sync_session_status":
     case "restore_sync_session":
+    case "get_household_shared_net_worth":
+    case "publish_household_shared_balances":
     case "list_broker_connections":
     case "list_broker_accounts":
     case "list_broker_relink_candidates":
@@ -2072,6 +2096,14 @@ export const invoke = async <T>(command: string, payload?: Record<string, unknow
     case "create_broker_portal_url": {
       const { request } = (payload ?? {}) as { request?: Record<string, unknown> };
       body = JSON.stringify(request ?? {});
+      break;
+    }
+    case "start_household_partner_pairing":
+    case "claim_household_partner_pairing":
+    case "poll_household_partner_pairing":
+    case "update_household_shared_accounts":
+    case "revoke_household_share_grant": {
+      body = JSON.stringify(payload ?? {});
       break;
     }
     case "preview_broker_relink":

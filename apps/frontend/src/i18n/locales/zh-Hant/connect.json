@@ -488,5 +488,141 @@
     "dontSync": "不同步",
     "dontSyncSubtitle": "不會自動同步",
     "moreOptions": "{{name}} 的更多選項"
+  },
+  "householdSharing": {
+    "pageTitle": "家庭共享淨資產",
+    "pageSubtitle": "與家庭成員端對端加密共享帳戶餘額。",
+    "partnerFallback": "家庭成員",
+    "loadErrorTitle": "無法載入家庭共享淨資產",
+    "disabledTitle": "家庭餘額共享尚未啟用",
+    "disabledDescription": "加密家庭餘額共享將隨裝置授權保護功能同步推出。",
+    "planRequiredTitle": "需要家庭方案",
+    "planRequiredDescription": "共享或檢視加密家庭餘額需要有效的 Duo 或 Plus 方案。你仍可在下方停止任何現有共享。",
+    "trustRequiredTitle": "設定裝置信任以共享餘額",
+    "trustRequiredDescription": "此裝置需要先完成裝置信任設定，才能加密或解密家庭餘額。無需開啟完整投資組合同步。",
+    "summaryCard": {
+      "title": "家庭餘額共享",
+      "activeBadge": "已啟用",
+      "description": "將選定帳戶餘額端對端加密共享給你的家庭夥伴。",
+      "sharedNetWorthValue": "共享淨資產：{{amount}}",
+      "openButton": "檢視共享淨資產",
+      "setUpButton": "設定共享"
+    },
+    "summary": {
+      "title": "家庭總覽",
+      "noSharedBalancesYet": "尚無共享餘額",
+      "jointGuidance": "為避免聯名帳戶被重複計算，請僅由一方共享並將其標記為「聯名」。",
+      "yourShare": "你共享的帳戶",
+      "partnerShare": "夥伴共享的帳戶",
+      "jointShare": "聯名帳戶"
+    },
+    "outgoing": {
+      "title": "向家庭共享",
+      "noOtherMembers": "在 Wealthfolio Connect 中邀請家庭成員即可共享餘額。",
+      "readyToShare": "受信任裝置已就緒",
+      "partnerNeedsTrust": "夥伴需要先設定受信任裝置"
+    },
+    "incoming": {
+      "title": "與你共享",
+      "empty": "尚無夥伴與此裝置共享餘額。輸入夥伴的邀請碼即可連結。"
+    },
+    "ownership": {
+      "personal": "個人",
+      "joint": "聯名"
+    },
+    "status": {
+      "active": "已加密並生效",
+      "pendingLink": "等待夥伴",
+      "stale": "已過時",
+      "incomplete": "不完整",
+      "unavailable": "無法取得",
+      "missingFx": "缺少匯率",
+      "asOf": "截至 {{time}}",
+      "updatedAgo": "更新於 {{time}}",
+      "awaitingPartnerAcceptance": "等待夥伴接受邀請碼。",
+      "awaitingFirstUpdate": "已連結，等待首次餘額更新。",
+      "boundToOtherDevice": "已綁定至另一台受信任裝置。",
+      "missingKeyOnDevice": "此裝置上找不到金鑰，請重新連結以檢視餘額。",
+      "unableToDecrypt": "無法解密最新餘額更新。"
+    },
+    "actions": {
+      "refreshNow": "立即重新整理",
+      "enterInviteCode": "輸入邀請碼",
+      "setUpDeviceTrust": "設定裝置信任",
+      "shareBalances": "共享餘額",
+      "shareBack": "回享餘額",
+      "editAccounts": "編輯帳戶",
+      "stopSharing": "停止共享",
+      "stopReceiving": "停止接收",
+      "copy": "複製",
+      "copied": "已複製",
+      "done": "完成"
+    },
+    "manageDialog": {
+      "createTitle": "與 {{name}} 共享餘額",
+      "editTitle": "編輯與 {{name}} 共享的帳戶",
+      "description": "選擇要包含的帳戶。僅共享帳戶名稱、幣別與目前淨餘額。",
+      "noEligibleAccounts": "你沒有符合條件的啟用帳戶可供共享。",
+      "previouslyShared": "先前已共享",
+      "sharedLabelAria": "{{name}} 的共享名稱",
+      "previewTitle": "{{name}} 將看到的內容",
+      "previewCount_one": "{{count}} 個帳戶",
+      "previewCount_other": "{{count}} 個帳戶",
+      "previewPrivacyNote": "絕不會共享帳號、機構、持股明細或交易紀錄。",
+      "continueButton": "產生邀請碼",
+      "saveButton": "儲存並更新餘額"
+    },
+    "pairing": {
+      "inviteTitle": "與 {{name}} 連結",
+      "inviteDescription": "請 {{name}} 開啟「家庭共享淨資產」並輸入此一次性邀請碼或掃描 QR Code。",
+      "connectedTitle": "已與 {{name}} 連結",
+      "connectedDescription": "與 {{name}} 的加密餘額共享現已生效。",
+      "activeNotice": "餘額會在你的裝置上加密並與 {{name}} 共享。",
+      "expiredNotice": "此邀請碼已過期或已取消，請重新發起連結。",
+      "codeLabel": "一次性邀請碼",
+      "copied": "已複製邀請碼",
+      "statusWaiting": "等待 {{name}} 輸入邀請碼...",
+      "statusSecuring": "正在與 {{name}} 建立加密連線..."
+    },
+    "claimDialog": {
+      "title": "輸入夥伴邀請碼",
+      "description": "貼上夥伴裝置上顯示的一次性邀請碼以接收其加密餘額。",
+      "connectedTitle": "已連結",
+      "connectedDescription": "你現在可以檢視 {{name}} 共享的餘額。",
+      "readyNotice": "與 {{name}} 的加密連線已在此裝置上啟用。",
+      "waitingForPartner": "正在與 {{name}} 確認加密金鑰...",
+      "codeLabel": "邀請碼",
+      "submitButton": "連結夥伴"
+    },
+    "revoke": {
+      "confirmTitle": "停止共享餘額？",
+      "confirmMessage": "這將立即停止與 {{name}} 的加密餘額共享，並刪除 Connect 中的共享快照。",
+      "confirmButton": "停止共享",
+      "revoking": "正在停止..."
+    },
+    "toasts": {
+      "paired": "已與 {{name}} 連結",
+      "pairingStartError": "無法啟動家庭連結",
+      "claimError": "無法接受邀請碼",
+      "accountsUpdated": "共享餘額已更新",
+      "updateError": "無法更新共享帳戶",
+      "refreshed": "共享餘額已重新整理",
+      "refreshError": "無法重新整理共享餘額",
+      "revoked": "已停止家庭共享",
+      "revokeError": "無法停止家庭共享"
+    },
+    "errors": {
+      "disabled": "加密家庭餘額共享尚未啟用。",
+      "planRequired": "共享餘額需要有效的 Duo 或 Plus 方案。",
+      "notFound": "找不到該家庭共享。",
+      "notActive": "該家庭共享已不再有效。",
+      "alreadyExists": "與該夥伴的共享已處於啟用或待處理狀態。",
+      "revisionConflict": "餘額已在別處更新，請重新整理後再試。",
+      "snapshotTooLarge": "所選帳戶數量超出單次摘要上限。",
+      "digestMismatch": "餘額完整性檢查失敗，請重試。",
+      "pairingExpired": "邀請碼已過期，請向夥伴索取新碼。",
+      "pairingInvalidState": "此邀請碼已失效，請重新發起連結。",
+      "pairingMaxAttempts": "嘗試次數過多，請重新發起家庭連結。"
+    }
   }
 }

@@ -486,5 +486,141 @@
     "dontSync": "同期しない",
     "dontSyncSubtitle": "自動同期されません",
     "moreOptions": "{{name}} の詳細オプション"
+  },
+  "householdSharing": {
+    "pageTitle": "世帯の純資産",
+    "pageSubtitle": "エンドツーエンドで暗号化された残高を世帯内で共有します。",
+    "partnerFallback": "世帯パートナー",
+    "loadErrorTitle": "共有純資産を読み込めませんでした",
+    "disabledTitle": "世帯残高共有はまだ有効になっていません",
+    "disabledDescription": "暗号化された世帯残高共有はデバイス認証保護とあわせて順次提供されます。",
+    "planRequiredTitle": "世帯プランが必要です",
+    "planRequiredDescription": "暗号化された残高を共有・閲覧するには有効なDuoまたはPlusプランが必要です。既存の共有は下からいつでも停止できます。",
+    "trustRequiredTitle": "残高を共有するにはデバイス信頼を設定してください",
+    "trustRequiredDescription": "世帯残高を暗号化・復号するには、このデバイスを信頼済みとして登録する必要があります。ポートフォリオ全体の同期を有効にする必要はありません。",
+    "summaryCard": {
+      "title": "世帯の残高共有",
+      "activeBadge": "有効",
+      "description": "選択した口座残高をパートナーとエンドツーエンド暗号化で共有します。",
+      "sharedNetWorthValue": "共有純資産: {{amount}}",
+      "openButton": "共有純資産を見る",
+      "setUpButton": "共有を設定"
+    },
+    "summary": {
+      "title": "世帯サマリー",
+      "noSharedBalancesYet": "共有された残高はまだありません",
+      "jointGuidance": "共同口座の二重計上を防ぐため、片方のパートナーのみが共有し「共同」としてマークしてください。",
+      "yourShare": "あなたの共有口座",
+      "partnerShare": "パートナーの共有口座",
+      "jointShare": "共同口座"
+    },
+    "outgoing": {
+      "title": "世帯への共有",
+      "noOtherMembers": "Wealthfolio Connectでパートナーを招待すると残高を共有できます。",
+      "readyToShare": "信頼済みデバイス準備完了",
+      "partnerNeedsTrust": "パートナーが先に信頼済みデバイスを設定する必要があります"
+    },
+    "incoming": {
+      "title": "あなたと共有中",
+      "empty": "まだこのデバイスに共有された残高はありません。招待コードを入力して接続してください。"
+    },
+    "ownership": {
+      "personal": "個人",
+      "joint": "共同"
+    },
+    "status": {
+      "active": "暗号化・有効",
+      "pendingLink": "パートナー待機中",
+      "stale": "古いデータ",
+      "incomplete": "一部未評価",
+      "unavailable": "取得不可",
+      "missingFx": "為替レートなし",
+      "asOf": "{{time}}時点",
+      "updatedAgo": "{{time}}に更新",
+      "awaitingPartnerAcceptance": "パートナーが招待コードを入力するのを待っています。",
+      "awaitingFirstUpdate": "接続済み。最初の残高更新を待っています。",
+      "boundToOtherDevice": "別の信頼済みデバイスに接続されています。",
+      "missingKeyOnDevice": "このデバイスに復号キーがありません。再度接続してください。",
+      "unableToDecrypt": "最新の残高更新を復号できませんでした。"
+    },
+    "actions": {
+      "refreshNow": "今すぐ更新",
+      "enterInviteCode": "招待コードを入力",
+      "setUpDeviceTrust": "デバイス信頼を設定",
+      "shareBalances": "残高を共有",
+      "shareBack": "自分の残高も共有",
+      "editAccounts": "口座を編集",
+      "stopSharing": "共有を停止",
+      "stopReceiving": "受信を停止",
+      "copy": "コピー",
+      "copied": "コピー済み",
+      "done": "完了"
+    },
+    "manageDialog": {
+      "createTitle": "{{name}}と残高を共有",
+      "editTitle": "{{name}}との共有口座を編集",
+      "description": "含める口座を選択してください。口座ラベル、通貨、現在の純残高のみが共有されます。",
+      "noEligibleAccounts": "共有可能な有効な口座がありません。",
+      "previouslyShared": "以前の共有口座",
+      "sharedLabelAria": "{{name}}の共有ラベル",
+      "previewTitle": "{{name}}に表示される内容",
+      "previewCount_one": "{{count}}口座",
+      "previewCount_other": "{{count}}口座",
+      "previewPrivacyNote": "口座番号、金融機関、保有明細、取引履歴は一切共有されません。",
+      "continueButton": "招待コードを作成",
+      "saveButton": "保存して更新"
+    },
+    "pairing": {
+      "inviteTitle": "{{name}}と接続",
+      "inviteDescription": "{{name}}に「世帯の純資産」を開き、この使い捨てコードを入力するかQRコードをスキャンしてもらってください。",
+      "connectedTitle": "{{name}}と接続しました",
+      "connectedDescription": "{{name}}との暗号化残高共有が有効になりました。",
+      "activeNotice": "残高はこのデバイスで暗号化され、{{name}}と共有されます。",
+      "expiredNotice": "この招待コードは期限切れかキャンセルされました。新しい接続を開始してください。",
+      "codeLabel": "ワンタイム招待コード",
+      "copied": "招待コードをコピーしました",
+      "statusWaiting": "{{name}}のコード入力を待っています...",
+      "statusSecuring": "{{name}}との暗号化リンクを確立中..."
+    },
+    "claimDialog": {
+      "title": "パートナーの招待コードを入力",
+      "description": "パートナーのデバイスに表示されたワンタイムコードを貼り付けて暗号化残高を受け取ります。",
+      "connectedTitle": "接続完了",
+      "connectedDescription": "{{name}}が共有した残高を表示できるようになりました。",
+      "readyNotice": "{{name}}との暗号化リンクがこのデバイスで有効になりました。",
+      "waitingForPartner": "{{name}}と暗号化キーを確認中...",
+      "codeLabel": "招待コード",
+      "submitButton": "パートナーを接続"
+    },
+    "revoke": {
+      "confirmTitle": "残高共有を停止しますか？",
+      "confirmMessage": "{{name}}との暗号化残高共有を直ちに停止し、Connect上の共有データを削除します。",
+      "confirmButton": "共有を停止",
+      "revoking": "停止中..."
+    },
+    "toasts": {
+      "paired": "{{name}}と接続しました",
+      "pairingStartError": "世帯リンクを開始できませんでした",
+      "claimError": "招待コードを受け入れられませんでした",
+      "accountsUpdated": "共有残高を更新しました",
+      "updateError": "共有口座を更新できませんでした",
+      "refreshed": "共有残高を更新しました",
+      "refreshError": "共有残高を更新できませんでした",
+      "revoked": "世帯共有を停止しました",
+      "revokeError": "世帯共有を停止できませんでした"
+    },
+    "errors": {
+      "disabled": "暗号化された世帯残高共有はまだ有効ではありません。",
+      "planRequired": "残高を共有するには有効なDuoまたはPlusプランが必要です。",
+      "notFound": "世帯共有が見つかりませんでした。",
+      "notActive": "この世帯共有はすでに無効です。",
+      "alreadyExists": "このパートナーとの共有はすでに有効または保留中です。",
+      "revisionConflict": "他所で残高が更新されました。更新してもう一度お試しください。",
+      "snapshotTooLarge": "選択された口座数が上限を超えています。",
+      "digestMismatch": "残高の整合性チェックに失敗しました。もう一度お試しください。",
+      "pairingExpired": "招待コードの有効期限が切れました。新しいコードを依頼してください。",
+      "pairingInvalidState": "この招待コードは無効です。新しいリンクを作成してください。",
+      "pairingMaxAttempts": "試行回数が多すぎます。新しい世帯リンクを開始してください。"
+    }
   }
 }

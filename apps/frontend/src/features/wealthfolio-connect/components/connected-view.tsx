@@ -3,6 +3,7 @@ import { CloudBackupSummary } from "@/pages/settings/exports/cloud-backup-card";
 import { ExternalLink } from "@/components/external-link";
 import { BankIcon } from "@phosphor-icons/react/dist/csr/Bank";
 import { DeviceSyncSection } from "@/features/devices-sync";
+import { HouseholdSharingSummaryCard } from "@/features/household-sharing";
 import { backendError, backendErrorText } from "@/lib/backend-error";
 import { WEALTHFOLIO_CONNECT_PORTAL_URL } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
@@ -1170,6 +1171,9 @@ export function ConnectedView() {
           onReviewRelinks={() => navigate(REVIEW_ACCOUNTS_URL)}
         />
       )}
+
+      {/* Encrypted Household Balance Sharing Summary */}
+      {!isServiceUnavailable && <HouseholdSharingSummaryCard />}
 
       {/* Cloud Backups Summary */}
       <CloudBackupSummary />

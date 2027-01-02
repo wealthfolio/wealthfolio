@@ -624,5 +624,145 @@
     "dontSync": "عدم المزامنة",
     "dontSyncSubtitle": "لن تتم مزامنته تلقائيًا",
     "moreOptions": "خيارات إضافية لـ {{name}}"
+  },
+  "householdSharing": {
+    "pageTitle": "صافي الثروة المشترك",
+    "pageSubtitle": "أرصدة مشفّرة من طرف إلى طرف ومشارَكة مع عائلتك.",
+    "partnerFallback": "شريك العائلة",
+    "loadErrorTitle": "تعذّر تحميل صافي الثروة المشترك",
+    "disabledTitle": "مشاركة أرصدة العائلة غير مفعّلة بعد",
+    "disabledDescription": "يتم تفعيل مشاركة أرصدة العائلة المشفّرة بالتزامن مع الحماية المعتمدة على الأجهزة الموثوقة.",
+    "planRequiredTitle": "مطلوب باقة عائلية",
+    "planRequiredDescription": "تتطلب مشاركة أرصدة العائلة المشفّرة أو عرضها باقة Duo أو Plus نشطة. لا يزال بإمكانك إيقاف أي مشاركة حالية أدناه.",
+    "trustRequiredTitle": "أعدّ الثقة بهذا الجهاز للمشاركة",
+    "trustRequiredDescription": "يحتاج هذا الجهاز إلى إعداد الثقة قبل تشفير أو فك تشفير أرصدة العائلة. لا تحتاج إلى تفعيل مزامنة المحفظة الكاملة.",
+    "summaryCard": {
+      "title": "مشاركة أرصدة العائلة",
+      "activeBadge": "نشط",
+      "description": "شارك أرصدة الحسابات المختارة مع شريكك بتشفير كامل من طرف إلى طرف.",
+      "sharedNetWorthValue": "صافي الثروة المشترك: {{amount}}",
+      "openButton": "عرض صافي الثروة المشترك",
+      "setUpButton": "إعداد المشاركة"
+    },
+    "summary": {
+      "title": "ملخص العائلة",
+      "noSharedBalancesYet": "لا توجد أرصدة مشارَكة بعد",
+      "jointGuidance": "لتجنّب احتساب الحساب المشترك مرتين، يجب أن يشاركه شريك واحد فقط ويحدّده كحساب مشترك.",
+      "yourShare": "حساباتك المشارَكة",
+      "partnerShare": "حسابات الشريك",
+      "jointShare": "الحسابات المشتركة"
+    },
+    "outgoing": {
+      "title": "المشارَكة مع عائلتك",
+      "noOtherMembers": "ادعُ شريكًا إلى عائلتك في Wealthfolio Connect لمشاركة الأرصدة.",
+      "readyToShare": "الجهاز الموثوق جاهز",
+      "partnerNeedsTrust": "يحتاج الشريك إلى إعداد جهاز موثوق أولًا"
+    },
+    "incoming": {
+      "title": "مشارَك معك",
+      "empty": "لم يشارك أي شريك أرصدته مع هذا الجهاز بعد. أدخل رمز الدعوة للربط."
+    },
+    "ownership": {
+      "personal": "شخصي",
+      "joint": "مشترك"
+    },
+    "status": {
+      "active": "مشفّر ونشط",
+      "pendingLink": "بانتظار الشريك",
+      "stale": "قديم",
+      "incomplete": "غير مكتمل",
+      "unavailable": "غير متاح",
+      "missingFx": "سعر الصرف مفقود",
+      "asOf": "اعتبارًا من {{time}}",
+      "updatedAgo": "تم التحديث {{time}}",
+      "awaitingPartnerAcceptance": "بانتظار قبول شريكك لرمز الدعوة.",
+      "awaitingFirstUpdate": "تم الربط. بانتظار أول تحديث للأرصدة.",
+      "boundToOtherDevice": "مرتبط بجهاز موثوق آخر.",
+      "missingKeyOnDevice": "مفتاح التشفير غير موجود على هذا الجهاز. أعد الربط لعرض الأرصدة.",
+      "unableToDecrypt": "تعذّر فك تشفير آخر تحديث للأرصدة."
+    },
+    "actions": {
+      "refreshNow": "تحديث الآن",
+      "enterInviteCode": "إدخال رمز الدعوة",
+      "setUpDeviceTrust": "إعداد ثقة الجهاز",
+      "shareBalances": "مشاركة الأرصدة",
+      "shareBack": "المشاركة بالمقابل",
+      "editAccounts": "تعديل الحسابات",
+      "stopSharing": "إيقاف المشاركة",
+      "stopReceiving": "إيقاف الاستلام",
+      "copy": "نسخ",
+      "copied": "تم النسخ",
+      "done": "تم"
+    },
+    "manageDialog": {
+      "createTitle": "مشاركة الأرصدة مع {{name}}",
+      "editTitle": "تعديل الحسابات المشارَكة مع {{name}}",
+      "description": "اختر الحسابات التي تريد تضمينها. تتم مشاركة الاسم والعملة والرصيد الصافي الحالي فقط.",
+      "noEligibleAccounts": "ليس لديك حسابات نشطة مؤهلة للمشاركة.",
+      "previouslyShared": "تمت مشاركته سابقًا",
+      "sharedLabelAria": "الاسم المشارَك لحساب {{name}}",
+      "previewTitle": "ما سيراه {{name}}",
+      "previewCount_zero": "لا توجد حسابات",
+      "previewCount_one": "حساب واحد",
+      "previewCount_two": "حسابان",
+      "previewCount_few": "{{count}} حسابات",
+      "previewCount_many": "{{count}} حسابًا",
+      "previewCount_other": "{{count}} حساب",
+      "previewPrivacyNote": "لا تتم مشاركة أرقام الحسابات أو المؤسسات أو المقتنيات أو المعاملات أبدًا.",
+      "continueButton": "إنشاء رمز دعوة",
+      "saveButton": "حفظ وتحديث الأرصدة"
+    },
+    "pairing": {
+      "inviteTitle": "الربط مع {{name}}",
+      "inviteDescription": "اطلب من {{name}} فتح صافي الثروة المشترك وإدخال هذا الرمز لمرة واحدة أو مسح رمز QR.",
+      "connectedTitle": "تم الربط مع {{name}}",
+      "connectedDescription": "مشاركة الأرصدة المشفّرة نشطة الآن مع {{name}}.",
+      "activeNotice": "يتم تشفير الأرصدة على جهازك ومشاركتها مع {{name}}.",
+      "expiredNotice": "انتهت صلاحية هذا الرمز أو تم إلغاؤه. ابدأ ربطًا جديدًا للمحاولة مرة أخرى.",
+      "codeLabel": "رمز دعوة لمرة واحدة",
+      "copied": "تم نسخ رمز الدعوة",
+      "statusWaiting": "بانتظار إدخال {{name}} للرمز...",
+      "statusSecuring": "جارٍ تأمين الرابط المشفّر مع {{name}}..."
+    },
+    "claimDialog": {
+      "title": "إدخال رمز دعوة الشريك",
+      "description": "الصق الرمز الظاهر على جهاز شريكك لاستلام أرصدته المشفّرة.",
+      "connectedTitle": "تم الربط",
+      "connectedDescription": "يمكنك الآن عرض الأرصدة التي شاركها {{name}}.",
+      "readyNotice": "الرابط المشفّر مع {{name}} نشط على هذا الجهاز.",
+      "waitingForPartner": "جارٍ تأكيد المفتاح المشفّر مع {{name}}...",
+      "codeLabel": "رمز الدعوة",
+      "submitButton": "ربط الشريك"
+    },
+    "revoke": {
+      "confirmTitle": "إيقاف مشاركة الأرصدة؟",
+      "confirmMessage": "سيؤدي ذلك إلى إيقاف المشاركة المشفّرة مع {{name}} فورًا وحذف اللقطة المشارَكة من Connect.",
+      "confirmButton": "إيقاف المشاركة",
+      "revoking": "جارٍ الإيقاف..."
+    },
+    "toasts": {
+      "paired": "تم الربط مع {{name}}",
+      "pairingStartError": "تعذّر بدء ربط العائلة",
+      "claimError": "تعذّر قبول رمز الدعوة",
+      "accountsUpdated": "تم تحديث الأرصدة المشارَكة",
+      "updateError": "تعذّر تحديث الحسابات المشارَكة",
+      "refreshed": "تم تحديث الأرصدة المشارَكة",
+      "refreshError": "تعذّر تحديث الأرصدة المشارَكة",
+      "revoked": "تم إيقاف مشاركة العائلة",
+      "revokeError": "تعذّر إيقاف مشاركة العائلة"
+    },
+    "errors": {
+      "disabled": "مشاركة أرصدة العائلة المشفّرة غير مفعّلة بعد.",
+      "planRequired": "تتطلب مشاركة الأرصدة باقة Duo أو Plus نشطة.",
+      "notFound": "تعذّر العثور على هذه المشاركة العائلية.",
+      "notActive": "هذه المشاركة العائلية لم تعد نشطة.",
+      "alreadyExists": "توجد بالفعل مشاركة نشطة أو معلّقة مع هذا الشريك.",
+      "revisionConflict": "تم تحديث الأرصدة من مكان آخر. حدّث وحاول مجددًا.",
+      "snapshotTooLarge": "تم تحديد عدد كبير جدًا من الحسابات للقطة واحدة.",
+      "digestMismatch": "فشل التحقق من سلامة الأرصدة. حاول مرة أخرى.",
+      "pairingExpired": "انتهت صلاحية رمز الدعوة. اطلب رمزًا جديدًا من شريكك.",
+      "pairingInvalidState": "لم يعد هذا الرمز صالحًا. ابدأ ربطًا جديدًا.",
+      "pairingMaxAttempts": "عدد محاولات الربط كبير جدًا. ابدأ ربطًا جديدًا."
+    }
   }
 }

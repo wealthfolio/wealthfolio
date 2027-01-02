@@ -129,7 +129,7 @@ fn ensure_device_sync_enabled() -> ApiResult<()> {
     }
 }
 
-fn cloud_api_base_url() -> ApiResult<String> {
+pub(super) fn cloud_api_base_url() -> ApiResult<String> {
     ensure_cloud_sync_enabled()?;
     crate::features::cloud_api_base_url().ok_or_else(|| {
         ApiError::NotImplemented("Cloud sync features are disabled in this build.".to_string())
@@ -453,6 +453,7 @@ async fn store_sync_session(
                     state.device_sync_runtime.ensure_background_stopped().await;
                     state.sync_approvals.clear()?;
                 }
+                state.household_sharing_runtime.clear().await;
                 state
                     .app_sync_repository
                     .clear_connect_binding_state()
@@ -655,6 +656,7 @@ async fn disconnect_cloud_session(state: &AppState) -> Result<(), String> {
                 .await;
             #[cfg(feature = "device-sync")]
             state.device_sync_runtime.ensure_background_stopped().await;
+            state.household_sharing_runtime.clear().await;
         })
         .await
         .map(|_| {
@@ -732,7 +734,7 @@ impl ConnectTokenSource {
         }
     }
 
-    fn from_state(state: &AppState) -> Self {
+    pub(super) fn from_state(state: &AppState) -> Self {
         Self::new(
             state.settings_service.clone(),
             state.secret_store.clone(),
@@ -1964,6 +1966,8 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/connect/session", delete(clear_sync_session))
         .route("/connect/session/status", get(get_sync_session_status))
         .route("/connect/session/restore", get(restore_sync_session))
+        // Encrypted Household Balance Sharing (v1)
+        .merge(super::household_sharing::router())
         // List operations (fetch from cloud without syncing)
         .route("/connect/connections", get(list_broker_connections))
         .route("/connect/accounts", get(list_broker_accounts))

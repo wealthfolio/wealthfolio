@@ -18,6 +18,10 @@ pub const CLOUD_BACKUP_MASTER_KEY_PREFIX: &str = "cloud_backup_master_v1:";
 pub const CLOUD_BACKUP_PENDING_MASTER_PREFIX: &str = "cloud_backup_pending_master_v1:";
 pub const CLOUD_BACKUP_SOURCE_ID_PREFIX: &str = "cloud_backup_source_v1:";
 
+/// Recipient-held per-grant household balance sharing keys (never personal roots).
+pub const HOUSEHOLD_SHARE_KEY_PREFIX: &str = "household_share_key_v1:";
+pub const HOUSEHOLD_SHARE_PENDING_KEY_PREFIX: &str = "household_share_pending_key_v1:";
+
 pub const SYNC_IDENTITY_KEY: &str = "sync_identity";
 
 /// Per-device Ed25519 signing seed stored in OS Keychain / encrypted server store.
@@ -116,6 +120,8 @@ pub fn validate_unscoped_secret_service_id(service: &str) -> std::result::Result
     if normalized.starts_with(CLOUD_BACKUP_MASTER_KEY_PREFIX)
         || normalized.starts_with(CLOUD_BACKUP_PENDING_MASTER_PREFIX)
         || normalized.starts_with(CLOUD_BACKUP_SOURCE_ID_PREFIX)
+        || normalized.starts_with(HOUSEHOLD_SHARE_KEY_PREFIX)
+        || normalized.starts_with(HOUSEHOLD_SHARE_PENDING_KEY_PREFIX)
         || normalized.starts_with("profile:")
         || [
             crate::profiles::PROFILE_LOCK_KEY,
@@ -152,6 +158,36 @@ pub fn legacy_addon_secret_service_id(
     Ok(format!("addon_{}_{}", addon_id, key))
 }
 
+fn canonical_secret_uuid(value: &str, field: &str) -> std::result::Result<String, String> {
+    let parsed = uuid::Uuid::parse_str(value.trim())
+        .map_err(|_| format!("Invalid {field} (must be a UUID)"))?;
+    Ok(parsed.hyphenated().to_string())
+}
+
+/// Profile-scoped secret store key for an active recipient household share key.
+pub fn household_share_key_id(
+    user_id: &str,
+    share_id: &str,
+) -> std::result::Result<String, String> {
+    let user_id = canonical_secret_uuid(user_id, "user_id")?;
+    let share_id = canonical_secret_uuid(share_id, "share_id")?;
+    Ok(format!("{HOUSEHOLD_SHARE_KEY_PREFIX}{user_id}:{share_id}"))
+}
+
+/// Profile-scoped secret store key for a pending recipient share key awaiting owner activation.
+pub fn household_share_pending_key_id(
+    user_id: &str,
+    share_id: &str,
+    session_id: &str,
+) -> std::result::Result<String, String> {
+    let user_id = canonical_secret_uuid(user_id, "user_id")?;
+    let share_id = canonical_secret_uuid(share_id, "share_id")?;
+    let session_id = canonical_secret_uuid(session_id, "session_id")?;
+    Ok(format!(
+        "{HOUSEHOLD_SHARE_PENDING_KEY_PREFIX}{user_id}:{share_id}:{session_id}"
+    ))
+}
+
 /// Platform-agnostic contract for storing provider secrets. Concrete
 /// implementations live in the platform crates (e.g. the Tauri desktop app or
 /// the self-hosted web server) so the core crate remains focused on business
@@ -180,9 +216,25 @@ mod tests {
             "cloud_backup_source_v1:user",
             "cloud_backup_pending_master_v1:user",
             "CLOUD_BACKUP_MASTER_V1:user",
+            "household_share_key_v1:user:share",
+            "HOUSEHOLD_SHARE_KEY_V1:user:share",
+            "household_share_pending_key_v1:user:share:session",
         ] {
             assert!(validate_unscoped_secret_service_id(name).is_err());
         }
+        let key_id = household_share_key_id(
+            "123E4567-E89B-42D3-A456-426614174000",
+            "223E4567-E89B-42D3-A456-426614174000",
+        )
+        .unwrap();
+        assert_eq!(
+            key_id,
+            "household_share_key_v1:123e4567-e89b-42d3-a456-426614174000:223e4567-e89b-42d3-a456-426614174000"
+        );
+        assert!(validate_unscoped_secret_service_id(&key_id).is_err());
+        assert!(
+            household_share_key_id("not-a-uuid", "223e4567-e89b-42d3-a456-426614174000").is_err()
+        );
     }
     #[test]
     fn unicode_aliases_cannot_reach_reserved_credentials() {

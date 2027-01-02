@@ -677,6 +677,20 @@ pub fn run() {
             commands::wealthfolio_connect::get_sync_session_status,
             #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
             commands::wealthfolio_connect::restore_sync_session,
+            #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
+            commands::household_sharing::get_household_shared_net_worth,
+            #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
+            commands::household_sharing::start_household_partner_pairing,
+            #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
+            commands::household_sharing::claim_household_partner_pairing,
+            #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
+            commands::household_sharing::poll_household_partner_pairing,
+            #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
+            commands::household_sharing::update_household_shared_accounts,
+            #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
+            commands::household_sharing::publish_household_shared_balances,
+            #[cfg(any(feature = "connect-sync", feature = "device-sync"))]
+            commands::household_sharing::revoke_household_share_grant,
             #[cfg(feature = "connect-sync")]
             commands::brokers_sync::sync_broker_data,
             #[cfg(feature = "connect-sync")]

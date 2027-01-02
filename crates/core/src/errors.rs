@@ -183,6 +183,50 @@ impl PublicError {
                 "PAIRING_UPDATE_REQUIRED",
                 "Update Wealthfolio on the other device before pairing.",
             )),
+            "HOUSEHOLD_SHARING_DISABLED" => Some(Self::new(
+                "HOUSEHOLD_SHARING_DISABLED",
+                "Encrypted household balance sharing is not enabled yet.",
+            )),
+            "HOUSEHOLD_SHARING_PLAN_REQUIRED" => Some(Self::new(
+                "HOUSEHOLD_SHARING_PLAN_REQUIRED",
+                "An active Duo or Plus household plan is required to share balances.",
+            )),
+            "HOUSEHOLD_SHARE_NOT_FOUND" => Some(Self::new(
+                "HOUSEHOLD_SHARE_NOT_FOUND",
+                "This household share could not be found.",
+            )),
+            "HOUSEHOLD_SHARE_NOT_ACTIVE" => Some(Self::new(
+                "HOUSEHOLD_SHARE_NOT_ACTIVE",
+                "This household share is no longer active.",
+            )),
+            "HOUSEHOLD_SHARE_ALREADY_EXISTS" => Some(Self::new(
+                "HOUSEHOLD_SHARE_ALREADY_EXISTS",
+                "A household share with this partner is already active or pending.",
+            )),
+            "HOUSEHOLD_SHARE_REVISION_CONFLICT" => Some(Self::new(
+                "HOUSEHOLD_SHARE_REVISION_CONFLICT",
+                "Household balances changed elsewhere. Refresh and try again.",
+            )),
+            "HOUSEHOLD_SHARE_SNAPSHOT_TOO_LARGE" => Some(Self::new(
+                "HOUSEHOLD_SHARE_SNAPSHOT_TOO_LARGE",
+                "The selected household balance summary exceeds the size limit.",
+            )),
+            "HOUSEHOLD_SHARE_DIGEST_MISMATCH" => Some(Self::new(
+                "HOUSEHOLD_SHARE_DIGEST_MISMATCH",
+                "Household balance verification failed. Please try again.",
+            )),
+            "HOUSEHOLD_PAIRING_EXPIRED" => Some(Self::new(
+                "HOUSEHOLD_PAIRING_EXPIRED",
+                "This household invite code has expired. Ask your partner for a new one.",
+            )),
+            "HOUSEHOLD_PAIRING_INVALID_STATE" => Some(Self::new(
+                "HOUSEHOLD_PAIRING_INVALID_STATE",
+                "This household pairing step is no longer valid. Start a new link.",
+            )),
+            "HOUSEHOLD_PAIRING_MAX_ATTEMPTS" => Some(Self::new(
+                "HOUSEHOLD_PAIRING_MAX_ATTEMPTS",
+                "Too many pairing attempts. Start a new household link.",
+            )),
             "PAIRING_SIGNING_KEY_REQUIRED" => Some(Self::new(
                 "PAIRING_SIGNING_KEY_REQUIRED",
                 "Sign in again on this device to finish security setup before pairing.",

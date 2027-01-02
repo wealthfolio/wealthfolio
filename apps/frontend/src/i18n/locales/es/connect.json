@@ -522,5 +522,142 @@
     "dontSync": "No sincronizar",
     "dontSyncSubtitle": "No se sincronizará automáticamente",
     "moreOptions": "Más opciones para {{name}}"
+  },
+  "householdSharing": {
+    "pageTitle": "Patrimonio neto compartido",
+    "pageSubtitle": "Saldos cifrados de extremo a extremo compartidos con tu hogar.",
+    "partnerFallback": "Miembro del hogar",
+    "loadErrorTitle": "No se pudo cargar el patrimonio neto compartido",
+    "disabledTitle": "El uso compartido de saldos aún no está habilitado",
+    "disabledDescription": "El uso compartido cifrado de saldos del hogar se activa junto con la protección autorizada por dispositivo.",
+    "planRequiredTitle": "Se requiere un plan familiar",
+    "planRequiredDescription": "Se necesita un plan Duo o Plus activo para compartir o ver saldos cifrados del hogar. Aún puedes detener cualquier uso compartido existente abajo.",
+    "trustRequiredTitle": "Configura la confianza del dispositivo para compartir",
+    "trustRequiredDescription": "Este dispositivo necesita confianza antes de cifrar o descifrar saldos del hogar. No necesitas activar la sincronización completa del portafolio.",
+    "summaryCard": {
+      "title": "Saldos compartidos del hogar",
+      "activeBadge": "Activo",
+      "description": "Comparte los saldos de cuentas elegidas con tu pareja con cifrado de extremo a extremo.",
+      "sharedNetWorthValue": "Patrimonio neto compartido: {{amount}}",
+      "openButton": "Ver patrimonio compartido",
+      "setUpButton": "Configurar"
+    },
+    "summary": {
+      "title": "Resumen del hogar",
+      "noSharedBalancesYet": "Aún no hay saldos compartidos",
+      "jointGuidance": "Para evitar contar una cuenta conjunta dos veces, haz que solo un miembro la comparta y la marque como Conjunta.",
+      "yourShare": "Tus cuentas compartidas",
+      "partnerShare": "Cuentas de tu pareja",
+      "jointShare": "Cuentas conjuntas"
+    },
+    "outgoing": {
+      "title": "Compartiendo con tu hogar",
+      "noOtherMembers": "Invita a un miembro a tu hogar en Wealthfolio Connect para compartir saldos.",
+      "readyToShare": "Dispositivo de confianza listo",
+      "partnerNeedsTrust": "Tu pareja debe configurar primero un dispositivo de confianza"
+    },
+    "incoming": {
+      "title": "Compartido contigo",
+      "empty": "Nadie ha compartido saldos con este dispositivo todavía. Ingresa un código de invitación para vincular."
+    },
+    "ownership": {
+      "personal": "Personal",
+      "joint": "Conjunta"
+    },
+    "status": {
+      "active": "Cifrado y activo",
+      "pendingLink": "Esperando a tu pareja",
+      "stale": "Desactualizado",
+      "incomplete": "Incompleto",
+      "unavailable": "No disponible",
+      "missingFx": "Falta tipo de cambio",
+      "asOf": "Al {{time}}",
+      "updatedAgo": "Actualizado {{time}}",
+      "awaitingPartnerAcceptance": "Esperando a que tu pareja acepte el código de invitación.",
+      "awaitingFirstUpdate": "Vinculado. Esperando la primera actualización de saldos.",
+      "boundToOtherDevice": "Vinculado en otro dispositivo de confianza.",
+      "missingKeyOnDevice": "No se encontró la clave en este dispositivo. Vuelve a vincular para ver saldos.",
+      "unableToDecrypt": "No se pudo descifrar la última actualización de saldos."
+    },
+    "actions": {
+      "refreshNow": "Actualizar ahora",
+      "enterInviteCode": "Ingresar código",
+      "setUpDeviceTrust": "Configurar confianza",
+      "shareBalances": "Compartir saldos",
+      "shareBack": "Compartir de vuelta",
+      "editAccounts": "Editar cuentas",
+      "stopSharing": "Dejar de compartir",
+      "stopReceiving": "Dejar de recibir",
+      "copy": "Copiar",
+      "copied": "Copiado",
+      "done": "Listo"
+    },
+    "manageDialog": {
+      "createTitle": "Compartir saldos con {{name}}",
+      "editTitle": "Editar cuentas compartidas con {{name}}",
+      "description": "Elige qué cuentas incluir. Solo se comparten el nombre, la moneda y el saldo neto actual.",
+      "noEligibleAccounts": "No tienes cuentas activas elegibles para compartir.",
+      "previouslyShared": "Compartida antes",
+      "sharedLabelAria": "Etiqueta compartida para {{name}}",
+      "previewTitle": "Lo que verá {{name}}",
+      "previewCount_one": "{{count}} cuenta",
+      "previewCount_many": "{{count}} cuentas",
+      "previewCount_other": "{{count}} cuentas",
+      "previewPrivacyNote": "Los números de cuenta, instituciones, posiciones y transacciones nunca se comparten.",
+      "continueButton": "Crear código de invitación",
+      "saveButton": "Guardar y actualizar"
+    },
+    "pairing": {
+      "inviteTitle": "Vincular con {{name}}",
+      "inviteDescription": "Pídele a {{name}} que abra Patrimonio neto compartido e ingrese este código único o escanee el QR.",
+      "connectedTitle": "Conectado con {{name}}",
+      "connectedDescription": "El uso compartido cifrado de saldos ya está activo con {{name}}.",
+      "activeNotice": "Los saldos se cifran en tu dispositivo y se comparten con {{name}}.",
+      "expiredNotice": "Este código expiró o se canceló. Inicia un nuevo vínculo para reintentar.",
+      "codeLabel": "Código de invitación único",
+      "copied": "Código copiado",
+      "statusWaiting": "Esperando a que {{name}} ingrese el código...",
+      "statusSecuring": "Asegurando vínculo cifrado con {{name}}..."
+    },
+    "claimDialog": {
+      "title": "Ingresar código de invitación",
+      "description": "Pega el código único mostrado en el dispositivo de tu pareja para recibir sus saldos cifrados.",
+      "connectedTitle": "Conectado",
+      "connectedDescription": "Ahora puedes ver los saldos compartidos por {{name}}.",
+      "readyNotice": "El vínculo cifrado con {{name}} está activo en este dispositivo.",
+      "waitingForPartner": "Confirmando clave cifrada con {{name}}...",
+      "codeLabel": "Código de invitación",
+      "submitButton": "Vincular pareja"
+    },
+    "revoke": {
+      "confirmTitle": "¿Dejar de compartir saldos?",
+      "confirmMessage": "Esto detiene de inmediato el uso compartido cifrado con {{name}} y elimina el resumen compartido de Connect.",
+      "confirmButton": "Dejar de compartir",
+      "revoking": "Deteniendo..."
+    },
+    "toasts": {
+      "paired": "Conectado con {{name}}",
+      "pairingStartError": "No se pudo iniciar el vínculo",
+      "claimError": "No se pudo aceptar el código",
+      "accountsUpdated": "Saldos compartidos actualizados",
+      "updateError": "No se pudieron actualizar las cuentas compartidas",
+      "refreshed": "Saldos compartidos actualizados",
+      "refreshError": "No se pudieron actualizar los saldos",
+      "revoked": "Uso compartido detenido",
+      "revokeError": "No se pudo detener el uso compartido"
+    },
+    "errors": {
+      "disabled": "El uso compartido cifrado de saldos del hogar aún no está habilitado.",
+      "planRequired": "Se requiere un plan Duo o Plus activo para compartir saldos.",
+      "notFound": "No se encontró este recurso compartido del hogar.",
+      "notActive": "Este recurso compartido del hogar ya no está activo.",
+      "alreadyExists": "Ya existe un vínculo activo o pendiente con esta persona.",
+      "revisionConflict": "Los saldos se actualizaron en otro lugar. Actualiza e intenta de nuevo.",
+      "snapshotTooLarge": "Demasiadas cuentas seleccionadas para un solo resumen.",
+      "digestMismatch": "Falló la verificación de integridad. Intenta de nuevo.",
+      "pairingExpired": "Este código ha expirado. Pide uno nuevo a tu pareja.",
+      "pairingInvalidState": "Este código ya no es válido. Inicia un nuevo vínculo.",
+      "pairingMaxAttempts": "Demasiados intentos. Inicia un nuevo vínculo del hogar."
+    }
   }
 }
