@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   accounts: { accounts: [], isLoading: false, isError: false, refetch: vi.fn() },
   connect: { isConnected: false, userInfo: null as unknown },
   getBrokerReadiness: vi.fn(),
+  listBrokerRelinkCandidates: vi.fn(),
+  listBrokerAccounts: vi.fn(),
   navigate: vi.fn(),
 }));
 vi.mock("@/hooks/use-accounts", () => ({ useAccounts: () => mocks.accounts }));
@@ -22,6 +24,10 @@ vi.mock("../services/broker-service", () => ({
   getBrokerReadiness: mocks.getBrokerReadiness,
   getInstitutions: vi.fn().mockResolvedValue([]),
   listBrokerConnections: vi.fn().mockResolvedValue([]),
+  listBrokerAccounts: mocks.listBrokerAccounts,
+  listBrokerRelinkCandidates: mocks.listBrokerRelinkCandidates,
+  previewBrokerRelink: vi.fn(),
+  resolveBrokerRelink: vi.fn(),
 }));
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual<typeof import("react-router-dom")>("react-router-dom");
@@ -47,6 +53,8 @@ beforeEach(() => {
   mocks.accounts = { accounts: [], isLoading: false, isError: false, refetch: vi.fn() };
   mocks.connect = { isConnected: false, userInfo: null };
   mocks.getBrokerReadiness.mockResolvedValue(null);
+  mocks.listBrokerRelinkCandidates.mockResolvedValue([]);
+  mocks.listBrokerAccounts.mockResolvedValue([]);
   mocks.navigate.mockReset();
 });
 
@@ -109,4 +117,76 @@ it("navigates to in-app settings instead of legacy web portal for Vault v2 users
   const manageButton = await screen.findByRole("button", { name: "Manage connections" });
   fireEvent.click(manageButton);
   await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/settings/connect"));
+});
+
+it("renders pending relink candidates when discovered accounts match existing local accounts", async () => {
+  mocks.connect = {
+    isConnected: true,
+    userInfo: { id: "user-1", team: { plan: "essentials", subscription_status: "active" } },
+  };
+  mocks.getBrokerReadiness.mockResolvedValue({
+    uiState: brokerUi(),
+    status: {
+      connect_in: "app",
+      vault_schema_version: 2,
+      vault_v2_enabled: true,
+      vault_v2_required: false,
+      upgrade_eligible: false,
+      current_root_epoch: 1,
+      e2ee_enabled: true,
+      trusted_device_count: 1,
+      broker_plan_active: true,
+      active_connection_count: 1,
+      deletion_status: "none",
+      recent_auth_valid: true,
+      device: {
+        trusted: true,
+        signing_key_bound: true,
+        signing_key_id: "key-1",
+        trusted_key_version: 1,
+      },
+      destructive_reset_confirmation: null,
+    },
+    hasLocalDeviceTrust: true,
+    hasStagedTrustReset: false,
+    silentUpgradeCompleted: false,
+  });
+  mocks.listBrokerRelinkCandidates.mockResolvedValue([
+    {
+      providerAccountId: "prov-relink-99",
+      institutionAccountId: "inst-99",
+      brokerageAuthorization: "auth-1",
+      name: "Questrade TFSA",
+      accountType: "SECURITIES",
+      rawType: "TFSA",
+      currency: "CAD",
+      institutionName: "Questrade",
+      platformId: null,
+      accountNumber: "99887766",
+      isPaper: false,
+      recommendedAccountId: "acc-old",
+      candidates: [
+        {
+          localAccountId: "acc-old",
+          localAccountName: "My TFSA",
+          accountType: "SECURITIES",
+          currency: "CAD",
+          trackingMode: "TRANSACTIONS",
+          platformId: null,
+          accountNumber: "99887766",
+          isArchived: false,
+          isCurrentlyConnected: false,
+          previousProviderAccountId: "prov-old",
+          confidence: "high",
+          reason: "institution_account_id",
+        },
+      ],
+    },
+  ]);
+
+  renderPage();
+
+  expect(await screen.findByText("Reconnect 1 matched account")).toBeInTheDocument();
+  expect(screen.getByText("Questrade TFSA")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Link account" })).toBeInTheDocument();
 });

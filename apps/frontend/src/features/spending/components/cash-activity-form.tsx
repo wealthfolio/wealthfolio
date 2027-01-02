@@ -23,6 +23,8 @@ import { ActivityStatus } from "@/lib/constants";
 import { QueryKeys } from "@/lib/query-keys";
 import { cn, currentMinute } from "@/lib/utils";
 import { invalidateSpendingCaches } from "../lib/invalidation";
+import { RelinkDuplicateResolutionPanel } from "@/features/wealthfolio-connect/components/relink-duplicate-resolution-panel";
+import { isRelinkDuplicateActivity } from "@/features/wealthfolio-connect/lib/relink-duplicate";
 import type {
   Account,
   Activity,
@@ -856,17 +858,20 @@ export function CashActivityForm({
       : isCashActivityOutflow(watchType, selectedAccount?.accountType)
         ? t("spending:cashForm.typeChange.owesMore")
         : t("spending:cashForm.typeChange.owesLess");
-  const reviewNotice = needsReview ? (
-    <Alert variant="warning" role="status">
-      <Icons.AlertTriangle aria-hidden="true" />
-      <AlertTitle>{t("spending:cashForm.review.title")}</AlertTitle>
-      <AlertDescription>
-        {clearsReview
-          ? t("spending:cashForm.review.saveClears")
-          : t("spending:cashForm.review.draft")}
-      </AlertDescription>
-    </Alert>
-  ) : null;
+  const reviewNotice =
+    isEditing && isRelinkDuplicateActivity(activity) ? (
+      <RelinkDuplicateResolutionPanel activity={activity} onResolved={() => onOpenChange(false)} />
+    ) : needsReview ? (
+      <Alert variant="warning" role="status">
+        <Icons.AlertTriangle aria-hidden="true" />
+        <AlertTitle>{t("spending:cashForm.review.title")}</AlertTitle>
+        <AlertDescription>
+          {clearsReview
+            ? t("spending:cashForm.review.saveClears")
+            : t("spending:cashForm.review.draft")}
+        </AlertDescription>
+      </Alert>
+    ) : null;
   const typeChangeNotice = typeChange ? (
     <Alert>
       <Icons.Info className="h-4 w-4" aria-hidden="true" />

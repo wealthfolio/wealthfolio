@@ -17,6 +17,7 @@ import { Row } from "@tanstack/react-table";
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActivityDetailSheet } from "./activity-detail-sheet";
+import { isRelinkDuplicateActivity } from "@/features/wealthfolio-connect/lib/relink-duplicate";
 import { canConvertToTransfer } from "./transfer-link-utils";
 import { ActivityLoanPaymentSheet } from "@/pages/asset/alternative-assets/components/activity-loan-payment-sheet";
 
@@ -83,11 +84,21 @@ export function ActivityOperations<TData>({
   const canConvert = !isNew && !!onLinkTransfer && canConvertToTransfer(activity, accountType);
   // A withdrawal can be counted as a payment on a loan; the sheet checks the account.
   const canPayLoan = activity.activityType === ActivityType.WITHDRAWAL && !isNew;
+  const isRelinkDuplicate = !isNew && isRelinkDuplicateActivity(activity);
 
   /** One definition, rendered as either presentation below. */
   const groups: ActionPaletteGroup[] = [
     {
       items: [
+        ...(isRelinkDuplicate
+          ? [
+              {
+                icon: Icons.AlertTriangle,
+                label: t("connect:relink.duplicate.reviewMenuItem"),
+                onClick: () => setDetailSheetOpen(true),
+              },
+            ]
+          : []),
         {
           icon: Icons.Info,
           label: t("activity:operations.more_details"),

@@ -1,6 +1,12 @@
 import type { Account } from "@/lib/types";
 import { describe, expect, it } from "vitest";
-import type { BrokerAccount, BrokerConnection, BrokerSyncState, ImportRun } from "../types";
+import type {
+  BrokerAccount,
+  BrokerConnection,
+  BrokerSyncState,
+  ImportRun,
+  PendingBrokerRelink,
+} from "../types";
 import { buildAttentionItems, buildBrokerageRows, getLastBrokerSyncAt } from "./connect-overview";
 
 const connection = (id: string, name: string, extra: Partial<BrokerConnection> = {}) =>
@@ -220,6 +226,33 @@ describe("buildAttentionItems", () => {
 
     expect(buildAttentionItems([], [], [pending, reviewed], [])).toEqual([
       { kind: "setup", key: "setup", accounts: [pending] },
+    ]);
+  });
+
+  it("marks pending relink broker accounts as needsSetup and surfaces a relink attention item", () => {
+    const relink = {
+      providerAccountId: "a-relink",
+      name: "Questrade TFSA",
+      accountType: "SECURITIES",
+      currency: "CAD",
+      isPaper: false,
+      candidates: [],
+      recommendedAccountId: null,
+    } as unknown as PendingBrokerRelink;
+
+    const rows = buildBrokerageRows(
+      [connection("c", "Questrade")],
+      [brokerAccount("a-relink", "c")],
+      [],
+      [],
+      "Unknown",
+      [relink],
+    );
+
+    expect(rows[0]?.state).toBe("needsSetup");
+    expect(rows[0]?.accounts[0]?.state).toBe("needsSetup");
+    expect(buildAttentionItems(rows, [], [], [], [relink])).toEqual([
+      { kind: "relink", key: "relink", pendingRelinks: [relink] },
     ]);
   });
 });

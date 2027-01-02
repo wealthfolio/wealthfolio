@@ -28,6 +28,7 @@ import {
   isPendingReview,
   NEW_ACCOUNTS_TOAST_ID,
   newAccountsNotice,
+  PENDING_RELINKS_TOAST_ID,
   REVIEW_ACCOUNTS_URL,
 } from "@/features/wealthfolio-connect/lib/account-review";
 import { useIsMobileViewport } from "@/hooks/use-platform";
@@ -55,6 +56,7 @@ const TOAST_IDS = {
 
   brokerSyncStart: "broker-sync-start",
   newAccounts: NEW_ACCOUNTS_TOAST_ID,
+  pendingRelinks: PENDING_RELINKS_TOAST_ID,
 } as const;
 
 const POST_LOGIN_REQUIRED_LISTENERS = new Set([
@@ -96,6 +98,9 @@ const useGlobalEventListener = () => {
   const pathnameRef = useRef(pathname);
   // Accounts waiting for a review when the current broker sync started.
   const waitingAtSyncStartRef = useRef<Promise<NewSyncedAccount[]> | null>(null);
+  // Pending relink provider account IDs already announced in this session so
+  // background syncs do not repeatedly reopen the review screen or re-toast.
+  const announcedPendingRelinksRef = useRef<Set<string>>(new Set());
   const translationRef = useRef(t);
 
   // Keep refs up to date
@@ -350,7 +355,12 @@ const useGlobalEventListener = () => {
       payload: {
         success: boolean;
         message: string;
-        accountsSynced?: { created: number; updated: number; skipped: number };
+        accountsSynced?: {
+          created: number;
+          updated: number;
+          skipped: number;
+          pendingRelinks?: { providerAccountId: string; name: string }[];
+        };
         activitiesSynced?: { activitiesUpserted: number; assetsInserted: number };
         holdingsSynced?: {
           accountsSynced: number;
@@ -383,8 +393,50 @@ const useGlobalEventListener = () => {
       queryClientRef.current.invalidateQueries();
 
       if (success) {
+        const pendingRelinks = accountsSynced?.pendingRelinks ?? [];
+        if (pendingRelinks.length === 0) {
+          toast.dismiss(TOAST_IDS.pendingRelinks);
+        }
+        const activePendingIds = new Set(pendingRelinks.map((item) => item.providerAccountId));
+        for (const id of [...announcedPendingRelinksRef.current]) {
+          if (!activePendingIds.has(id)) {
+            announcedPendingRelinksRef.current.delete(id);
+          }
+        }
+        const newlySeenPendingRelinks = pendingRelinks.filter(
+          (item) => !announcedPendingRelinksRef.current.has(item.providerAccountId),
+        );
+        for (const item of newlySeenPendingRelinks) {
+          announcedPendingRelinksRef.current.add(item.providerAccountId);
+        }
+
         if (newAccounts && newAccounts.length > 0) {
           announceNewAccounts(newAccounts, (accountsSynced?.created ?? 0) > 0);
+        } else if (newlySeenPendingRelinks.length > 0) {
+          const notice = newAccountsNotice(pathnameRef.current);
+          if (notice === "open") {
+            navigateRef.current(REVIEW_ACCOUNTS_URL);
+          } else if (notice === "toast") {
+            toast.info(
+              translationRef.current("connect:relink.attentionTitle", {
+                count: pendingRelinks.length,
+              }),
+              {
+                id: TOAST_IDS.pendingRelinks,
+                description: translationRef.current("connect:relink.attentionDescription", {
+                  count: pendingRelinks.length,
+                }),
+                duration: Infinity,
+                action: {
+                  label: translationRef.current("connect:setup.reviewAccounts"),
+                  onClick: () => {
+                    toast.dismiss(TOAST_IDS.pendingRelinks);
+                    navigateRef.current(REVIEW_ACCOUNTS_URL);
+                  },
+                },
+              },
+            );
+          }
         } else {
           // Build description with key numbers
           const accountsCreated = accountsSynced?.created ?? 0;
@@ -465,6 +517,10 @@ const useGlobalEventListener = () => {
       };
       // Dismiss the loading toast
       toast.dismiss(TOAST_IDS.brokerSyncStart);
+      // Sync could have discovered pending relinks before failing on a later phase.
+      void queryClientRef.current.invalidateQueries({
+        queryKey: [QueryKeys.BROKER_RELINK_CANDIDATES],
+      });
       toast.error(translationRef.current("common:globalEvents.brokerSyncFailed"), {
         description: translationRef.current("common:globalEvents.brokerSyncFailedDescription"),
         duration: 10000,

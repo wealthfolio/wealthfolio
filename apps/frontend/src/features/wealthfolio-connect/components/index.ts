@@ -4,5 +4,7 @@ export { LoginForm } from "./login-form";
 export { SubscriptionPlans } from "./subscription-plans";
 export { ProviderButton } from "./provider-button";
 export { AccountReviewList } from "./account-review-list";
+export { AccountRelinkList } from "./account-relink-list";
+export { RelinkDuplicateResolutionPanel } from "./relink-duplicate-resolution-panel";
 export { BrokerReadinessBanner } from "./broker-readiness-banner";
 export { BrokerSecurityLaunchPrompt } from "./broker-security-prompt";

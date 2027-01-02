@@ -20,17 +20,27 @@ import {
   getUserInfo as getUserInfoAdapter,
   getBrokerSyncStates as getBrokerSyncStatesAdapter,
   getImportRuns as getImportRunsAdapter,
+  listBrokerRelinkCandidates as listBrokerRelinkCandidatesAdapter,
+  previewBrokerRelink as previewBrokerRelinkAdapter,
+  resolveBrokerRelink as resolveBrokerRelinkAdapter,
+  resolveAmbiguousRelinkActivity as resolveAmbiguousRelinkActivityAdapter,
 } from "@/adapters";
-import type { Account, Institution } from "@/lib/types";
+import type { Account, Activity, Institution } from "@/lib/types";
 import type {
   BrokerConnection,
   BrokerAccount,
   BrokerReadinessResponse,
+  BrokerRelinkPreview,
   CreateBrokerPortalRequest,
   CreateBrokerPortalResponse,
   EmergencyDisconnectResponse,
+  PendingBrokerRelink,
   PlansResponse,
+  PreviewBrokerRelinkRequest,
   RemoveBrokerConnectionResponse,
+  ResolveAmbiguousRelinkActivityRequest,
+  ResolveBrokerRelinkRequest,
+  ResolveBrokerRelinkResponse,
   UpdateAccountPreferencesResponse,
   UpgradeVaultResponse,
   UserInfo,
@@ -226,6 +236,52 @@ export const getImportRuns = async (
     return await getImportRunsAdapter({ runType, limit, offset });
   } catch (error) {
     logger.error("Error getting import runs.");
+    throw error;
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Broker Account Relinking & Duplicate Resolution
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const listBrokerRelinkCandidates = async (): Promise<PendingBrokerRelink[]> => {
+  try {
+    return await listBrokerRelinkCandidatesAdapter();
+  } catch (error) {
+    logger.error("Error listing broker relink candidates.");
+    throw error;
+  }
+};
+
+export const previewBrokerRelink = async (
+  request: PreviewBrokerRelinkRequest,
+): Promise<BrokerRelinkPreview> => {
+  try {
+    return await previewBrokerRelinkAdapter(request);
+  } catch (error) {
+    logger.error("Error previewing broker relink.");
+    throw error;
+  }
+};
+
+export const resolveBrokerRelink = async (
+  request: ResolveBrokerRelinkRequest,
+): Promise<ResolveBrokerRelinkResponse> => {
+  try {
+    return await resolveBrokerRelinkAdapter(request);
+  } catch (error) {
+    logger.error("Error resolving broker relink.");
+    throw error;
+  }
+};
+
+export const resolveAmbiguousRelinkActivity = async (
+  request: ResolveAmbiguousRelinkActivityRequest,
+): Promise<Activity> => {
+  try {
+    return await resolveAmbiguousRelinkActivityAdapter(request);
+  } catch (error) {
+    logger.error("Error resolving ambiguous relink activity.");
     throw error;
   }
 };

@@ -1,5 +1,11 @@
 import type { Account } from "@/lib/types";
-import type { BrokerAccount, BrokerConnection, BrokerSyncState, ImportRun } from "../types";
+import type {
+  BrokerAccount,
+  BrokerConnection,
+  BrokerSyncState,
+  ImportRun,
+  PendingBrokerRelink,
+} from "../types";
 import { accountsToReview } from "./account-review";
 import { getSpecificBrokerSyncIssueMessage } from "./broker-sync-messages";
 import { hasReviewableActivityWarnings } from "./import-run-review";
@@ -51,6 +57,7 @@ export type AttentionItem =
       issueMessage: string | null;
       reviewCount: number;
     }
+  | { kind: "relink"; key: string; pendingRelinks: PendingBrokerRelink[] }
   | { kind: "setup"; key: string; accounts: Account[] };
 
 export function isConnectionBroken(connection: BrokerConnection): boolean {
@@ -67,8 +74,10 @@ function accountState(
   account: BrokerAccount,
   localAccount: Account | undefined,
   syncState: BrokerSyncState | undefined,
+  isPendingRelink = false,
 ): BrokerAccountState {
   if (!account.sync_enabled) return "excluded";
+  if (isPendingRelink) return "needsSetup";
   if (localAccount?.trackingMode === "NOT_SET") return "needsSetup";
   if (syncState?.syncStatus === "FAILED") return "failed";
   if (syncState?.syncStatus === "NEEDS_REVIEW") return "needsReview";
@@ -94,11 +103,13 @@ export function buildBrokerageRows(
   localAccounts: Account[],
   syncStates: BrokerSyncState[],
   unknownName: string,
+  pendingRelinks: PendingBrokerRelink[] = [],
 ): BrokerageRow[] {
   const localByProviderId = new Map(
     localAccounts.filter((a) => a.providerAccountId).map((a) => [a.providerAccountId, a]),
   );
   const stateByAccountId = new Map(syncStates.map((s) => [s.accountId, s]));
+  const pendingRelinkIds = new Set(pendingRelinks.map((item) => item.providerAccountId));
 
   return connections
     .map((connection) => {
@@ -107,7 +118,12 @@ export function buildBrokerageRows(
         .map((account) => {
           const localAccount = account.id ? localByProviderId.get(account.id) : undefined;
           const syncState = localAccount ? stateByAccountId.get(localAccount.id) : undefined;
-          return { account, localAccount, state: accountState(account, localAccount, syncState) };
+          const isPendingRelink = Boolean(account.id && pendingRelinkIds.has(account.id));
+          return {
+            account,
+            localAccount,
+            state: accountState(account, localAccount, syncState, isPendingRelink),
+          };
         });
       return {
         connection,
@@ -133,6 +149,7 @@ export function buildAttentionItems(
   syncStates: BrokerSyncState[],
   localAccounts: Account[],
   recentRuns: ImportRun[],
+  pendingRelinks: PendingBrokerRelink[] = [],
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
   const brokenAccountIds = new Set<string>();
@@ -186,6 +203,10 @@ export function buildAttentionItems(
         reviewCount: hasReviewableActivityWarnings(warnings) ? warnings : 0,
       });
     }
+  }
+
+  if (pendingRelinks.length > 0) {
+    items.push({ kind: "relink", key: "relink", pendingRelinks });
   }
 
   const needsSetup = accountsToReview(localAccounts);

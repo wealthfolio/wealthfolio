@@ -28,6 +28,7 @@ import { AmountDisplay } from "@wealthfolio/ui/components/financial/amount-displ
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
+import { RelinkDuplicateResolutionPanel } from "@/features/wealthfolio-connect/components/relink-duplicate-resolution-panel";
 import { getProviderMappingReasons } from "./activity-data-grid/types";
 
 /** An activity with no stored amount booked no cash; rendering `Number(null)`
@@ -273,6 +274,11 @@ export function ActivityDetailSheet({ activity, open, onOpenChange }: ActivityDe
               </div>
             </div>
           </div>
+
+          <RelinkDuplicateResolutionPanel
+            activity={activity}
+            onResolved={() => onOpenChange(false)}
+          />
 
           <ActivityReviewReasons activity={activity} />
 

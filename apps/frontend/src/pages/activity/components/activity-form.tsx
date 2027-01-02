@@ -22,6 +22,7 @@ import { ActivityTypeField } from "./activity-type-field";
 import { ActivityTypePicker } from "./activity-type-picker";
 import { ActivityFormRenderer } from "./activity-form-renderer";
 import { CashActivityReclassification } from "./cash-activity-reclassification";
+import { RelinkDuplicateResolutionPanel } from "@/features/wealthfolio-connect/components/relink-duplicate-resolution-panel";
 import type { AccountSelectOption } from "./forms/fields";
 import {
   OpenActivityFormContext,
@@ -278,6 +279,7 @@ export function ActivityForm({
               />
             ) : (
               <>
+                <RelinkDuplicateResolutionPanel activity={activity} onResolved={closeForm} />
                 <CashActivityReclassification
                   activity={activity}
                   accountType={accountType}
