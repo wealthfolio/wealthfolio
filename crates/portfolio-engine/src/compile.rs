@@ -221,8 +221,18 @@ fn compile_leg(leg: &Leg, account: &AccountFacts, facts: &CanonicalFacts) -> Eco
         tax: activity.tax,
     };
     let action = action_for(activity, &mut diagnostics);
-    let contribution = contribution_for(activity, facts);
     let flow = flow_for(activity, facts, multiplier, cash.as_ref(), &mut diagnostics);
+    // A known zero gross crosses no boundary. Keep any booked charges, but
+    // avoid contributing zero in a foreign currency (which would require FX).
+    // Missing or inconsistent amounts still gate returns.
+    let (contribution, flow) = if flow.boundary == Boundary::External
+        && matches!(flow.value, FlowValue::Cash(_))
+        && cash.as_ref().and_then(|effect| effect.gross) == Some(Decimal::ZERO)
+    {
+        (Contribution::None, Flow::NONE)
+    } else {
+        (contribution_for(activity, facts), flow)
+    };
     let attribution = attribution_for(activity, account, &action, cash.as_ref());
 
     EconomicEvent {
