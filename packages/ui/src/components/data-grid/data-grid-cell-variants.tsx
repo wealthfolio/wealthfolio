@@ -32,7 +32,6 @@ import {
   toCalendar,
   toCalendarDateTime,
 } from "@internationalized/date";
-import { NumberParser } from "@internationalized/number";
 // Per-component entry points: the react-aria-components index loads every component.
 import { Button as RacButton } from "react-aria-components/Button";
 import { DateInput as DateInputRac } from "react-aria-components/DateField";
@@ -46,6 +45,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { useBadgeOverflow } from "../../hooks/use-badge-overflow";
 import { useDebouncedCallback } from "../../hooks/use-debounced-callback";
+import { dateSegmentNumber } from "../../lib/date-segment";
 import { getCurrencyDisplayLabel, quoteCurrencies } from "../../lib/currencies";
 import { generateId } from "../../lib/id";
 import { localizeDecimalString, parseDateTimeInTimezone, parseLocalizedDecimalString } from "../../lib/formatting";
@@ -1510,14 +1510,6 @@ function getDateOnlyTimestamp(value: Date | string | undefined): number | null {
   if (Number.isNaN(d.getTime())) return null;
   // Normalize to midnight for date-only comparison
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-}
-
-// The number a date segment shows. On iOS, react-aria's segments are text boxes with no
-// numeric value, so the number comes from the text, without its direction marks.
-function dateSegmentNumber(segment: HTMLElement, locale: string): number {
-  const value = segment.getAttribute("aria-valuenow");
-  if (value !== null) return Number(value);
-  return new NumberParser(locale).parse((segment.textContent ?? "").replace(/[⁦-⁩]/g, ""));
 }
 
 // Whether the date field shows something it can't save: an empty segment, or a date
