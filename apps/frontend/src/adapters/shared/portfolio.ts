@@ -4,6 +4,7 @@ import type {
   Holding,
   HoldingsListResponse,
   AllocationHoldings,
+  IncomeReport,
   IncomeSummary,
   AccountValuation,
   CurrentValuationResponse,
@@ -47,6 +48,18 @@ export const getHoldingsList = async (
 
 export const getIncomeSummary = async (filter?: AccountScope): Promise<IncomeSummary[]> => {
   return invoke<IncomeSummary[]>("get_income_summary", { filter });
+};
+
+/**
+ * Income from `startDate` (all of it without one) through `endDate`, both
+ * included, with an estimate of the next 12 months.
+ */
+export const getIncomeReport = async (
+  filter: AccountScope,
+  startDate?: string,
+  endDate?: string,
+): Promise<IncomeReport> => {
+  return invoke<IncomeReport>("get_income_report", { filter, startDate, endDate });
 };
 
 export const getHistoricalValuations = async (

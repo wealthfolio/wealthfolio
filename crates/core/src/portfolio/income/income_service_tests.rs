@@ -1,6 +1,7 @@
 //! Unit tests for the income service.
 
 use super::*;
+use crate::accounts::{Account, TrackingMode};
 use crate::activities::{
     Activity, ActivityBulkMutationResult, ActivityRepositoryTrait, ActivitySearchResponse,
     ActivityUpdate, ActivityUpsert, BulkUpsertResult, ImportMapping, ImportTemplate, IncomeData,
@@ -9,19 +10,31 @@ use crate::activities::{
 use crate::constants::DISPLAY_DECIMAL_PRECISION;
 use crate::fx::{ExchangeRate, FxService, FxServiceTrait};
 use crate::limits::ContributionActivity;
-use crate::test_support::in_memory::InMemoryFxRepository;
+use crate::lots::AssetLotView;
+use crate::portfolio::holdings::{
+    Holding, HoldingsScope, HoldingsServiceTrait, IncompleteHoldingsAccount,
+};
+use crate::portfolio::snapshot::{
+    AccountStateSnapshot, Position, SnapshotRepositoryTrait, SnapshotService, SnapshotSource,
+};
+use crate::quotes::{AssetDividend, AssetDividends};
+use crate::test_support::in_memory::{
+    InMemoryAccountRepository, InMemoryActivityRepository, InMemoryFxRepository,
+    InMemorySnapshotRepository,
+};
 use crate::utils::clock;
 use crate::Result;
 use chrono::{DateTime, NaiveDate, NaiveTime, TimeZone, Utc};
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 
 struct MockActivityRepository {
     // `IncomeData` isn't `Clone`; the service reads it once per summary.
     income: Mutex<Vec<IncomeData>>,
     first_activity_date: DateTime<Utc>,
+    splits: Vec<Activity>,
 }
 
 #[async_trait::async_trait]
@@ -190,6 +203,10 @@ impl ActivityRepositoryTrait for MockActivityRepository {
         Ok(std::mem::take(&mut *self.income.lock().unwrap()))
     }
 
+    fn get_split_activities_by_asset_ids(&self, _asset_ids: &[String]) -> Result<Vec<Activity>> {
+        Ok(self.splits.clone())
+    }
+
     fn get_first_activity_date_overall(&self) -> Result<DateTime<Utc>> {
         Ok(self.first_activity_date)
     }
@@ -280,6 +297,7 @@ fn income_growth_preserves_hundredth_percent_precision() {
                     income("2026-03-15", "INTEREST", "CASH:USD", "USD", current, "a"),
                 ]),
                 first_activity_date: Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap(),
+                splits: Vec::new(),
             }),
             Arc::new(RwLock::new("USD".into())),
         );
@@ -317,6 +335,7 @@ fn growth_is_left_out_when_the_year_before_has_no_income() {
                 ),
             ]),
             first_activity_date: Utc.with_ymd_and_hms(2025, 5, 2, 0, 0, 0).unwrap(),
+            splits: Vec::new(),
         }),
         Arc::new(RwLock::new("USD".to_string())),
     );
@@ -381,6 +400,7 @@ fn income_without_an_exchange_rate_is_left_out_of_converted_totals() {
                 ),
             ]),
             first_activity_date: Utc.with_ymd_and_hms(2024, 1, 15, 0, 0, 0).unwrap(),
+            splits: Vec::new(),
         }),
         Arc::new(RwLock::new("USD".to_string())),
     );
@@ -480,6 +500,7 @@ fn income_converts_at_the_rate_on_the_day_it_was_received() {
                 },
             ]),
             first_activity_date: Utc.with_ymd_and_hms(2025, 5, 2, 0, 0, 0).unwrap(),
+            splits: Vec::new(),
         }),
         Arc::new(RwLock::new("USD".to_string())),
         Arc::new(RwLock::new("Asia/Tokyo".to_string())),
@@ -528,6 +549,7 @@ fn income_counts_toward_its_month_in_the_users_timezone() {
                 },
             ]),
             first_activity_date: Utc.with_ymd_and_hms(2025, 12, 31, 23, 30, 0).unwrap(),
+            splits: Vec::new(),
         }),
         Arc::new(RwLock::new("USD".to_string())),
         Arc::new(RwLock::new("Asia/Tokyo".to_string())),
@@ -588,6 +610,7 @@ fn every_period_averages_over_its_months_since_the_first_activity() {
                         .collect(),
                 ),
                 first_activity_date: first_activity,
+                splits: Vec::new(),
             }),
             Arc::new(RwLock::new("USD".to_string())),
         );
@@ -654,6 +677,7 @@ fn asset_income_keeps_a_dividend_subtotal() {
                 ),
             ]),
             first_activity_date: Utc.with_ymd_and_hms(2026, 1, 2, 0, 0, 0).unwrap(),
+            splits: Vec::new(),
         }),
         Arc::new(RwLock::new("USD".to_string())),
     );
@@ -689,6 +713,7 @@ fn summaries_at(now: &str, timezone: &str, payments: &[(&str, Decimal)]) -> Vec<
                     .collect(),
             ),
             first_activity_date: Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, 0).unwrap(),
+            splits: Vec::new(),
         }),
         Arc::new(RwLock::new("USD".to_string())),
         Arc::new(RwLock::new(timezone.to_string())),
@@ -890,6 +915,7 @@ fn income_dated_after_today_does_not_report_a_missing_exchange_rate() {
                 income("2026-12-15", "DIVIDEND", "VOD", "GBP", dec!(40), "acc"),
             ]),
             first_activity_date: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+            splits: Vec::new(),
         }),
         Arc::new(RwLock::new("USD".to_string())),
     )
@@ -901,4 +927,298 @@ fn income_dated_after_today_does_not_report_a_missing_exchange_rate() {
         assert!(summary.unconverted_currencies.is_empty(), "{period}");
         assert!(!summary.by_currency.contains_key("GBP"), "{period}");
     }
+}
+
+/// Holds 100 units of `X` worth 1,000 in each account but the `sold` ones, and
+/// has none of the `withheld` ones yet.
+struct HoldsX;
+
+#[async_trait::async_trait]
+impl HoldingsServiceTrait for HoldsX {
+    async fn get_holdings_scope(
+        &self,
+        account_ids: &[String],
+        _base_currency: &str,
+        _scope_id: &str,
+        _include_closed: bool,
+    ) -> Result<HoldingsScope> {
+        let accounts = Decimal::from(
+            account_ids
+                .iter()
+                .filter(|id| !["sold", "withheld"].contains(&id.as_str()))
+                .count(),
+        );
+        let holding = serde_json::from_value(serde_json::json!({
+            "id": "X",
+            "accountId": "",
+            "holdingType": "security",
+            "instrument": {
+                "id": "X", "symbol": "X", "currency": "USD", "pricingMode": "MANUAL"
+            },
+            "quantity": dec!(100) * accounts,
+            "contractMultiplier": 1,
+            "localCurrency": "USD",
+            "baseCurrency": "USD",
+            "marketValue": { "local": dec!(1000) * accounts, "base": dec!(1000) * accounts },
+            "weight": 1,
+            "asOfDate": "2026-12-15",
+        }))
+        .expect("a holding");
+        Ok(HoldingsScope {
+            holdings: vec![holding],
+            incomplete_accounts: account_ids
+                .iter()
+                .filter(|id| *id == "withheld")
+                .map(|id| IncompleteHoldingsAccount {
+                    account_id: id.clone(),
+                    status: "unavailable",
+                    reason_code: "",
+                })
+                .collect(),
+        })
+    }
+
+    async fn get_holdings(&self, _: &str, _: &str) -> Result<Vec<Holding>> {
+        unimplemented!("unused in income service tests")
+    }
+
+    async fn get_asset_lot_view(&self, _: &str, _: bool) -> Result<Vec<AssetLotView>> {
+        unimplemented!("unused in income service tests")
+    }
+
+    async fn get_holdings_for_accounts(
+        &self,
+        _: &[String],
+        _: &str,
+        _: &str,
+    ) -> Result<Vec<Holding>> {
+        unimplemented!("unused in income service tests")
+    }
+
+    async fn get_holding(&self, _: &str, _: &str, _: &str) -> Result<Option<Holding>> {
+        unimplemented!("unused in income service tests")
+    }
+
+    async fn holdings_from_snapshot(
+        &self,
+        _: &AccountStateSnapshot,
+        _: &str,
+    ) -> Result<Vec<Holding>> {
+        unimplemented!("unused in income service tests")
+    }
+}
+
+/// The report on 2026-12-15 for `accounts`, each paid a dividend of 40 in
+/// March 2026 and holding 100 units of `X` after a 10:1 split in June, except
+/// `sold`, whose 10 units left in May.
+async fn report_after_splits(accounts: &[&str], splits: &[(&str, &str)]) -> IncomeReport {
+    report_with_dividends(accounts, splits, Vec::new()).await
+}
+
+/// The same, with what a provider knows of the dividends of `X`.
+async fn report_with_dividends(
+    accounts: &[&str],
+    splits: &[(&str, &str)],
+    dividends: Vec<AssetDividend>,
+) -> IncomeReport {
+    let snapshot = |account: &str, date: &str, units: Decimal, source: SnapshotSource| {
+        let position = Position {
+            asset_id: "X".to_string(),
+            quantity: units,
+            ..Default::default()
+        };
+        AccountStateSnapshot {
+            account_id: account.to_string(),
+            snapshot_date: date.parse().unwrap(),
+            positions: HashMap::from([("X".to_string(), position)]),
+            source,
+            ..Default::default()
+        }
+    };
+    let (calculated, manual) = (SnapshotSource::Calculated, SnapshotSource::ManualEntry);
+    let snapshots = InMemorySnapshotRepository::new(HashSet::new());
+    snapshots
+        .save_snapshots(&[
+            snapshot("a", "2025-01-02", dec!(10), calculated),
+            snapshot("a", "2026-06-10", dec!(100), calculated),
+            snapshot("b", "2025-01-02", dec!(10), calculated),
+            snapshot("b", "2026-06-13", dec!(100), calculated),
+            snapshot("sold", "2025-01-02", dec!(10), calculated),
+            snapshot("sold", "2026-05-01", dec!(0), calculated),
+            snapshot("already-split", "2025-01-02", dec!(100), calculated),
+            snapshot("withheld", "2025-01-02", dec!(100), calculated),
+            snapshot("holdings", "2025-01-02", dec!(10), manual),
+            snapshot("holdings", "2026-06-20", dec!(100), manual),
+        ])
+        .await
+        .unwrap();
+    let account = |id: &str, tracking_mode: TrackingMode| Account {
+        id: id.to_string(),
+        tracking_mode,
+        ..Default::default()
+    };
+    let timezone = Arc::new(RwLock::new("UTC".to_string()));
+    let snapshot_service = SnapshotService::new(
+        timezone.clone(),
+        Arc::new(InMemoryAccountRepository::new(vec![
+            account("a", TrackingMode::Transactions),
+            account("b", TrackingMode::Transactions),
+            account("sold", TrackingMode::Transactions),
+            account("already-split", TrackingMode::Transactions),
+            account("withheld", TrackingMode::Transactions),
+            account("holdings", TrackingMode::Holdings),
+        ])),
+        Arc::new(snapshots),
+        Arc::new(InMemoryActivityRepository::new(Vec::new(), HashSet::new())),
+    );
+    let split = |(account, date): &(&str, &str)| -> Activity {
+        serde_json::from_value(serde_json::json!({
+            "id": format!("split-{account}"),
+            "accountId": account,
+            "assetId": "X",
+            "activityType": "SPLIT",
+            "status": "POSTED",
+            "activityDate": format!("{date}T12:00:00Z"),
+            "amount": "10",
+            "currency": "USD",
+            "createdAt": "2026-06-20T12:00:00Z",
+            "updatedAt": "2026-06-20T12:00:00Z",
+        }))
+        .expect("an activity")
+    };
+    let fx = FxService::new(Arc::new(InMemoryFxRepository::new(Vec::new())));
+    fx.initialize().unwrap();
+    let mut quotes = crate::test_support::in_memory::InMemoryQuoteService::new(vec![], vec![]);
+    quotes.dividends.push(AssetDividends {
+        asset_id: "X".to_string(),
+        dividends,
+        fetched_at: Utc.with_ymd_and_hms(2026, 12, 14, 0, 0, 0).unwrap(),
+        refresh_at: Utc.with_ymd_and_hms(2026, 12, 21, 0, 0, 0).unwrap(),
+    });
+    let ids: Vec<String> = accounts.iter().map(|id| id.to_string()).collect();
+
+    IncomeService::new_with_timezone(
+        Arc::new(fx),
+        Arc::new(MockActivityRepository {
+            income: Mutex::new(
+                accounts
+                    .iter()
+                    .map(|id| income("2026-03-16", "DIVIDEND", "X", "USD", dec!(40), id))
+                    .collect(),
+            ),
+            first_activity_date: Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap(),
+            splits: splits.iter().map(split).collect(),
+        }),
+        Arc::new(RwLock::new("USD".to_string())),
+        timezone,
+    )
+    .with_portfolio_services(
+        Arc::new(HoldsX),
+        Arc::new(snapshot_service),
+        Arc::new(quotes),
+    )
+    .get_income_report(&ids, None, None)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_split_counts_only_in_the_accounts_it_applies_to() {
+    let _clock = clock::freeze(Utc.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap());
+    let both = [("a", "2026-06-10"), ("b", "2026-06-13")];
+    for (accounts, splits, expected) in [
+        // Each records the split itself, not on the same day.
+        (&["a"][..], &both[..], dec!(40)),
+        (&["a", "b"], &both, dec!(80)),
+        // Entered after the split, so it records none.
+        (&["already-split"], &both, dec!(40)),
+        // Follows the split another account records.
+        (&["holdings"], &both[..1], dec!(40)),
+        (&["a", "already-split", "holdings"], &both[..1], dec!(120)),
+    ] {
+        let report = report_after_splits(accounts, splits).await;
+        assert_eq!(report.received, expected, "{accounts:?}");
+        assert_eq!(report.next_year, Some(expected), "{accounts:?}");
+        assert_eq!(report.yield_on_value, Some(dec!(0.04)), "{accounts:?}");
+    }
+
+    // Its units left before the split, so it has none to record. Both were paid
+    // 80 on what are 200 units now, of which 100 are left.
+    let report = report_after_splits(&["a", "sold"], &both[..1]).await;
+    assert_eq!(report.received, dec!(80));
+    assert_eq!(report.next_year, Some(dec!(40)));
+}
+
+#[tokio::test]
+async fn an_account_left_out_of_the_holdings_is_left_out_of_the_estimate() {
+    let _clock = clock::freeze(Utc.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap());
+    let dividend = AssetDividend {
+        ex_date: "2026-03-02".parse().unwrap(),
+        payment_date: None,
+        amount: Some(dec!(0.4)),
+        currency: "USD".to_string(),
+    };
+    for dividends in [vec![dividend], Vec::new()] {
+        let accounts = ["already-split", "withheld"];
+        let report = report_with_dividends(&accounts, &[], dividends).await;
+        // What it was paid still counts.
+        assert_eq!(report.received, dec!(80));
+        assert_eq!(report.next_year, Some(dec!(40)));
+        assert_eq!(report.yield_on_value, Some(dec!(0.04)));
+    }
+}
+
+#[tokio::test]
+async fn interest_paid_once_a_year_is_compared_with_the_cash_of_that_year() {
+    let _clock = clock::freeze(Utc.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap());
+    let snapshot = |date: &str, cash: Decimal| AccountStateSnapshot {
+        account_id: "a".to_string(),
+        snapshot_date: date.parse().unwrap(),
+        cash_balances: HashMap::from([("USD".to_string(), cash)]),
+        ..Default::default()
+    };
+    let snapshots = InMemorySnapshotRepository::new(HashSet::new());
+    snapshots
+        .save_snapshots(&[
+            snapshot("2024-01-02", dec!(10000)),
+            snapshot("2025-07-01", dec!(50000)),
+        ])
+        .await
+        .unwrap();
+    let snapshots = SnapshotService::new(
+        Arc::new(RwLock::new("UTC".to_string())),
+        Arc::new(InMemoryAccountRepository::new(vec![Account {
+            id: "a".to_string(),
+            tracking_mode: TrackingMode::Transactions,
+            ..Default::default()
+        }])),
+        Arc::new(snapshots),
+        Arc::new(InMemoryActivityRepository::new(Vec::new(), HashSet::new())),
+    );
+    let interest = |date: &str, amount: Decimal| IncomeData {
+        asset_kind: "CASH".to_string(),
+        ..income(date, "INTEREST", "CASH:USD", "USD", amount, "a")
+    };
+    let activities = MockActivityRepository {
+        income: Mutex::new(vec![
+            interest("2025-01-01", dec!(400)),
+            // 4% on 10000 for the first half of the year, then on 50000.
+            interest("2026-01-01", dec!(1206.58)),
+        ]),
+        first_activity_date: Utc.with_ymd_and_hms(2024, 1, 2, 0, 0, 0).unwrap(),
+        splits: Vec::new(),
+    };
+    let fx = FxService::new(Arc::new(InMemoryFxRepository::new(Vec::new())));
+    fx.initialize().unwrap();
+    let quotes = crate::test_support::in_memory::InMemoryQuoteService::new(vec![], vec![]);
+    let report = IncomeService::new(
+        Arc::new(fx),
+        Arc::new(activities),
+        Arc::new(RwLock::new("USD".to_string())),
+    )
+    .with_portfolio_services(Arc::new(HoldsX), Arc::new(snapshots), Arc::new(quotes))
+    .get_income_report(&["a".to_string()], None, None)
+    .await
+    .unwrap();
+    assert_eq!(report.next_year.unwrap().round(), dec!(2000));
 }

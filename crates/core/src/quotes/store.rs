@@ -17,6 +17,7 @@ use async_trait::async_trait;
 use chrono::{NaiveDate, TimeZone, Utc};
 use std::collections::{HashMap, HashSet};
 
+use super::dividends::AssetDividends;
 use super::model::{LatestQuotePair, Quote};
 use super::types::{AssetId, Day, QuoteSource};
 use crate::errors::Result;
@@ -65,6 +66,18 @@ pub trait QuoteStore: Send + Sync {
     ) -> Result<Vec<Quote>> {
         Err(crate::errors::Error::Repository(
             "Reading every quote source is not supported by this store".into(),
+        ))
+    }
+
+    /// The dividends kept of these assets.
+    fn get_asset_dividends(&self, _asset_ids: &[String]) -> Result<Vec<AssetDividends>> {
+        Ok(Vec::new())
+    }
+
+    /// Keeps an asset's dividends in place of those kept before.
+    async fn save_asset_dividends(&self, _dividends: AssetDividends) -> Result<()> {
+        Err(crate::errors::Error::Repository(
+            "Keeping dividends is not supported by this store".into(),
         ))
     }
 

@@ -21,7 +21,7 @@ import {
 } from "../context";
 import { computeFieldMappings, useImportMapping } from "./use-import-mapping";
 import {
-  autoMatchAccountMappings,
+  assignCsvAccounts,
   collectCsvAccountValues,
   templateAccountMappings,
 } from "../utils/account-matching";
@@ -214,23 +214,25 @@ export function useMappingStepModel() {
   );
 
   // Picking the account column resolves its values against existing accounts, so an
-  // exact match needs no manual assignment.
+  // exact match, or the file's only account, needs no manual assignment.
   const handleColumnMappingWithAccountMatch = useCallback(
     (field: ImportFormat, value: string) => {
       handleColumnMapping(field, value);
       if (field !== ImportFormat.ACCOUNT) return;
 
       const currentMappings = localMapping.accountMappings;
-      const accountMappings = autoMatchAccountMappings(
+      const accountMappings = assignCsvAccounts(
         collectCsvAccountValues(parsedRows, headers, value.trim()),
         accounts,
         currentMappings,
+        accountId,
       );
       if (accountMappings !== currentMappings) {
         updateMapping({ accountMappings });
       }
     },
     [
+      accountId,
       accounts,
       handleColumnMapping,
       headers,
@@ -827,7 +829,7 @@ export function useMappingStepModel() {
                 ? mergeActivityMappingsForImportProfile(template.activityMappings, importProfile)
                 : template.activityMappings,
               symbolMappings: template.symbolMappings,
-              accountMappings: autoMatchAccountMappings(
+              accountMappings: assignCsvAccounts(
                 collectCsvAccountValues(
                   nextRows,
                   nextHeaders,
@@ -837,6 +839,7 @@ export function useMappingStepModel() {
                 !nextFieldMappings[ImportFormat.ACCOUNT] && accountId
                   ? { ...templateAccounts, "": accountId }
                   : templateAccounts,
+                accountId,
               ),
               symbolMappingMeta: template.symbolMappingMeta || {},
               parseConfig: nextParseConfig,

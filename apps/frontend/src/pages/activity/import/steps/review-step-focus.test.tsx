@@ -161,3 +161,49 @@ describe("ReviewStep after a blocked Continue", () => {
     expect(gridProps).not.toHaveBeenCalled();
   });
 });
+
+describe("ReviewStep's desktop summary", () => {
+  const forced = { ...draft(3, "duplicate"), forceImport: true };
+  const DUPLICATES_NOTE = /Duplicates won't be imported unless/;
+  const renderRows = (draftActivities: DraftActivity[]) => {
+    useImportContextMock.mockReturnValue({
+      dispatch: vi.fn(),
+      validateDrafts: vi.fn(),
+      state: {
+        parsedRows: [["row"]],
+        headers: ["Date"],
+        draftActivities,
+        parseConfig: { decimalSeparator: ".", thousandsSeparator: "," },
+        isValidating: false,
+        validationError: null,
+        lastValidatedRevision: 1,
+        draftRevision: 1,
+        accountId: "acc-1",
+      },
+    });
+    return renderStep(null).getByRole("alert");
+  };
+
+  it("counts duplicates as imported only when marked to import anyway", () => {
+    const alert = renderRows([
+      draft(0, "valid"),
+      draft(1, "warning"),
+      draft(2, "duplicate"),
+      forced,
+    ]);
+    expect(alert).toHaveTextContent("3 of 4 activities will be imported");
+    expect(alert).toHaveTextContent(DUPLICATES_NOTE);
+  });
+
+  it("leaves duplicates out of the rows ready to import next to errors", () => {
+    const alert = renderRows([draft(0, "valid"), draft(1, "error"), draft(2, "duplicate")]);
+    expect(alert).toHaveTextContent("1 of 3 rows are valid and ready to import");
+    expect(alert).toHaveTextContent(DUPLICATES_NOTE);
+  });
+
+  it("says all rows are importable when none is left out", () => {
+    const alert = renderRows([draft(0, "valid"), draft(1, "warning"), forced]);
+    expect(alert).toHaveTextContent("All 3 activities are importable");
+    expect(alert).not.toHaveTextContent(DUPLICATES_NOTE);
+  });
+});

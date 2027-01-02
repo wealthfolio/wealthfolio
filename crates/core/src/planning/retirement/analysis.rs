@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 
 use rand::{rngs::StdRng, SeedableRng};
 use rayon::prelude::*;
@@ -28,6 +27,12 @@ pub fn run_monte_carlo_with_mode(
     run_monte_carlo_with_mode_and_seed(plan, current_portfolio, n_sims, mode, None)
 }
 
+/// The seed a simulation draws its market paths from unless it is given one. Path `k`
+/// gets the same shocks year by year whatever the plan and however many paths run, so
+/// two plans are compared on the same markets, path by path. It changes only together
+/// with the way shocks are drawn.
+pub const MARKET_PATH_SEED: u64 = 0x5745_414c_5448_0001;
+
 /// One simulated path.
 pub(super) struct SimulatedPath {
     /// The balance each year opens with.
@@ -42,6 +47,29 @@ pub(super) struct SimulatedPath {
     /// The first saving year whose confirmed one-time bills were not paid in full. A
     /// later year going well does not undo it.
     pub first_unpaid_saving_age: Option<u32>,
+    /// The years, saving or retired, whose spending was not paid in full.
+    pub unpaid_years: u32,
+    /// What those years left unpaid, each at its own year's prices on this path
+    /// brought back to today's.
+    pub unpaid_today: f64,
+    /// `close` at the last year's prices on this path brought back to today's.
+    pub close_today: f64,
+}
+
+impl SimulatedPath {
+    /// Retired and paid every bill: what the success rate counts.
+    fn paid_in_full(&self) -> bool {
+        self.retired_at.is_some()
+            && self.first_unpaid_age.is_none()
+            && self.first_unpaid_saving_age.is_none()
+    }
+
+    pub(super) fn first_unpaid(&self) -> Option<u32> {
+        match (self.first_unpaid_saving_age, self.first_unpaid_age) {
+            (Some(saving), Some(retired)) => Some(saving.min(retired)),
+            (saving, retired) => saving.or(retired),
+        }
+    }
 }
 
 /// Every path of a simulation, in order. Path `k` is seeded from `base_seed ^ k`, so
@@ -81,7 +109,19 @@ pub(super) fn simulate_path(
     current_portfolio: f64,
     mode: RetirementTimingMode,
     per_age_payouts: &[HashMap<String, f64>],
+    draw: impl FnMut(f64, f64) -> (f64, f64),
+) -> SimulatedPath {
+    simulate_path_years(plan, current_portfolio, mode, per_age_payouts, draw, |_| {})
+}
+
+/// `simulate_path`, handing each year to `record` as it is settled.
+pub(super) fn simulate_path_years(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    per_age_payouts: &[HashMap<String, f64>],
     mut draw: impl FnMut(f64, f64) -> (f64, f64),
+    mut record: impl FnMut(MarketPathYear),
 ) -> SimulatedPath {
     let current_age = plan.personal.current_age;
     let target_fire_age = plan.personal.target_retirement_age;
@@ -100,6 +140,9 @@ pub(super) fn simulate_path(
     let mut openings = Vec::with_capacity(horizon_years as usize + 1);
     let mut cumulative_inflation = 1.0_f64;
     let mut payouts_at_retirement: Option<&HashMap<String, f64>> = None;
+    let mut unpaid_years = 0_u32;
+    let mut unpaid_today = 0.0_f64;
+    let mut close_today = 0.0_f64;
 
     for i in 0..=horizon_years {
         let age = timeline.age();
@@ -163,13 +206,31 @@ pub(super) fn simulate_path(
             Some(payouts),
         );
         // The same test as the main projection, so both call the same plan short.
-        if is_material_shortfall(row.unpaid) {
+        let unpaid = if is_material_shortfall(row.unpaid) {
             if timeline.retired_at().is_some() {
                 first_unpaid_age.get_or_insert(age);
             } else {
                 first_unpaid_saving_age.get_or_insert(age);
             }
-        }
+            unpaid_years += 1;
+            row.unpaid / cumulative_inflation
+        } else {
+            0.0
+        };
+        unpaid_today += unpaid;
+        // A year's spending stands at that year's prices. What is left after it is the
+        // next year's opening money, so it stands at prices after this year's rise.
+        close_today = timeline.total().max(0.0) / (cumulative_inflation * (1.0 + annual_inflation));
+        record(MarketPathYear {
+            age,
+            retired: timeline.retired_at().is_some(),
+            annual_return,
+            annual_inflation,
+            opening_today: openings[i as usize] / cumulative_inflation,
+            planned_spending_today: row.planned_spending / cumulative_inflation,
+            unpaid_today: unpaid,
+            close_today,
+        });
 
         cumulative_inflation *= 1.0 + annual_inflation;
     }
@@ -181,6 +242,110 @@ pub(super) fn simulate_path(
         retired_at: timeline.retired_at(),
         first_unpaid_age,
         first_unpaid_saving_age,
+        unpaid_years,
+        unpaid_today,
+        close_today,
+    }
+}
+
+/// Market path `path` of a plan, year by year: the returns and inflation it drew and
+/// what they did to the plan. It is the path a simulation of any size counts at that
+/// place.
+pub fn replay_market_path(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    mode: RetirementTimingMode,
+    path: u32,
+) -> Vec<MarketPathYear> {
+    let inflation_rate = plan.investment.inflation_rate;
+    let mut rng = StdRng::seed_from_u64(splitmix64(MARKET_PATH_SEED ^ path as u64));
+    let mut years = Vec::new();
+    simulate_path_years(
+        plan,
+        current_portfolio,
+        mode,
+        &payouts_by_age(plan),
+        |mean, std_dev| sample_return_and_inflation(&mut rng, mean, std_dev, inflation_rate),
+        |year| years.push(year),
+    );
+    years
+}
+
+/// Two plans on the same market paths: how each comes out, and on how many paths the
+/// answer differs. Both start from the same money and decide when to retire the same
+/// way.
+pub fn compare_market_paths(
+    saved: &RetirementPlan,
+    proposal: &RetirementPlan,
+    current_portfolio: f64,
+    n_sims: u32,
+    mode: RetirementTimingMode,
+) -> PairedMarketRisk {
+    let n_sims = n_sims.max(1);
+    let saved_paths = simulate_paths(saved, current_portfolio, n_sims, mode, MARKET_PATH_SEED);
+    let proposal_paths =
+        simulate_paths(proposal, current_portfolio, n_sims, mode, MARKET_PATH_SEED);
+    pair_market_paths(
+        &saved_paths,
+        saved.personal.target_retirement_age,
+        &proposal_paths,
+        proposal.personal.target_retirement_age,
+    )
+}
+
+pub(super) fn pair_market_paths(
+    saved: &[SimulatedPath],
+    saved_goal_age: u32,
+    proposal: &[SimulatedPath],
+    proposal_goal_age: u32,
+) -> PairedMarketRisk {
+    let pairs = || saved.iter().zip(proposal);
+    let count =
+        |keep: fn(&(&SimulatedPath, &SimulatedPath)) -> bool| pairs().filter(keep).count() as u32;
+    PairedMarketRisk {
+        saved: summarize_market_paths(saved, saved_goal_age),
+        proposal: summarize_market_paths(proposal, proposal_goal_age),
+        gained: count(|(saved, proposal)| !saved.paid_in_full() && proposal.paid_in_full()),
+        lost: count(|(saved, proposal)| saved.paid_in_full() && !proposal.paid_in_full()),
+    }
+}
+
+fn summarize_market_paths(paths: &[SimulatedPath], goal_age: u32) -> MarketRiskSummary {
+    let count = |keep: fn(&SimulatedPath, u32) -> bool| {
+        paths.iter().filter(|path| keep(path, goal_age)).count() as u32
+    };
+    // The paths with spending left unpaid, smallest amount first. Their middle one is
+    // the typical short path: its figures are the ones reported, and it is the path
+    // offered to look at, so the two agree.
+    let mut short: Vec<(u32, &SimulatedPath)> = (0..)
+        .zip(paths)
+        .filter(|(_, path)| path.unpaid_years > 0)
+        .collect();
+    short.sort_by(|(_, a), (_, b)| a.unpaid_today.total_cmp(&b.unpaid_today));
+    let typical = short.get(short.len() / 2);
+    // Each path is brought back to today's money at its own prices before the paths
+    // are ranked: the middle close is a path's, not a mix of two.
+    let mut closes: Vec<f64> = paths.iter().map(|path| path.close_today).collect();
+    closes.sort_by(f64::total_cmp);
+
+    MarketRiskSummary {
+        paths: paths.len() as u32,
+        on_time: count(|path, goal_age| path.retired_at.is_some_and(|age| age <= goal_age)),
+        delayed: count(|path, goal_age| path.retired_at.is_some_and(|age| age > goal_age)),
+        never_started: count(|path, _| path.retired_at.is_none()),
+        paid_in_full: count(|path, _| path.paid_in_full()),
+        with_unpaid: short.len() as u32,
+        typical_first_unpaid_age: typical.and_then(|(_, path)| path.first_unpaid()),
+        typical_unpaid_years: typical.map(|(_, path)| path.unpaid_years),
+        typical_unpaid_today: typical.map(|(_, path)| path.unpaid_today),
+        unpaid_path: typical.map(|(index, _)| *index),
+        close_today: FinalPortfolioPercentiles {
+            p10: percentile(&closes, 0.1),
+            p25: percentile(&closes, 0.25),
+            p50: percentile(&closes, 0.5),
+            p75: percentile(&closes, 0.75),
+            p90: percentile(&closes, 0.9),
+        },
     }
 }
 
@@ -195,22 +360,14 @@ pub fn run_monte_carlo_with_mode_and_seed(
     let current_age = plan.personal.current_age;
     let horizon_years =
         (plan.personal.planning_horizon_age as i32 - current_age as i32).max(1) as u32;
-    let base_seed =
-        seed.unwrap_or_else(|| retirement_plan_seed(plan, current_portfolio, n_sims, mode));
+    let base_seed = seed.unwrap_or(MARKET_PATH_SEED);
     let paths = simulate_paths(plan, current_portfolio, n_sims, mode, base_seed);
 
     let year_count = horizon_years as usize + 1;
     // Success: the path got to retire and every bill was paid, the confirmed one-time
     // ones before retirement included. Money running out with the last bill still pays
     // it, as in the main projection.
-    let survived_count = paths
-        .iter()
-        .filter(|path| {
-            path.retired_at.is_some()
-                && path.first_unpaid_age.is_none()
-                && path.first_unpaid_saving_age.is_none()
-        })
-        .count();
+    let survived_count = paths.iter().filter(|path| path.paid_in_full()).count();
     // Only collect ages where FI target was genuinely reached. A FIRE path that never
     // got to retire did not reach it.
     let mut fire_ages: Vec<u32> = paths
@@ -281,23 +438,6 @@ fn splitmix64(mut x: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
     z ^ (z >> 31)
-}
-
-fn retirement_plan_seed(
-    plan: &RetirementPlan,
-    current_portfolio: f64,
-    n_sims: u32,
-    mode: RetirementTimingMode,
-) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    match serde_json::to_string(plan) {
-        Ok(serialized) => serialized.hash(&mut hasher),
-        Err(_) => format!("{:?}", plan).hash(&mut hasher),
-    }
-    current_portfolio.to_bits().hash(&mut hasher);
-    n_sims.hash(&mut hasher);
-    mode.as_str().hash(&mut hasher);
-    hasher.finish()
 }
 
 // ─── Scenario Analysis ───────────────────────────────────────────────────────
@@ -685,7 +825,7 @@ fn apply_inflation_shock_stress(plan: &mut RetirementPlan) {
 }
 
 fn apply_spending_shock_stress(plan: &mut RetirementPlan) {
-    scale_expenses(&mut plan.expenses, 1.10);
+    plan.expenses.scale_recurring(1.10);
 }
 
 fn apply_retire_earlier_stress(plan: &mut RetirementPlan) {
@@ -698,18 +838,6 @@ fn apply_retire_earlier_stress(plan: &mut RetirementPlan) {
 
 fn apply_save_less_stress(plan: &mut RetirementPlan) {
     plan.investment.monthly_contribution *= 0.75;
-}
-
-/// Spending that repeats. A one-time bill stays the amount entered, as on the
-/// spending map and in the Lean and Fat targets.
-fn scale_expenses(expenses: &mut ExpenseBudget, factor: f64) {
-    for item in expenses
-        .items
-        .iter_mut()
-        .filter(|item| !item.is_single_year())
-    {
-        item.monthly_amount *= factor;
-    }
 }
 
 // ─── Sequence of Returns Risk ────────────────────────────────────────────────
@@ -1172,14 +1300,7 @@ fn active_monthly_expense_today(plan: &RetirementPlan, age: u32) -> f64 {
 fn set_total_monthly_expense(expenses: &mut ExpenseBudget, base_total: f64, target_total: f64) {
     if base_total > 0.0 {
         // The axis is recurring spending. A one-time bill stays the amount entered.
-        let factor = target_total / base_total;
-        for item in expenses
-            .items
-            .iter_mut()
-            .filter(|item| !item.is_single_year())
-        {
-            item.monthly_amount *= factor;
-        }
+        expenses.scale_recurring(target_total / base_total);
         return;
     }
 

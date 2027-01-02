@@ -1403,6 +1403,9 @@ fn assert_readers_agree_with_the_projection(plan: &RetirementPlan, held: f64) {
     saving_more.investment.monthly_contribution -= 0.02;
     assert!(!gets_there(&saving_more, held));
 
+    // Spending: that much a month in all is paid for, a cent a month more is not.
+    assert_spending_quote_replays(plan, held, RetirementTimingMode::Traditional);
+
     // The suggested age is where a plan waiting to be funded first is.
     let waiting = project_retirement_with_mode(plan, held, RetirementTimingMode::Fire, AS_OF);
     assert!(base.suggested_goal_age_if_unchanged.is_some());
@@ -1875,4 +1878,585 @@ fn calculations_do_not_disturb_each_other() {
             .portfolio_end_value
             .to_bits()
     );
+}
+
+// ─── 4.1 What each stream paid, year by year ─────────────────────────────────
+
+fn paid(projection: &FireProjection, age: u32) -> Vec<(&str, f64)> {
+    year(projection, age)
+        .income_by_stream
+        .iter()
+        .map(|payment| (payment.stream_id.as_str(), payment.amount))
+        .collect()
+}
+
+/// B1's plan, a job until 65 and a pension from 67. Each year names the stream that
+/// paid and its amount; 65 and 66, with neither, name nothing.
+#[test]
+fn each_year_lists_what_each_stream_paid() {
+    let mut plan = flat_plan(60, 60, 68);
+    plan.income_streams = vec![
+        income("job", 60, Some(65), 1_000.0),
+        income("pension", 67, None, 1_000.0),
+    ];
+    let projection =
+        project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Traditional, AS_OF);
+    for age in 60..=68 {
+        let expected = match age {
+            60..=64 => vec![("job", 12_000.0)],
+            67.. => vec![("pension", 12_000.0)],
+            _ => vec![],
+        };
+        assert_eq!(paid(&projection, age), expected, "at {age}");
+    }
+}
+
+/// A fund of 30,000 in drawdown pays 12,000 a year from 65: twice in full, then the
+/// 6,000 it has left, then nothing. The pension beside it pays in full every year, and
+/// a one-time 5,000 lands at 66. Every year's list adds up to the year's income.
+#[test]
+fn a_fund_running_out_is_listed_at_what_it_still_paid() {
+    let mut plan = flat_plan(65, 65, 69);
+    plan.income_streams = vec![
+        serde_json::from_value(serde_json::json!({
+            "id": "fund", "label": "Fund", "streamType": "dc", "startAge": 65,
+            "adjustForInflation": false, "currentValue": 30_000.0, "monthlyContribution": 0.0,
+            "accumulationReturn": 0.0, "payoutRate": 0.4, "payoutMode": "drawdown",
+            "postPayoutReturn": 0.0
+        }))
+        .unwrap(),
+        income("pension", 65, None, 500.0),
+        income("gift", 66, Some(67), 5_000.0 / 12.0),
+    ];
+    let projection =
+        project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Traditional, AS_OF);
+    let fund = [12_000.0, 12_000.0, 6_000.0, 0.0, 0.0];
+    for (age, fund_paid) in (65..=69).zip(fund) {
+        let mut expected = vec![("fund", fund_paid), ("pension", 6_000.0)];
+        if age == 66 {
+            expected.push(("gift", 5_000.0));
+        }
+        let listed = paid(&projection, age);
+        assert_eq!(listed.len(), expected.len(), "at {age}");
+        for ((id, amount), (expected_id, expected_amount)) in listed.iter().zip(&expected) {
+            assert_eq!(id, expected_id, "at {age}");
+            assert_money(*amount, *expected_amount, &format!("{id} at {age}"));
+        }
+        let total: f64 = listed.iter().map(|(_, amount)| amount).sum();
+        assert_eq!(total, year(&projection, age).annual_income, "at {age}");
+    }
+}
+
+/// A plan waiting to be funded, with nothing saved and a pension from 62. The years
+/// it is still saving count no income, as before, and each still names what the
+/// pension pays that year: it is what retiring then would bring. A confirmed receipt
+/// at 61 is both named and counted.
+#[test]
+fn a_saving_year_names_income_it_does_not_count() {
+    let mut plan = flat_plan(60, 60, 64);
+    plan.expenses.items = vec![spending(2_000.0, None, None)];
+    plan.income_streams = vec![
+        income("pension", 62, None, 1_000.0),
+        confirmed_receipt("sale", 3_000.0, 61),
+    ];
+    let projection = project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(projection.retirement_start_age, None);
+    assert_eq!(paid(&projection, 60), vec![]);
+    assert_eq!(paid(&projection, 61), vec![("sale", 3_000.0)]);
+    assert_eq!(year(&projection, 61).annual_income, 3_000.0);
+    for age in 62..=64 {
+        assert_eq!(
+            paid(&projection, age),
+            vec![("pension", 12_000.0)],
+            "at {age}"
+        );
+        assert_eq!(year(&projection, age).annual_income, 0.0, "at {age}");
+    }
+}
+
+/// A fund paid as an annuity from 67, with 1,000 a month going in from 64. The plan
+/// never gets to retire, so the fund is paid into until it starts: three years, 36,000,
+/// and 5% of that a year from 67. A saving year names it though it counts none of it.
+#[test]
+fn a_fund_starting_while_still_saving_is_paid_into_until_it_starts() {
+    let mut plan = flat_plan(64, 65, 69);
+    plan.income_streams = vec![serde_json::from_value(serde_json::json!({
+        "id": "fund", "label": "Fund", "streamType": "dc", "startAge": 67,
+        "adjustForInflation": false, "currentValue": 0.0, "monthlyContribution": 1_000.0,
+        "accumulationReturn": 0.0, "payoutRate": 0.05, "payoutMode": "annuity"
+    }))
+    .unwrap()];
+    let projection = project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(projection.retirement_start_age, None);
+    for age in 64..=66 {
+        assert_eq!(paid(&projection, age), vec![], "at {age}");
+    }
+    for age in 67..=69 {
+        let listed = paid(&projection, age);
+        assert_eq!(listed.len(), 1, "at {age}");
+        assert_money(listed[0].1, 1_800.0, &format!("fund at {age}"));
+        assert_eq!(year(&projection, age).annual_income, 0.0, "at {age}");
+    }
+}
+
+/// Two funds while still saving: one in drawdown from 62 and one paid as an annuity
+/// from 65, with 1,000 a month going in from 60. The second is paid into until its
+/// own start, five years and 60,000, so it is named at 5% of that: the first fund
+/// opening earlier does not fix its figure.
+#[test]
+fn a_fund_opening_earlier_does_not_fix_a_later_funds_payout() {
+    let mut plan = flat_plan(60, 60, 67);
+    plan.expenses.items = vec![spending(20_000.0, None, None)];
+    plan.income_streams = vec![
+        serde_json::from_value(serde_json::json!({
+            "id": "drawdown", "label": "Drawdown", "streamType": "dc", "startAge": 62,
+            "adjustForInflation": false, "currentValue": 10_000.0, "monthlyContribution": 0.0,
+            "accumulationReturn": 0.0, "payoutRate": 0.1, "payoutMode": "drawdown",
+            "postPayoutReturn": 0.0
+        }))
+        .unwrap(),
+        serde_json::from_value(serde_json::json!({
+            "id": "annuity", "label": "Annuity", "streamType": "dc", "startAge": 65,
+            "adjustForInflation": false, "currentValue": 0.0, "monthlyContribution": 1_000.0,
+            "accumulationReturn": 0.0, "payoutRate": 0.05, "payoutMode": "annuity"
+        }))
+        .unwrap(),
+    ];
+    let projection = project_retirement_with_mode(&plan, 0.0, RetirementTimingMode::Fire, AS_OF);
+    assert_eq!(projection.retirement_start_age, None);
+    for age in 65..=67 {
+        let listed = paid(&projection, age);
+        assert_eq!(listed.len(), 2, "at {age}");
+        assert_money(listed[0].1, 1_000.0, &format!("drawdown at {age}"));
+        assert_money(listed[1].1, 3_000.0, &format!("annuity at {age}"));
+    }
+}
+
+// ── 4.4 The recurring spending the goal age can pay for ──────────────────────
+
+fn recurring_monthly(plan: &RetirementPlan) -> f64 {
+    plan.expenses
+        .items
+        .iter()
+        .filter(|item| !item.is_single_year())
+        .map(|item| item.monthly_amount)
+        .sum()
+}
+
+/// The plan with its recurring spending changed to `monthly` in all, as a proposal
+/// does it. One-time bills are left alone.
+fn spending_in_all(plan: &RetirementPlan, monthly: f64) -> RetirementPlan {
+    let mut changed = plan.clone();
+    changed
+        .expenses
+        .scale_recurring(monthly / recurring_monthly(plan));
+    changed
+}
+
+/// The quote, checked by running the plan again: spending it gets there, a cent a
+/// month more does not.
+fn assert_spending_quote_replays(plan: &RetirementPlan, held: f64, mode: RetirementTimingMode) {
+    let reaches = |monthly: f64| {
+        let overview = compute_retirement_overview_with_mode(
+            &spending_in_all(plan, monthly),
+            held,
+            mode,
+            AS_OF,
+        );
+        overview.funded_at_goal_age && overview.saving_shortfall_age.is_none()
+    };
+    let quote = compute_retirement_overview_with_mode(plan, held, mode, AS_OF)
+        .sustainable_monthly_spending
+        .expect("a quote");
+    assert!(reaches(quote), "{mode:?}: {quote} is not paid for");
+    assert!(!reaches(quote + 0.01), "{mode:?}: {quote} is too low");
+}
+
+/// A8 without the saving. 12,000 held pays one of the two 12,000 years, so both years
+/// can have half: 500 a month. Saving the 1,000 a month pays for all of it, and then
+/// there is nothing to quote.
+#[test]
+fn a8_the_money_held_pays_for_half_the_spending() {
+    let mut plan = flat_plan(64, 65, 66);
+    for mode in BOTH_MODES {
+        let overview = compute_retirement_overview_with_mode(&plan, 12_000.0, mode, AS_OF);
+        assert_eq!(
+            overview.sustainable_monthly_spending,
+            Some(500.0),
+            "{mode:?}"
+        );
+        assert_spending_quote_replays(&plan, 12_000.0, mode);
+    }
+
+    plan.investment.monthly_contribution = 1_000.0;
+    for mode in BOTH_MODES {
+        let overview = compute_retirement_overview_with_mode(&plan, 12_000.0, mode, AS_OF);
+        assert!(overview.funded_at_goal_age, "{mode:?}");
+        assert_eq!(overview.sustainable_monthly_spending, None, "{mode:?}");
+    }
+}
+
+/// B4 with a quote. 100,000 held and no saving; a confirmed 10,000 bill at 62, a
+/// 20,000 roof at 70 and 2,000 a month from 65 to 74. The two bills take 30,000 and
+/// stay as entered, which leaves 70,000 for ten years: 7,000 a year, 583.33 a month.
+#[test]
+fn b4_one_time_bills_stay_fixed_when_recurring_spending_is_solved() {
+    let mut plan = flat_plan(60, 65, 74);
+    plan.expenses.items = vec![
+        spending(2_000.0, None, None),
+        confirmed_bill(10_000.0, 62),
+        spending(20_000.0 / 12.0, Some(70), Some(71)),
+    ];
+
+    for mode in BOTH_MODES {
+        let overview = compute_retirement_overview_with_mode(&plan, 100_000.0, mode, AS_OF);
+        let quote = overview.sustainable_monthly_spending.expect("a quote");
+        assert_money(quote, 583.33, "quote");
+        assert_spending_quote_replays(&plan, 100_000.0, mode);
+
+        let quoted = spending_in_all(&plan, quote);
+        let traditional = RetirementTimingMode::Traditional;
+        let replay = project_retirement_with_mode(&quoted, 100_000.0, traditional, AS_OF);
+        assert_money(
+            year(&replay, 62).planned_expenses.unwrap(),
+            10_000.0,
+            "bill at 62",
+        );
+        assert_money(
+            year(&replay, 70).planned_expenses.unwrap(),
+            20_000.0 + quote * 12.0,
+            "roof year",
+        );
+        assert_eq!(unfunded_ages(&replay.year_by_year), (None, None));
+    }
+}
+
+/// Where there is no amount to quote, and where saving has no say but spending does.
+#[test]
+fn a_spending_quote_is_given_only_where_one_exists() {
+    for mode in BOTH_MODES {
+        let quote = |plan: &RetirementPlan, held: f64| {
+            compute_retirement_overview_with_mode(plan, held, mode, AS_OF)
+                .sustainable_monthly_spending
+        };
+
+        // Nothing recurs: a 50,000 roof at 66 against 10,000 held has nothing to scale.
+        let mut one_bill = flat_plan(60, 65, 70);
+        one_bill.expenses.items = vec![spending(50_000.0 / 12.0, Some(66), Some(67))];
+        assert_eq!(quote(&one_bill, 10_000.0), None, "{mode:?}");
+
+        // A 60,000 bill at 61 that two years of saving cannot pay is missed even by a
+        // plan that spends nothing in retirement.
+        let mut missed = flat_plan(60, 65, 75);
+        missed.investment.monthly_contribution = 1_000.0;
+        missed.expenses.items.push(confirmed_bill(60_000.0, 61));
+        assert_eq!(quote(&missed, 0.0), None, "{mode:?}");
+
+        // Nothing held, nothing saved and no income: no spending at all is paid for,
+        // so no amount is offered.
+        assert_eq!(quote(&flat_plan(64, 65, 66), 0.0), None, "{mode:?}");
+
+        // A pension that pays the spending needs nothing held.
+        let mut pensioned = flat_plan(60, 65, 70);
+        pensioned.income_streams = vec![income("pension", 65, None, 1_000.0)];
+        let overview = compute_retirement_overview_with_mode(&pensioned, 0.0, mode, AS_OF);
+        assert_eq!(overview.required_capital_at_goal_age, 0.0, "{mode:?}");
+        assert_eq!(overview.sustainable_monthly_spending, None, "{mode:?}");
+
+        // Already at the goal age: no working year to save in, and still half to spend.
+        let retiring_now = flat_plan(65, 65, 66);
+        let overview = compute_retirement_overview_with_mode(&retiring_now, 12_000.0, mode, AS_OF);
+        assert_eq!(
+            overview.required_additional_monthly_contribution, 0.0,
+            "{mode:?}"
+        );
+        assert_eq!(
+            overview.sustainable_monthly_spending,
+            Some(500.0),
+            "{mode:?}"
+        );
+    }
+}
+
+// ─── 4.6 · Two plans on the same market paths ────────────────────────────────
+
+/// One path with every year written out, and the years it went through.
+fn path_with_years(
+    plan: &RetirementPlan,
+    portfolio: f64,
+    mode: RetirementTimingMode,
+    years: &[(f64, f64)],
+) -> (SimulatedPath, Vec<MarketPathYear>) {
+    let mut draws = years.iter().copied();
+    let mut rows = Vec::new();
+    let path = simulate_path_years(
+        plan,
+        portfolio,
+        mode,
+        &payouts_by_age(plan),
+        |_, _| draws.next().expect("a draw for every year"),
+        |year| rows.push(year),
+    );
+    (path, rows)
+}
+
+/// B6: 100 held, retiring next year whatever happens, with one 100 bill that year.
+fn b6_plan() -> RetirementPlan {
+    let mut plan = flat_plan(64, 65, 65);
+    plan.expenses.items = vec![spending(100.0 / 12.0, None, None)];
+    plan
+}
+
+/// B6. Three paths, the year before retirement returning -20%, 0% and +20%. Two pay
+/// the bill. They close with 0, 0 and 20, and the one gap is 20.
+#[test]
+fn b6_three_paths_two_pay_the_bill_and_one_is_20_short() {
+    let plan = b6_plan();
+    let mode = RetirementTimingMode::Traditional;
+    let (paths, years): (Vec<_>, Vec<_>) = [-0.2, 0.0, 0.2]
+        .iter()
+        .map(|year_before| path_with_years(&plan, 100.0, mode, &[(*year_before, 0.0), (0.0, 0.0)]))
+        .unzip();
+
+    let closes: Vec<f64> = paths.iter().map(|path| path.close_today).collect();
+    assert_eq!(closes, vec![0.0, 0.0, 20.0]);
+    let risk = pair_market_paths(&paths, 65, &paths, 65);
+    let summary = &risk.saved;
+    assert_eq!(
+        (summary.paths, summary.paid_in_full, summary.with_unpaid),
+        (3, 2, 1)
+    );
+    assert_eq!(
+        (summary.on_time, summary.delayed, summary.never_started),
+        (3, 0, 0)
+    );
+    assert_eq!(summary.typical_first_unpaid_age, Some(65));
+    assert_eq!(summary.typical_unpaid_years, Some(1));
+    assert!((summary.typical_unpaid_today.unwrap() - 20.0).abs() < 1e-9);
+    assert_eq!(summary.unpaid_path, Some(0));
+    assert_eq!(summary.close_today.p50, 0.0);
+    assert_eq!(summary.close_today.p90, 20.0);
+
+    // The losing path, year by year: 100 becomes 80, the bill is 100, 20 goes unpaid.
+    let lost = &years[0];
+    assert_eq!(lost.len(), 2);
+    assert_eq!((lost[0].age, lost[0].retired), (64, false));
+    assert_eq!(
+        (lost[0].opening_today, lost[0].annual_return),
+        (100.0, -0.2)
+    );
+    assert!((lost[0].close_today - 80.0).abs() < 1e-9);
+    assert_eq!((lost[1].age, lost[1].retired), (65, true));
+    assert!((lost[1].opening_today - 80.0).abs() < 1e-9);
+    assert!((lost[1].planned_spending_today - 100.0).abs() < 1e-9);
+    assert!((lost[1].unpaid_today - 20.0).abs() < 1e-9);
+    assert_eq!(lost[1].close_today, paths[0].close_today);
+
+    // A plan set against itself differs on no path.
+    assert_eq!((risk.gained, risk.lost), (0, 0));
+    assert_eq!(risk.saved, risk.proposal);
+}
+
+/// A plan with markets that move, so paths differ: 30 years of saving, 30 of spending.
+fn moving_plan() -> RetirementPlan {
+    let mut plan = flat_plan(35, 65, 95);
+    plan.expenses.items = vec![indexed_spending(48_000.0)];
+    plan.investment.pre_retirement_annual_return = 0.06;
+    plan.investment.retirement_annual_return = 0.04;
+    plan.investment.annual_volatility = 0.15;
+    plan.investment.inflation_rate = 0.02;
+    plan.investment.monthly_contribution = 1_200.0;
+    plan
+}
+
+/// Every plan meets the same markets. Path `k` draws the same returns and inflation
+/// whatever the plan is called, however many paths run and on however many threads,
+/// and the path a simulation counted is the one a replay shows.
+#[test]
+fn market_paths_are_the_same_for_every_plan_and_run() {
+    let plan = moving_plan();
+    let portfolio = 150_000.0;
+    for mode in [
+        RetirementTimingMode::Fire,
+        RetirementTimingMode::Traditional,
+    ] {
+        let outcome = |path: &SimulatedPath| {
+            (
+                path.retired_at,
+                path.first_unpaid(),
+                path.unpaid_years,
+                path.unpaid_today.to_bits(),
+                path.close_today.to_bits(),
+            )
+        };
+        let run = |plan: &RetirementPlan, n: u32| -> Vec<_> {
+            simulate_paths(plan, portfolio, n, mode, MARKET_PATH_SEED)
+                .iter()
+                .map(outcome)
+                .collect()
+        };
+        let base = run(&plan, 200);
+        // The paths are not all alike, or the checks below would say nothing.
+        assert!(base.iter().any(|path| path != &base[0]), "{mode:?}");
+
+        // More paths: the first 200 are the same paths.
+        assert_eq!(run(&plan, 500)[..200], base[..], "{mode:?}");
+        // One thread.
+        let single = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap()
+            .install(|| run(&plan, 200));
+        assert_eq!(single, base, "{mode:?}");
+        // Another name on a row is the same plan.
+        let mut renamed = plan.clone();
+        renamed.expenses.items[0].label = Some("Everything".into());
+        assert_eq!(run(&renamed, 200), base, "{mode:?}");
+
+        // A different plan draws the same returns and inflation, year by year.
+        let mut later = plan.clone();
+        later.personal.target_retirement_age = 67;
+        later.investment.monthly_contribution = 2_000.0;
+        for path in [0, 7, 199] {
+            let draws = |plan: &RetirementPlan| -> Vec<_> {
+                replay_market_path(plan, portfolio, mode, path)
+                    .iter()
+                    // The return is the shock on that year's mean, which a later
+                    // retirement moves. Inflation has one mean for both.
+                    .map(|year| year.annual_inflation.to_bits())
+                    .collect()
+            };
+            assert_eq!(draws(&plan), draws(&later), "{mode:?} {path}");
+
+            // The replay is the path that was counted.
+            let years = replay_market_path(&plan, portfolio, mode, path);
+            let counted = &base[path as usize];
+            let unpaid: f64 = years.iter().map(|year| year.unpaid_today).sum();
+            assert_eq!(
+                years.iter().find(|year| year.retired).map(|year| year.age),
+                counted.0
+            );
+            assert_eq!(unpaid.to_bits(), counted.3, "{mode:?} {path}");
+            assert_eq!(
+                years.last().unwrap().close_today.to_bits(),
+                counted.4,
+                "{mode:?} {path}"
+            );
+        }
+
+        // The paired run's saved side is the simulation's own answer, and a plan set
+        // against itself differs on no path.
+        let risk = compare_market_paths(&plan, &plan, portfolio, 200, mode);
+        let alone = run_monte_carlo_with_mode_and_seed(&plan, portfolio, 200, mode, None);
+        assert_eq!(
+            risk.saved.paid_in_full as f64 / 200.0,
+            alone.success_rate,
+            "{mode:?}"
+        );
+        assert_eq!((risk.gained, risk.lost), (0, 0), "{mode:?}");
+        assert_eq!(risk.saved, risk.proposal, "{mode:?}");
+        assert_eq!(
+            risk.saved.on_time + risk.saved.delayed + risk.saved.never_started,
+            200,
+            "{mode:?}"
+        );
+
+        // Saving more and retiring later, on the same markets. Every path that
+        // changes sides is counted once.
+        let risk = compare_market_paths(&plan, &later, portfolio, 200, mode);
+        assert!(risk.gained > 0, "{mode:?}");
+        assert_eq!(
+            risk.proposal.paid_in_full + risk.lost,
+            risk.saved.paid_in_full + risk.gained,
+            "{mode:?}"
+        );
+        // Retiring at a set age, more money on the same markets loses no path. A plan
+        // that retires once funded can lose some: the extra saving lets a path start
+        // sooner than it otherwise would, on markets that then turn.
+        if matches!(mode, RetirementTimingMode::Traditional) {
+            assert_eq!(risk.lost, 0);
+        }
+    }
+}
+
+/// Each path is brought back to today's money at its own prices before the paths are
+/// ranked. Two paths close with the same 100: where prices doubled it is worth 50.
+#[test]
+fn a_close_is_ranked_in_its_own_paths_money() {
+    let mut plan = flat_plan(64, 65, 65);
+    plan.expenses.items = vec![];
+    let mode = RetirementTimingMode::Traditional;
+    let (steady, _) = path_with_years(&plan, 100.0, mode, &[(0.0, 0.0), (0.0, 0.0)]);
+    let (dearer, _) = path_with_years(&plan, 100.0, mode, &[(0.0, 1.0), (0.0, 0.0)]);
+    assert_eq!((steady.close, dearer.close), (100.0, 100.0));
+    assert_eq!((steady.close_today, dearer.close_today), (100.0, 50.0));
+    let paths = [steady, dearer];
+    let summary = pair_market_paths(&paths, 65, &paths, 65).saved;
+    assert_eq!(summary.close_today.p10, 50.0);
+    assert_eq!(summary.close_today.p90, 100.0);
+}
+
+/// What is left after a year has been through that year's prices. 100 that earns 10%
+/// in a year when prices rise 10% is worth the same 100, as it would be as the next
+/// year's opening.
+#[test]
+fn a_close_counts_its_own_years_inflation() {
+    let mut plan = flat_plan(64, 65, 65);
+    plan.expenses.items = vec![];
+    let mode = RetirementTimingMode::Traditional;
+    let (path, years) = path_with_years(&plan, 100.0, mode, &[(0.10, 0.10), (0.10, 0.10)]);
+    assert!((path.close - 121.0).abs() < 1e-9);
+    assert!((path.close_today - 100.0).abs() < 1e-9);
+    // A year closes on what the next one opens with.
+    assert!((years[0].close_today - years[1].opening_today).abs() < 1e-9);
+}
+
+/// The typical short path's figures are that path's own, so opening it shows them.
+/// Spending lines that move apart leave gaps of different shapes: here the path with
+/// the middle amount is not the one with the middle number of short years.
+#[test]
+fn the_typical_short_path_is_one_path() {
+    let mut plan = moving_plan();
+    plan.expenses.items = vec![
+        ExpenseBucket {
+            inflation_rate: Some(0.035),
+            ..spending(3_000.0, None, None)
+        },
+        spending(1_500.0, None, Some(75)),
+    ];
+    let portfolio = 150_000.0;
+    for mode in [
+        RetirementTimingMode::Fire,
+        RetirementTimingMode::Traditional,
+    ] {
+        let paths = simulate_paths(&plan, portfolio, 500, mode, MARKET_PATH_SEED);
+        let summary = pair_market_paths(&paths, 65, &paths, 65).saved;
+        let typical = summary.unpaid_path.expect("some paths run short");
+        let years = replay_market_path(&plan, portfolio, mode, typical);
+        let short: Vec<_> = years
+            .iter()
+            .filter(|year| year.unpaid_today > 0.0)
+            .collect();
+        assert_eq!(
+            summary.typical_first_unpaid_age,
+            short.first().map(|year| year.age),
+            "{mode:?}"
+        );
+        assert_eq!(
+            summary.typical_unpaid_years,
+            Some(short.len() as u32),
+            "{mode:?}"
+        );
+        assert_eq!(
+            summary.typical_unpaid_today.map(f64::to_bits),
+            Some(
+                short
+                    .iter()
+                    .map(|year| year.unpaid_today)
+                    .sum::<f64>()
+                    .to_bits()
+            ),
+            "{mode:?}"
+        );
+    }
 }

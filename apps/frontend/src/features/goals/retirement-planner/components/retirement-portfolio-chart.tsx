@@ -222,7 +222,17 @@ function ChartCalloutLabel({ viewBox, amount, fill, dx = 10, dy = -5 }: ChartCal
   const labelY = y + dy;
 
   return (
-    <text x={labelX} y={labelY} textAnchor="start" fill={fill}>
+    // The outline keeps the amount readable where the FI line runs behind it.
+    <text
+      x={labelX}
+      y={labelY}
+      textAnchor="start"
+      fill={fill}
+      stroke="var(--background)"
+      strokeWidth={4}
+      strokeLinejoin="round"
+      paintOrder="stroke"
+    >
       <tspan x={labelX} dy={0} fontSize="0.75rem" fontWeight={700}>
         {amount}
       </tspan>
@@ -500,9 +510,14 @@ export function RetirementChart({
   const agesClose = showProjectedFiLine && Math.abs((projectedFireAge ?? 0) - retirementAge) <= 3;
 
   return (
-    <div className="relative">
-      <ResponsiveContainer width="100%" height={320} onResize={(width) => setChartWidth(width)}>
-        <AreaChart data={data} margin={{ top: 24, right: 12, left: 0, bottom: 38 }}>
+    <div className="relative h-80 sm:h-90">
+      <ResponsiveContainer width="100%" height="100%" onResize={(width) => setChartWidth(width)}>
+        {/* The raised FI label needs its 12px of room above the plot. The bottom margin
+            and the axis hold the two-line retirement label and no more. */}
+        <AreaChart
+          data={data}
+          margin={{ top: agesClose ? 36 : 24, right: 12, left: 0, bottom: 18 }}
+        >
           <defs>
             <linearGradient id="retirementPortfolio" x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor={projectedPalette.fill} stopOpacity={0.3} />

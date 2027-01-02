@@ -324,6 +324,13 @@ impl ExpenseBucket {
 }
 
 impl ExpenseBudget {
+    /// Scales the spending that repeats. A one-time bill stays the amount entered.
+    pub fn scale_recurring(&mut self, factor: f64) {
+        for item in self.items.iter_mut().filter(|item| !item.is_single_year()) {
+            item.monthly_amount *= factor;
+        }
+    }
+
     pub fn all_buckets(&self) -> Vec<(&ExpenseBucket, bool)> {
         self.items
             .iter()

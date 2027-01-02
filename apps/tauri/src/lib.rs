@@ -17,6 +17,7 @@ mod profiles;
 mod scheduler;
 mod secret_store;
 mod services;
+mod widget;
 
 #[cfg(desktop)]
 mod menu;
@@ -459,6 +460,8 @@ pub fn run() {
             commands::goal::refresh_all_goal_summaries,
             commands::goal::refresh_goal_summary,
             commands::goal::get_retirement_overview,
+            commands::goal::compare_retirement_proposal,
+            commands::goal::apply_retirement_proposal,
             commands::goal::get_save_up_overview,
             commands::goal::preview_save_up_overview,
             // Portfolios (saved reporting scopes)
@@ -476,6 +479,7 @@ pub fn run() {
             commands::portfolio::get_portfolio_allocations,
             commands::portfolio::get_holdings_by_allocation,
             commands::portfolio::get_income_summary,
+            commands::portfolio::get_income_report,
             commands::portfolio::get_historical_valuations,
             commands::portfolio::get_latest_valuations,
             commands::portfolio::get_current_valuation,
@@ -813,6 +817,8 @@ pub fn run() {
             commands::fire::calculate_retirement_projection,
             commands::fire::run_retirement_decision_sensitivity_map,
             commands::fire::run_retirement_monte_carlo,
+            commands::fire::compare_retirement_market_risk,
+            commands::fire::replay_retirement_market_path,
             commands::fire::run_retirement_scenario_analysis,
             commands::fire::run_retirement_sorr,
             commands::fire::run_retirement_stress_tests,
@@ -832,6 +838,15 @@ pub fn run() {
                     tauri::WindowEvent::Resumed => Some(false),
                     _ => None,
                 };
+                #[cfg(target_os = "ios")]
+                if suspended == Some(true) {
+                    if let Some(context) = _handle
+                        .try_state::<profiles::NativeProfiles>()
+                        .and_then(|profiles| profiles.try_context())
+                    {
+                        listeners::refresh_widgets(_handle.clone(), context);
+                    }
+                }
                 if let Some(suspended) = suspended {
                     if let Some(startup) = _handle.try_state::<profile_startup::ProfileStartup>() {
                         startup
@@ -858,6 +873,10 @@ pub fn run() {
                     .and_then(|profiles| profiles.try_context())
                 {
                     listeners::refresh_portfolio_on_resume(_handle.clone(), context.clone());
+                    // That skips a recent portfolio, but a widget added since
+                    // is still waiting for its first numbers.
+                    #[cfg(target_os = "ios")]
+                    listeners::refresh_widgets(_handle.clone(), context.clone());
                     #[cfg(feature = "device-sync")]
                     tauri::async_runtime::spawn(async move {
                         if context.is_active() {
@@ -879,6 +898,25 @@ pub fn run() {
                             }
                         }
                     });
+                }
+            }
+
+            // The desktop widgets show while the app's windows are behind other
+            // apps, so leaving the app refreshes them, as suspending does on iOS.
+            // Opening it does too, for a widget added in the meantime.
+            #[cfg(target_os = "macos")]
+            if matches!(
+                &event,
+                tauri::RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::Focused(_),
+                    ..
+                }
+            ) {
+                if let Some(context) = _handle
+                    .try_state::<profiles::NativeProfiles>()
+                    .and_then(|profiles| profiles.try_context())
+                {
+                    listeners::refresh_widgets(_handle.clone(), context);
                 }
             }
 

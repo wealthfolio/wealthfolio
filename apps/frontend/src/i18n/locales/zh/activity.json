@@ -1218,6 +1218,7 @@
       "warningsBadge_other": "{{count}} 项警告",
       "duplicatesBadge_one": "{{count}} 项重复",
       "duplicatesBadge_other": "{{count}} 项重复",
+      "duplicatesLeftOut": "除非标记为“仍然导入”，否则不会导入重复项。",
       "willBeImportedTitle": "共 {{all}} 条活动中将导入 {{count}} 条",
       "excludedDescription_one": "已排除 {{count}} 条活动。您的数据已准备好导入。",
       "excludedDescription_other": "已排除 {{count}} 条活动。您的数据已准备好导入。",
@@ -1249,11 +1250,12 @@
       "duplicate": "重复",
       "forcedDuplicate": "将被导入——覆盖重复检测",
       "duplicateOfLine": "与本次导入批次中第 {{line}} 行重复",
-      "duplicateExisting": "与您投资组合中现有活动重复"
+      "duplicateExisting": "与您投资组合中现有活动重复",
+      "possibleDuplicate": "可能重复：已存在日期、类型和数值均相同的活动"
     },
     "confirm": {
       "noActivitiesTitle": "没有可导入的活动",
-      "noActivitiesDescription": "所有活动均已被跳过或存在校验错误。请返回审核并修正任何问题。",
+      "noActivitiesDescription": "所有活动均已被跳过、重复或存在校验错误。请返回审核并修正任何问题。",
       "readyTitle": "{{count}} 条活动已准备好导入",
       "warningsDescription": "有 {{count}} 条活动存在警告，但仍将被导入。",
       "forcedDuplicatesDescription_one": "包含 {{count}} 项标记为“仍然导入”的重复。",

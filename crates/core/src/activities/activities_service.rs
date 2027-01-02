@@ -36,7 +36,7 @@
 //!   metadata can seed a newly created asset, but does not override it later.
 //! - Drafts stay in the review queue until explicitly approved and posted.
 
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use log::debug;
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -394,6 +394,17 @@ impl<'a> TransferCandidatePool<'a> {
             .iter()
             .map(|(_, activity)| *activity)
     }
+}
+
+/// The warning key of a row the import check finds stored with other text. The
+/// import still adds such a row; the review screen translates the warning.
+const POSSIBLE_DUPLICATE_WARNING: &str = "_possible_duplicate";
+
+/// What the import check keeps of an asset it loaded, to derive a row's total.
+#[derive(Clone, Copy)]
+struct ImportCashTerms {
+    multiplier: Decimal,
+    is_crypto: bool,
 }
 
 /// A file row with an import key, as the check and the import both see it:
@@ -4413,6 +4424,120 @@ impl ActivityService {
         Ok(duplicates)
     }
 
+    /// The rows, by position, that a stored activity of their account matches
+    /// in every value an import key hashes except the text: another column
+    /// mapped as the description, or an activity entered by hand without one.
+    ///
+    /// Current stored values are compared, not stored keys, which cannot be
+    /// read without their text. Stored rows in `claimed`, which an exact key
+    /// or its variants already matched, are skipped, and each stored row
+    /// matches at most one row, the first in file order (`rows` must be in
+    /// file order). A row with a source record ID is identified by it alone.
+    async fn find_possible_duplicates(
+        &self,
+        rows: &[(usize, &ActivityImport)],
+        default_account_id: &str,
+        cash_terms: &HashMap<String, ImportCashTerms>,
+        claimed: HashSet<String>,
+    ) -> Result<Vec<usize>> {
+        let mut keyed: Vec<(usize, String)> = Vec::new();
+        let mut account_ids: HashSet<String> = HashSet::new();
+        let mut dates: Vec<DateTime<Utc>> = Vec::new();
+        for (position, row) in rows {
+            let asset_id = row.asset_id.as_deref().filter(|id| !id.trim().is_empty());
+            // A symbol without an asset yet is in no stored activity.
+            if row.source_record_id().is_some()
+                || (asset_id.is_none() && !row.symbol.trim().is_empty())
+            {
+                continue;
+            }
+            let terms = asset_id.and_then(|id| cash_terms.get(id)).copied();
+            let mut values = (*row).clone();
+            values.payee = None;
+            values.description = None;
+            values.comment = None;
+            values.amount = Self::imported_final_amount(row, asset_id, terms);
+            values.quantity = values.quantity.filter(|value| !value.is_zero());
+            values.unit_price = values.unit_price.filter(|value| !value.is_zero());
+            let (Some(key), Some(date)) = (
+                Self::build_import_idempotency_key(&values, default_account_id),
+                Self::parse_import_date_for_idempotency(&row.date),
+            ) else {
+                continue;
+            };
+            keyed.push((*position, key));
+            account_ids.insert(
+                row.account_id
+                    .as_deref()
+                    .unwrap_or(default_account_id)
+                    .to_string(),
+            );
+            dates.push(date);
+        }
+        let (Some(first), Some(last)) = (dates.iter().min(), dates.iter().max()) else {
+            return Ok(Vec::new());
+        };
+
+        // Keys hash the UTC day, so read whole ones.
+        let day_start = |date: &DateTime<Utc>| date.date_naive().and_time(NaiveTime::MIN).and_utc();
+        let (start, end) = (day_start(first), day_start(last) + Duration::days(1));
+        let account_ids: Vec<String> = account_ids.into_iter().collect();
+        let repository = self.activity_repository.clone();
+        // A file of years reads the account's whole history.
+        let mut available = crate::portfolio::coordinator::blocking(move || {
+            let mut available: HashMap<String, usize> = HashMap::new();
+            for mut activity in
+                repository.get_activities_by_account_ids_in_date_range(&account_ids, start, end)?
+            {
+                if activity.status == ActivityStatus::Void || claimed.contains(&activity.id) {
+                    continue;
+                }
+                activity.description = None;
+                activity.notes = None;
+                activity.source_record_id = None;
+                activity.quantity = activity.quantity.filter(|value| !value.is_zero());
+                activity.unit_price = activity.unit_price.filter(|value| !value.is_zero());
+                *available
+                    .entry(compute_activity_idempotency_key(&activity, None))
+                    .or_default() += 1;
+            }
+            Ok(available)
+        })
+        .await?;
+
+        Ok(keyed
+            .into_iter()
+            .filter_map(|(position, key)| {
+                let left = available.get_mut(&key).filter(|left| **left > 0)?;
+                *left -= 1;
+                Some(position)
+            })
+            .collect())
+    }
+
+    /// The final cash the import would store for a row: a missing total is
+    /// derived and a trade's total before charges gains them.
+    fn imported_final_amount(
+        row: &ActivityImport,
+        asset_id: Option<&str>,
+        terms: Option<ImportCashTerms>,
+    ) -> Option<Decimal> {
+        let mut activity = NewActivity::from(row.clone());
+        Self::normalize_new_activity_economic_signs(&mut activity);
+        let cash_scale = Self::derived_cash_scale(
+            &activity.currency,
+            terms.is_some_and(|terms| terms.is_crypto),
+        );
+        Self::ensure_new_activity_final_amount(
+            &mut activity,
+            asset_id,
+            terms.map_or(Decimal::ONE, |terms| terms.multiplier),
+            cash_scale,
+            false,
+        );
+        activity.amount
+    }
+
     /// The stored activities that rows with a source record ID match by their
     /// values, by row position. An activity imported before its source sent
     /// IDs has no ID and is keyed by its values, so a row matches it the way
@@ -6745,11 +6870,15 @@ impl ActivityService {
         }
         let mut quote_ccy_cache: QuoteCcyCache = HashMap::new();
         let mut activities_with_status: Vec<ActivityImport> = Vec::new();
+        let mut cash_terms: HashMap<String, ImportCashTerms> = HashMap::new();
 
         for mut activity in activities {
             // Recomputed below: a marker from an earlier check may be stale.
             activity.duplicate_of_id = None;
             activity.duplicate_of_line_number = None;
+            if let Some(warnings) = activity.warnings.as_mut() {
+                warnings.remove(POSSIBLE_DUPLICATE_WARNING);
+            }
             activity.id = Some(Uuid::new_v4().to_string());
             if activity.account_name.is_none() {
                 activity.account_name = Some(account.name.clone());
@@ -7026,6 +7155,13 @@ impl ActivityService {
             if let Some(ref id) = existing_id {
                 activity.asset_id = Some(id.clone());
                 if let Some(asset) = existing_asset {
+                    cash_terms.insert(
+                        id.clone(),
+                        ImportCashTerms {
+                            multiplier: asset.contract_multiplier(),
+                            is_crypto: asset.instrument_type == Some(InstrumentType::Crypto),
+                        },
+                    );
                     activity.symbol_name = asset.name;
                     asset_currency = Some(asset.quote_ccy.clone());
                     if activity.quote_mode.is_none() {
@@ -7258,6 +7394,40 @@ impl ActivityService {
                 );
                 activity.duplicate_of_line_number = Some(duplicate_line_number);
             }
+        }
+
+        // What is left matched nothing, so only a row's text can still tell it
+        // from a stored activity. That may be a real second activity, so the
+        // row is imported unless the user leaves it out.
+        let possible_duplicates = {
+            let unmatched: Vec<(usize, &ActivityImport)> = activities_with_status
+                .iter()
+                .enumerate()
+                .filter(|(idx, activity)| {
+                    keys[*idx].is_some()
+                        && activity.duplicate_of_id.is_none()
+                        && activity.duplicate_of_line_number.is_none()
+                })
+                .collect();
+            let claimed: HashSet<String> = existing
+                .values()
+                .chain(inexact_duplicates.values())
+                .cloned()
+                .collect();
+            // Only advice: a failed read must not make the rows invalid.
+            self.find_possible_duplicates(&unmatched, &account_id, &cash_terms, claimed)
+                .await
+                .unwrap_or_else(|error| {
+                    warn!("Import check could not look for possible duplicates: {error}");
+                    Vec::new()
+                })
+        };
+        for position in possible_duplicates {
+            Self::add_activity_warning(
+                &mut activities_with_status[position],
+                POSSIBLE_DUPLICATE_WARNING,
+                "Possible duplicate: an activity with the same date, type and values already exists",
+            );
         }
 
         Ok(activities_with_status)

@@ -979,6 +979,7 @@
     "imported_count_other": "已导入 {{count}} 条",
     "failed_count_other": "失败 {{count}} 条",
     "feature_dividends": "股息",
+    "feature_upcoming_dividends": "即将派发的股息",
     "coverageLabels": {
       "User-defined": "用户自定义",
       "Global": "全球",

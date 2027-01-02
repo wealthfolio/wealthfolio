@@ -17,6 +17,14 @@ use super::withdrawal::compute_gross_withdrawal;
 
 // ─── Output types ────────────────────────────────────────────────────────────
 
+/// What one income stream paid in one year, in that year's money.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamPayment {
+    pub stream_id: String,
+    pub amount: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YearlySnapshot {
@@ -40,6 +48,12 @@ pub struct YearlySnapshot {
     pub funded_expenses: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annual_shortfall: Option<f64>,
+    /// What each stream paying this year pays, in plan order. In retirement it adds
+    /// up to `annual_income`. Before retirement the plan counts only the funds in
+    /// drawdown and the confirmed receipts among these; the rest is income that
+    /// retiring this year would bring.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub income_by_stream: Vec<StreamPayment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,7 +99,7 @@ pub struct PercentilePaths {
     pub p90: Vec<f64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinalPortfolioPercentiles {
     pub p10: f64,
@@ -106,6 +120,56 @@ pub struct MonteCarloResult {
     pub age_axis: Vec<u32>,
     pub final_portfolio_at_horizon: FinalPortfolioPercentiles,
     pub n_simulations: u32,
+}
+
+/// How a plan comes out across a set of market paths. The counts are paths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketRiskSummary {
+    pub paths: u32,
+    /// Retirement began by the plan's age, began later, or never began. A plan that
+    /// retires at its age whatever it holds is always on time.
+    pub on_time: u32,
+    pub delayed: u32,
+    pub never_started: u32,
+    /// Retired and paid every bill: what the success rate counts.
+    pub paid_in_full: u32,
+    /// Left spending unpaid in some year.
+    pub with_unpaid: u32,
+    /// The typical one of those paths, the one with the middle amount left unpaid: its
+    /// number, the first age it was short, for how many years, and the amount in
+    /// today's money.
+    pub unpaid_path: Option<u32>,
+    pub typical_first_unpaid_age: Option<u32>,
+    pub typical_unpaid_years: Option<u32>,
+    pub typical_unpaid_today: Option<f64>,
+    /// What is left after the last year, each path in today's money at its own prices.
+    pub close_today: FinalPortfolioPercentiles,
+}
+
+/// A saved plan and a proposal on the same market paths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedMarketRisk {
+    pub saved: MarketRiskSummary,
+    pub proposal: MarketRiskSummary,
+    /// Paths the proposal pays in full and the saved plan does not, and the reverse.
+    pub gained: u32,
+    pub lost: u32,
+}
+
+/// One year of one market path. Amounts are in today's money at the path's own prices.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketPathYear {
+    pub age: u32,
+    pub retired: bool,
+    pub annual_return: f64,
+    pub annual_inflation: f64,
+    pub opening_today: f64,
+    pub planned_spending_today: f64,
+    pub unpaid_today: f64,
+    pub close_today: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -326,6 +390,11 @@ pub struct RetirementOverview {
     pub income_stream_exhaustion: Vec<IncomeStreamExhaustion>,
     pub required_additional_monthly_contribution: f64,
     pub suggested_goal_age_if_unchanged: Option<u32>,
+    /// The recurring spending a month, as entered and in all, that retiring at the goal
+    /// age pays for with one-time bills left as entered. None when the plan pays for
+    /// what is entered, when nothing recurs, or when no amount is low enough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sustainable_monthly_spending: Option<f64>,
     pub coast_amount_today: f64,
     pub coast_reached: bool,
     /// Today's portfolio already covers retiring now.
@@ -361,6 +430,9 @@ pub struct RetirementTrajectoryPoint {
     pub funded_expenses: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annual_shortfall: Option<f64>,
+    /// See `YearlySnapshot::income_by_stream`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub income_by_stream: Vec<StreamPayment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -591,6 +663,7 @@ fn build_trajectory(
                     0.0
                 }
             }),
+            income_by_stream: snap.income_by_stream.clone(),
         })
         .collect()
 }
@@ -646,6 +719,56 @@ fn solve_required_additional_monthly(
     }
     // The end that gets there, so the amount shown is enough when saved exactly.
     hi
+}
+
+/// The recurring spending a month, as entered and in all, that gets the plan to a
+/// funded retirement at its goal age. Recurring amounts are scaled together and
+/// one-time bills stay as entered. Each trial is replayed. Spending less never makes
+/// a trial worse, which is what lets the amount be found by halving. None when
+/// nothing recurs, or when the plan can pay for no recurring spending at all.
+fn solve_sustainable_monthly_spending(
+    plan: &RetirementPlan,
+    current_portfolio: f64,
+    per_age_payouts: &[HashMap<String, f64>],
+) -> Option<f64> {
+    let entered: f64 = plan
+        .expenses
+        .items
+        .iter()
+        .filter(|item| !item.is_single_year())
+        .map(|item| item.monthly_amount)
+        .sum();
+    if entered <= 0.0 {
+        return None;
+    }
+    let goal_age = plan.personal.target_retirement_age;
+    let reaches_goal = |share: f64| {
+        let mut adjusted = plan.clone();
+        adjusted.expenses.scale_recurring(share);
+        opening_reaches_funded_retirement(
+            &adjusted,
+            &Timeline::from_today(&adjusted, current_portfolio),
+            goal_age,
+            per_age_payouts,
+        )
+    };
+    if !reaches_goal(0.0) {
+        return None;
+    }
+
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    for _ in 0..50 {
+        let mid = (lo + hi) / 2.0;
+        if reaches_goal(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    // Down to the cent, so the amount shown is paid for when spent exactly.
+    let affordable = (lo * entered * 100.0).floor() / 100.0;
+    (affordable > 0.0).then_some(affordable)
 }
 
 /// The first age a plan that goes on saving could retire at: the first year whose
@@ -844,6 +967,12 @@ pub fn compute_retirement_overview_with_mode(
         0.0
     };
 
+    let sustainable_monthly_spending = if !funded_at_goal_age || bill_missed_before_goal {
+        solve_sustainable_monthly_spending(plan, current_portfolio, &per_age_payouts)
+    } else {
+        None
+    };
+
     // If not funded at goal age, find the earliest age at which FI would be reached
     // by going on saving (no forced retirement).
     // A FIRE projection already waits for that age, so one that never retires has none.
@@ -982,6 +1111,7 @@ pub fn compute_retirement_overview_with_mode(
         income_stream_exhaustion: projection.income_stream_exhaustion.clone(),
         required_additional_monthly_contribution: required_additional,
         suggested_goal_age_if_unchanged: suggested_age,
+        sustainable_monthly_spending,
         coast_amount_today: coast,
         coast_reached: required_capital_reachable && held_today >= coast,
         fi_reached,
@@ -1183,6 +1313,7 @@ mod tests {
             planned_expenses: Some(60_000.0),
             funded_expenses: Some(59_950.0),
             annual_shortfall: Some(0.0004),
+            income_by_stream: vec![],
         };
 
         assert!(!has_material_spending_shortfall(&snap));
@@ -1691,6 +1822,64 @@ mod tests {
             (overview.target_reconciliation.annual_income_nominal - 30_000.0).abs() < 1e-6,
             "the target uses the income the projection pays"
         );
+    }
+
+    /// The coverage card reads the first retirement year from the budget and any other
+    /// year from that year's own list, so the two must name the same streams at the same
+    /// amounts for the year they share.
+    #[test]
+    fn the_budget_and_the_first_retirement_year_list_the_same_stream_payments() {
+        let fund = |id: &str, start_age, payout_mode, value| RetirementIncomeStream {
+            applies_while_saving: None,
+            id: id.into(),
+            label: "Fund".into(),
+            stream_type: StreamKind::DefinedContribution,
+            start_age,
+            end_age: None,
+            adjust_for_inflation: true,
+            annual_growth_rate: None,
+            monthly_amount: None,
+            linked_account_id: None,
+            current_value: Some(value),
+            monthly_contribution: Some(200.0),
+            accumulation_return: None,
+            payout_rate: Some(0.1),
+            payout_mode,
+            post_payout_return: None,
+        };
+        let mut pension = fund("pension", 50, None, 0.0);
+        pension.stream_type = StreamKind::DefinedBenefit;
+        pension.monthly_amount = Some(1_500.0);
+        pension.monthly_contribution = None;
+        let mut plan = base_plan();
+        plan.income_streams = vec![
+            pension,
+            // Drawn on since 52, so part spent by the target age of 55.
+            fund("drawdown", 52, Some(PayoutMode::Drawdown), 80_000.0),
+            fund("annuity", 55, None, 120_000.0),
+            // Not paying yet: in neither list.
+            fund("later", 60, None, 50_000.0),
+        ];
+
+        for mode in ["traditional", "fire"] {
+            let overview = compute_retirement_overview(&plan, 5_000_000.0, mode, AS_OF);
+            let start = overview.retirement_start_age.expect("retires");
+            let year = overview.trajectory.iter().find(|p| p.age == start).unwrap();
+            let budget = &overview.budget_breakdown.income_streams;
+            assert_eq!(budget.len(), 3, "{mode}");
+            assert_eq!(year.income_by_stream.len(), 3, "{mode}");
+            for (line, paid) in budget.iter().zip(&year.income_by_stream) {
+                assert_eq!(line.stream_id, paid.stream_id, "{mode}");
+                assert!(paid.amount > 0.0, "{mode} {}", paid.stream_id);
+                assert!(
+                    (line.monthly_amount * 12.0 - paid.amount).abs() < 1e-6,
+                    "{mode} {}: {} a month against {} a year",
+                    paid.stream_id,
+                    line.monthly_amount,
+                    paid.amount
+                );
+            }
+        }
     }
 
     #[test]

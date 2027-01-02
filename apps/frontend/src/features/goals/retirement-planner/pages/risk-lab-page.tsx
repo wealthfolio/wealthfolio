@@ -40,6 +40,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { PlanComparison } from "../components/plan-comparison";
 import { RiskLabSkeleton, StressCardSkeleton } from "../components/risk-lab-skeleton";
 import type {
   DecisionSensitivityCell,
@@ -59,6 +60,7 @@ type PlannerMode = "fire" | "traditional";
 
 interface Props {
   plan: RetirementPlan;
+  planVersion?: number;
   totalValue: number;
   isLoading: boolean;
   retirementOverview?: RetirementOverview;
@@ -115,16 +117,6 @@ function moneyLastsPrompt(t: TFunction, plannerMode: PlannerMode, horizonAge: nu
 
 function severityRank(severity: StressSeverity) {
   return severity === "high" ? 3 : severity === "medium" ? 2 : 1;
-}
-
-function stableSeed(parts: unknown[]) {
-  const input = JSON.stringify(parts);
-  let hash = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
 }
 
 function errorMessage(t: TFunction, error: unknown) {
@@ -2078,15 +2070,9 @@ function useRiskLabQueries({
       taxBuckets,
       monteCarloSims,
     ],
-    queryFn: () =>
-      runRetirementMonteCarlo(
-        plan,
-        portfolioNow,
-        monteCarloSims,
-        plannerMode,
-        goalId,
-        stableSeed([planKey, portfolioNow, plannerMode, goalId, monteCarloSims]),
-      ),
+    // No seed of its own: every plan runs on the same market paths, so these figures
+    // are the saved side of a proposal's market test.
+    queryFn: () => runRetirementMonteCarlo(plan, portfolioNow, monteCarloSims, plannerMode, goalId),
     enabled: canRunRiskLab,
     staleTime: 5 * 60 * 1000,
   });
@@ -2182,6 +2168,7 @@ function useRiskLabQueries({
 
 export default function RiskLabPage({
   plan,
+  planVersion,
   totalValue,
   isLoading,
   retirementOverview,
@@ -2214,6 +2201,16 @@ export default function RiskLabPage({
 
   return (
     <div className="space-y-12">
+      {goalId && (
+        <PlanComparison
+          plan={plan}
+          planVersion={planVersion}
+          plannerMode={plannerMode}
+          goalId={goalId}
+          overview={retirementOverview}
+        />
+      )}
+
       <PlanResilienceHero
         plan={plan}
         overview={retirementOverview}

@@ -39,6 +39,7 @@
 pub mod client;
 pub mod constants;
 pub mod custom_scraper_provider;
+mod dividends;
 pub mod errors;
 pub mod import;
 pub mod model;
@@ -53,6 +54,7 @@ pub mod types;
 mod service_tests;
 
 // Re-export commonly used types for convenience
+pub use dividends::{AssetDividend, AssetDividends};
 pub use model::{
     LatestQuotePair, ProviderHistoryResetContext, ProviderHistoryResetFailure,
     ProviderHistoryResetSkipped, Quote, ResetAllProviderHistoryResult, ResetProviderHistoryResult,

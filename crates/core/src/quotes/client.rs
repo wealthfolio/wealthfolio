@@ -43,7 +43,7 @@ use wealthfolio_market_data::{
     FinnhubProvider, FixtureProvider, MarketDataAppProvider, MetalPriceApiProvider, MoexProvider,
     OpenFigiProvider, ProviderId, ProviderRegistry, Quote as MarketQuote, QuoteContext,
     QuoteIdentifiers, ResolverChain, SearchResult as MarketSearchResult, SplitEvent,
-    UsTreasuryCalcProvider, YahooProvider,
+    UpcomingDividend, UsTreasuryCalcProvider, YahooProvider,
 };
 
 /// Market data error types.
@@ -594,6 +594,17 @@ impl MarketDataClient {
         let dividends = self
             .registry
             .fetch_dividends(&context, start, end)
+            .await
+            .map_err(MarketDataClientError::from)?;
+        Ok(dividends)
+    }
+
+    /// Fetch the dividends of an asset that are announced but not paid yet.
+    pub async fn fetch_upcoming_dividends(&self, asset: &Asset) -> Result<Vec<UpcomingDividend>> {
+        let context = self.build_quote_context(asset)?;
+        let dividends = self
+            .registry
+            .fetch_upcoming_dividends(&context)
             .await
             .map_err(MarketDataClientError::from)?;
         Ok(dividends)
@@ -1391,6 +1402,7 @@ mod tests {
                 supports_search: false,
                 supports_profile: false,
                 supports_dividends: false,
+                supports_upcoming_dividends: false,
             }
         }
 
@@ -1466,6 +1478,7 @@ mod tests {
                 supports_search: false,
                 supports_profile: false,
                 supports_dividends: false,
+                supports_upcoming_dividends: false,
             }
         }
 
