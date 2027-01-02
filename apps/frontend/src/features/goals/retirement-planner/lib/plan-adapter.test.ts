@@ -12,6 +12,7 @@ import {
   restOfYearFraction,
   rowYearFraction,
   yearsBetweenRows,
+  yearOfRow,
   yearsUntilRow,
 } from "./plan-adapter";
 
@@ -236,5 +237,20 @@ describe("plan calendar", () => {
     expect(ageTurnedInYear("1981-13", asOf)).toBeUndefined();
     // The engine then counts the current age as this year's.
     expect(planCalendar({ birthYearMonth: "1981-11-01", currentAge: 44 }, asOf).firstAge).toBe(44);
+  });
+});
+
+describe("the year an age falls in", () => {
+  it("is the year that age is turned, whatever the month it is read in", () => {
+    // Born June 1981: 60 is turned in 2041.
+    const january = new Date(2027, 0, 10);
+    const july = new Date(2027, 6, 15);
+    const early = planCalendar({ birthYearMonth: "1981-06", currentAge: 45 }, january);
+    const late = planCalendar({ birthYearMonth: "1981-06", currentAge: 46 }, july);
+    // 46 is turned this year, so it is the first row on both dates.
+    expect([early.firstAge, late.firstAge]).toEqual([46, 46]);
+    expect(yearOfRow(early, 60, january)).toBe(2041);
+    expect(yearOfRow(late, 60, july)).toBe(2041);
+    expect(yearOfRow(late, 46, july)).toBe(2027);
   });
 });
