@@ -28492,6 +28492,28 @@ pub(crate) mod tests {
         }
     }
 
+    /// 00:07 and 13:07 on the 29th in Paris are on two UTC days. A date alone
+    /// can be either, so it leaves the other to the row with a time, whatever
+    /// their order in the file.
+    #[tokio::test]
+    async fn a_date_leaves_a_stored_time_to_the_record_at_that_time() {
+        for dates in [
+            ["2026-12-29T00:00:00Z", "2026-12-29T12:07:00Z"],
+            ["2026-12-29T12:07:00Z", "2026-12-29T00:00:00Z"],
+        ] {
+            let (service, repository) = statement_service_in("Europe/Paris");
+            let stored = ["2026-12-29T12:07:00Z", "2026-12-28T23:07:00Z"].map(card_payment_at);
+            let first = import_rows(&service, &repository, stored.to_vec()).await;
+            assert!(first.is_empty());
+            let mut file = dates.map(card_payment_at);
+            for (row, id) in file.iter_mut().zip(["FITID-1", "FITID-2"]) {
+                row.source_record_id = Some(id.to_string());
+            }
+            let left_out = import_rows(&service, &repository, file.to_vec()).await;
+            assert_eq!(left_out, [1, 2], "{dates:?}");
+        }
+    }
+
     /// A purchase of the 29th in an old import is found on that day alone in
     /// each form an import key takes: a symbol, an asset, a key from before
     /// amounts were derived, and a text from before payees were sent.

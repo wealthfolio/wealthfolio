@@ -4525,9 +4525,13 @@ impl ActivityService {
         duplicates.extend(self.find_duplicates_imported_without_source_ids(tuples())?);
         let duplicates = self.keep_same_day(rows, duplicates, &mut matches.unsure, timezone)?;
         // Rows with their own record IDs are separate activities, so a stored
-        // one without an ID stands for the first of them alone.
+        // one without an ID stands for one of them alone. Those with a time go
+        // first: a date alone can also match on the other UTC day of its day.
         let mut taken = matches.claimed();
-        for row in rows {
+        let (dates, times): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .partition(|row| has_no_time(row.instant, timezone));
+        for row in times.into_iter().chain(dates) {
             let Some(stored_id) = duplicates.get(&row.position) else {
                 continue;
             };
