@@ -148,6 +148,7 @@ export const AssetLotsTable = ({
 
 interface ComputedLot {
   lot: AssetLotView;
+  contractMultiplier: number;
   remainingQuantity: number;
   effectiveQuantity: number;
   marketValue: number;
@@ -249,7 +250,9 @@ function computeLot(
   const isValuable = !lot.isClosed;
   const marketValue = effectiveQuantity * marketPrice * rowContractMultiplier;
   const valuationCurrency = lot.valuationCurrency || currency;
-  const valuationUnitCost = finiteAmount(lot.valuationUnitCost);
+  // Lots store the cost of one unit, multiplier included; the quote beside it leaves it out.
+  const unitCost = finiteAmount(lot.valuationUnitCost);
+  const valuationUnitCost = unitCost != null ? unitCost / rowContractMultiplier : null;
   const openCostBasis = finiteAmount(lot.valuationCostBasis);
   const disposedCostBasis = finiteAmount(lot.valuationDisposalCostBasis);
   const realizedGainLoss = finiteAmount(lot.valuationRealizedPnl);
@@ -273,6 +276,7 @@ function computeLot(
 
   return {
     lot,
+    contractMultiplier: rowContractMultiplier,
     remainingQuantity,
     effectiveQuantity,
     marketValue,
@@ -314,7 +318,11 @@ function computeTotals(groups: AccountLotGroupData[]): LotTotals {
   const shares = groups.reduce((acc, g) => acc + g.shares, 0);
   const gainLossAmount = marketValue - costBasis;
   const gainLossPercent = costBasis !== 0 ? gainLossAmount / costBasis : 0;
-  const averageUnitCost = shares !== 0 ? costBasis / shares : 0;
+  const costUnits = groups
+    .flatMap((g) => g.lots)
+    .filter((item) => item.canAggregate)
+    .reduce((acc, item) => acc + item.effectiveQuantity * item.contractMultiplier, 0);
+  const averageUnitCost = costUnits !== 0 ? costBasis / costUnits : 0;
   return { marketValue, costBasis, gainLossAmount, gainLossPercent, shares, averageUnitCost };
 }
 

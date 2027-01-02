@@ -9,6 +9,7 @@ import {
 import { useAccounts } from "@/hooks/use-accounts";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useIsMobileViewport } from "@/hooks/use-platform";
+import { getAveragePrice } from "@/lib/holding-performance";
 import { QueryKeys } from "@/lib/query-keys";
 import { HoldingPerformancePercent } from "@/components/holding-performance-percent";
 import type { Account, Holding, HoldingsListResponse, SnapshotInfo } from "@/lib/types";
@@ -305,8 +306,7 @@ export function AssetSnapshotHistory({
         (h) => h.instrument?.id === assetId || h.instrument?.symbol === assetId,
       );
       const quantity = assetHolding?.quantity ?? 0;
-      const costBasis = assetHolding?.costBasis?.local ?? 0;
-      const avgCost = quantity > 0 ? costBasis / quantity : 0;
+      const avgCost = assetHolding && quantity > 0 ? (getAveragePrice(assetHolding) ?? 0) : 0;
       const currency = assetHolding?.localCurrency ?? baseCurrency;
       return {
         ...snap,

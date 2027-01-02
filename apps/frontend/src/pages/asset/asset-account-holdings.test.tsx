@@ -1,20 +1,26 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { render, screen } from "@/test/render";
-import { AssetAccountHoldings } from "./asset-account-holdings";
+import { AssetAccountHoldings, AssetSnapshotHistory } from "./asset-account-holdings";
 import type { Holding } from "@/lib/types";
 
-const mocks = vi.hoisted(() => ({ getScope: vi.fn(), mobile: false }));
+const mocks = vi.hoisted(() => ({
+  getScope: vi.fn(),
+  getSnapshotByDate: vi.fn(),
+  getSnapshots: vi.fn(),
+  mobile: false,
+  trackingMode: "TRANSACTIONS",
+}));
 vi.mock("@/adapters", () => ({
   getAssetHoldingsScope: mocks.getScope,
   deleteSnapshot: vi.fn(),
-  getSnapshotByDate: vi.fn(),
-  getSnapshots: vi.fn(),
+  getSnapshotByDate: mocks.getSnapshotByDate,
+  getSnapshots: mocks.getSnapshots,
   saveManualHoldings: vi.fn(),
 }));
 vi.mock("@/hooks/use-accounts", () => ({
   useAccounts: () => ({
-    accounts: [{ id: "healthy", name: "Healthy account", trackingMode: "TRANSACTIONS" }],
+    accounts: [{ id: "healthy", name: "Healthy account", trackingMode: mocks.trackingMode }],
   }),
 }));
 vi.mock("@/hooks/use-balance-privacy", () => ({
@@ -24,6 +30,7 @@ vi.mock("@/hooks/use-platform", () => ({ useIsMobileViewport: () => mocks.mobile
 
 beforeEach(() => {
   mocks.mobile = false;
+  mocks.trackingMode = "TRANSACTIONS";
   mocks.getScope.mockReset();
 });
 
@@ -56,5 +63,42 @@ it.each([false, true])(
     expect(await screen.findByText("Healthy account")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/calculations are incomplete/i);
     expect(mocks.getScope).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([false, true])(
+  "shows a bond's snapshot cost on the quote's scale on mobile=%s",
+  async (mobile) => {
+    mocks.mobile = mobile;
+    mocks.trackingMode = "HOLDINGS";
+    const bond = {
+      id: "row",
+      accountId: "healthy",
+      instrument: { id: "asset", symbol: "BOND" },
+      quantity: 10_000,
+      contractMultiplier: 0.01,
+      localCurrency: "CAD",
+      marketValue: { local: 9_850, base: 9_850 },
+      costBasis: { local: 9_900, base: 9_900 },
+    } as Holding;
+    mocks.getScope.mockResolvedValue({ holdings: [bond], incompleteAccounts: [] });
+    mocks.getSnapshots.mockResolvedValue([
+      {
+        id: "snap",
+        snapshotDate: "2026-12-08",
+        isDateValid: true,
+        source: "BROKER_IMPORTED",
+        positionCount: 1,
+      },
+    ]);
+    mocks.getSnapshotByDate.mockResolvedValue([bond]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AssetSnapshotHistory assetId="asset" baseCurrency="CAD" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/99\.00/)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.99/)).not.toBeInTheDocument();
   },
 );

@@ -9,7 +9,6 @@ use std::fmt;
 use crate::assets::AssetKind;
 use crate::errors::{Error, Result, ValidationError};
 use crate::portfolio::holdings::{HoldingListItem, HoldingType, MonetaryValue};
-use crate::utils::occ_symbol::parse_occ_symbol;
 
 mod archive;
 mod record;
@@ -304,7 +303,6 @@ impl From<HoldingListItem> for HoldingExportRow {
             holding.cost_basis.as_ref(),
             holding.quantity,
             holding.contract_multiplier,
-            symbol.as_deref(),
         );
 
         Self {
@@ -378,17 +376,9 @@ fn average_price(
     cost_basis: Option<&MonetaryValue>,
     quantity: Decimal,
     contract_multiplier: Decimal,
-    symbol: Option<&str>,
 ) -> Option<Decimal> {
     let cost_basis = cost_basis?.local?;
-    if quantity == Decimal::ZERO {
-        return None;
-    }
-
-    let is_option = symbol
-        .map(|symbol| parse_occ_symbol(symbol).is_ok())
-        .unwrap_or(false);
-    let units = if is_option && contract_multiplier > Decimal::ZERO {
+    let units = if contract_multiplier > Decimal::ZERO {
         quantity * contract_multiplier
     } else {
         quantity
@@ -681,22 +671,17 @@ mod tests {
     }
 
     #[test]
-    fn average_price_uses_option_contract_multiplier() {
-        let cost_basis = MonetaryValue::new(dec!(1000), dec!(1000));
+    fn average_price_is_on_the_quote_scale() {
+        let cost_basis = MonetaryValue::new(dec!(9900), dec!(9900));
+        let average = |quantity, multiplier| average_price(Some(&cost_basis), quantity, multiplier);
 
-        assert_eq!(
-            average_price(
-                Some(&cost_basis),
-                dec!(2),
-                dec!(100),
-                Some("AAPL250321C00150000")
-            ),
-            Some(dec!(5))
-        );
-        assert_eq!(
-            average_price(Some(&cost_basis), dec!(10), dec!(100), Some("AAPL")),
-            Some(dec!(100))
-        );
+        // The same cases as getAveragePrice in the frontend's holding-performance.test.ts.
+        assert_eq!(average(dec!(10000), dec!(0.01)), Some(dec!(99)));
+        assert_eq!(average(dec!(1), dec!(100)), Some(dec!(99)));
+        assert_eq!(average(dec!(100), dec!(1)), Some(dec!(99)));
+        assert_eq!(average(dec!(100), dec!(0)), Some(dec!(99)));
+        assert_eq!(average(dec!(0), dec!(0.01)), None);
+        assert_eq!(average_price(None, dec!(100), dec!(1)), None);
     }
 
     #[test]

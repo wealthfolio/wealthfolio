@@ -32,6 +32,7 @@ import {
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { HoldingType } from "@/lib/constants";
 import {
+  getAveragePrice,
   getBaseHoldingPerformancePercent,
   presentHoldingPerformance,
 } from "@/lib/holding-performance";
@@ -88,20 +89,8 @@ const getDisplayValueAndCurrency = (
   };
 };
 
-const getAveragePrice = (holding: Holding): number | null => {
-  const costBasis = holding.costBasis?.local;
-  if (isCashHolding(holding) || costBasis == null || holding.quantity === 0) {
-    return null;
-  }
-
-  const symbol = holding.instrument?.symbol ?? holding.id;
-  const isOption = !!parseOccSymbol(symbol);
-  const contractMultiplier = holding.contractMultiplier ?? 1;
-  const costUnits =
-    isOption && contractMultiplier > 0 ? holding.quantity * contractMultiplier : holding.quantity;
-
-  return costUnits !== 0 ? costBasis / costUnits : null;
-};
+const getHoldingAveragePrice = (holding: Holding): number | null =>
+  isCashHolding(holding) ? null : getAveragePrice(holding);
 
 const getDisposedCostBasis = (holding: Holding): MonetaryValue | null => {
   if (holding.returnBasis == null || holding.realizedGain == null) {
@@ -777,7 +766,7 @@ const getColumns = (
   },
   {
     id: "avgPrice",
-    accessorFn: (row) => getAveragePrice(row) ?? undefined,
+    accessorFn: (row) => getHoldingAveragePrice(row) ?? undefined,
     sortUndefined: "last",
     enableHiding: true,
     enableSorting: true,
@@ -792,7 +781,7 @@ const getColumns = (
       label: t("holdings:avg_price"),
     },
     cell: ({ row }) => {
-      const averagePrice = getAveragePrice(row.original);
+      const averagePrice = getHoldingAveragePrice(row.original);
 
       return (
         <div className="flex min-h-10 flex-col items-end justify-center px-4">
@@ -810,8 +799,8 @@ const getColumns = (
       );
     },
     sortingFn: (rowA, rowB) => {
-      const valueA = getAveragePrice(rowA.original) ?? 0;
-      const valueB = getAveragePrice(rowB.original) ?? 0;
+      const valueA = getHoldingAveragePrice(rowA.original) ?? 0;
+      const valueB = getHoldingAveragePrice(rowB.original) ?? 0;
       return valueA - valueB;
     },
   },
