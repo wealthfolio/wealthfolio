@@ -1366,6 +1366,7 @@ export function AccountReviewList({
                         return {
                           value: option.localAccountId,
                           label: option.localAccountName,
+                          description: maskAccountNumber(option.accountNumber) ?? undefined,
                           trailingLabel: option.isCurrentlyConnected
                             ? t("connect:relink.alreadySyncing")
                             : option.isArchived
