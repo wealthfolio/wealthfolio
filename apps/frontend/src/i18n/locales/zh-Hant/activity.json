@@ -1562,7 +1562,6 @@
       "charge": "消費",
       "payment": "繳款",
       "transfer": "預借現金 / 餘額代償",
-      "refund": "退款",
       "interest": "利息"
     },
     "statementAccounts": {

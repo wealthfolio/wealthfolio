@@ -1562,7 +1562,6 @@
       "charge": "Einkauf",
       "payment": "Zahlung",
       "transfer": "Bargeldabhebung / Saldoübertragung",
-      "refund": "Erstattung",
       "interest": "Zinsen"
     },
     "statementAccounts": {

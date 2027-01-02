@@ -1543,7 +1543,6 @@
       "charge": "消费",
       "payment": "还款",
       "transfer": "预借现金 / 余额转移",
-      "refund": "退款",
       "interest": "利息"
     },
     "statementAccounts": {

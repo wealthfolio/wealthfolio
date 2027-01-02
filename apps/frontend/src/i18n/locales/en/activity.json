@@ -1562,7 +1562,6 @@
       "charge": "Purchase",
       "payment": "Payment",
       "transfer": "Cash Advance / Balance Transfer",
-      "refund": "Refund",
       "interest": "Interest"
     },
     "statementAccounts": {

@@ -1627,7 +1627,6 @@
       "charge": "Achat",
       "payment": "Paiement",
       "transfer": "Avance de fonds / Transfert de solde",
-      "refund": "Remboursement",
       "interest": "Intérêts"
     },
     "statementAccounts": {
