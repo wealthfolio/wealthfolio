@@ -57,7 +57,7 @@ for (const scenario of [
       deposit: t("activity:type_deposit"),
       withdrawal: t("activity:type_withdrawal"),
       charge: t("spending:activityTypes.charge"),
-      fee: t("activity:type_fee"),
+      reward: t("activity:subtype_bonus"),
       refund: t("spending:activityTypes.refundCredit"),
       withdrawalDescription: t("spending:cashForm.descWithdrawal"),
       creditDescription: t("spending:cashForm.descCredit"),
@@ -78,7 +78,7 @@ for (const scenario of [
     await page.getByRole("option", { name: bank.name }).click();
     const grid = dialog.getByRole("radiogroup");
     const bankHeight = (await dialog.boundingBox())!.height;
-    await expect(grid.getByRole("radio")).toHaveCount(6);
+    await expect(grid.getByRole("radio")).toHaveCount(7);
     const cards = grid.locator("label");
     const first = (await cards.nth(0).boundingBox())!;
     const second = (await cards.nth(1).boundingBox())!;
@@ -137,13 +137,13 @@ for (const scenario of [
 
     await account.click();
     await page.getByRole("option", { name: card.name }).click();
-    await expect(grid.getByRole("radio")).toHaveCount(4);
+    await expect(grid.getByRole("radio")).toHaveCount(5);
     if (!scenario.largeText)
       expect((await dialog.boundingBox())!.height).toBeLessThan(bankHeight - 32);
     await expect(grid.getByRole("radio", { name: copy.deposit, exact: true })).toHaveCount(0);
     const charge = grid.getByRole("radio", { name: copy.charge, exact: true });
     await expect(charge).toHaveAttribute("aria-checked", "true");
-    // A card lists Purchase, Refund, Fee, Interest.
+    // A card lists Purchase, Refund, Cashback, Fee, Interest.
     await cards.nth(1).scrollIntoViewIfNeeded();
     await cards.nth(1).tap();
     await expect(grid.getByRole("radio", { name: copy.refund, exact: true })).toHaveAttribute(
@@ -155,7 +155,7 @@ for (const scenario of [
     ).toHaveAccessibleDescription(copy.creditDescription);
     await grid.getByRole("radio", { name: copy.refund, exact: true }).focus();
     await page.keyboard.press(scenario.direction === "rtl" ? "ArrowLeft" : "ArrowRight");
-    await expect(grid.getByRole("radio", { name: copy.fee, exact: true })).toHaveAttribute(
+    await expect(grid.getByRole("radio", { name: copy.reward, exact: true })).toHaveAttribute(
       "aria-checked",
       "true",
     );
