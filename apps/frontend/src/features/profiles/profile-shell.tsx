@@ -461,6 +461,9 @@ export function ProfileShell({ children }: { children: ReactNode }) {
     setError("");
     setMode("unlock");
     setBiometricsDeclined(false);
+    // Picking a profile uses up the unprompted ask, so a setting that arrives
+    // late cannot bring the prompt up once the user has gone Back.
+    askedBiometrics.current = true;
     if (!profile.lockEnabled) void run(() => unlock(profile.id, ""));
     // Ask once, unprompted; after that the button asks again.
     else if (offers[profile.id]?.enabled) void run(() => unlockWithBiometrics(profile));
@@ -1368,7 +1371,11 @@ export function ProfileShell({ children }: { children: ReactNode }) {
           <DeleteProfileDialog
             error={error}
             profile={selected}
-            onClose={() => setDeleteOpen(false)}
+            onClose={() => {
+              setDeleteOpen(false);
+              // The error belonged to the dialog; the form behind it has none.
+              setError("");
+            }}
             onDelete={(confirmation, proof) => void deleteProfile(confirmation, proof)}
           />
         )}

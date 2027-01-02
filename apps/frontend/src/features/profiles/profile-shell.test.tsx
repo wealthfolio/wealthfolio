@@ -1713,6 +1713,22 @@ it("does not ask by itself later when its chooser appeared behind another window
   expect(biometricPrompts()).toBe(1);
 });
 
+it("does not ask by itself when the setting arrives after the user picked and went Back", async () => {
+  const offer = deferred<unknown>();
+  nativeBiometrics(offer.promise, promptLeftOpen);
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Personal" }));
+  expect(screen.getByLabelText("Password")).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await act(async () => offer.resolve({ kind: "faceId", enabled: true }));
+  expect(biometricPrompts()).toBe(0);
+  expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+
+  // Picking the profile again asks, as any tap does.
+  fireEvent.click(screen.getByRole("button", { name: "Personal" }));
+  expect(biometricPrompts()).toBe(1);
+});
+
 it("does not ask on a phone whose page is hidden", async () => {
   nativeBiometrics({ kind: "faceId", enabled: true }, promptLeftOpen);
   mocks.isMobile = true;
@@ -1919,6 +1935,13 @@ it("keeps a wrong password in the delete dialog off the settings form behind it"
   );
   expect(document.getElementById("profile-proof")).toHaveAttribute("aria-invalid", "false");
   expect(document.getElementById("profile-recovery-error")).not.toBeInTheDocument();
+
+  // Closing the dialog takes its error with it.
+  const cancels = screen.getAllByRole("button", { name: "Cancel" });
+  fireEvent.click(cancels[cancels.length - 1]);
+  expect(document.getElementById("delete-profile-proof")).not.toBeInTheDocument();
+  expect(document.getElementById("profile-proof")).toHaveAttribute("aria-invalid", "false");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("shows other save errors beside the Save button in profile settings", async () => {
