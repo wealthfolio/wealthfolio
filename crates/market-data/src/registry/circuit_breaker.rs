@@ -12,7 +12,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use log::{debug, info, warn};
@@ -62,6 +62,7 @@ struct Circuit {
     /// Time of the last failure (for recovery timeout).
     last_failure: Option<Instant>,
     backoff_delay: Option<Duration>,
+    probe: Weak<()>,
 }
 
 impl Circuit {
@@ -72,6 +73,7 @@ impl Circuit {
             half_open_successes: 0,
             last_failure: None,
             backoff_delay: None,
+            probe: Weak::new(),
         }
     }
 }
@@ -109,6 +111,10 @@ pub struct CircuitBreaker {
     config: CircuitBreakerConfig,
 }
 
+pub(super) struct QuotePermit {
+    _probe: Option<Arc<()>>,
+}
+
 impl CircuitBreaker {
     /// Create a new circuit breaker with default settings.
     pub fn new() -> Self {
@@ -138,26 +144,37 @@ impl CircuitBreaker {
         })
     }
 
-    /// Check if requests are allowed for a provider.
-    ///
-    /// Returns true if the circuit is Closed or HalfOpen (allowing test requests).
-    /// Returns false if the circuit is Open.
-    ///
-    /// This method also handles state transitions:
-    /// - Open -> HalfOpen when recovery timeout has elapsed
+    /// A preflight check never consumes the recovery probe.
     pub fn is_allowed(&self, provider: &ProviderId) -> bool {
-        let mut circuits = self.lock_circuits();
+        self.allowed(&mut self.lock_circuits(), provider)
+    }
 
+    /// Reserve every recovering scope together after the rate-limit wait.
+    /// Dropping the request (including cancellation) releases its probe.
+    pub(super) fn try_acquire(&self, scopes: &[&ProviderId]) -> Option<QuotePermit> {
+        let mut circuits = self.lock_circuits();
+        if !scopes.iter().all(|key| self.allowed(&mut circuits, key)) {
+            return None;
+        }
+        let mut probe = None;
+        for key in scopes {
+            if let Some(circuit) = circuits.get_mut(key.as_ref()) {
+                if circuit.state == CircuitState::HalfOpen {
+                    circuit.probe = Arc::downgrade(probe.get_or_insert_with(|| Arc::new(())));
+                }
+            }
+        }
+        Some(QuotePermit { _probe: probe })
+    }
+
+    fn allowed(&self, circuits: &mut HashMap<String, Circuit>, provider: &ProviderId) -> bool {
         let Some(circuit) = circuits.get_mut(provider.as_ref()) else {
             return true;
         };
 
         match circuit.state {
             CircuitState::Closed => true,
-            CircuitState::HalfOpen => {
-                // Allow limited test requests in HalfOpen state
-                true
-            }
+            CircuitState::HalfOpen => circuit.probe.strong_count() == 0,
             CircuitState::Open => {
                 // Check if recovery timeout has elapsed
                 if let Some(last_failure) = circuit.last_failure {
@@ -348,6 +365,14 @@ impl CircuitBreaker {
         }
     }
 
+    pub(super) fn reset_provider(&self, provider: &ProviderId) {
+        let quotes = format!("{provider}:quotes");
+        let prefix = format!("{quotes}:");
+        self.lock_circuits().retain(|key, _| {
+            key != provider.as_ref() && key != &quotes && !key.starts_with(&prefix)
+        });
+    }
+
     /// Reset all circuits to their initial state.
     pub fn reset_all(&self) {
         let mut circuits = self.lock_circuits();
@@ -394,6 +419,20 @@ pub struct CircuitMetrics {
 mod tests {
     use super::*;
     use std::borrow::Cow;
+
+    #[test]
+    fn cancelled_quote_probe_releases_every_reserved_scope() {
+        let breaker = CircuitBreaker::with_config(CircuitBreakerConfig {
+            recovery_timeout: Duration::ZERO,
+            ..Default::default()
+        });
+        let scope = Cow::Borrowed("P:quotes");
+        breaker.record_backoff(&scope);
+        let permit = breaker.try_acquire(&[&scope]).unwrap();
+        assert!(breaker.try_acquire(&[&scope]).is_none());
+        drop(permit);
+        assert!(breaker.try_acquire(&[&scope]).is_some());
+    }
 
     #[test]
     fn scoped_backoff_grows_is_bounded_and_resets() {

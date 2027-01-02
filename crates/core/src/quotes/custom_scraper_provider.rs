@@ -121,13 +121,13 @@ impl CustomScraperProvider {
             Ok(resp) if resp.status().is_server_error() => {
                 debug!("CustomScraper: 5xx, retrying once");
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                do_fetch().await.map_err(MarketDataError::Network)?
+                do_fetch().await.map_err(request_error)?
             }
             Ok(resp) => resp,
             Err(_e) => {
                 debug!("CustomScraper: network error, retrying once");
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                do_fetch().await.map_err(MarketDataError::Network)?
+                do_fetch().await.map_err(request_error)?
             }
         };
 
@@ -156,7 +156,7 @@ impl CustomScraperProvider {
         }
         let body_bytes = crate::custom_provider::model::read_response_body(response)
             .await
-            .map_err(MarketDataError::Network)?;
+            .map_err(request_error)?;
         if body_bytes.len() > MAX_RESPONSE_BYTES {
             return Err(MarketDataError::ProviderError {
                 provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
@@ -548,6 +548,11 @@ impl MarketDataProvider for CustomScraperProvider {
         {
             Ok(quote) => Ok(quote),
             Err(error @ MarketDataError::RateLimited { .. }) => Err(error),
+            Err(error @ MarketDataError::Timeout { .. })
+                if !matches!(last_err, Some((_, MarketDataError::RateLimited { .. }))) =>
+            {
+                Err(error)
+            }
             Err(historical_err) => {
                 let Some((pid, e)) = last_err else {
                     return Err(historical_err);
@@ -746,10 +751,20 @@ fn to_decimal(v: f64) -> Decimal {
         .unwrap_or_default()
 }
 
-/// Keep throttling typed so the registry can cool down the assigned source.
+fn request_error(error: reqwest::Error) -> MarketDataError {
+    if error.is_timeout() {
+        MarketDataError::Timeout {
+            provider: DATA_SOURCE_CUSTOM_SCRAPER.to_string(),
+        }
+    } else {
+        MarketDataError::Network(error)
+    }
+}
+
+/// Keep throttling and timeouts typed so the registry can apply the right cooldown.
 fn source_error(id: &str, error: MarketDataError) -> MarketDataError {
     let message = match error {
-        MarketDataError::RateLimited { .. } => return error,
+        MarketDataError::RateLimited { .. } | MarketDataError::Timeout { .. } => return error,
         MarketDataError::ProviderError { message, .. } => message,
         other => other.to_string(),
     };
@@ -1664,6 +1679,36 @@ mod tests {
         assert!(error
             .to_string()
             .contains("'deleted-fund' is disabled, deleted, or has no 'latest' source"));
+    }
+
+    #[tokio::test]
+    async fn custom_timeout_survives_quote_wrappers() {
+        // Keep the socket open without replying, including the one retry.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/quote", listener.local_addr().unwrap());
+        let mut config = provider_with_scope("fund", false, &url);
+        config.sources.retain(|s| s.kind == "historical");
+        let repo = Arc::new(MockCustomProviderRepository {
+            providers: vec![config],
+        });
+        let mut provider = CustomScraperProvider::new(repo, Arc::new(MockSecretStore));
+        provider.client = wealthfolio_http::client_builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(50))
+            .build()
+            .unwrap();
+        let result = provider
+            .get_latest_quote(
+                &equity_context(Some("fund")),
+                ProviderInstrument::EquitySymbol {
+                    symbol: Arc::from("FUND"),
+                },
+            )
+            .await;
+        assert!(
+            matches!(result, Err(MarketDataError::Timeout { .. })),
+            "{result:?}"
+        );
     }
 
     #[tokio::test]

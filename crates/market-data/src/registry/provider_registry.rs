@@ -148,7 +148,12 @@ impl ProviderRegistry {
 
     fn quote_scope(provider: &ProviderId, context: &QuoteContext, historical: bool) -> ProviderId {
         let provider_scope = Self::quote_provider_scope(provider, context);
-        let override_symbol = context.overrides.as_ref().and_then(|o| o.get(provider));
+        let override_symbol = context.overrides.as_ref().and_then(|overrides| {
+            match context.assigned_custom_provider() {
+                Some(code) => overrides.get(&format!("CUSTOM:{code}")),
+                None => overrides.get(provider),
+            }
+        });
         Cow::Owned(format!(
             "{provider_scope}:{historical}:{:?}:{:?}:{:?}",
             context.instrument, override_symbol, context.currency_hint
@@ -169,6 +174,19 @@ impl ProviderRegistry {
                 .is_allowed(&Self::quote_scope(provider, context, historical))
     }
 
+    fn quote_permit(
+        &self,
+        provider: &ProviderId,
+        context: &QuoteContext,
+        historical: bool,
+    ) -> Option<super::circuit_breaker::QuotePermit> {
+        self.circuit_breaker.try_acquire(&[
+            provider,
+            &Self::quote_provider_scope(provider, context),
+            &Self::quote_scope(provider, context, historical),
+        ])
+    }
+
     // Plain fetches have no diagnostics. Retain the cooldown only if there
     // isn't already a more specific provider error.
     fn skip_blocked_quote(
@@ -181,10 +199,21 @@ impl ProviderRegistry {
         if self.quote_allowed(provider, context, historical) {
             return false;
         }
-        last_error.get_or_insert_with(|| MarketDataError::CircuitOpen {
-            provider: provider.to_string(),
-        });
+        Self::note_cooldown(provider, last_error);
         true
+    }
+
+    fn note_cooldown(provider: &ProviderId, last_error: &mut Option<MarketDataError>) {
+        if matches!(
+            last_error,
+            None | Some(
+                MarketDataError::ResolutionFailed { .. } | MarketDataError::NotSupported { .. }
+            )
+        ) {
+            *last_error = Some(MarketDataError::CircuitOpen {
+                provider: provider.to_string(),
+            });
+        }
     }
 
     fn quote_success(&self, provider: &ProviderId, context: &QuoteContext, historical: bool) {
@@ -250,7 +279,7 @@ impl ProviderRegistry {
             }
             // Custom scrapers may turn a failed history request into a latest quote.
             if provider.id() == DATA_SOURCE_CUSTOM_SCRAPER {
-                last_error = Some(MarketDataError::NotSupported {
+                last_error.get_or_insert_with(|| MarketDataError::NotSupported {
                     operation: "history replacement (historical fetching may fall back to latest)"
                         .into(),
                     provider: provider.id().into(),
@@ -261,24 +290,29 @@ impl ProviderRegistry {
             if self.skip_blocked_quote(&provider_id, context, true, &mut last_error) {
                 continue;
             }
+            let resolved = match self.resolver.resolve(&provider_id, context) {
+                Ok(resolved) if !is_unverified_fallback(resolved.source) => resolved,
+                Ok(_) => {
+                    last_error.get_or_insert_with(|| MarketDataError::ResolutionFailed {
+                        provider: provider_id.to_string(),
+                    });
+                    continue;
+                }
+                Err(error) => {
+                    last_error.get_or_insert(error);
+                    continue;
+                }
+            };
+            self.rate_limiter.acquire(&provider_id).await;
+            let Some(_permit) = self.quote_permit(&provider_id, context, true) else {
+                Self::note_cooldown(&provider_id, &mut last_error);
+                continue;
+            };
             let result = async {
-                let resolved = self.resolver.resolve(&provider_id, context)?;
-                if is_unverified_fallback(resolved.source) {
-                    return Err(MarketDataError::ResolutionFailed {
-                        provider: provider_id.to_string(),
-                    });
-                }
-                self.rate_limiter.acquire(&provider_id).await;
-                if !self.quote_allowed(&provider_id, context, true) {
-                    return Err(MarketDataError::CircuitOpen {
-                        provider: provider_id.to_string(),
-                    });
-                }
                 let quotes = provider
                     .get_historical_quotes(context, resolved.instrument, start, end)
                     .await?;
                 if quotes.is_empty() {
-                    self.quote_success(&provider_id, context, true);
                     return Err(MarketDataError::NoDataForRange);
                 }
                 for quote in &quotes {
@@ -367,7 +401,7 @@ impl ProviderRegistry {
                     "Skipping unverified bare-symbol fallback for provider '{}'",
                     provider_id
                 );
-                last_error = Some(MarketDataError::ResolutionFailed {
+                last_error.get_or_insert_with(|| MarketDataError::ResolutionFailed {
                     provider: provider_id.to_string(),
                 });
                 continue;
@@ -380,9 +414,10 @@ impl ProviderRegistry {
 
             // Rate limit
             self.rate_limiter.acquire(&provider_id).await;
-            if self.skip_blocked_quote(&provider_id, context, true, &mut last_error) {
+            let Some(_permit) = self.quote_permit(&provider_id, context, true) else {
+                Self::note_cooldown(&provider_id, &mut last_error);
                 continue;
-            }
+            };
 
             // Fetch quotes
             match provider
@@ -487,16 +522,17 @@ impl ProviderRegistry {
             };
 
             if is_unverified_fallback(resolved.source) {
-                last_error = Some(MarketDataError::ResolutionFailed {
+                last_error.get_or_insert_with(|| MarketDataError::ResolutionFailed {
                     provider: provider_id.to_string(),
                 });
                 continue;
             }
 
             self.rate_limiter.acquire(&provider_id).await;
-            if self.skip_blocked_quote(&provider_id, context, false, &mut last_error) {
+            let Some(_permit) = self.quote_permit(&provider_id, context, false) else {
+                Self::note_cooldown(&provider_id, &mut last_error);
                 continue;
-            }
+            };
 
             match provider
                 .get_latest_quote(context, resolved.instrument)
@@ -829,7 +865,7 @@ impl ProviderRegistry {
 
     /// Reset a provider's circuit breaker.
     pub fn reset_circuit(&self, provider_id: &ProviderId) {
-        self.circuit_breaker.reset(provider_id);
+        self.circuit_breaker.reset_provider(provider_id);
     }
 
     /// Search for symbols matching the query.
@@ -1224,10 +1260,10 @@ impl ProviderRegistry {
             );
 
             self.rate_limiter.acquire(&provider_id).await;
-            if !self.quote_allowed(&provider_id, context, true) {
+            let Some(_permit) = self.quote_permit(&provider_id, context, true) else {
                 diagnostics.record_skip(provider_id, SkipReason::CircuitBreakerOpen);
                 continue;
-            }
+            };
 
             match provider
                 .get_historical_quotes(context, resolved.instrument, start, end)
@@ -1317,12 +1353,9 @@ impl ProviderRegistry {
             "All providers failed. Diagnostics: {}",
             diagnostics.summary()
         );
-        let error = first_error.unwrap_or_else(|| {
-            if saw_no_data {
-                MarketDataError::NoDataForRange
-            } else {
-                Self::quote_exhausted(&mut diagnostics)
-            }
+        let error = first_error.unwrap_or_else(|| match Self::quote_exhausted(&mut diagnostics) {
+            MarketDataError::AllProvidersFailed if saw_no_data => MarketDataError::NoDataForRange,
+            error => error,
         });
         (Err(error), diagnostics)
     }
@@ -1372,10 +1405,10 @@ impl ProviderRegistry {
             }
 
             self.rate_limiter.acquire(&provider_id).await;
-            if !self.quote_allowed(&provider_id, context, false) {
+            let Some(_permit) = self.quote_permit(&provider_id, context, false) else {
                 diagnostics.record_skip(provider_id, SkipReason::CircuitBreakerOpen);
                 continue;
-            }
+            };
 
             match provider
                 .get_latest_quote(context, resolved.instrument)
@@ -1501,6 +1534,9 @@ mod tests {
             _instrument: ProviderInstrument,
         ) -> Result<Quote, MarketDataError> {
             self.call_count.fetch_add(1, Ordering::SeqCst);
+            if self.rate_limited {
+                tokio::task::yield_now().await;
+            }
             if let Some(error) = self.transient_error(context) {
                 return Err(error);
             }
@@ -1858,6 +1894,125 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn quote_recovery_allows_one_probe_across_operations() {
+        let mut provider = MockProvider::new("TEST", 1, false);
+        provider.rate_limited = true;
+        let provider = Arc::new(provider);
+        let mut registry = ProviderRegistry::new(vec![provider.clone()], Arc::new(MockResolver));
+        registry.circuit_breaker =
+            CircuitBreaker::with_config(crate::registry::circuit_breaker::CircuitBreakerConfig {
+                recovery_timeout: Duration::ZERO,
+                ..Default::default()
+            });
+        let context = equity_context(None, None);
+        registry
+            .circuit_breaker
+            .record_backoff(&Cow::Borrowed("TEST:quotes"));
+        let now = Utc::now();
+        let (probe, history, latest, reset) = tokio::join!(biased;
+            registry.fetch_latest_quote(&context),
+            registry.fetch_quotes_with_diagnostics(&context, now, now),
+            registry.fetch_latest_quote_with_diagnostics(&context),
+            registry.fetch_quotes_for_reset(&context, now, now),
+        );
+        assert_eq!(provider.call_count.load(Ordering::SeqCst), 1);
+        assert!(matches!(probe, Err(MarketDataError::RateLimited { .. })));
+        for error in [
+            history.0.unwrap_err(),
+            latest.0.unwrap_err(),
+            reset.unwrap_err(),
+        ] {
+            assert!(matches!(error, MarketDataError::CircuitOpen { .. }));
+        }
+    }
+
+    #[tokio::test]
+    async fn quote_cooldown_survives_empty_fallback() {
+        let registry = ProviderRegistry::new(
+            vec![
+                Arc::new(MockProvider::new("TEST", 0, false)),
+                Arc::new(EmptyHistoricalProvider {
+                    call_count: Arc::new(AtomicUsize::new(0)),
+                }),
+            ],
+            Arc::new(MockResolver),
+        );
+        registry
+            .circuit_breaker
+            .record_backoff(&Cow::Borrowed("TEST:quotes"));
+        let now = Utc::now();
+        let context = equity_context(None, None);
+        let (result, diagnostics) = registry
+            .fetch_quotes_with_diagnostics(&context, now, now)
+            .await;
+        assert!(matches!(result, Err(MarketDataError::CircuitOpen { .. })));
+        assert_eq!(diagnostics.error_provider.as_deref(), Some("TEST"));
+    }
+
+    #[tokio::test]
+    async fn quote_reset_empty_counts_once_toward_recovery() {
+        let mut registry = ProviderRegistry::new(
+            vec![Arc::new(EmptyHistoricalProvider {
+                call_count: Arc::new(AtomicUsize::new(0)),
+            })],
+            Arc::new(MockResolver),
+        );
+        registry.circuit_breaker =
+            CircuitBreaker::with_config(crate::registry::circuit_breaker::CircuitBreakerConfig {
+                failure_threshold: 1,
+                recovery_timeout: Duration::ZERO,
+                half_open_success_threshold: 2,
+            });
+        let id = Cow::Borrowed("EMPTY");
+        registry.circuit_breaker.record_failure(&id);
+        let now = Utc::now();
+        let context = equity_context(None, None);
+        assert!(matches!(
+            registry.fetch_quotes_for_reset(&context, now, now).await,
+            Err(MarketDataError::NoDataForRange)
+        ));
+        assert_eq!(
+            registry.circuit_breaker.state(&id),
+            crate::registry::circuit_breaker::CircuitState::HalfOpen
+        );
+    }
+
+    #[test]
+    fn quote_reset_clears_only_this_providers_quote_scopes() {
+        let registry = ProviderRegistry::new(vec![], Arc::new(MockResolver));
+        let id = Cow::Borrowed("TEST");
+        let context = equity_context(None, None);
+        let other = Cow::Borrowed("TEST2:quotes");
+        let search = search_circuit_id(&id);
+        for key in [
+            &other,
+            &search,
+            &ProviderRegistry::quote_provider_scope(&id, &context),
+            &ProviderRegistry::quote_scope(&id, &context, true),
+        ] {
+            registry.circuit_breaker.record_backoff(key);
+        }
+        registry.reset_circuit(&id);
+        assert!(registry.quote_allowed(&id, &context, true));
+        assert!(!registry.circuit_breaker.is_allowed(&other));
+        assert!(!registry.circuit_breaker.is_allowed(&search));
+    }
+
+    #[test]
+    fn quote_timeout_distinguishes_custom_symbol_overrides() {
+        let id = Cow::Borrowed(DATA_SOURCE_CUSTOM_SCRAPER);
+        let mut context = equity_context(Some(DATA_SOURCE_CUSTOM_SCRAPER), Some("feed"));
+        let original = ProviderRegistry::quote_scope(&id, &context, true);
+        context.overrides = Some(
+            crate::models::ProviderOverrides::from_json(&serde_json::json!({
+                "CUSTOM:feed": { "type":"equity_symbol", "symbol":"OTHER" }
+            }))
+            .unwrap(),
+        );
+        assert_ne!(original, ProviderRegistry::quote_scope(&id, &context, true));
+    }
+
+    #[tokio::test]
     async fn existing_quote_cooldown_survives_an_unverified_fallback() {
         let blocked = Arc::new(MockProvider::new("BLOCKED", 1, false));
         let fallback = Arc::new(MockProvider::new("FALLBACK", 2, false));
@@ -1881,6 +2036,19 @@ mod tests {
             .await;
         let (latest, latest_diagnostics) =
             registry.fetch_latest_quote_with_diagnostics(&context).await;
+        for error in [
+            registry.fetch_latest_quote(&context).await.unwrap_err(),
+            registry.fetch_quotes(&context, now, now).await.unwrap_err(),
+            registry
+                .fetch_quotes_for_reset(&context, now, now)
+                .await
+                .unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, MarketDataError::CircuitOpen { .. }),
+                "{error:?}"
+            );
+        }
         assert_eq!(blocked.call_count.load(Ordering::SeqCst), 0);
         assert_eq!(fallback.call_count.load(Ordering::SeqCst), 0);
         for (error, details) in [
