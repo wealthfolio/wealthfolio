@@ -479,6 +479,29 @@ fn explicit_reward_labels_use_bonus_and_respect_the_subtype_column() {
     assert_eq!(result.rows[8].kind, Some(ActivityKind::TransferIn));
 }
 
+#[test]
+fn purchase_reversals_keep_their_meaning_when_credit_labels_conflict() {
+    let result = run(
+        &[DATE, ACTIVITY_TYPE, AMOUNT, SUBTYPE],
+        &[
+            &["2024-03-15", "REFUND", "25", "BONUS"],
+            &["2024-03-15", "REIMBURSEMENT", "25", "BONUS"],
+            &["2024-03-15", "REIMBURSEMENT", "25", "REFUND"],
+            &["2024-03-15", "REBATE", "25", "REWARDS"],
+        ],
+        r#"{ "CREDIT": ["REFUND", "REIMBURSEMENT", "REBATE"] }"#,
+    );
+    assert_eq!(
+        subtypes(&result),
+        [
+            Some("REFUND"),
+            Some("REIMBURSEMENT"),
+            Some("REIMBURSEMENT"),
+            Some("REBATE")
+        ]
+    );
+}
+
 // from draft-utils.test.ts: "keeps ambiguous cash-account refund and rebate labels internal by default"
 // (the subtype half; the boundary is inferred in TypeScript)
 #[test]
