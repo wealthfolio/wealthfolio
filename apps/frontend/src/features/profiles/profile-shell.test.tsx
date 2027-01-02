@@ -1861,6 +1861,84 @@ it.each([
   },
 );
 
+it("shows a wrong current password under its field when turning Touch ID on", async () => {
+  const protectedState = { ...unlocked, profiles: [lockedProfile] };
+  mocks.isWeb = false;
+  mocks.command.mockImplementation((command) => {
+    if (command === "set_biometric_unlock")
+      return Promise.reject(new Error("PROFILE_PASSWORD_INVALID: Incorrect password."));
+    return Promise.resolve(
+      command === "get_biometric_unlock"
+        ? { kind: "touchId", enabled: false }
+        : command === "get_profile_state"
+          ? protectedState
+          : null,
+    );
+  });
+  mount();
+  await menuAction("Profile settings");
+  fireEvent.click(await screen.findByRole("switch", { name: "Unlock with Touch ID" }));
+  const current = screen.getByLabelText("Current password or recovery code");
+  fireEvent.change(current, { target: { value: "wrong" } });
+  const save = screen.getByRole("button", { name: /^Save(?: changes)?$/ });
+  fireEvent.click(save);
+  const error = await screen.findByRole("alert");
+  expect(error).toHaveTextContent("The password or recovery code is incorrect. Please try again.");
+  // Next to the field, which a phone keeps above its keyboard; the Save bar
+  // is behind the keyboard while it is up.
+  expect(current).toHaveAttribute("aria-invalid", "true");
+  expect(current).toHaveAccessibleDescription(error.textContent ?? "");
+  expect(save.parentElement?.parentElement).not.toContainElement(error);
+  expect(mocks.reload).not.toHaveBeenCalled();
+  expect(screen.getByRole("switch", { name: "Unlock with Touch ID" })).toBeInTheDocument();
+
+  fireEvent.change(current, { target: { value: "123456" } });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(current).toHaveAttribute("aria-invalid", "false");
+});
+
+it("keeps a wrong password in the delete dialog off the settings form behind it", async () => {
+  mocks.command.mockImplementation((command) =>
+    command === "delete_profile"
+      ? Promise.reject(new Error("PROFILE_PASSWORD_INVALID: Incorrect password."))
+      : Promise.resolve({ ...unlocked, profiles: [lockedProfile] }),
+  );
+  mount();
+  await menuAction("Profile settings");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete profile" }));
+  fireEvent.change(screen.getByLabelText("Type Personal to confirm"), {
+    target: { value: "Personal" },
+  });
+  const dialogProof = document.getElementById("delete-profile-proof");
+  if (!dialogProof) throw new Error("the delete dialog asks for the password");
+  fireEvent.change(dialogProof, { target: { value: "wrong" } });
+  const buttons = screen.getAllByRole("button", { name: "Delete profile" });
+  fireEvent.click(buttons[buttons.length - 1]);
+  await waitFor(() =>
+    expect(document.getElementById("delete-profile-proof-error")).toBeInTheDocument(),
+  );
+  expect(document.getElementById("profile-proof")).toHaveAttribute("aria-invalid", "false");
+  expect(document.getElementById("profile-recovery-error")).not.toBeInTheDocument();
+});
+
+it("shows other save errors beside the Save button in profile settings", async () => {
+  mocks.command.mockImplementation((command) =>
+    command === "update_profile"
+      ? Promise.reject(new Error("The profile could not be saved."))
+      : Promise.resolve(unlocked),
+  );
+  mount();
+  await menuAction("Profile settings");
+  const save = await screen.findByRole("button", { name: /^Save(?: changes)?$/ });
+  fireEvent.click(save);
+  const error = await screen.findByRole("alert");
+  expect(error).not.toBeEmptyDOMElement();
+  // In the bar that holds Save, which a phone keeps on screen, not at the
+  // end of the page under the avatars.
+  expect(save.parentElement?.parentElement).toContainElement(error);
+  expect(error.parentElement).toHaveClass("fixed");
+});
+
 it("shows the Touch ID switch off while a new password is typed", async () => {
   const protectedState = { ...unlocked, profiles: [lockedProfile] };
   mocks.isWeb = false;
