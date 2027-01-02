@@ -19,7 +19,7 @@ fn parse(value: &str, date_format: &str, order: Option<DateOrder>) -> Option<Sta
 }
 
 fn ymd(y: i32, m: u32, d: u32) -> Option<StatementDate> {
-    local(y, m, d, 0, 0, 0)
+    chrono::NaiveDate::from_ymd_opt(y, m, d).map(StatementDate::Day)
 }
 
 // ---------------------------------------------------------------------------

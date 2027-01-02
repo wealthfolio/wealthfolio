@@ -27,8 +27,8 @@
 //! - Only **completed** transactions are read. A cancelled one never moved
 //!   money; the next export has the others once they are completed.
 //!
-//! The date is `transaction_date` alone, as in the card export: the duplicate
-//! check compares UTC days, and an evening `transaction_time` can fall on the
+//! The date is `transaction_date` alone, as in the card export: a duplicate
+//! key holds the UTC day, and an evening `transaction_time` can fall on the
 //! next one, away from the same row imported before by its columns.
 //! `account_number` is the account reference, as names can repeat. The
 //! description is the payee, or the type where the file names no payee.

@@ -192,12 +192,7 @@ fn posted_dates_are_the_day_the_file_writes() {
             .collect(),
     )])
     .rows;
-    let day = Some(StatementDate::Local(
-        NaiveDate::from_ymd_opt(2026, 1, 15)
-            .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap(),
-    ));
+    let day = NaiveDate::from_ymd_opt(2026, 1, 15).map(StatementDate::Day);
     let dates: Vec<_> = rows.iter().map(|r| r.date).collect();
     assert_eq!(dates, vec![day, day, day, day, None, None]);
     assert_eq!(rows[4].date_text, "2026-01-15");

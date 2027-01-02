@@ -57,6 +57,10 @@ use crate::activities::activities_constants::{
 };
 use crate::activities::activities_errors::ActivityError;
 use crate::activities::activities_model::*;
+use crate::activities::activity_days::{
+    activity_day, could_start_elsewhere, has_no_time, holds_two_local_days, local_day_key_date,
+    match_days, other_utc_day, was_stored_on, DayMatch,
+};
 use crate::activities::cash_balances::{
     running_cash_balances, shows_cash_balance, shows_running_cash_balance, ActivityCashBalance,
     CashLedgerActivity,
@@ -413,7 +417,64 @@ struct KeyedImportRow<'a> {
     position: usize,
     activity: &'a ActivityImport,
     asset_id: Option<&'a str>,
-    key: &'a str,
+    /// The key the row is stored under.
+    key: String,
+    /// The key its values give on `key_day`, a UTC day.
+    value_key: String,
+    key_day: NaiveDate,
+    /// Whether an activity found by that key can be on another local day.
+    compare_days: bool,
+    instant: DateTime<Utc>,
+}
+
+impl KeyedImportRow<'_> {
+    /// How the row's day compares with that of an activity found by its key.
+    fn match_stored_day(&self, stored: DateTime<Utc>, timezone: Tz) -> DayMatch {
+        if stored.date_naive() == self.key_day {
+            return match_days(self.instant, stored, timezone);
+        }
+        // Its date was edited since, so only its key says where it was.
+        if self.key_day == self.instant.date_naive()
+            || was_stored_on(self.instant, self.key_day, timezone)
+        {
+            DayMatch::Unsure
+        } else {
+            DayMatch::Different
+        }
+    }
+}
+
+/// The stored activities that an import's rows match.
+#[derive(Default)]
+struct StoredMatches {
+    /// By the key the row is stored under, so copies of a row share its match.
+    by_key: HashMap<String, String>,
+    /// By row position, for rows that match in another form.
+    by_position: HashMap<usize, String>,
+    /// By row position, matches on a day that is not surely the row's. They
+    /// count for the rows and the activities that nothing else matches.
+    unsure: Vec<(usize, String)>,
+}
+
+impl StoredMatches {
+    fn get(&self, row: &KeyedImportRow) -> Option<&String> {
+        self.by_key
+            .get(&row.key)
+            .or_else(|| self.by_position.get(&row.position))
+    }
+
+    fn add_by_key(&mut self, rows: &[KeyedImportRow], found: HashMap<usize, String>) {
+        for row in rows {
+            if let Some(stored_id) = found.get(&row.position) {
+                self.by_key.insert(row.key.clone(), stored_id.clone());
+            }
+        }
+    }
+
+    fn claimed(&self) -> HashSet<String> {
+        let by_key = self.by_key.values();
+        by_key.chain(self.by_position.values()).cloned().collect()
+    }
 }
 
 impl ActivityService {
@@ -4034,6 +4095,7 @@ impl ActivityService {
             return Ok(());
         }
 
+        let timezone = self.configured_timezone();
         let candidates =
             self.check_existing_duplicates(keys_by_legacy_key.keys().cloned().collect())?;
         let candidate_ids: Vec<String> = candidates.into_values().collect();
@@ -4054,12 +4116,19 @@ impl ActivityService {
             // The amount-less key is only a lookup hint, not proof of a duplicate.
             // Require the current stored fields, including final cash, to match.
             // This also avoids matching an edited row using its stale legacy key.
-            let current_key = compute_activity_idempotency_key(
-                &stored,
-                payees.get(&stored.id).map(String::as_str),
-            );
-            if requested_keys.contains(&current_key) {
-                existing.insert(current_key, stored.id);
+            // A row stored under the key of its local day is compared under it.
+            let payee = payees.get(&stored.id).map(String::as_str);
+            let day = activity_day(stored.activity_date, timezone);
+            let local_day_date = local_day_key_date(day, stored.activity_date.date_naive());
+            let mut on_local_day = stored.clone();
+            if let Some(date) = local_day_date {
+                on_local_day.activity_date = date.and_time(NaiveTime::MIN).and_utc();
+            }
+            for current in [&stored, &on_local_day] {
+                let current_key = compute_activity_idempotency_key(current, payee);
+                if requested_keys.contains(&current_key) {
+                    existing.insert(current_key, stored.id.clone());
+                }
             }
         }
         Ok(())
@@ -4145,68 +4214,368 @@ impl ActivityService {
         Ok(duplicates)
     }
 
-    /// The stored activities that rows match other than by their exact key,
-    /// by row position. `existing` holds the exact-key matches and gains the
-    /// trades keyed before their cash was derived. The variants that read the
-    /// row's own values come first. The two text hints follow, each on rows
-    /// still unmatched and stored rows not yet taken: an import stored before
-    /// descriptions, then, weakest, an activity stored before its source sent
-    /// payees. Rows in `batch_copies` keep their match in the file. `rows`
-    /// must be in file order.
-    fn find_inexact_duplicates<'a>(
+    fn keyed_import_row<'a>(
+        position: usize,
+        activity: &'a ActivityImport,
+        asset_id: Option<&'a str>,
+        key: String,
+        timezone: Tz,
+    ) -> KeyedImportRow<'a> {
+        let instant = Self::prospective_activity_date(&activity.date, timezone);
+        let key_day = instant.date_naive();
+        KeyedImportRow {
+            position,
+            activity,
+            asset_id,
+            value_key: key.clone(),
+            key,
+            key_day,
+            compare_days: holds_two_local_days(key_day, timezone),
+            instant,
+        }
+    }
+
+    /// The row and its key with another date for the key to hash, to look it
+    /// up by its values.
+    fn keyed_on(activity: &ActivityImport, date: NaiveDate) -> Option<(ActivityImport, String)> {
+        let mut activity = activity.clone();
+        activity.date = date.to_string();
+        activity.source_record_id = None;
+        let account_id = activity.account_id.as_deref()?;
+        let key = Self::build_import_idempotency_key(&activity, account_id)?;
+        Some((activity, key))
+    }
+
+    /// The key for a row whose own key an activity of another local day holds.
+    fn local_day_key(row: &KeyedImportRow<'_>, timezone: Tz) -> Option<String> {
+        let date = local_day_key_date(activity_day(row.instant, timezone), row.key_day)?;
+        Self::keyed_on(row.activity, date).map(|(_, key)| key)
+    }
+
+    /// The other keys an activity of the row's day can have: the UTC day of
+    /// each, and the date it hashes. First the key of the local day on the
+    /// row's own UTC day, then both keys on the other UTC day, if any.
+    fn other_key_dates(
+        row: &KeyedImportRow<'_>,
+        timezone: Tz,
+    ) -> [Option<(NaiveDate, NaiveDate)>; 3] {
+        let day = activity_day(row.instant, timezone);
+        let on_local_day = |utc_day: NaiveDate| {
+            holds_two_local_days(utc_day, timezone)
+                .then(|| local_day_key_date(day, utc_day))
+                .flatten()
+                .map(|date| (utc_day, date))
+        };
+        let other = other_utc_day(row.instant, timezone);
+        [
+            on_local_day(row.key_day),
+            other.map(|utc_day| (utc_day, utc_day)),
+            other.and_then(on_local_day),
+        ]
+    }
+
+    /// The rows that repeat an earlier row of the file, by position, with the
+    /// position of that row. Rows with one key on two local days are two
+    /// activities, so the later one takes the key of its local day.
+    fn find_batch_copies(rows: &mut [KeyedImportRow<'_>], timezone: Tz) -> HashMap<usize, usize> {
+        let mut first_by_key: HashMap<String, (usize, DateTime<Utc>)> = HashMap::new();
+        let mut copies = HashMap::new();
+        for row in rows {
+            let on_another_day = row.activity.source_record_id().is_none()
+                && first_by_key.get(&row.key).is_some_and(|(_, first)| {
+                    match_days(*first, row.instant, timezone) != DayMatch::Same
+                });
+            if let Some(key) = on_another_day
+                .then(|| Self::local_day_key(row, timezone))
+                .flatten()
+            {
+                row.key = key;
+            }
+            if let Some((first, _)) = first_by_key.get(&row.key) {
+                copies.insert(row.position, *first);
+            } else {
+                first_by_key.insert(row.key.clone(), (row.position, row.instant));
+            }
+        }
+        copies
+    }
+
+    /// Matches the rows to stored activities, each to at most one row that is
+    /// not a copy. `held` has the activities that hold the rows' value keys.
+    /// A row whose key is held by an activity of another local day takes the
+    /// key of its own. `rows` must be in file order.
+    ///
+    /// Keys hash the UTC day, and a local day can cover two: a date without a
+    /// time and a time of day, or a date stored by an earlier import, then
+    /// have two keys. So rows that match nothing on their own UTC day are
+    /// looked up on the other one too.
+    fn match_stored_activities(
+        &self,
+        rows: &mut [KeyedImportRow<'_>],
+        held: HashMap<String, String>,
+        batch_copies: &HashMap<usize, usize>,
+        timezone: Tz,
+    ) -> Result<StoredMatches> {
+        let mut matches = self.match_by_key_day(rows, &held, batch_copies, timezone)?;
+        let renamed: HashMap<String, String> = rows
+            .iter()
+            .filter(|row| !batch_copies.contains_key(&row.position))
+            .filter(|row| held.contains_key(&row.key) && !matches.by_key.contains_key(&row.key))
+            .filter_map(|row| Some((row.key.clone(), Self::local_day_key(row, timezone)?)))
+            .collect();
+        for row in rows.iter_mut() {
+            if let Some(key) = renamed.get(&row.key) {
+                row.key = key.clone();
+            }
+        }
+        let new_keys: HashSet<&String> = rows
+            .iter()
+            .filter(|row| row.key != row.value_key)
+            .map(|row| &row.key)
+            .collect();
+        let held = self.check_existing_duplicates(new_keys.into_iter().cloned().collect())?;
+        matches.by_key.extend(held);
+
+        let unmatched: Vec<&KeyedImportRow> = rows
+            .iter()
+            .filter(|row| matches.get(row).is_none() && !batch_copies.contains_key(&row.position))
+            .collect();
+        let other_matches = [0, 1, 2]
+            .map(|key| self.match_on_other_key(&unmatched, key, timezone))
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?;
+
+        // Each match takes its activity from the less sure ones after it.
+        let mut left: HashSet<usize> = unmatched.iter().map(|row| row.position).collect();
+        let mut taken = matches.claimed();
+        let sure = unmatched.iter().flat_map(|row| {
+            let found = |matches: &StoredMatches| matches.by_position.get(&row.position).cloned();
+            other_matches
+                .iter()
+                .filter_map(found)
+                .map(|stored_id| (row.position, stored_id))
+                .collect::<Vec<_>>()
+        });
+        let unsure = std::mem::take(&mut matches.unsure);
+        let other_unsure = other_matches.iter().flat_map(|matches| &matches.unsure);
+        for (position, stored_id) in sure.chain(unsure).chain(other_unsure.cloned()) {
+            if left.contains(&position) && taken.insert(stored_id.clone()) {
+                left.remove(&position);
+                matches.by_position.insert(position, stored_id);
+            }
+        }
+        Ok(matches)
+    }
+
+    /// Matches rows that are not copies under one of their `other_key_dates`,
+    /// by position. Only an activity stored without a record ID is found so.
+    fn match_on_other_key(
+        &self,
+        rows: &[&KeyedImportRow<'_>],
+        key: usize,
+        timezone: Tz,
+    ) -> Result<StoredMatches> {
+        let keyed: Vec<(&KeyedImportRow, NaiveDate, ActivityImport, String)> = rows
+            .iter()
+            .filter_map(|row| {
+                let (utc_day, date) = Self::other_key_dates(row, timezone)[key]?;
+                let (activity, value_key) = Self::keyed_on(row.activity, date)?;
+                Some((*row, utc_day, activity, value_key))
+            })
+            .collect();
+        let rows: Vec<KeyedImportRow> = keyed
+            .iter()
+            .map(|(row, utc_day, activity, value_key)| KeyedImportRow {
+                position: row.position,
+                activity,
+                asset_id: row.asset_id,
+                // Rows can share the other key, and each has its own match.
+                key: row.key.clone(),
+                value_key: value_key.clone(),
+                key_day: *utc_day,
+                compare_days: true,
+                instant: row.instant,
+            })
+            .collect();
+        let held = self.check_existing_duplicates(Self::value_keys(&rows))?;
+        let mut matches = self.match_by_key_day(&rows, &held, &HashMap::new(), timezone)?;
+        for row in &rows {
+            if let Some(stored_id) = matches.by_key.get(&row.key) {
+                matches.by_position.insert(row.position, stored_id.clone());
+            }
+        }
+        Ok(matches)
+    }
+
+    fn value_keys(rows: &[KeyedImportRow<'_>]) -> Vec<String> {
+        let keys: HashSet<&String> = rows.iter().map(|row| &row.value_key).collect();
+        keys.into_iter().cloned().collect()
+    }
+
+    /// Matches rows by key and in every other form to the activities stored
+    /// on the day their keys hash, and compares the local days of both.
+    fn match_by_key_day(
+        &self,
+        rows: &[KeyedImportRow<'_>],
+        held: &HashMap<String, String>,
+        batch_copies: &HashMap<usize, usize>,
+        timezone: Tz,
+    ) -> Result<StoredMatches> {
+        let mut matches = StoredMatches::default();
+        let mut by_values = HashMap::new();
+        for row in rows
+            .iter()
+            .filter(|row| !batch_copies.contains_key(&row.position))
+        {
+            let Some(stored_id) = held.get(&row.value_key) else {
+                continue;
+            };
+            // A source record ID names the activity whatever its day.
+            if row.activity.source_record_id().is_some() {
+                matches.by_key.insert(row.key.clone(), stored_id.clone());
+            } else {
+                by_values.insert(row.position, stored_id.clone());
+            }
+        }
+        let by_values = self.keep_same_day(rows, by_values, &mut matches.unsure, timezone)?;
+        matches.add_by_key(rows, by_values);
+        self.add_inexact_duplicates(rows, &mut matches, batch_copies, timezone)?;
+        Ok(matches)
+    }
+
+    /// The activities found for rows, by position, that are on the row's day.
+    /// Those that may be go to `unsure`, in file order.
+    fn keep_same_day(
+        &self,
+        rows: &[KeyedImportRow<'_>],
+        mut found: HashMap<usize, String>,
+        unsure: &mut Vec<(usize, String)>,
+        timezone: Tz,
+    ) -> Result<HashMap<usize, String>> {
+        let to_compare: Vec<&KeyedImportRow> = rows
+            .iter()
+            .filter(|row| row.compare_days && found.contains_key(&row.position))
+            .collect();
+        let ids: HashSet<&String> = to_compare.iter().map(|row| &found[&row.position]).collect();
+        let ids: Vec<String> = ids.into_iter().cloned().collect();
+        let stored_at: HashMap<String, DateTime<Utc>> = self
+            .activity_repository
+            .get_activities_by_ids(&ids)?
+            .into_iter()
+            .map(|stored| (stored.id, stored.activity_date))
+            .collect();
+        for row in to_compare {
+            let Some(stored) = stored_at.get(&found[&row.position]) else {
+                continue;
+            };
+            let day_match = row.match_stored_day(*stored, timezone);
+            if day_match == DayMatch::Same {
+                continue;
+            }
+            let stored_id = found.remove(&row.position);
+            if day_match == DayMatch::Unsure {
+                unsure.extend(stored_id.map(|stored_id| (row.position, stored_id)));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Adds the stored activities that rows match other than by their exact
+    /// key, by row position, and by key the trades keyed before their cash was
+    /// derived. The variants that read the row's own values come first. The
+    /// two text hints follow, each on rows still unmatched and stored rows not
+    /// yet taken: an import stored before descriptions, then, weakest, an
+    /// activity stored before its source sent payees. A match on another day
+    /// leaves the row to the next variant. Rows in `batch_copies` keep their
+    /// match in the file. `rows` must be in file order.
+    fn add_inexact_duplicates<'a>(
         &self,
         rows: &[KeyedImportRow<'a>],
-        existing: &mut HashMap<String, String>,
+        matches: &mut StoredMatches,
         batch_copies: &HashMap<usize, usize>,
-    ) -> Result<HashMap<usize, String>> {
+        timezone: Tz,
+    ) -> Result<()> {
         let as_tuple = |row: &KeyedImportRow<'a>| -> (usize, &'a ActivityImport, Option<&'a str>) {
             (row.position, row.activity, row.asset_id)
         };
-        self.add_legacy_import_duplicates(rows.iter().map(|row| row.activity), existing)?;
-        let existing = &*existing;
-        let mut duplicates =
-            self.find_other_asset_form_duplicates(rows.iter().map(as_tuple), existing)?;
-        // A row with a source record ID also matches by its values an
-        // activity imported before its source sent IDs.
-        duplicates
-            .extend(self.find_duplicates_imported_without_source_ids(rows.iter().map(as_tuple))?);
-        // The check and the import take a row's exact match first, so a row
-        // that has one takes no other stored row from the rows after it.
-        let matched_exactly: HashSet<usize> = rows
-            .iter()
-            .filter(|row| existing.contains_key(row.key))
-            .map(|row| row.position)
-            .collect();
-        duplicates.retain(|position, _| !matched_exactly.contains(position));
-
-        let unmatched = |duplicates: &HashMap<usize, String>| {
+        // A row that has an exact match takes no other stored row from the
+        // rows after it.
+        let without_exact = |matches: &StoredMatches| -> Vec<&KeyedImportRow<'a>> {
             rows.iter()
-                .filter(|row| {
-                    !existing.contains_key(row.key)
-                        && !duplicates.contains_key(&row.position)
-                        && !batch_copies.contains_key(&row.position)
-                })
-                .map(as_tuple)
-                .collect::<Vec<_>>()
-        };
-        let claimed = |duplicates: &HashMap<usize, String>| -> HashSet<String> {
-            existing
-                .values()
-                .chain(duplicates.values())
-                .cloned()
+                .filter(|row| !matches.by_key.contains_key(&row.key))
                 .collect()
         };
-        let before_descriptions = self.find_legacy_text_key_duplicates(
-            unmatched(&duplicates).into_iter(),
-            &claimed(&duplicates),
-        )?;
-        duplicates.extend(before_descriptions);
-        let before_payees = self.find_duplicates_stored_before_payees(
-            unmatched(&duplicates).into_iter(),
-            &claimed(&duplicates),
-        )?;
-        duplicates.extend(before_payees);
-        Ok(duplicates)
+
+        let left = without_exact(matches);
+        let mut by_value_key = HashMap::new();
+        self.add_legacy_import_duplicates(left.iter().map(|row| row.activity), &mut by_value_key)?;
+        let before_cash = left
+            .iter()
+            .filter(|row| !batch_copies.contains_key(&row.position))
+            .filter_map(|row| Some((row.position, by_value_key.get(&row.value_key)?.clone())))
+            .collect();
+        let before_cash = self.keep_same_day(rows, before_cash, &mut matches.unsure, timezone)?;
+        matches.add_by_key(rows, before_cash);
+
+        let left = without_exact(matches);
+        let tuples = || left.iter().map(|row| as_tuple(row));
+        let mut duplicates = self.find_other_asset_form_duplicates(tuples(), &HashMap::new())?;
+        // A row with a source record ID also matches by its values an
+        // activity imported before its source sent IDs.
+        duplicates.extend(self.find_duplicates_imported_without_source_ids(tuples())?);
+        let duplicates = self.keep_same_day(rows, duplicates, &mut matches.unsure, timezone)?;
+        // Rows with their own record IDs are separate activities, so a stored
+        // one without an ID stands for one of them alone. Those with a time go
+        // first: a date alone can also match on the other UTC day of its day.
+        let mut taken = matches.claimed();
+        let (dates, times): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .partition(|row| has_no_time(row.instant, timezone));
+        for row in times.into_iter().chain(dates) {
+            let Some(stored_id) = duplicates.get(&row.position) else {
+                continue;
+            };
+            let is_free = match batch_copies.get(&row.position) {
+                Some(first) => matches.by_position.contains_key(first),
+                None => {
+                    taken.insert(stored_id.clone()) || row.activity.source_record_id().is_none()
+                }
+            };
+            if is_free {
+                matches.by_position.insert(row.position, stored_id.clone());
+            }
+        }
+
+        for before_payees in [false, true] {
+            let mut on_another_day: HashSet<usize> = HashSet::new();
+            loop {
+                let left = rows.iter().filter(|row| {
+                    matches.get(row).is_none()
+                        && !batch_copies.contains_key(&row.position)
+                        && !on_another_day.contains(&row.position)
+                });
+                let claimed = matches.claimed();
+                let found = if before_payees {
+                    self.find_duplicates_stored_before_payees(left.map(as_tuple), &claimed)?
+                } else {
+                    self.find_legacy_text_key_duplicates(left.map(as_tuple), &claimed)?
+                };
+                let positions: Vec<usize> = found.keys().copied().collect();
+                let found = self.keep_same_day(rows, found, &mut matches.unsure, timezone)?;
+                let kept = found.len();
+                matches.by_position.extend(found);
+                if kept == positions.len() {
+                    break;
+                }
+                // The activity of a row on another day is left to the others.
+                on_another_day.extend(
+                    positions
+                        .into_iter()
+                        .filter(|position| !matches.by_position.contains_key(position)),
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Rows sent with a payee that match, by the key they would have without
@@ -4442,16 +4811,22 @@ impl ActivityService {
     /// or its variants already matched, are skipped, and each stored row
     /// matches at most one row, the first in file order (`rows` must be in
     /// file order). A row with a source record ID is identified by it alone.
+    ///
+    /// Days are compared as the import compares them. Last, a date without a
+    /// time is compared with CSV imports stored at a midnight of another
+    /// timezone: one sent from a device set to it kept that midnight.
     async fn find_possible_duplicates(
         &self,
         rows: &[(usize, &ActivityImport)],
         default_account_id: &str,
         cash_terms: &HashMap<String, ImportCashTerms>,
         claimed: HashSet<String>,
+        timezone: Tz,
     ) -> Result<Vec<usize>> {
-        let mut keyed: Vec<(usize, String)> = Vec::new();
+        // Keys without their day, which is compared apart.
+        let any_day = DateTime::<Utc>::UNIX_EPOCH;
+        let mut keyed: Vec<(usize, String, DateTime<Utc>)> = Vec::new();
         let mut account_ids: HashSet<String> = HashSet::new();
-        let mut dates: Vec<DateTime<Utc>> = Vec::new();
         for (position, row) in rows {
             let asset_id = row.asset_id.as_deref().filter(|id| !id.trim().is_empty());
             // A symbol without an asset yet is in no stored activity.
@@ -4465,36 +4840,38 @@ impl ActivityService {
             values.payee = None;
             values.description = None;
             values.comment = None;
+            values.date = any_day.to_rfc3339();
             values.amount = Self::imported_final_amount(row, asset_id, terms);
             values.quantity = values.quantity.filter(|value| !value.is_zero());
             values.unit_price = values.unit_price.filter(|value| !value.is_zero());
-            let (Some(key), Some(date)) = (
-                Self::build_import_idempotency_key(&values, default_account_id),
-                Self::parse_import_date_for_idempotency(&row.date),
-            ) else {
+            let Some(key) = Self::build_import_idempotency_key(&values, default_account_id) else {
                 continue;
             };
-            keyed.push((*position, key));
+            let date = Self::prospective_activity_date(&row.date, timezone);
+            keyed.push((*position, key, date));
             account_ids.insert(
                 row.account_id
                     .as_deref()
                     .unwrap_or(default_account_id)
                     .to_string(),
             );
-            dates.push(date);
         }
-        let (Some(first), Some(last)) = (dates.iter().min(), dates.iter().max()) else {
+        let dates = || keyed.iter().map(|(_, _, date)| *date);
+        let (Some(first), Some(last)) = (dates().min(), dates().max()) else {
             return Ok(Vec::new());
         };
 
-        // Keys hash the UTC day, so read whole ones.
-        let day_start = |date: &DateTime<Utc>| date.date_naive().and_time(NaiveTime::MIN).and_utc();
-        let (start, end) = (day_start(first), day_start(last) + Duration::days(1));
+        // Whole UTC days, and the ones around them that a local day can reach.
+        let day_start = |date: DateTime<Utc>| date.date_naive().and_time(NaiveTime::MIN).and_utc();
+        let (start, end) = (
+            day_start(first) - Duration::days(1),
+            day_start(last) + Duration::days(2),
+        );
         let account_ids: Vec<String> = account_ids.into_iter().collect();
         let repository = self.activity_repository.clone();
         // A file of years reads the account's whole history.
         let mut available = crate::portfolio::coordinator::blocking(move || {
-            let mut available: HashMap<String, usize> = HashMap::new();
+            let mut available: HashMap<_, Vec<(DateTime<Utc>, bool)>> = HashMap::new();
             for mut activity in
                 repository.get_activities_by_account_ids_in_date_range(&account_ids, start, end)?
             {
@@ -4506,22 +4883,59 @@ impl ActivityService {
                 activity.source_record_id = None;
                 activity.quantity = activity.quantity.filter(|value| !value.is_zero());
                 activity.unit_price = activity.unit_price.filter(|value| !value.is_zero());
-                *available
-                    .entry(compute_activity_idempotency_key(&activity, None))
-                    .or_default() += 1;
+                let date = std::mem::replace(&mut activity.activity_date, any_day);
+                let is_csv = activity.source_system.as_deref() == Some("CSV");
+                available
+                    .entry((
+                        compute_activity_idempotency_key(&activity, None),
+                        date.date_naive(),
+                    ))
+                    .or_default()
+                    .push((date, is_csv));
             }
             Ok(available)
         })
         .await?;
 
-        Ok(keyed
-            .into_iter()
-            .filter_map(|(position, key)| {
-                let left = available.get_mut(&key).filter(|left| **left > 0)?;
-                *left -= 1;
-                Some(position)
-            })
-            .collect())
+        let mut take = |key: &str, day: NaiveDate, fits: &dyn Fn(DateTime<Utc>, bool) -> bool| {
+            let Some(stored) = available.get_mut(&(key.to_string(), day)) else {
+                return false;
+            };
+            let found = stored
+                .iter()
+                .position(|(date, is_csv)| fits(*date, *is_csv));
+            found.map(|index| stored.remove(index)).is_some()
+        };
+        let mut possible = Vec::new();
+        for surest in [DayMatch::Same, DayMatch::Unsure] {
+            keyed.retain(|(position, key, date)| {
+                let found = std::iter::once(date.date_naive())
+                    .chain(other_utc_day(*date, timezone))
+                    .any(|day| {
+                        take(key, day, &|stored, _| {
+                            match_days(*date, stored, timezone) == surest
+                        })
+                    });
+                if found {
+                    possible.push(*position);
+                }
+                !found
+            });
+        }
+        keyed.retain(|(_, _, date)| has_no_time(*date, timezone));
+        for (position, key, date) in keyed {
+            let day = activity_day(date, timezone);
+            let is_midnight_elsewhere = |stored, is_csv| {
+                is_csv && !has_no_time(stored, timezone) && could_start_elsewhere(stored, day)
+            };
+            if day
+                .pred_opt()
+                .is_some_and(|day_before| take(&key, day_before, &is_midnight_elsewhere))
+            {
+                possible.push(position);
+            }
+        }
+        Ok(possible)
     }
 
     /// The final cash the import would store for a row: a missing total is
@@ -7319,64 +7733,35 @@ impl ActivityService {
             }
         }
 
-        let mut keys: Vec<Option<String>> = Vec::with_capacity(activities_with_status.len());
-        let mut first_index_by_key: HashMap<String, usize> = HashMap::new();
-        let mut batch_dup_sources: HashMap<usize, usize> = HashMap::new();
+        let timezone = self.configured_timezone();
+        let mut rows: Vec<KeyedImportRow> = activities_with_status
+            .iter()
+            .enumerate()
+            .filter(|(_, activity)| {
+                activity.is_valid && activity.errors.as_ref().is_none_or(HashMap::is_empty)
+            })
+            .filter_map(|(position, activity)| {
+                let key = Self::build_import_idempotency_key(activity, &account_id)?;
+                let asset_id = activity.asset_id.as_deref();
+                Some(Self::keyed_import_row(
+                    position, activity, asset_id, key, timezone,
+                ))
+            })
+            .collect();
+        let batch_dup_sources = Self::find_batch_copies(&mut rows, timezone);
+        let held = self
+            .check_existing_duplicates(Self::value_keys(&rows))
+            .unwrap_or_default();
+        let matches =
+            self.match_stored_activities(&mut rows, held, &batch_dup_sources, timezone)?;
+        let duplicates: HashMap<usize, String> = rows
+            .iter()
+            .filter_map(|row| Some((row.position, matches.get(row)?.clone())))
+            .collect();
+        let keyed: Vec<usize> = rows.iter().map(|row| row.position).collect();
 
-        for (idx, activity) in activities_with_status.iter().enumerate() {
-            if !activity.is_valid
-                || activity
-                    .errors
-                    .as_ref()
-                    .is_some_and(|errors| !errors.is_empty())
-            {
-                keys.push(None);
-                continue;
-            }
-
-            let Some(key) = Self::build_import_idempotency_key(activity, &account_id) else {
-                keys.push(None);
-                continue;
-            };
-
-            if let Some(first_idx) = first_index_by_key.get(&key).copied() {
-                batch_dup_sources.insert(idx, first_idx);
-            } else {
-                first_index_by_key.insert(key.clone(), idx);
-            }
-            keys.push(Some(key));
-        }
-
-        let unique_keys: Vec<String> = first_index_by_key.into_keys().collect();
-        let mut existing = if unique_keys.is_empty() {
-            HashMap::new()
-        } else {
-            self.check_existing_duplicates(unique_keys)
-                .unwrap_or_default()
-        };
-        let inexact_duplicates = {
-            let rows: Vec<KeyedImportRow> = activities_with_status
-                .iter()
-                .zip(&keys)
-                .enumerate()
-                .filter_map(|(position, (activity, key))| {
-                    Some(KeyedImportRow {
-                        position,
-                        activity,
-                        asset_id: activity.asset_id.as_deref(),
-                        key: key.as_deref()?,
-                    })
-                })
-                .collect();
-            self.find_inexact_duplicates(&rows, &mut existing, &batch_dup_sources)?
-        };
-
-        for (idx, maybe_key) in keys.iter().enumerate() {
-            let Some(key) = maybe_key else {
-                continue;
-            };
-
-            if let Some(existing_id) = existing.get(key).or_else(|| inexact_duplicates.get(&idx)) {
+        for &idx in &keyed {
+            if let Some(existing_id) = duplicates.get(&idx) {
                 let activity = &mut activities_with_status[idx];
                 Self::add_activity_warning(
                     activity,
@@ -7409,22 +7794,17 @@ impl ActivityService {
         // from a stored activity. That may be a real second activity, so the
         // row is imported unless the user leaves it out.
         let possible_duplicates = {
-            let unmatched: Vec<(usize, &ActivityImport)> = activities_with_status
+            let unmatched: Vec<(usize, &ActivityImport)> = keyed
                 .iter()
-                .enumerate()
-                .filter(|(idx, activity)| {
-                    keys[*idx].is_some()
-                        && activity.duplicate_of_id.is_none()
+                .map(|&idx| (idx, &activities_with_status[idx]))
+                .filter(|(_, activity)| {
+                    activity.duplicate_of_id.is_none()
                         && activity.duplicate_of_line_number.is_none()
                 })
                 .collect();
-            let claimed: HashSet<String> = existing
-                .values()
-                .chain(inexact_duplicates.values())
-                .cloned()
-                .collect();
+            let claimed: HashSet<String> = duplicates.into_values().collect();
             // Only advice: a failed read must not make the rows invalid.
-            self.find_possible_duplicates(&unmatched, &account_id, &cash_terms, claimed)
+            self.find_possible_duplicates(&unmatched, &account_id, &cash_terms, claimed, timezone)
                 .await
                 .unwrap_or_else(|error| {
                     warn!("Import check could not look for possible duplicates: {error}");
@@ -9437,48 +9817,36 @@ impl ActivityServiceTrait for ActivityService {
             .await;
 
         // ── 5. Partition hard duplicates before insert ───────────────────────
-        let mut first_index_by_key: HashMap<String, usize> = HashMap::new();
-        let mut batch_dup_sources: HashMap<usize, usize> = HashMap::new();
-
-        for (position, activity) in new_activities.iter().enumerate() {
-            if policy_failed_positions.contains(&position) {
-                continue;
-            }
-            let Some(key) = activity.idempotency_key.as_ref() else {
-                continue;
-            };
-
-            if let Some(first_idx) = first_index_by_key.get(key).copied() {
-                batch_dup_sources.insert(position, first_idx);
-            } else {
-                first_index_by_key.insert(key.clone(), position);
-            }
-        }
-
-        let mut existing_duplicates = if first_index_by_key.is_empty() {
-            HashMap::new()
-        } else {
-            self.check_existing_duplicates(first_index_by_key.keys().cloned().collect())?
-        };
         // Pass the asset step 4.5 resolved, so a symbol-only row is also
         // looked up under its asset ID.
-        let inexact_duplicates = {
-            let rows: Vec<KeyedImportRow> = source_slice
-                .iter()
-                .zip(new_activities.iter())
-                .enumerate()
-                .filter(|(position, _)| !policy_failed_positions.contains(position))
-                .filter_map(|(position, (activity, prepared))| {
-                    Some(KeyedImportRow {
-                        position,
-                        activity,
-                        asset_id: prepared.get_symbol_id(),
-                        key: prepared.idempotency_key.as_deref()?,
-                    })
-                })
-                .collect();
-            self.find_inexact_duplicates(&rows, &mut existing_duplicates, &batch_dup_sources)?
-        };
+        let timezone = self.configured_timezone();
+        let mut rows: Vec<KeyedImportRow> = source_slice
+            .iter()
+            .zip(new_activities.iter())
+            .enumerate()
+            .filter(|(position, _)| !policy_failed_positions.contains(position))
+            .filter_map(|(position, (activity, prepared))| {
+                let key = prepared.idempotency_key.clone()?;
+                let asset_id = prepared.get_symbol_id();
+                Some(Self::keyed_import_row(
+                    position, activity, asset_id, key, timezone,
+                ))
+            })
+            .collect();
+        let batch_dup_sources = Self::find_batch_copies(&mut rows, timezone);
+        let held = self.check_existing_duplicates(Self::value_keys(&rows))?;
+        let StoredMatches {
+            by_key: existing_duplicates,
+            by_position: inexact_duplicates,
+            ..
+        } = self.match_stored_activities(&mut rows, held, &batch_dup_sources, timezone)?;
+        let keys: Vec<(usize, String)> = rows
+            .into_iter()
+            .map(|row| (row.position, row.key))
+            .collect();
+        for (position, key) in keys {
+            new_activities[position].idempotency_key = Some(key);
+        }
 
         let mut duplicate_count = 0u32;
         let mut insertable_positions: Vec<usize> = Vec::with_capacity(new_activities.len());

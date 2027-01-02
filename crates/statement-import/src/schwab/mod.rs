@@ -15,8 +15,8 @@
 //! - **Date:** the first date of `MM/DD/YYYY as of MM/DD/YYYY`, the day Schwab
 //!   posted the row, as a date. Cash moves on it, and it is the date the
 //!   retired `system_schwab` template read, so rows imported through a copy of
-//!   it have the best chance to match. Core places it at midnight in the
-//!   user's timezone.
+//!   it have the best chance to match. It has no time, so core keeps its day
+//!   in the user's timezone.
 //! - **Numbers:** `$`, `,` thousands and a negative in parentheses, as Schwab
 //!   writes them. `Amount` is signed; numbers are stated without their sign.
 //! - **Currency:** USD. The export has no currency column and writes every
@@ -455,7 +455,7 @@ fn hold_cancelled_trades(
         )
     };
     let posted = |row: &StatementRow| match row.date {
-        Some(StatementDate::Local(date)) => Some(date),
+        Some(StatementDate::Day(date)) => Some(date),
         _ => None,
     };
     let mut held = Vec::new();
@@ -692,7 +692,7 @@ fn income_kind(income: Income) -> ActivityKind {
 }
 
 /// The first date of `MM/DD/YYYY` or `MM/DD/YYYY as of MM/DD/YYYY`, as a
-/// local date. A workbook's date cell reads as `YYYY-MM-DD`, or as
+/// day. A workbook's date cell reads as `YYYY-MM-DD`, or as
 /// `YYYY-MM-DDTHH:MM:SS` when the cell stores the date as ISO text.
 fn posted_date(text: &str) -> Option<StatementDate> {
     let first = text.split_whitespace().next()?;
@@ -700,8 +700,7 @@ fn posted_date(text: &str) -> Option<StatementDate> {
     NaiveDate::parse_from_str(first, "%m/%d/%Y")
         .or_else(|_| NaiveDate::parse_from_str(first, "%Y-%m-%d"))
         .ok()
-        .and_then(|date| date.and_hms_opt(0, 0, 0))
-        .map(StatementDate::Local)
+        .map(StatementDate::Day)
 }
 
 /// The security a row names.

@@ -80,7 +80,7 @@ for (const dir of ["ltr", "rtl"]) {
       comment: "Prepared comment",
       description: "Bank description",
     });
-    // A date-only value is imported as midnight in the browser's time zone.
+    // A date-only value keeps its day in the user's time zone.
     const localDate = await page.evaluate((iso) => {
       const date = new Date(iso);
       return [date.getFullYear(), date.getMonth() + 1, date.getDate()]

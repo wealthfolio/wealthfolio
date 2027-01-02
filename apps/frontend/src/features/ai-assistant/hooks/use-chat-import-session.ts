@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocalizationSettings } from "@wealthfolio/ui";
 
 import {
   checkActivitiesImport,
@@ -638,6 +639,10 @@ export function useChatImportSession({
 
   const mappingRef = useRef(mapping);
   mappingRef.current = mapping;
+  // Read when a file is, so that a change does not open the file again.
+  const { timezone } = useLocalizationSettings();
+  const timezoneRef = useRef(timezone);
+  timezoneRef.current = timezone;
   const effectiveMappingRef = useRef<ImportMappingData | null>(null);
 
   const fileRef = useRef<ImportFile | null>(null);
@@ -712,6 +717,7 @@ export function useChatImportSession({
           defaultAccountId: "",
           validAccountIds: new Set(accounts.map((account) => account.id)),
           accountTypeById,
+          timezone: timezoneRef.current,
         },
         current.importer,
       );

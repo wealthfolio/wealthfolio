@@ -464,6 +464,7 @@ pub async fn interpret_statement(
     mapping: GenericMapperConfig,
     importer: Option<String>,
     timezone: Option<String>,
+    app_timezone: Option<String>,
 ) -> Result<InterpretedStatement, String> {
     // Parsing a large file would hold an async worker and stall other commands.
     tauri::async_runtime::spawn_blocking(move || {
@@ -474,6 +475,7 @@ pub async fn interpret_statement(
                 mapping,
                 importer,
                 timezone,
+                app_timezone,
             },
         )
     })
